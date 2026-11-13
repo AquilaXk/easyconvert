@@ -42,6 +42,11 @@ describe('the shapes of the subpaths pdfminer.six sorts', () => {
     expect(shapes).toMatchObject([{ kind: 'path', fill: 0x336699, path: [MOVE_TO, 10, 90, LINE_TO, 40, 90, LINE_TO, 40, 70, LINE_TO, 10, 60, CLOSE] }]);
   });
 
+  it('draws nothing for a move to a point and a close (pdfminer.six: a curve of no size)', () => {
+    const point = subpath([MOVE_TO, 50, 50], [CLOSE]);
+    expect(shapesOf([point])).toEqual({ shapes: [], drawn: { fill: [false], stroke: [false] } });
+  });
+
   it('draws a stroked curve as a path shape that carries its stroke', () => {
     const arc = subpath([MOVE_TO, 10, 10], [CURVE_TO, 20, 30, 30, 30, 40, 10]);
     const { shapes, drawn } = shapesOf([arc], { fill: false, stroke: true });
