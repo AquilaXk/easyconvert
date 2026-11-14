@@ -2,7 +2,9 @@ import type { ResizeOptions, Sharp } from 'sharp';
 import type { ConversionOptions } from '../types';
 import { staysGrey } from './image-background';
 import { greenRasterOf, isNoiseDominated, type ContentClass, type Raster } from './image-content';
-import { jpegOptionsFor, jpegTableDependsOnNoise } from './image-encoder-defaults';
+import { jpegliWrites, jpegOptionsFor, jpegTableDependsOnNoise } from './image-encoder-defaults';
+import { encodeJpegliFromPipeline } from './image-jpegli-pipeline';
+import { withPipelineThreads } from './image-threads';
 
 /** What `jpegPipelineOf` needs to know about the conversion besides the pipeline. */
 export interface JpegRequest {
@@ -34,4 +36,18 @@ export async function jpegPipelineOf(pipeline: Sharp, request: JpegRequest): Pro
   const grey = staysGrey(request.inputSpace, request.background);
   const noisy = await isNoisySource(pipeline, request);
   return (grey ? pipeline.toColourspace('b-w') : pipeline).jpeg(jpegOptionsFor(request.options.quality, request.content, grey, noisy));
+}
+
+/**
+ * The JPEG of a prepared pipeline: a colour photograph decoded from a PNG at quality 90 and above goes to the jpegli program when it is installed
+ * and takes the picture (entry 306), and everything else, and every picture the program does not take, to the image library with the options of
+ * `jpegPipelineOf`.
+ */
+export async function encodeJpegFromPipeline(pipeline: Sharp, request: JpegRequest): Promise<Buffer> {
+  const { options, content, decoded } = request;
+  const grey = staysGrey(request.inputSpace, request.background);
+  const fromProgram = jpegliWrites(options.quality, content, grey, decoded !== null) ? await encodeJpegliFromPipeline(pipeline, options.quality) : null;
+  if (fromProgram !== null) return fromProgram;
+  const jpeg = await jpegPipelineOf(pipeline, request);
+  return withPipelineThreads(() => jpeg.toBuffer());
 }

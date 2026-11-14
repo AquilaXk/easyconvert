@@ -167,6 +167,10 @@
     },
     {
       "families": ["image"],
+      "match": "^scripts/(install-cjpegli\\.sh$|cjpegli/)"
+    },
+    {
+      "families": ["image"],
       "match": "^scripts/(install-quantizr-pixels\\.sh$|quantizr-pixels/)"
     },
     {

@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { convertImage } from '../src/lib/conversions/image';
 import { classifyContent, classifyRaster, type Raster } from '../src/lib/conversions/image-content';
-import { AVIF_CLI_MAX_PIXELS, WEBP_EFFORT, webpOptionsFor, avifBitdepthFor, avifEncoderFor, avifEffortFor, avifChromaFor, avifLayoutFor, avifLibraryOptionsOf, avifPolicyFor, avifSourceBitsOf, avifSpeedFor, jpegChromaFor, jpegOptionsFor } from '../src/lib/conversions/image-encoder-defaults';
+import { AVIF_CLI_MAX_PIXELS, WEBP_EFFORT, webpOptionsFor, avifBitdepthFor, avifEncoderFor, avifEffortFor, avifChromaFor, avifLayoutFor, avifLibraryOptionsOf, avifPolicyFor, avifSourceBitsOf, avifSpeedFor, jpegChromaFor, jpegliPolicyFor, jpegliWrites, jpegOptionsFor } from '../src/lib/conversions/image-encoder-defaults';
 import { getOracleToolPath, requireOracleTool } from './helpers/differential-oracle';
 import { measureSsimPsnr } from './helpers/ffmpeg-measure';
 import { decodeRgba, runConvert, runIdentify, SKIP_WITHOUT_MAGICK, withTempImage } from './helpers/imagemagick';
@@ -22,6 +22,9 @@ const HEIGHT = 128;
 const BYTE_MAX = 255;
 const NOISE_MULTIPLIER = 2654435761;
 const SIZE_MATCH_TOLERANCE = 0.03;
+// These tests read the choices of the image library's JPEG encoder (entry 2); a machine that has the jpegli program writes the PNG photographs of quality 90 and above with that (entry 306), so the program is pointed at a file that is not there.
+process.env.CJPEGLI_PATH = '/nonexistent/cjpegli';
+
 const SSIM_SLACK = 0.003;
 const MEGAPIXEL = 1_000_000;
 
@@ -232,6 +235,14 @@ describe('encoder choices', () => {
     expect(jpegOptionsFor(92, 'graphic', true)).toMatchObject({ progressive: false });
     expect(jpegOptionsFor(92, 'photo')).toMatchObject({ chromaSubsampling: '4:4:4', progressive: false, trellisQuantisation: false });
     expect(jpegOptionsFor(92, 'photo').optimiseScans).toBeUndefined();
+  });
+
+  it('hands the jpegli program a colour photograph decoded from a PNG at the full-chroma quality, in a sequential scan, and nothing else', () => {
+    expect([89, 90, 96, 100].map((quality) => jpegliWrites(quality, 'photo', false, true))).toEqual([false, true, true, true]);
+    expect(jpegliWrites(92, 'photo', false, false)).toBe(false);
+    expect(jpegliWrites(92, 'photo', true, true)).toBe(false);
+    expect(jpegliWrites(92, 'graphic', false, true)).toBe(false);
+    expect(jpegliPolicyFor(92)).toEqual({ quality: 92, chroma: '4:4:4', progressive: 0 });
   });
 
   it('writes a grey AVIF as monochrome at any quality and content, and a colour one by the chroma rule', () => {

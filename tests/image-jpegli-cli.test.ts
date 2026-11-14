@@ -81,9 +81,9 @@ describe('the arguments of the program', () => {
     expect(() => cjpegliArguments({ ...colour, quality })).toThrow(ConversionFailedError);
   });
 
-  it('is told by the policy: the chroma rule of the library encoder and the encoder\'s own progressive script', () => {
-    expect(jpegliPolicyFor(89)).toMatchObject({ quality: 89, chroma: '4:2:0', progressive: 2 });
-    expect(jpegliPolicyFor(90)).toMatchObject({ quality: 90, chroma: '4:4:4', progressive: 2 });
+  it('is told by the policy: the chroma rule of the library encoder and a sequential scan', () => {
+    expect(jpegliPolicyFor(89)).toMatchObject({ quality: 89, chroma: '4:2:0', progressive: 0 });
+    expect(jpegliPolicyFor(90)).toMatchObject({ quality: 90, chroma: '4:4:4', progressive: 0 });
     expect(jpegliPolicyFor(undefined).quality).toBe(DEFAULT_QUALITY_BY_CODEC.jpeg);
   });
 });
