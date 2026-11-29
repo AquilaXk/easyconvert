@@ -1,6 +1,6 @@
 import { CadGeometryUnavailableError, UnsupportedOptionError } from '../types';
 import type { AffineMatrix } from './svg-geometry';
-import { cutAreasAtRegion, engineWork, GRID_UNITS_PER_PIXEL, holeVertices, polygonRegion, type PolygonRegion, type RegionShape } from './svg-clip-polygons';
+import { cutAreasAtRegion, engineWork, GRID_UNITS_PER_PIXEL, holeVertices, joinedPolygons, polygonRegion, type PolygonRegion, type RegionShape } from './svg-clip-polygons';
 import { PAGE_CLIP_TOLERANCE_PIXELS, type ClipNode } from './svg-page-clip';
 import { excerpt, type SvgPenMode } from './svg-pen';
 
@@ -26,8 +26,10 @@ import { excerpt, type SvgPenMode } from './svg-pen';
  * The distance of a point outside is its distance to the nearest edge (closest point on a segment: Ericson, Real-Time
  * Collision Detection, section 5.1.2). That is its distance to the region when every edge borders the region: the winding count
  * on the two sides of an edge differs by one, so one side is inside, unless another edge of the same shape lies on it. Such
- * edges (a spike of no width, a path drawn twice under evenodd) may border nothing, so a clip with them is refused; a polygon
- * whose points are all on one line fills nothing and adds nothing to any count, so it is left out.
+ * edges (the bars of a table frame that share an edge, a spike of no width, a path drawn twice under evenodd) may border
+ * nothing, so the polygons of that shape are first joined into the polygons that it fills, by its rule, with the polygon clipper
+ * (`joinedPolygons`, policy 475), and the region is the edges of the join; a polygon whose points are all on one line fills
+ * nothing and adds nothing to any count, so it is left out.
  *
  * The limits are this reader's own (neither reference has any): MAX_ACTIVE_CLIPS clips under one element, MAX_CLIP_EDGES edges
  * in one clip, MAX_CLIP_WORK edge tests in a document, on top of the document's vertex budget, which the clip shapes are
@@ -129,7 +131,7 @@ export class ClipWork {
 
 /** The shapes of a clip as closed polygons in the user space of the clipped element, and the number of their points. */
 interface ClipDefinition {
-  shapes: { rule: FillRule; polygons: Point[][]; curved: boolean }[];
+  shapes: { rule: FillRule; polygons: Point[][]; curved: boolean; joined: boolean }[];
   pointCount: number;
 }
 
@@ -268,19 +270,24 @@ function twiceSignedArea(polygon: readonly Point[]): number {
   }, 0);
 }
 
-/** The device-space region of a clip under `ctm`; a polygon that a singular `ctm` puts on one line fills nothing and is left out. */
-function deviceRegion(definition: ClipDefinition, ctm: AffineMatrix): ClipRegion {
+/**
+ * The device-space region of a clip under `ctm`; a polygon that a singular `ctm` puts on one line fills nothing and is left out.
+ * A shape with edges on one another is joined into the polygons it fills, and the work of the polygon clipper is charged first.
+ */
+function deviceRegion(definition: ClipDefinition, ctm: AffineMatrix, work: ClipWork): ClipRegion {
   const shapes: DeviceShape[] = [];
   const outlines: RegionShape[] = [];
   const devicePolygons: Point[][] = [];
   for (const shape of definition.shapes) {
-    const polygons = shape.polygons.map((polygon) => simplePolygon(polygon.map((p) => transformPoint(ctm, p)))).filter((polygon) => !fillsNothing(polygon));
-    if (polygons.length > 0) shapes.push({ rule: shape.rule, edges: edgeRuns(polygons) });
-    outlines.push({ rule: shape.rule, polygons });
+    const placed = shape.polygons.map((polygon) => simplePolygon(polygon.map((p) => transformPoint(ctm, p)))).filter((polygon) => !fillsNothing(polygon));
+    if (shape.joined) work.charge(engineWork({ paths: [], edgeCount: 0 }, placed));
+    const [rule, polygons] = shape.joined ? (['nonzero', joinedPolygons({ rule: shape.rule, polygons: placed })] as const) : ([shape.rule, placed] as const);
+    if (polygons.length > 0) shapes.push({ rule, edges: edgeRuns(polygons) });
+    outlines.push({ rule, polygons });
     devicePolygons.push(...polygons);
   }
   const [only] = definition.shapes;
-  const isConvex = shapes.length === 1 && definition.shapes.length === 1 && only.polygons.length === 1 && isConvexPolygon(simplePolygon(only.polygons[0]));
+  const isConvex = shapes.length === 1 && definition.shapes.length === 1 && !only.joined && only.polygons.length === 1 && isConvexPolygon(simplePolygon(only.polygons[0]));
   const convex = isConvex && !only.curved ? { vertices: devicePolygons[0], orientation: Math.sign(twiceSignedArea(devicePolygons[0])) } : null;
   return { shapes, edgeCount: shapes.reduce((total, shape) => total + shape.edges.length / 4, 0), isConvex, convex, outlines };
 }
@@ -666,7 +673,8 @@ export class ActiveClips {
     if (clip.region === undefined) {
       const definition = this.definitionOf(clip.id, clip.value);
       this.work.charge(definition.pointCount);
-      clip.region = deviceRegion(definition, clip.ctm);
+      clip.region = deviceRegion(definition, clip.ctm, this.work);
+      if (clip.region.edgeCount > MAX_CLIP_EDGES) throw clipRefusal(clip.value, `it has more than ${MAX_CLIP_EDGES} edges`);
     }
     return clip.region;
   }
@@ -712,8 +720,7 @@ export class ActiveClips {
       const polygons = outline.map((subpath) => simplePolygon(subpath.map((p) => transformPoint(toClipSpace, p)))).filter((polygon) => !fillsNothing(polygon));
       edges += polygons.reduce((total, polygon) => total + polygon.length, 0);
       if (edges > MAX_CLIP_EDGES) throw clipRefusal(value, `it has more than ${MAX_CLIP_EDGES} edges`);
-      if (hasOverlappingEdges(polygons, this.work)) throw clipRefusal(value, 'two edges of a shape in it lie on one another, so an edge may border nothing');
-      shapes.push({ rule: style.rule, polygons, curved: !isStraight(shape.attrs) });
+      shapes.push({ rule: style.rule, polygons, curved: !isStraight(shape.attrs), joined: hasOverlappingEdges(polygons, this.work) });
     }
     return { shapes, pointCount: edges };
   }

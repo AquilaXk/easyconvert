@@ -60,6 +60,15 @@ function fillOf(shape: RegionShape): Paths64 {
   return solution;
 }
 
+/**
+ * The polygons that a shape fills by its rule, with no overlap and no two edges on one another, in device pixels: the join of the
+ * bars of a table frame that share their edges, a path drawn twice, a spike of no width. A hole is a polygon turned the other way,
+ * so `nonzero` reads the result alike to the rule of the shape.
+ */
+export function joinedPolygons(shape: RegionShape): Point[][] {
+  return fillOf(shape).map(toPixels);
+}
+
 /** The region of a clip: the union of the areas of its shapes, each filled by its own `clip-rule`. */
 export function polygonRegion(shapes: readonly RegionShape[]): PolygonRegion {
   const areas = shapes.map(fillOf);
@@ -92,7 +101,7 @@ export function cutAreasAtRegion(region: PolygonRegion, rings: readonly (readonl
  * on a scanline: 200,000 vertices cut at a 36-sided clip in 78 ms. A zigzag with all of its edges on every scanline is the worst
  * case: 50,000 vertices at a clip of 1,000 edges take 19.8 s, 7.6 ns for each edge times the most on one scanline (macOS host).
  */
-export function engineWork(region: PolygonRegion, rings: readonly (readonly Point[])[]): number {
+export function engineWork(region: Pick<PolygonRegion, 'paths' | 'edgeCount'>, rings: readonly (readonly Point[])[]): number {
   const count = rings.reduce((total, ring) => total + ring.length, 0) + region.edgeCount;
   const [tops, bottoms] = [new Float64Array(count), new Float64Array(count)];
   let at = 0;
