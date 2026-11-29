@@ -165,6 +165,8 @@ export interface HeadingBlock {
   shading?: string;
   /** Shapes of the page that hang on this heading (see `PageShape`). */
   shapes?: PageShape[];
+  /** Size in points of a heading that is not the size of its level's style (the style has the mean size of the headings of the level). */
+  size?: number;
   format?: ParagraphFormat;
 }
 
@@ -228,6 +230,8 @@ export interface TableBlock {
   indentPt?: number;
   /** The least height of each row in points, as the page drew them (a document read with `pages`). */
   rowHeights?: number[];
+  /** Where the page set the table, in points from its top left corner, for a table that stood beside the text above it: it is set there and takes no room from the text (a document read with `pages`). */
+  position?: { x: number; y: number };
 }
 
 export interface ImageBlock {

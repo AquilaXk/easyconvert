@@ -4,7 +4,7 @@ import { documentToDocx } from '../src/lib/conversions/document-model/docx';
 import { blankDocument } from '../src/lib/conversions/document-model/build';
 import type { Block, DocumentModel, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
 import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
-import { WrapMetrics } from '../src/lib/conversions/pdf-layout/wrap-fit';
+import { WrapMetrics, writtenSize } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
 import { hangShapes, type BodyBlocks } from '../src/lib/conversions/pdf-layout/figures';
 import { PageInk } from '../src/lib/conversions/pdf-layout/ink';
@@ -204,6 +204,34 @@ describe('what stands beside the text', () => {
     expect(gapBelow(SETUP) - gapBelow(wrap)).toBeGreaterThan(13);
   });
 
+  it('sets a table that starts far above the end of the text in one column at its place on the page, and moves nothing', () => {
+    const flow = new PageFlow(SETUP);
+    format(flow, paragraphOf([lineOf('Chart on the left', 72, 200, 100), lineOf('goes down the page', 72, 200, 114), lineOf('a good way', 72, 200, 300)]));
+    const beside: DetectedTable = { rows: [[]], columnWidths: [100], box: { x0: 340, y0: 110, x1: 440, y1: 200 }, pageNumber: 1, kind: 'lattice' };
+    const placed = flow.table(beside, 0, 1);
+    expect(placed.position).toEqual({ x: 340, y: 110 });
+    expect(placed.beforePt).toBe(0);
+    // The flow is where the last paragraph left it: the line of 300 ends at 302.76, and the next box starts at 316.
+    expect(format(flow, paragraphOf([lineOf('Next', 72, 120, 327.04)])).beforePt).toBeCloseTo(327.04 - 11.04 - (300 + 0.23 * 12), 1);
+    // In several columns the same rise is the top of the next column, and the table flows there.
+    const columns = new PageFlow(SETUP);
+    format(columns, paragraphOf([lineOf('Column one', 72, 280, 100), lineOf('to the end', 72, 280, 400)]), 2);
+    expect(columns.table(beside, 0, 2).position).toBeUndefined();
+  });
+
+  it('carries the overlap of a table that starts a little above the end of the one before it, and takes it from the gap below', () => {
+    const flow = new PageFlow(SETUP);
+    const header: DetectedTable = { rows: [[]], columnWidths: [100], box: { x0: 72, y0: 100, x1: 172, y1: 150 }, pageNumber: 1, kind: 'lattice' };
+    const body: DetectedTable = { rows: [[]], columnWidths: [100], box: { x0: 72, y0: 140, x1: 172, y1: 200 }, pageNumber: 1, kind: 'lattice' };
+    expect(flow.table(header).beforePt).toBe(28);
+    // The second table cannot start above the first: it follows it, and the page's 10 points of overlap are not there.
+    const second = flow.table(body);
+    expect(second.beforePt).toBe(0);
+    expect(second.position).toBeUndefined();
+    // The writer's second table ends 10 points below the page's, and the flow carries that, so the gap above what follows is the page's less the overlap.
+    expect(flow.end).toBe(210);
+  });
+
   it('keeps the text of a table cell inside the row and at the place of its column', () => {
     const flow = new PageFlow(SETUP);
     const cell = flow.cell({ y0: 100, y1: 118, x0: 200, x1: 300 });
@@ -223,6 +251,76 @@ describe('what stands beside the text', () => {
     expect(placed.rowHeights).toEqual([15, 25]);
     expect(placed.indentPt).toBe(8);
     expect(placed.beforePt).toBe(110 - 72);
+  });
+});
+
+describe('paragraphs in columns', () => {
+  const metrics = new WrapMetrics('serif');
+  const width = (text: string): number => metrics.textWidth({ bold: false, italic: false, monospace: false }, text, 12) ?? 0;
+  /** The words of a paragraph broken greedily at `limit` points, the lines a page of a narrower face has. */
+  function breakAt(text: string, limit: number): string[] {
+    const lines: string[] = [];
+    let line = '';
+    for (const word of text.split(' ')) {
+      const trial = line === '' ? word : `${line} ${word}`;
+      if (line !== '' && width(trial) > limit) {
+        lines.push(line);
+        line = word;
+      } else line = trial;
+    }
+    lines.push(line);
+    return lines;
+  }
+  const TEXT = 'The restructuring revolves around the concept of retail wheeling, also known as direct access, under which customers pay their local utilities a retail wheeling charge for transmission and distribution services and buy electricity from any supplier.';
+  const SETUP_COLUMNS: PageSetup = { ...SETUP, wrap: { metrics, bodySize: 12 } };
+
+  function inColumn(x0: number, limit: number): { paragraph: Paragraph; lines: string[] } {
+    const lines = breakAt(TEXT, limit);
+    const paragraph = paragraphOf(lines.map((text, index) => lineOf(text, x0, x0 + width(text), 100 + index * 14)));
+    paragraph.runs = [{ text: TEXT, bold: false, italic: false, monospace: false }];
+    return { paragraph, lines };
+  }
+
+  it('sets the right indent that breaks the lines of a column where the page broke them, in either column', () => {
+    // Two columns of 216 points with the writer's gap of 36 in the 468 of the text area: the first at 72, the second at 324.
+    for (const x0 of [72, 324]) {
+      const { paragraph, lines } = inColumn(x0, 190);
+      const flow = new PageFlow(SETUP_COLUMNS);
+      const set = format(flow, paragraph, 2);
+      const room = 216 - set.rightPt;
+      expect(set.leftPt).toBe(0);
+      expect(set.firstLinePt).toBe(0);
+      // Every line of the page fits the writer's room, and the first word of the next does not.
+      lines.forEach((text, index) => {
+        expect(width(text), text).toBeLessThanOrEqual(room);
+        const next = lines[index + 1]?.split(' ')[0];
+        if (next) expect(width(`${text} ${next}`), text).toBeGreaterThan(room);
+      });
+    }
+  });
+
+  it('takes the gap the page measured for its columns when it has one', () => {
+    const { paragraph } = inColumn(72, 190);
+    const wide = format(new PageFlow({ ...SETUP_COLUMNS, columnGaps: new Map([[1, 12]]) }), paragraph, 2);
+    const normal = format(new PageFlow(SETUP_COLUMNS), paragraph, 2);
+    // Columns 24 points closer are 12 points wider, and the same lines need 12 points more indent to break where they did.
+    expect(wide.rightPt - normal.rightPt).toBeCloseTo(12, 0);
+  });
+
+  it('starts a paragraph of one column below the longest column above it, not below the last', () => {
+    const flow = new PageFlow(SETUP);
+    format(flow, paragraphOf([lineOf('Column one', 72, 280, 100), lineOf('to the foot', 72, 280, 500)]), 2);
+    format(flow, paragraphOf([lineOf('Column two', 300, 540, 100)]), 2);
+    // The writer sets the next section below the first column, which ends at 502.76; the line's box starts at 518.96.
+    const note = format(flow, paragraphOf([lineOf('A note under both columns', 72, 300, 530)]));
+    expect(note.beforePt).toBeCloseTo(530 - 11.04 - (500 + 0.23 * 12), 1);
+  });
+
+  it('sets text at the half-point the writer writes it in', () => {
+    expect(writtenSize(32.25)).toBe(32.5);
+    expect(writtenSize(10.2)).toBe(10);
+    expect(writtenSize(10.74)).toBe(10.5);
+    expect(writtenSize(12)).toBe(12);
   });
 });
 
@@ -410,6 +508,25 @@ describe('the DOCX the pages are written as', () => {
     expect(xml).toMatch(/<\/w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"\/><w:sectPr>/);
     expect(xml).toContain('<w:type w:val="nextPage"/>');
     expect(xml).toContain('w:top="800"');
+  });
+
+  it('sets a table that stood beside the text at its place on the page, with no gap above it and no indent', async () => {
+    const cell = { paragraphs: [formatted('cell', { leftPt: 4 })], colSpan: 1, rowSpan: 1, continuation: false, header: false };
+    const table: Block = { type: 'table', rows: [[cell]], columnWidths: [200], bordered: true, indentPt: 268, beforePt: 40, rowHeights: [30], position: { x: 340, y: 110 } };
+    const { xml } = await documentXml([formatted('text'), table, formatted('after')]);
+    expect(/<w:tblPr><w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="(\d+)" w:tblpY="(\d+)"\/><w:tblOverlap w:val="overlap"\/><w:tblW/.exec(xml)?.slice(1)).toEqual(['6800', '2200']);
+    expect(xml.includes('<w:tblInd')).toBe(false);
+    // A table at its place takes no room, so the 40 points above it are not a paragraph of their own: the paragraph before the table is the first one.
+    expect(xml.slice(0, xml.indexOf('<w:tbl>')).match(/<w:p>/g)).toHaveLength(1);
+  });
+
+  it('writes a heading style that is bold only in a document that sets its own weights', async () => {
+    const kept = await documentXml([{ type: 'heading', level: 2, runs: [run('Title')], rtl: false }]);
+    expect(await (kept.zip.file('word/styles.xml') as JSZip.JSZipObject).async('string')).toMatch(/w:styleId="Heading2">.*?<w:rPr><w:sz w:val="\d+"\/>/);
+    const flowing = await documentXml([{ type: 'heading', level: 2, runs: [run('Title')], rtl: false }], (model) => {
+      delete (model as { pageFlow?: true }).pageFlow;
+    });
+    expect(await (flowing.zip.file('word/styles.xml') as JSZip.JSZipObject).async('string')).toMatch(/w:styleId="Heading2">.*?<w:rPr><w:b\/><w:bCs\/>/);
   });
 
   it('sets the rows of a document that does not keep its pages at least as high as the page drew them', async () => {

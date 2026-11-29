@@ -107,6 +107,14 @@ export function helveticaAdvance(char: string): number {
   return widthOf(faceOf(FontNames.Helvetica), char, PER_MILLE, WRAP_MISSING_UNITS) ?? PER_MILLE;
 }
 
+/** WordprocessingML sizes are whole half-points. */
+const HALF_POINTS_PER_POINT = 2;
+
+/** The size in points the writer sets text of `size` in: the nearest half-point, which is the size a run is wrapped at (a heading of 32.25 points is set at 32.5). */
+export function writtenSize(size: number): number {
+  return Math.round(size * HALF_POINTS_PER_POINT) / HALF_POINTS_PER_POINT;
+}
+
 /** A word of a paragraph as the writer sets it: its width, and the width of the space that stands before it. */
 interface Word {
   width: number;

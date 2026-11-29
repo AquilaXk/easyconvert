@@ -211,6 +211,11 @@ const JUSTIFICATION: Record<ParagraphBlock['align'], string> = { left: 'left', c
 const FILLER_LINE_TWIPS = 20;
 const FILLER_SPACING = `<w:spacing w:before="0" w:after="0" w:line="${FILLER_LINE_TWIPS}" w:lineRule="exact"/>`;
 
+/** `w:tblpPr` for a table set at a place on the page, with no room taken from the text around it. */
+function tablePositionXml(position: NonNullable<TableBlock['position']>): string {
+  return `<w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="${twips(position.x)}" w:tblpY="${twips(position.y)}"/><w:tblOverlap w:val="overlap"/>`;
+}
+
 /** `w:framePr` for a paragraph set at a place on the page; `w:wrap="none"` disables text wrapping so frames never displace body text or tables. */
 function framePropertiesXml(frame: NonNullable<ParagraphFormat['frame']>): string {
   return `<w:framePr w:w="${twips(frame.widthPt)}" w:hSpace="0" w:vSpace="0" w:wrap="none" w:vAnchor="page" w:hAnchor="page" w:x="${twips(frame.xPt)}" w:y="${twips(frame.yPt)}"/>`;
@@ -431,8 +436,9 @@ class PartWriter {
     const borders = table.bordered ? `<w:tblBorders>${tableBorders(table.border)}</w:tblBorders>` : '';
     // A table that keeps its page has no padding in its cells: the paragraphs are indented to where the page had their text.
     const padding = this.model.pageFlow ? 0 : DEFAULT_CELL_PADDING_TWIPS;
-    const indent = table.indentPt ? `<w:tblInd w:w="${twips(table.indentPt)}" w:type="dxa"/>` : '';
-    const props = `<w:tblPr><w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
+    const indent = table.indentPt && !table.position ? `<w:tblInd w:w="${twips(table.indentPt)}" w:type="dxa"/>` : '';
+    const floating = table.position ? tablePositionXml(table.position) : '';
+    const props = `<w:tblPr>${floating}<w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
     return `<w:tbl>${props}<w:tblGrid>${grid}</w:tblGrid>${rows}</w:tbl>`;
   }
 
@@ -448,7 +454,7 @@ class PartWriter {
         return [
           {
             carriesSection: !block.format?.frame,
-            render: (sectPr?: string) => this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, undefined, block.shapes, extraDrawings?.()),
+            render: (sectPr?: string) => this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.()),
           },
         ];
       case 'paragraph':
@@ -468,7 +474,7 @@ class PartWriter {
         const chunks = chunkTableRows(block.rows, MAX_DOCX_TABLE_ROWS);
         const pieces: Piece[] = [];
         // The gap the page had above the table is a paragraph of that height, as a table has no space above it of its own.
-        if (block.beforePt) pieces.push({ carriesSection: false, render: () => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${twips(block.beforePt ?? 0)}" w:lineRule="exact"/></w:pPr></w:p>` });
+        if (block.beforePt && !block.position) pieces.push({ carriesSection: false, render: () => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${twips(block.beforePt ?? 0)}" w:lineRule="exact"/></w:pPr></w:p>` });
         chunks.forEach((rows, chunkIndex) => {
           pieces.push({ carriesSection: false, render: () => this.tableXml(rows === block.rows ? block : { ...block, rows }) });
           // Two tables never touch, and a container never ends with a table: Word needs a paragraph between and after.
@@ -752,7 +758,8 @@ function stylesXml(model: DocumentModel, language: string | undefined): string {
     return (
       `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>` +
       `<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="${index}"/></w:pPr>` +
-      `<w:rPr><w:b/><w:bCs/><w:sz w:val="${Math.round(points * HALF_POINTS)}"/><w:szCs w:val="${Math.round(points * HALF_POINTS)}"/></w:rPr></w:style>`
+      // A document that keeps its pages sets the weight of each run as the page did: its heading style is not bold, or a regular title would be.
+      `<w:rPr>${model.pageFlow ? '' : '<w:b/><w:bCs/>'}<w:sz w:val="${Math.round(points * HALF_POINTS)}"/><w:szCs w:val="${Math.round(points * HALF_POINTS)}"/></w:rPr></w:style>`
     );
   }).join('');
   return (

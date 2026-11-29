@@ -21,7 +21,7 @@ import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow
 import { hangShapes, type BlockOrigin, type BodyBlocks } from './figures';
 import { hoistColumnGaps, irregularColumnPages, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
-import { WrapMetrics } from './wrap-fit';
+import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
 import { assembleLists, bodySizeOf, headingLevels, inlineRuns } from './structure';
 import { detectLatticeTables, detectStreamTables, tableSegment } from './tables';
@@ -470,7 +470,7 @@ function pageKeepingOf(
   const columned = blocks.map((block) => ({ pageNumber: pageOfBlock(block), columns: block.columns, boxes: block.kind === 'paragraph' ? block.paragraph.lines.map((line) => line.box) : [blockBox(block)] }));
   const framed = irregularColumnPages(columned);
   const columnGaps = regularColumnGaps(columned, framed, pageWidths, pageWidth, margins);
-  return { flow: new PageFlow({ margins, pageWidth, pageTops: tops.starts, pageWidths, pageHeights, wrap }), framed, tops, margins, pageSizes, columnGaps };
+  return { flow: new PageFlow({ margins, pageWidth, pageTops: tops.starts, pageWidths, pageHeights, columnGaps, wrap }), framed, tops, margins, pageSizes, columnGaps };
 }
 
 /** The margins of a document that keeps its pages: the page's own at the top, and none at the bottom, so a page whose lines come out a hair taller does not start another page. */
@@ -659,6 +659,8 @@ export interface LaidOutPdf {
 interface BodyContext {
   bodySize: number;
   levels: Map<Paragraph, number>;
+  /** The size of the style of each heading level. */
+  headingSizes: (number | undefined)[];
   ink: PageInk;
   /** Set when the document keeps the spacing, indents and page starts of its pages. */
   flow?: PageFlow;
@@ -676,7 +678,7 @@ function runEndOf(blocks: PageBlock[], at: number, samePage: boolean): number {
 
 /** The blocks of the model for the page blocks, in order, with the columns, origin and page of each. */
 function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
-  const { bodySize, levels, ink, flow, framed } = context;
+  const { bodySize, levels, headingSizes, ink, flow, framed } = context;
   const body: BodyBlocks = { model: [], columnsOf: [], origins: [], pageOf: [] };
   // A framed page has its paragraphs where the page had them, so its flow is one column.
   const columnsAt = (page: number, columns: number): number => (framed?.has(page) ? 1 : columns);
@@ -702,7 +704,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
       } else {
         const growth: RowGrowth = { total: 0 };
         const tableBlock = tableBlockOf(table, bodySize, ink, flow, growth);
-        push({ ...tableBlock, ...flow?.table(table, growth.total) }, block.columns, table.pageNumber, { pageNumber: table.pageNumber, box: table.box });
+        push({ ...tableBlock, ...flow?.table(table, growth.total, block.columns) }, block.columns, table.pageNumber, { pageNumber: table.pageNumber, box: table.box });
       }
       at++;
       continue;
@@ -725,8 +727,12 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
       const origin = { pageNumber: paragraph.pageNumber, box: paragraph.box };
       const level = levels.get(paragraph);
       if (level !== undefined) {
-        const headingInk = inkOfParagraph(paragraph, plainWeight(inlineRuns(paragraph.runs), paragraph.lines.every((line) => line.bold)), ink);
-        const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl };
+        // A page that is kept sets the weight of its heading itself: the heading style's bold would set a regular title bold.
+        const headingInk = inkOfParagraph(paragraph, plainWeight(inlineRuns(paragraph.runs), flow === undefined && paragraph.lines.every((line) => line.bold)), ink);
+        const styleSize = headingSizes[level - 1];
+        // A heading of a kept page that wraps is set at its own size, not the mean of its level that the style has: the writer wraps it by that size.
+        const ownSize = flow !== undefined && paragraph.lines.length > 1 && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
+        const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl, ...(ownSize ? { size: paragraph.size } : {}) };
         push(formatted(heading, formatOf(paragraph, entry.columns)), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
       } else {
         push(formatted(paragraphBlockOf(paragraph, bodySize, false, ink), formatOf(paragraph, entry.columns)), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
@@ -818,7 +824,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   if (wrap) setFaceWidths(paragraphsIn(blocks), faceWidthPercents(pages, fonts, wrap.metrics));
   const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, wrap) : undefined;
   const margins = keeping?.margins ?? marginsOf(layouts);
-  const body = bodyOf(blocks, { bodySize, levels, ink, flow: keeping?.flow, framed: keeping?.framed });
+  const body = bodyOf(blocks, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
   if (ink.active) hangShapes(body, pages, ink, gridBoxesOf(layouts, ink), keeping !== undefined);
   if (keeping) hoistColumnGaps(body);
   const first = pages[0];
