@@ -123,6 +123,11 @@ export class ClipWork {
 
   constructor(private readonly limit: number = MAX_CLIP_WORK) {}
 
+  /** How many more edge tests the document may make. */
+  get remaining(): number {
+    return Math.max(0, this.limit - this.used);
+  }
+
   charge(count: number): void {
     this.used += count;
     if (this.used > this.limit) {

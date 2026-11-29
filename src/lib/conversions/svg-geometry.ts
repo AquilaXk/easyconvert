@@ -4,7 +4,8 @@ import { assertValidPaintDeclarations, resolvePaint, type RgbColor } from './svg
 import { BitmapGlyphs, glyphBox, isBitmapGlyphRefusal } from './svg-bitmap-glyph';
 import { ExtentBox, type PixelRect, type RasterRegions } from './svg-raster-regions';
 import { isDrawnPicture, isFullyTransparent, type LeftOutPictures } from './svg-picture';
-import { ActiveClips } from './svg-clip-region';
+import { ActiveClips, ClipWork } from './svg-clip-region';
+import { GradientPaints } from './svg-gradient';
 import { parseLength, requireFinite, rootUnitPx } from './svg-length';
 import { createPageClipCheck, type ClipNode } from './svg-page-clip';
 import { CHAR_SLASH, MAX_SVG_INPUT_CHARS, endOfMarkup, endOfTag, malformedXml, scanXmlTags, skipNonElementMarkup } from './svg-xml';
@@ -36,6 +37,11 @@ export interface SvgGeometryElement {
   strokeMiterlimit: number;
   /** The dash pattern of the stroke in device units, dash and gap in turn from a dash; null for a solid line (always, unless the pens are read as `centre-line`). */
   strokeDash: readonly number[] | null;
+  /**
+   * Set on a later step of a gradient's fill (svg-gradient.ts): the first step of it, whose area holds this one. A writer that has
+   * judged the first step (its fill rule, its size) has judged this one, so it need not test every step again.
+   */
+  stepOf?: SvgGeometryElement;
 }
 
 export interface ParsedSvgVectorDocument {
@@ -76,6 +82,11 @@ export class VertexBudget {
   private used = 0;
 
   constructor(private readonly limit: number = MAX_DOCUMENT_VERTICES) {}
+
+  /** How many more vertices the document may hold. */
+  get remaining(): number {
+    return Math.max(0, this.limit - this.used);
+  }
 
   charge(count = 1): void {
     this.used += count;
@@ -1090,6 +1101,8 @@ interface RenderState {
   clipsNothing: (value: string, ctm: AffineMatrix) => boolean;
   /** The other clips, measured against what is drawn under them and cut where they hide more than the tolerance of the pens. */
   clips: ActiveClips;
+  /** The gradients a metafile writer draws as stepped polygons; none for a DXF, which paints no area. */
+  gradients: GradientPaints | undefined;
 }
 
 /** Upper bound on rendered nodes, so nested <use> fan-out cannot explode. */
@@ -1182,11 +1195,12 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
       `Stroked SVG <${node.name}> under a non-uniform scale or skew is not supported: a metafile pen has one width.`
     );
   }
+  const paintGradient = node.name !== 'line' ? gradientPainter(ctx, state) : undefined;
   const element: SvgGeometryElement = {
     subpaths: deviceSubpaths,
     isClosed: shape.isClosed,
     fillable: node.name !== 'line',
-    fill: resolvePaint(ctx.fill, ctx.color, 'fill'),
+    fill: paintGradient ? GRADIENT_PLACEHOLDER_FILL : resolvePaint(ctx.fill, ctx.color, 'fill'),
     fillRule,
     stroke,
     strokeWidth: strokeWidth * lengthScale,
@@ -1195,7 +1209,20 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
     strokeMiterlimit: parseSvgNumber(ctx.strokeMiterlimit, 'stroke-miterlimit'),
     strokeDash: stroke && ctx.dashArray && lengthScale > 0 ? devicePattern(ctx.dashArray, lengthScale, ctx.strokeLinecap.trim() !== 'butt') : null,
   };
-  state.elements.push(...(hiding.length === 0 ? [element] : state.clips.cutElement(element, hiding, state.pens, state.vertices)));
+  const parts = paintGradient && element.stroke ? [{ ...element, stroke: null }, { ...element, fill: null }] : [element];
+  const drawn = hiding.length === 0 ? parts : parts.flatMap((part) => state.clips.cutElement(part, hiding, state.pens, state.vertices));
+  state.elements.push(...(paintGradient ? drawn.flatMap((part) => (part.fill ? paintGradient(part) : [part])) : drawn));
+}
+
+/** The fill of an element whose paint is a gradient, until the steps replace it: each piece that still has a fill is painted by the gradient. */
+const GRADIENT_PLACEHOLDER_FILL: RgbColor = { r: 0, g: 0, b: 0 };
+
+/** The painter of the gradient an element is filled with, under its matrix, when the page's writer paints gradients and the fill names one; refuses a gradient it cannot step. */
+function gradientPainter(ctx: StyleContext, state: RenderState): ((part: SvgGeometryElement) => SvgGeometryElement[]) | undefined {
+  const { gradients } = state;
+  if (!gradients?.names(ctx.fill)) return undefined;
+  const placement = gradients.place(ctx.fill, ctx.ctm);
+  return (part) => gradients.paint(part, placement);
 }
 
 function renderNode(node: SvgNode, parent: StyleContext, state: RenderState): void {
@@ -1350,6 +1377,7 @@ export function parseSvgGeometries(svgContent: string, { bitmapGlyphs = new Bitm
   const parents = new Map<ClipNode, SvgNode>();
   const vertices = new VertexBudget();
   const clipsNothing = createPageClipCheck(ids, viewport, (shape) => shapeGeometry(shape.name, shape.attrs, vertices)?.subpaths ?? null);
+  const work = new ClipWork();
   const clips = new ActiveClips(
     {
       ids,
@@ -1358,9 +1386,11 @@ export function parseSvgGeometries(svgContent: string, { bitmapGlyphs = new Bitm
       parentOf: (node) => parents.get(node),
       transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)),
     },
-    pens
+    pens,
+    work
   );
-  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips };
+  const gradients = pens === 'metafile' ? new GradientPaints({ ids, transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)) }, vertices, work) : undefined;
+  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips, gradients };
   indexIds(root, state.ids, parents);
   if (declared.get('display') !== 'none') renderChildren(root, rootCtx, state);
   return { width: viewport.width, height: viewport.height, unitPx: rootUnitPx(root.attrs), elements: state.elements };

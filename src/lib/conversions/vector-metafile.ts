@@ -2,7 +2,7 @@ import { CadGeometryUnavailableError, UnsupportedOptionError } from '../types';
 import { CGM_CLASS, CGM_ID, CGM_MAX_PARAMETER_BYTES, CGM_MAX_POINTS, CGM_MAX_POLYGON_SET_VERTICES, POINT_BYTES, POLYGON_SET_VERTEX_BYTES, cgmColour, cgmElement, cgmInt16, cgmIntegers, cgmPoints, cgmPolygonSetPoints, cgmString } from './cgm-binary';
 import { stretchDibRecordBytes, cgmCellArrays, emfStretchDib, wmfStretchDib, type RegionBitmap } from './metafile-bitmap';
 import { coveredByRegion, elementExtent, pageRect, pageSizeFromRoot, RasterRegions, type PixelRect, type RefusalKind } from './svg-raster-regions';
-import { parseSvgGeometries, type ParsedSvgVectorDocument, type RgbColor, type SvgLinecap, type SvgLinejoin } from './svg-geometry';
+import { parseSvgGeometries, type ParsedSvgVectorDocument, type RgbColor, type SvgGeometryElement, type SvgLinecap, type SvgLinejoin } from './svg-geometry';
 import { planElement, nonzeroDiffersFromEvenOdd, WorkMeter, miterRatios, strokedLines, type DrawOp, type FillOp, type PlanPen, type PlanPoint } from './metafile-draw-plan';
 
 export {
@@ -849,9 +849,12 @@ export function readMetafilePage(svgBuffer: Buffer, format: MetafileFormat): Met
   const doc = parseDrawableSvg(svgBuffer, label, regions);
   const meter = new WorkMeter();
   const refusedOf = (op: DrawOp): void => (format === 'cgm' ? assertCgmPageOp(op, meter) : assertMiterCorners(op, label, GDI_DEFAULT_MITER_LIMIT));
+  // The later steps of a gradient lie inside its first, which is judged whole.
+  const judged = new Set<SvgGeometryElement>();
   const drawable = doc.elements.filter((element) => {
     try {
-      for (const op of planElement(element)) refusedOf(op);
+      if (element.stepOf === undefined || !judged.has(element.stepOf)) for (const op of planElement(element)) refusedOf(op);
+      judged.add(element);
       return true;
     } catch (error) {
       if (!(error instanceof UnsupportedOptionError)) throw error;
