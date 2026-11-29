@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { PDFDocument } from 'pdf-lib';
+import { degrees, PDFDocument } from 'pdf-lib';
 import { convertFile } from '../src/lib/conversions/index';
+import { extractPdfDocument } from '../src/lib/conversions/pdf-text-document';
 import { PdfTextGeometryError, PdfTextUnmappedError, PDF_TEXT_MAX_PAGES } from '../src/lib/conversions/pdf-text-types';
 import { ConversionFailedError, CorruptStreamError, EncryptedOfficeDocumentError, PayloadLimitError } from '../src/lib/types';
 import { requireOracleTool } from './helpers/differential-oracle';
@@ -158,5 +159,23 @@ describe('input that must be refused', () => {
     expect(error).toBeInstanceOf(PayloadLimitError);
     expect(error).toBeInstanceOf(ConversionFailedError);
     expect(error.message).toContain(String(PDF_TEXT_MAX_PAGES));
+  });
+});
+
+describe('the direction of a run on a page that /Rotate turns', () => {
+  async function itemsOf(rotation: number): Promise<{ turn?: string; angled: boolean; text: string }[]> {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 300]);
+    page.setRotation(degrees(rotation));
+    page.drawText('Rotated label', { x: 40, y: 150, size: 12 });
+    const extracted = await extractPdfDocument(Buffer.from(await doc.save()), { pages: true });
+    return extracted.pages[0].items.map(({ turn, angled, text }) => ({ turn, angled, text }));
+  }
+
+  it('says a run that reads up or down the displayed page is turned, and a run that reads along it is not', async () => {
+    // /Rotate is clockwise: a quarter turn clockwise reads top to bottom, three quarters read bottom to top.
+    expect(await itemsOf(270)).toEqual([{ turn: 'up', angled: true, text: 'Rotated label' }]);
+    expect(await itemsOf(90)).toEqual([{ turn: 'down', angled: true, text: 'Rotated label' }]);
+    expect(await itemsOf(0)).toEqual([{ turn: undefined, angled: false, text: 'Rotated label' }]);
   });
 });

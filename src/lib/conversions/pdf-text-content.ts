@@ -34,6 +34,7 @@ import {
   type PdfContentItem,
   type PdfContentRule,
   type PdfContentShape,
+  type PdfContentTurn,
   type PdfPageContent,
   visibleGlyphsOf,
 } from './pdf-text-types';
@@ -62,6 +63,8 @@ const POINT_OPERANDS = 2;
 
 /** A baseline this many radians off the horizontal still counts as horizontal (about 1.7 degrees). */
 const HORIZONTAL_TOLERANCE_RAD = 0.03;
+/** A baseline this many radians off the vertical still counts as a quarter turn (the same tolerance as the horizontal one). */
+const QUARTER_TURN_TOLERANCE_RAD = HORIZONTAL_TOLERANCE_RAD;
 /** Ruling lines: at most this thick, at least this long, and straight to within this many points. */
 const RULE_MAX_THICKNESS = 3;
 const RULE_MIN_LENGTH = 4;
@@ -219,6 +222,14 @@ interface ItemGeometry {
   baseline: number;
   width: number;
   angled: boolean;
+  turn?: PdfContentTurn;
+}
+
+/** The direction of a run turned a quarter: the angle of its baseline in the page viewport (y grows downwards), up is -90 degrees. */
+function turnOf(dx: number, dy: number): PdfContentTurn | undefined {
+  const angle = Math.atan2(dy, dx);
+  if (Math.abs(angle + Math.PI / 2) <= QUARTER_TURN_TOLERANCE_RAD) return 'up';
+  return Math.abs(angle - Math.PI / 2) <= QUARTER_TURN_TOLERANCE_RAD ? 'down' : undefined;
 }
 
 function geometryOf(item: TextItemLike, viewport: Viewport, vertical: boolean): ItemGeometry {
@@ -231,7 +242,8 @@ function geometryOf(item: TextItemLike, viewport: Viewport, vertical: boolean): 
     return { x: x0, baseline: Math.min(y0, y1), width: Math.abs(y1 - y0), angled: false };
   }
   const angled = Math.abs(Math.atan2(y1 - y0, x1 - x0)) > HORIZONTAL_TOLERANCE_RAD && Math.hypot(x1 - x0, y1 - y0) > 0;
-  return { x: Math.min(x0, x1), baseline: y0, width: Math.hypot(x1 - x0, y1 - y0), angled };
+  const turn = angled ? turnOf(x1 - x0, y1 - y0) : undefined;
+  return { x: Math.min(x0, x1), baseline: y0, width: Math.hypot(x1 - x0, y1 - y0), angled, ...(turn ? { turn } : {}) };
 }
 
 /** The font pdfjs resolved for a font id; it is there once the operator list has been read (pdfjs resolves fonts while it runs). */
@@ -291,6 +303,7 @@ function textItemsOf(
       font: fonts.indexOf(candidate.fontName, () => describeFont(page, candidate.fontName, style)),
       rtl: candidate.dir === 'rtl' || RTL_LETTER.test(text),
       angled: geometry.angled,
+      ...(geometry.turn ? { turn: geometry.turn } : {}),
       vertical,
       ...(candidate.annotation === true ? { annotation: true } : {}),
       ...(colors ? { colors } : {}),

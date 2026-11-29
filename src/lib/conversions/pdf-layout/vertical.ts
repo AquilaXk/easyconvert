@@ -101,3 +101,16 @@ export function extractVerticalLines(items: PdfContentItem[], fonts: FontList, b
   // A column of glyphs that is bigger than the glyph columns beside it is split into one line per column of the page.
   return { lines: lines.sort((a, b) => b.pageBox!.x0 - a.pageBox!.x0 || a.pageBox!.y0 - b.pageBox!.y0), rest: items.filter((item) => !claimed.has(item)) };
 }
+
+/** The box on the page of a run turned a quarter: its glyphs stand on the baseline at `item.x`, and rise to the left when it reads up and to the right when it reads down. */
+export function turnedBox(item: PdfContentItem, turn: NonNullable<PdfContentItem['turn']>): LayoutLine['box'] {
+  const up = turn === 'up';
+  const rise = ASCENT_EM * item.size;
+  const fall = DESCENT_EM * item.size;
+  return {
+    x0: item.x - (up ? rise : fall),
+    x1: item.x + (up ? fall : rise),
+    y0: up ? item.baseline - item.width : item.baseline,
+    y1: up ? item.baseline : item.baseline + item.width,
+  };
+}

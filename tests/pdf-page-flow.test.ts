@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import { documentToDocx } from '../src/lib/conversions/document-model/docx';
 import { blankDocument } from '../src/lib/conversions/document-model/build';
 import type { Block, DocumentModel, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
-import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
+import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
 import { WrapMetrics, writtenSize } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
 import { hangShapes, type BodyBlocks } from '../src/lib/conversions/pdf-layout/figures';
@@ -100,6 +100,48 @@ describe('a paragraph at the foot of its page', () => {
   it('sets no frame where the height of the page is not known', () => {
     const flow = new PageFlow(SETUP);
     expect(format(flow, paragraphOf([lineOf('Last line', 72, 120, 790, 6)])).frame).toBeUndefined();
+  });
+});
+
+describe('a line turned a quarter', () => {
+  const turned = (turn: 'up' | 'down'): Paragraph => {
+    const line: LayoutLine = { ...lineOf('Segment Name', 84, 84, 755.5, 13), turn };
+    // A run of 274 points that reads up from y 755.5, or down from y 455.
+    const box = turn === 'up' ? { x0: 84 - 10.4, x1: 84 + 2.6, y0: 481, y1: 755.5 } : { x0: 84 - 2.6, x1: 84 + 10.4, y0: 455, y1: 729.5 };
+    return paragraphOf([{ ...line, box, pageBox: box, baseline: 84 }]);
+  };
+
+  it('sets a line that reads up as a frame as wide as its line whose text runs bottom to top, from where the run started', () => {
+    const flow = new PageFlow(SETUP);
+    const up = format(flow, turned('up'));
+    expect(up.frame?.direction).toBe('btLr');
+    expect(up.frame?.widthPt).toBeCloseTo(13 * 1.15, 1);
+    // The frame's left edge is the line's top: the baseline stands one line less the descent from it.
+    expect(up.frame?.xPt).toBeCloseTo(84 - (13 * 1.15 - 0.23 * 13), 1);
+    // The run starts at y 755.5, the bottom of the frame, and the frame is a little longer than the run so that a wider face does not wrap it.
+    expect((up.frame?.yPt ?? 0) + (up.frame?.heightPt ?? 0)).toBeCloseTo(755.5, 1);
+    expect(up.frame?.heightPt).toBeCloseTo(274.5 * 1.25, 0);
+    expect(up.beforePt).toBe(0);
+  });
+
+  it('sets a line that reads down as a frame whose text runs top to bottom, from the top of the run, and moves nothing in the flow', () => {
+    const flow = new PageFlow(SETUP);
+    format(flow, paragraphOf([lineOf('Body', 72, 200, 100)]));
+    const end = flow.end;
+    const down = format(flow, turned('down'));
+    expect(down.frame?.direction).toBe('tbRl');
+    expect(down.frame?.yPt).toBeCloseTo(455, 1);
+    expect(down.frame?.xPt).toBeCloseTo(84 - 0.23 * 13, 1);
+    expect(flow.end).toBe(end);
+  });
+
+  it('keeps the frame of a turned line on the page: the room the face may take stops at the edge', () => {
+    const flow = new PageFlow({ ...SETUP, pageHeights: new Map([[1, 792]]) });
+    const down = format(flow, turned('down'));
+    // The run starts at 455 and is 274.5 long: a quarter more would end at 798, past the foot of the page at 792.
+    expect((down.frame?.yPt ?? 0) + (down.frame?.heightPt ?? 0)).toBeCloseTo(792, 1);
+    const up = format(flow, turned('up'));
+    expect(up.frame?.yPt).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -378,6 +420,48 @@ describe('pages as sections', () => {
     expect(flat.model).toHaveLength(4);
   });
 
+  it('holds the gap above a run of columns that starts its page too when a column break follows, and takes it from the gap of the next column', () => {
+    const text = (before: number, columnBreakBefore = false): ParagraphBlock => ({ type: 'paragraph', runs: [], rtl: false, align: 'left', format: { beforePt: before, lineHeightPt: 12, leftPt: 0, firstLinePt: 0, rightPt: 0, ...(columnBreakBefore ? { columnBreakBefore: true as const } : {}) } });
+    const first = text(451);
+    const second = text(0);
+    const next = text(451, true);
+    const body: BodyBlocks = { model: [first, second, next], columnsOf: [2, 2, 2], origins: [null, null, null], pageOf: [7, 7, 7] };
+    hoistColumnGaps(body);
+    // The gap is a paragraph of one column before the run, so that both columns start below it; the next column's gap is what the page had less it.
+    expect(body.columnsOf).toEqual([1, 2, 2, 2]);
+    expect((body.model[0] as ParagraphBlock).spacerPt).toBe(451);
+    expect(first.format?.beforePt).toBe(0);
+    expect(next.format?.beforePt).toBe(0);
+    const later = text(500, true);
+    const gaps: BodyBlocks = { model: [text(100), text(0), later], columnsOf: [2, 2, 2], origins: [null, null, null], pageOf: [7, 7, 7] };
+    hoistColumnGaps(gaps);
+    expect(later.format?.beforePt).toBe(400);
+    // A run with no second column has nothing to measure from the first, so its gap stays above it.
+    const single: BodyBlocks = { model: [text(100), text(0)], columnsOf: [2, 2], origins: [null, null], pageOf: [7, 7] };
+    hoistColumnGaps(single);
+    expect(single.model).toHaveLength(2);
+  });
+
+  it('holds the gap of a run of columns that a picture at its place opens, and lets the picture join the columns it stands in', () => {
+    const picture: Block = { type: 'image', imageId: 1, widthPt: 612, heightPt: 425, position: { x: 0, y: 0 } };
+    const heading: ParagraphBlock = { type: 'paragraph', runs: [], rtl: false, align: 'left', format: { beforePt: 446, lineHeightPt: 12, leftPt: 0, firstLinePt: 0, rightPt: 0 } };
+    const column: ParagraphBlock = { type: 'paragraph', runs: [], rtl: false, align: 'left', format: { beforePt: 449, lineHeightPt: 12, leftPt: 0, firstLinePt: 0, rightPt: 0, columnBreakBefore: true } };
+    const body: BodyBlocks = { model: [picture, heading, column], columnsOf: [1, 2, 2], origins: [null, null, null], pageOf: [28, 28, 28] };
+    joinPictureColumns(body);
+    // The first block of its page takes the columns of the one after it; one after text takes those of the text.
+    expect(body.columnsOf).toEqual([2, 2, 2]);
+    hoistColumnGaps(body);
+    expect(body.columnsOf).toEqual([1, 2, 2, 2]);
+    expect((body.model[0] as ParagraphBlock).spacerPt).toBe(446);
+    expect(column.format?.beforePt).toBe(3);
+    const later: BodyBlocks = { model: [heading, picture], columnsOf: [2, 1], origins: [null, null], pageOf: [1, 1] };
+    joinPictureColumns(later);
+    expect(later.columnsOf).toEqual([2, 2]);
+    const separate: BodyBlocks = { model: [heading, picture], columnsOf: [2, 1], origins: [null, null], pageOf: [1, 2] };
+    joinPictureColumns(separate);
+    expect(separate.columnsOf).toEqual([2, 1]);
+  });
+
   it('anchors shapes on kept pages with pageRelative coordinates instead of figure spacer paragraphs', () => {
     const makePage = (pageNumber: number): PdfPageContent => ({
       pageNumber,
@@ -438,6 +522,14 @@ describe('columns of a page', () => {
     expect([...irregular]).toEqual([2]);
   });
 
+  it('takes a column that starts above the first one for a page to set by frames: a section starts all its columns at one top', () => {
+    const column = (x0: number, y0: number) => ({ x0, y0, x1: x0 + 200, y1: y0 + 300 });
+    const block = (page: number, ...boxes: ReturnType<typeof column>[]) => ({ pageNumber: page, columns: 2, boxes });
+    // Page 1: the second column starts 300 points above the first (a picture in the first's corner). Page 2: both start together, or the second a line lower.
+    const irregular = irregularColumnPages([block(1, column(40, 474)), block(1, column(320, 175)), block(2, column(40, 100)), block(2, column(320, 112))]);
+    expect([...irregular]).toEqual([1]);
+  });
+
   it('finds a missing column too: a page that says two columns and shows one left edge', () => {
     expect([...irregularColumnPages([{ pageNumber: 4, columns: 2, boxes: [{ x0: 57, y0: 0, x1: 500, y1: 10 }] }])]).toEqual([4]);
   });
@@ -491,6 +583,13 @@ describe('the DOCX the pages are written as', () => {
     expect(xml).toContain('<wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>3810000</wp:posOffset></wp:positionV>');
     expect(xml).toContain('<wp:wrapNone/>');
     expect(xml).not.toContain('<wp:inline');
+  });
+
+  it('sets a frame that holds a turned line with its height and its text direction', async () => {
+    const { xml } = await documentXml([formatted('rotated', { frame: { xPt: 70, yPt: 480, widthPt: 15, heightPt: 280, direction: 'btLr' }, beforePt: 0, leftPt: 0, firstLinePt: 0, rightPt: 0 })]);
+    expect(xml).toContain('<w:framePr w:w="300" w:h="5600" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:wrap="none" w:vAnchor="page" w:hAnchor="page" w:x="1400" w:y="9600"/>');
+    // `w:textDirection` follows the justification in the order of `w:pPr`.
+    expect(xml).toMatch(/<w:ind [^>]*\/><w:textDirection w:val="btLr"\/><\/w:pPr>/);
   });
 
   it('gives a table no cell padding, its indent and the exact height of each row, and a section break a paragraph of one point', async () => {
@@ -679,6 +778,37 @@ describe('the DOCX the pages are written as', () => {
     });
     const { model } = layoutPdf([makeHdrPage(1), makeHdrPage(2)], [{ name: 'f', bold: false, italic: false, serif: false, monospace: false }], { pages: true });
     expect(model.pageHeader?.map((line) => line.map((r) => r.text).join(''))).toEqual(['Left Right', 'Lower']);
+  });
+
+  it('reads a run that reads up the page as a frame at its place, which is no running header, and lowers the footer for a body that reaches into it', () => {
+    const font = [{ name: 'f', bold: false, italic: false, serif: false, monospace: false }];
+    const item = (text: string, x: number, baseline: number, width: number, size: number, extra: Partial<PdfPageContent['items'][number]> = {}): PdfPageContent['items'][number] => ({ text, x, baseline, width, size, font: 0, rtl: false, angled: false, vertical: false, ...extra });
+    const page = (pageNumber: number): PdfPageContent => ({
+      pageNumber,
+      width: 612,
+      height: 792,
+      // The two labels read up from the top band, so they are not a header line. The body ends at 743.7, below the top of the writer's footer line (a footer of 30 points is 34.5 tall, and the page's own is 16 from the edge) though above the page's own footer.
+      items: [
+        item('5/21/97', 112, 61, 15, 5, { angled: true, turn: 'up' }),
+        item('5/22/97', 122, 61, 15, 5, { angled: true, turn: 'up' }),
+        item('Body text of the page', 72, 100, 120, 10),
+        item('Last line of the body', 72, 740, 120, 16),
+        item(`Page ${pageNumber}`, 300, 770, 30, 30),
+      ],
+      rules: [],
+      shapes: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    });
+    const { model } = layoutPdf([page(1), page(2)], font, { pages: true });
+    expect(model.pageHeader).toBeUndefined();
+    const blocks = model.sections.flatMap((section) => section.blocks);
+    const turned = blocks.flatMap((block) => (block.type === 'paragraph' && block.format?.frame?.direction === 'btLr' ? [block] : []));
+    expect(turned).toHaveLength(4);
+    // The footer stood 16 points from the edge, and its line is 30 * 1.15 = 34.5 tall: the body ends at 743.7, so the footer needs 792 - 34.5 - 1 - 743.7 = 12.8.
+    expect(model.footerDistancePt).toBeCloseTo(12.8, 0);
   });
 
   it('guards missing-media images next to tables, pageBreak positioned-image chunks, and non-finite/non-positive sizes', async () => {

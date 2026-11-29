@@ -21,6 +21,8 @@ const ALIGN_TOLERANCE = 2;
 /** Points, and share of the text area's width, added to the width a paragraph wraps at, so a font a hair wider than the page's keeps the page's last word on its line. */
 const WRAP_SLACK = 3;
 const WRAP_SLACK_SHARE = 0.01;
+/** Share of the length of a run turned a quarter that its frame is longer by, for a face wider than the page's (measured: a bold label of a slide, `QUASISTEADY G`, set 10 percent wider and lost its last letters in a frame as long as the label). */
+const TURNED_ROOM_SHARE = 0.25;
 const MIN_JUSTIFIED_LINES = 3;
 /** A single line this share of the text area's width in from the left margin and centred is a centred line; a line that fills most of the width is a line of text. */
 const MIN_CENTRED_SHARE = 0.1;
@@ -132,6 +134,9 @@ export class PageFlow {
   /** The lowest bottom reached by a column of the run of columns above: a section of one column that follows starts below it. */
   private columnsBottom: number | undefined;
 
+  /** Where the flow ended on each page it has left. */
+  private readonly pageBottoms = new Map<number, number>();
+
   private readonly margins: DocumentMargins;
   private readonly pageWidth: number;
   private readonly pageTops: ReadonlyMap<number, number>;
@@ -161,6 +166,7 @@ export class PageFlow {
 
   private enter(pageNumber: number): void {
     if (pageNumber === this.currentPage) return;
+    if (this.bottom !== undefined) this.pageBottoms.set(this.currentPage, this.bottom);
     this.currentPage = pageNumber;
     this.bottom = this.inCell ? this.cellBox?.y0 : this.topOf(pageNumber);
     this.baseline = undefined;
@@ -178,6 +184,13 @@ export class PageFlow {
   /** The flow of one table cell: `box` is the cell's place on the page, where it is known (its row's `y0` and `y1`, its `x0` and `x1`). */
   cell(box: Partial<Box>): PageFlow {
     return new PageFlow(this.page, box);
+  }
+
+  /** Where the flow ended on each page, as the writer will lay it out. */
+  get bottoms(): ReadonlyMap<number, number> {
+    const bottoms = new Map(this.pageBottoms);
+    if (this.bottom !== undefined) bottoms.set(this.currentPage, this.bottom);
+    return bottoms;
   }
 
   /** Where the flow of a cell ends: the bottom of its last paragraph, as the writer will lay it out. */
@@ -248,10 +261,35 @@ export class PageFlow {
     return { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0, frame: { xPt: x0, yPt, widthPt } };
   }
 
+  /**
+   * The format of a line turned a quarter, set as a frame whose text runs along its height: its width is a line's height with the
+   * line's own descent below the baseline, and its height the length of the line, which starts where the page's run did.
+   */
+  private turnedFormat(paragraph: Paragraph, turn: NonNullable<LayoutLine['turn']>): ParagraphFormat {
+    const [line] = paragraph.lines;
+    const up = turn === 'up';
+    const lineHeightPt = lineHeightOf(paragraph.lines, undefined);
+    const length = paragraph.box.y1 - paragraph.box.y0;
+    // The frame is longer than the run, as far as the page goes: a face wider than the page's would wrap the run, and what wraps is out of the frame.
+    const room = (this.page.pageHeights?.get(paragraph.pageNumber) ?? Number.POSITIVE_INFINITY) - paragraph.box.y0;
+    const reach = up ? paragraph.box.y1 : room;
+    const heightPt = Math.min(reach, length + Math.max(WRAP_SLACK, length * TURNED_ROOM_SHARE));
+    // The baseline of a turned line is the x its glyphs stand on; the line's top is to the left when it reads up and to the right when it reads down.
+    const frame = {
+      xPt: line.baseline - (up ? lineHeightPt - DESCENT_SHARE * line.size : DESCENT_SHARE * line.size),
+      yPt: up ? paragraph.box.y1 - heightPt : paragraph.box.y0,
+      widthPt: lineHeightPt,
+      heightPt,
+      direction: up ? ('btLr' as const) : ('tbRl' as const),
+    };
+    return { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0, frame };
+  }
+
   /** The format of a paragraph and the flow moved past it; the format is undefined for text that runs in another direction than the page's lines. */
   paragraph(paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined {
     this.enter(paragraph.pageNumber);
     const { lines } = paragraph;
+    if (lines[0]?.turn) return this.turnedFormat(paragraph, lines[0].turn);
     if (lines.some((line) => line.vertical)) {
       this.bottom = paragraph.box.y1;
       this.baseline = undefined;
@@ -464,18 +502,49 @@ function firstFormatOf(block: Block): ParagraphFormat | undefined {
  */
 export function hoistColumnGaps(body: BodyBlocks): void {
   const { model, columnsOf, origins, pageOf } = body;
-  for (let index = model.length - 1; index > 0; index--) {
+  /** Whether a column of the run that starts at `index` is started by a break: the columns after the first are measured from the top the first started at. */
+  const runBreaks = (index: number): boolean => {
+    for (let next = index + 1; next < model.length && columnsOf[next] === columnsOf[index] && pageOf[next] === pageOf[index]; next++) {
+      if (firstFormatOf(model[next])?.columnBreakBefore) return true;
+    }
+    return false;
+  };
+  for (let index = model.length - 1; index >= 0; index--) {
     const columns = columnsOf[index];
-    if (columns <= 1 || columnsOf[index - 1] === columns || pageOf[index - 1] !== pageOf[index]) continue;
-    const format = firstFormatOf(model[index]);
+    const startsPage = index === 0 || pageOf[index - 1] !== pageOf[index];
+    // A run that starts its page has no text above it to hold the gap: its gap is held when a column break follows, since the gap above the first paragraph is not the top of the column after the break.
+    if (columns <= 1 || (!startsPage && columnsOf[index - 1] === columns) || (startsPage && !runBreaks(index))) continue;
+    // The first block of the run that has a gap: a picture at its place on the page, which takes no room, may come before it.
+    let first = index;
+    while (first < model.length && columnsOf[first] === columns && pageOf[first] === pageOf[index] && model[first].type === 'image') first++;
+    const format = first < model.length && columnsOf[first] === columns ? firstFormatOf(model[first]) : undefined;
     if (!format || format.frame || format.beforePt <= 0) continue;
     const spacer: Block = { type: 'paragraph', runs: [], rtl: false, align: 'left', spacerPt: format.beforePt };
+    // The next columns were measured from the same top, and the section starts below the gap now: what each has above its first paragraph is what the page had less the gap.
+    for (let next = first + 1; next < model.length && columnsOf[next] === columns && pageOf[next] === pageOf[index]; next++) {
+      const columnFormat = firstFormatOf(model[next]);
+      if (columnFormat?.columnBreakBefore) columnFormat.beforePt = Math.max(0, columnFormat.beforePt - format.beforePt);
+    }
     format.beforePt = 0;
     model.splice(index, 0, spacer);
-    columnsOf.splice(index, 0, columnsOf[index - 1]);
+    columnsOf.splice(index, 0, startsPage ? 1 : columnsOf[index - 1]);
     origins.splice(index, 0, null);
     pageOf.splice(index, 0, pageOf[index]);
   }
+}
+
+/**
+ * A picture the page sets at its place takes no room from the flow, so it has no columns of its own: it joins the columns of the block
+ * before it on its page, or of the one after it when it is the first, so that it does not cut a run of columns into sections.
+ */
+export function joinPictureColumns(body: BodyBlocks): void {
+  const { model, columnsOf, pageOf } = body;
+  model.forEach((block, index) => {
+    if (block.type !== 'image' || !block.position) return;
+    const before = index > 0 && pageOf[index - 1] === pageOf[index] ? columnsOf[index - 1] : undefined;
+    const after = index + 1 < model.length && pageOf[index + 1] === pageOf[index] ? columnsOf[index + 1] : undefined;
+    columnsOf[index] = before ?? after ?? columnsOf[index];
+  });
 }
 
 /** The height in points of the paragraph that holds a figure open, never less than the line a writer can set (a rule has no height). */
@@ -581,6 +650,17 @@ function measurePageColumnGap(
 }
 
 /**
+ * Whether a column starts higher on the page than the first one. The section of a writer starts all its columns at one top, the
+ * first column's (the gap above its first paragraph is the start of the section), so a column that rises above that top has no place.
+ */
+function startsAbove(members: readonly ColumnedBlock[], starts: readonly { start: number }[]): boolean {
+  const tops = starts.map(({ start }) =>
+    Math.min(...members.flatMap((member) => member.boxes).filter((box) => Math.abs(box.x0 - start) <= COLUMN_START_TOLERANCE).map((box) => box.y0))
+  );
+  return tops.some((top) => top < tops[0] - COLUMN_RISE_LINES * OBJECT_LINE);
+}
+
+/**
  * The pages whose columns are not the equal columns of a writer's section (a newsletter with a narrow column beside wide ones): the
  * paragraphs of such a page are set where the page had them, as frames, since columns would put them elsewhere.
  */
@@ -591,7 +671,7 @@ export function irregularColumnPages(blocks: readonly ColumnedBlock[]): Set<numb
     const starts = columnStarts(members.flatMap((member) => member.boxes));
     const pitches = starts.slice(1).map((entry, index) => entry.start - starts[index].start);
     const uneven = pitches.some((pitch) => Math.abs(pitch - pitches[0]) > COLUMN_REGULARITY * pitches[0]);
-    if (starts.length !== columns || uneven) irregular.add(page);
+    if (starts.length !== columns || uneven || startsAbove(members, starts)) irregular.add(page);
   }
   return irregular;
 }

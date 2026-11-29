@@ -277,6 +277,10 @@ const SPILL_REGRESSION_SAMPLES = [
   { id: 'govdocs1-003667.pdf', minRecall: 0.99, checkPageSizes: false },
   // Slides of 32 pages: a title the writer's face wraps one line more than the page's, and a chart of two tables side by side.
   { id: 'govdocs1-002174.pdf', minRecall: 0.9, checkPageSizes: false },
+  // A booklet whose pages have columns that start at different tops and a picture over the first (32 pages, 43 before), a form whose page 58 has /Rotate 270 and text that reads up the page, and a table that reaches into the footer's room with column labels that read up.
+  { id: 'govdocs1-002473.pdf', minRecall: 0.98, checkPageSizes: false },
+  { id: 'govdocs1-000153.pdf', minRecall: 0.98, checkPageSizes: true },
+  { id: 'govdocs1-003843.pdf', minRecall: 0.96, checkPageSizes: false },
 ] as const;
 
 describe('unequal columns, anchored picture runs, mixed page sizes, omitted footers and tiny runs keep the PDF page count', () => {

@@ -19,13 +19,13 @@ import { LayoutBudget } from './limits';
 import { pageCounterBlocks, type CounterForm, type FurnitureLine } from './page-counters';
 import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow } from './paragraphs';
 import { hangShapes, type BlockOrigin, type BodyBlocks } from './figures';
-import { hoistColumnGaps, irregularColumnPages, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
+import { hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
 import { assembleLists, bodySizeOf, headingLevels, inlineRuns } from './structure';
 import { detectLatticeTables, detectStreamTables, tableSegment } from './tables';
-import { extractVerticalLines } from './vertical';
+import { extractVerticalLines, turnedBox } from './vertical';
 import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
 
 /**
@@ -88,9 +88,17 @@ function angledParagraphs(items: PdfContentItem[], fonts: FontList, budget: Layo
   for (const item of angled) {
     const rows = buildRows([{ ...item, angled: false }], fonts, budget);
     const lines = rows.map((row) => row.segments[0]);
-    paragraphs.push(...paragraphsOfFlow(lines, flow, pageNumber, true));
+    const found = paragraphsOfFlow(lines, flow, pageNumber, true);
+    // A run that reads straight up or down the page is at its place on the page, not in a horizontal box at its baseline.
+    const { turn } = item;
+    paragraphs.push(...(turn ? found.map((paragraph) => turnedParagraph(paragraph, item, turn)) : found));
   }
   return paragraphs;
+}
+
+function turnedParagraph(paragraph: Paragraph, item: PdfContentItem, turn: NonNullable<PdfContentItem['turn']>): Paragraph {
+  const box = turnedBox(item, turn);
+  return { ...paragraph, box, lines: paragraph.lines.map((line) => ({ ...line, box, pageBox: box, baseline: item.x, turn })) };
 }
 
 class Counter {
@@ -478,18 +486,52 @@ function pageMarginsOf(margins: DocumentMargins, tops: PageTops): DocumentMargin
   return { ...margins, top: tops.margins.size > 0 ? Math.min(...tops.margins.values()) : margins.top, bottom: 0 };
 }
 
-/** Where the running header and footer of the first page that has them stand against the page's edges, for the document that keeps its pages. */
-function furnitureDistances(furniture: PageFurniture, pages: readonly PdfPageContent[]): Pick<DocumentModel, 'headerDistancePt' | 'footerDistancePt'> {
+/** The height of a line of running text in the writer's face against its size, as the writer sets the line of a header or footer (`atLeast`). */
+const FURNITURE_LINE_HEIGHT_SHARE = 1.15;
+/** Points of room the office suite takes above a footer beyond its lines (measured: the last row of a table that ends 0.7 points above the foot of the footer's lines moves to the next page). */
+const FOOTER_HAIRLINE_PT = 1;
+
+/**
+ * Where the running header and footer of the first page that has them stand against the page's edges, for the document that keeps its pages.
+ * The body of a page ends where the footer starts: a page whose body reaches into the foot of its footer (a table that ends a line below the
+ * footer's top) gets the footer lower by what it needs, so that the last row stays on the page.
+ * @param bodyBottoms the lowest point of the body of each page
+ */
+function furnitureDistances(furniture: PageFurniture, pages: readonly PdfPageContent[], bodyBottoms: ReadonlyMap<number, number>, bodySize: number): Pick<DocumentModel, 'headerDistancePt' | 'footerDistancePt'> {
   const defaultHeight = pages[0]?.height ?? 0;
   const footerPageHeight =
     furniture.footer.length > 0 ? (pages.find((page) => page.pageNumber === furniture.footer[0].pageNumber)?.height ?? defaultHeight) : defaultHeight;
+  let footerDistancePt = Math.max(0, footerPageHeight - Math.max(...furniture.footer.map((paragraph) => paragraph.box.y1)));
+  if (furniture.footer.length > 0) {
+    const footerHeight = furnitureRowsOf(furniture.footer).reduce((sum, row) => sum + (row.size > 0 ? row.size : bodySize) * FURNITURE_LINE_HEIGHT_SHARE, 0);
+    for (const page of pages) {
+      const bottom = bodyBottoms.get(page.pageNumber);
+      if (bottom !== undefined && furniture.footerPages.has(page.pageNumber)) footerDistancePt = Math.max(0, Math.min(footerDistancePt, page.height - footerHeight - FOOTER_HAIRLINE_PT - bottom));
+    }
+  }
   return {
     ...(furniture.header.length > 0 ? { headerDistancePt: Math.max(0, Math.min(...furniture.header.map((paragraph) => paragraph.box.y0))) } : {}),
-    ...(furniture.footer.length > 0 ? { footerDistancePt: Math.max(0, footerPageHeight - Math.max(...furniture.footer.map((paragraph) => paragraph.box.y1))) } : {}),
+    ...(furniture.footer.length > 0 ? { footerDistancePt } : {}),
   };
 }
 
-function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean): Inline[][] {
+/** Points the writer's paragraph after a table (one that holds a section's end, or separates two tables) adds to the foot of a page. */
+const TABLE_FILLER_PT = 1;
+
+/** Where the body of each page ends as the writer lays it out: where its flow ended, and a filler paragraph for each table of the page. */
+function bodyBottomsOf(blocks: readonly PageBlock[], flow: PageFlow): Map<number, number> {
+  const bottoms = new Map(flow.bottoms);
+  for (const block of blocks) {
+    if (block.kind !== 'table') continue;
+    const page = pageOfBlock(block);
+    const bottom = bottoms.get(page);
+    if (bottom !== undefined) bottoms.set(page, bottom + TABLE_FILLER_PT);
+  }
+  return bottoms;
+}
+
+/** The lines of the running text of a page: paragraphs on one baseline (within half the larger size) make one row, rows from the top down. */
+function furnitureRowsOf(paragraphs: readonly Paragraph[]): { baseline: number; size: number; items: Paragraph[] }[] {
   const orderedByBaseline = [...paragraphs].sort((a, b) => (a.lines[0]?.baseline ?? a.box.y1) - (b.lines[0]?.baseline ?? b.box.y1));
   const rows: { baseline: number; size: number; items: Paragraph[] }[] = [];
   for (const paragraph of orderedByBaseline) {
@@ -501,12 +543,18 @@ function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carr
       rows.push({ baseline, size: paragraph.size, items: [paragraph] });
     }
   }
+  return rows;
+}
+
+function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean): Inline[][] {
+  const rows = furnitureRowsOf(paragraphs);
   return rows.map((row) => {
     const ordered = [...row.items].sort((a, b) => a.box.x0 - b.box.x0);
     const runs: Inline[] = [];
     ordered.forEach((paragraph, index) => {
-      if (index > 0) runs.push({ text: ' ', bold: false, italic: false, monospace: false });
       const sizePt = carrySizes && paragraph.size > 0 && Math.abs(paragraph.size - bodySize) > 0.5 ? paragraph.size : undefined;
+      // The space between two pieces of a line has the size of the piece after it: at the body's size it would make a line of small type as tall as the body's.
+      if (index > 0) runs.push({ text: ' ', bold: false, italic: false, monospace: false, ...(sizePt === undefined ? {} : { sizePt }) });
       for (const run of readableRuns(inlineRuns(paragraph.runs), false)) {
         runs.push(sizePt !== undefined && run.sizePt === undefined ? { ...run, sizePt } : run);
       }
@@ -531,7 +579,8 @@ type FurnitureBand = 'header' | 'footer';
 function furnitureBand(entry: ParagraphEntry, pageHeights: Map<number, number>): FurnitureBand | undefined {
   const { paragraph } = entry;
   const height = pageHeights.get(paragraph.pageNumber);
-  if (!height || paragraph.lines.length !== 1) return undefined;
+  // A line turned a quarter (a column label, a rotated page) stands where it is drawn: it is no running header or footer.
+  if (!height || paragraph.lines.length !== 1 || paragraph.lines[0].turn) return undefined;
   if (paragraph.box.y1 <= height * PAGE_FURNITURE_BAND) return 'header';
   if (paragraph.box.y0 >= height * (1 - PAGE_FURNITURE_BAND)) return 'footer';
   return undefined;
@@ -825,6 +874,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, wrap) : undefined;
   const margins = keeping?.margins ?? marginsOf(layouts);
   const body = bodyOf(blocks, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
+  if (keeping) joinPictureColumns(body);
   if (ink.active) hangShapes(body, pages, ink, gridBoxesOf(layouts, ink), keeping !== undefined);
   if (keeping) hoistColumnGaps(body);
   const first = pages[0];
@@ -856,7 +906,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
     bodyFont,
     headingSizes: headingSizesOf(levels),
     pageCount: pages.length,
-    ...(options.pages ? { pageFlow: true as const, ...furnitureDistances(furniture, pages) } : {}),
+    ...(options.pages ? { pageFlow: true as const, ...furnitureDistances(furniture, pages, keeping ? bodyBottomsOf(blocks, keeping.flow) : new Map(), bodySize) } : {}),
     ...(furniture.header.length > 0 ? { pageHeader: furnitureLines(furniture.header, bodySize, carryFurnitureSizes) } : {}),
     ...(furniture.footer.length > 0 ? { pageFooter: furnitureLines(furniture.footer, bodySize, carryFurnitureSizes) } : {}),
   };

@@ -167,6 +167,9 @@ export interface PdfContentFont {
   serif: boolean;
 }
 
+/** The way a run turned a quarter reads on the page: from the bottom to the top (`up`) or from the top to the bottom (`down`). */
+export type PdfContentTurn = 'up' | 'down';
+
 /**
  * A run of shown text in the page as displayed: points, origin at the top left, y growing downwards (the page
  * viewport, so /Rotate is applied). `x` is the left end of the run and `baseline` its baseline.
@@ -184,6 +187,8 @@ export interface PdfContentItem {
   rtl: boolean;
   /** Baseline runs steeper than a small tolerance; such runs are not part of any line. */
   angled: boolean;
+  /** Set on an angled run that reads straight up or straight down the page (a rotated page, an axis label): `x` is its baseline, `baseline` the y where it starts, `width` its length. */
+  turn?: PdfContentTurn;
   /** Text of a vertical writing mode font. */
   vertical: boolean;
   /** Drawn by an annotation's appearance stream (pdf-annotation-text.ts), not by the page's content. */

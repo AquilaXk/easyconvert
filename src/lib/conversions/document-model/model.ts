@@ -131,8 +131,11 @@ export interface ParagraphFormat {
   /**
    * The paragraph stood beside text that the flow has already passed (the pieces of a brace, a line set in a margin): it is set as a
    * frame at this place on the page, and takes no height from the flow. `xPt` and `yPt` are from the page's top left corner.
+   * A paragraph turned a quarter (a rotated page, an axis label) is a frame whose text runs along its height: `heightPt` is the length of
+   * the line the frame holds, and `direction` is the writing direction of its text (WordprocessingML `w:textDirection`: `btLr` reads from
+   * the bottom up, `tbRl` from the top down).
    */
-  frame?: { xPt: number; yPt: number; widthPt: number };
+  frame?: { xPt: number; yPt: number; widthPt: number; heightPt?: number; direction?: 'btLr' | 'tbRl' };
   /** The paragraph is the first of a column of its page, so a writer starts a new column before it. */
   columnBreakBefore?: true;
 }

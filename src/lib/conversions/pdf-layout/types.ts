@@ -1,4 +1,4 @@
-import type { PdfContentFont, PdfContentItem } from '../pdf-text-types';
+import type { PdfContentFont, PdfContentItem, PdfContentTurn } from '../pdf-text-types';
 
 /** A box in page points, origin top left, y growing downwards. */
 export interface Box {
@@ -43,6 +43,8 @@ export interface LayoutLine {
   /** The line runs top to bottom (vertical writing). Its box is then in a transposed frame; `pageBox` is the page box. */
   vertical: boolean;
   pageBox?: Box;
+  /** The line is turned a quarter and reads up or down the page: its box is the page box. */
+  turn?: PdfContentTurn;
   /** For a list item whose bullet sat apart from its text: where the text starts, which the item's other lines start at. */
   textX0?: number;
 }

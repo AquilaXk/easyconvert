@@ -218,7 +218,9 @@ function tablePositionXml(position: NonNullable<TableBlock['position']>): string
 
 /** `w:framePr` for a paragraph set at a place on the page; `w:wrap="none"` disables text wrapping so frames never displace body text or tables. */
 function framePropertiesXml(frame: NonNullable<ParagraphFormat['frame']>): string {
-  return `<w:framePr w:w="${twips(frame.widthPt)}" w:hSpace="0" w:vSpace="0" w:wrap="none" w:vAnchor="page" w:hAnchor="page" w:x="${twips(frame.xPt)}" w:y="${twips(frame.yPt)}"/>`;
+  // A frame that holds a line turned a quarter has the length of the line for its height, which the text must not run past.
+  const height = frame.heightPt === undefined ? '' : ` w:h="${twips(frame.heightPt)}" w:hRule="exact"`;
+  return `<w:framePr w:w="${twips(frame.widthPt)}"${height} w:hSpace="0" w:vSpace="0" w:wrap="none" w:vAnchor="page" w:hAnchor="page" w:x="${twips(frame.xPt)}" w:y="${twips(frame.yPt)}"/>`;
 }
 
 /** The spacing and indents of a paragraph set as its PDF page set it: an exact line height and the page's gap above, no gap below. */
@@ -245,6 +247,7 @@ function paragraphProperties(props: ParagraphProperties): string {
   else if (props.format) xml += formatXml(props.format);
   const align = props.format?.align ?? props.align;
   if (align && align !== 'left') xml += `<w:jc w:val="${JUSTIFICATION[align]}"/>`;
+  if (props.format?.frame?.direction) xml += `<w:textDirection w:val="${props.format.frame.direction}"/>`;
   if (props.sectPr) xml += props.sectPr;
   return xml === '' ? '' : `<w:pPr>${xml}</w:pPr>`;
 }
