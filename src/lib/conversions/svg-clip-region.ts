@@ -351,6 +351,12 @@ function crossings(region: ClipRegion, p: Point, q: Point, work: ClipWork): numb
   return found.sort((a, b) => a - b);
 }
 
+/** How far outside a point may lie before the measure stops (`tolerance`), and how far `distanceOutside` measures it exactly (`cap`): the same, or infinite when the farthest point is wanted. */
+interface DistanceBounds {
+  tolerance: number;
+  cap: number;
+}
+
 /** A piece of a segment between parameters `a` and `b`, with the distances outside the region of its two ends. */
 type Piece = [a: number, distanceA: number, b: number, distanceB: number];
 
@@ -360,7 +366,7 @@ type Piece = [a: number, distanceA: number, b: number, distanceB: number];
  * a region changes by at most the distance moved, so on a piece of length L with ends at d0 and d1 no point is farther than
  * (d0 + d1 + L) / 2; a piece is halved, each middle measured (its edges charged to the work), until that bound is within the tolerance.
  */
-function farthestOnPiece(region: ClipRegion, p: Point, q: Point, piece: Piece, tolerance: number, cap: number, work: ClipWork): number {
+function farthestOnPiece(region: ClipRegion, p: Point, q: Point, piece: Piece, { tolerance, cap }: DistanceBounds, work: ClipWork): number {
   const length = Math.hypot(q.x - p.x, q.y - p.y);
   const pending: Piece[] = [piece];
   let farthest = 0;
@@ -400,7 +406,7 @@ function farthestOutside(region: ClipRegion, subpaths: readonly (readonly Point[
         const cuts = [0, ...crossings(region, p, q, work), 1];
         for (let k = 1; k < cuts.length; k++) {
           const piece: Piece = [cuts[k - 1], k === 1 ? previous : 0, cuts[k], k === cuts.length - 1 ? distance : 0];
-          farthest = Math.max(farthest, farthestOnPiece(region, p, q, piece, tolerance, cap, work));
+          farthest = Math.max(farthest, farthestOnPiece(region, p, q, piece, { tolerance, cap }, work));
           if (!exact && !(farthest <= tolerance)) return farthest;
         }
       }
