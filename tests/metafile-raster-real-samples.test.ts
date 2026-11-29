@@ -29,14 +29,16 @@ interface PageCase {
   target: 'emf' | 'wmf';
   /** What the page loses when the office suite writes it. */
   lost: string;
+  /** The page is all vectors since entry 478 writes its gradients as stepped polygons: no bitmap record. */
+  vectors?: true;
 }
 
 const CASES: readonly PageCase[] = [
   // Illustrator and EPS drawings (entry 458 measured them wrong through the office suite): a gradient under a curved clip.
-  { id: 'jupyter-python.ai', extension: 'ai', page: 1, target: 'wmf', lost: 'the blue and yellow gradients' },
+  { id: 'jupyter-python.ai', extension: 'ai', page: 1, target: 'wmf', lost: 'the blue and yellow gradients', vectors: true },
   { id: 'pydotorg-python-logo-mods.ai', extension: 'ai', page: 1, target: 'emf', lost: 'the gradients and the clipped shapes' },
   { id: 'pdfbox-archivergb.ai', extension: 'ai', page: 1, target: 'emf', lost: 'most of the drawing' },
-  { id: 'cncf-open-workflow-specification.ai', extension: 'ai', page: 1, target: 'emf', lost: 'the gradients' },
+  { id: 'cncf-open-workflow-specification.ai', extension: 'ai', page: 1, target: 'emf', lost: 'the gradients', vectors: true },
   { id: 'cncf-tektonhub_color.eps', extension: 'eps', page: 1, target: 'wmf', lost: 'the gradient of the lettering' },
   { id: 'im-logo.eps', extension: 'eps', page: 1, target: 'emf', lost: 'the shading of the sphere' },
   { id: 'gs-ridt91.eps', extension: 'eps', page: 1, target: 'wmf', lost: 'the shaded areas' },
@@ -75,7 +77,8 @@ async function expectPageDrawn(sample: PageCase, pdf: Buffer, metafile: Buffer):
   const inkscape = inkscapePicture(metafile, sample.target);
   expect(inkscape, 'Inkscape reads the file').toBeDefined();
   expect(await differingShare(reference, inkscape as Buffer, { blurSigma: 9, inkLevel: 240, colourDifference: 50 }), 'Inkscape').toBeLessThanOrEqual(MAX_FRAMED_DIFFERING_SHARE);
-  expect(bitmapRecords(metafile, sample.target), 'bitmap records').toBeGreaterThan(0);
+  if (sample.vectors) expect(bitmapRecords(metafile, sample.target), 'bitmap records').toBe(0);
+  else expect(bitmapRecords(metafile, sample.target), 'bitmap records').toBeGreaterThan(0);
 }
 
 describe.skipIf(toolsMissing)('real pages written with a picture for what the in-process writer cannot draw', () => {
