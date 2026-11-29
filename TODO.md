@@ -22,6 +22,8 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Save the reference measurements of the office rows on 26.8 from a nightly run on the runner (the pull request job measures them live, about 5 minutes for `document`, `data` and `cad`; entry 452), and move the nightly shards of `document`, `data` and `cad` off 24.2 once nothing reads their rows in `bench/baseline.json`.
 - Look at the pdf2docx translation on branch `feat/pdf-docx-pdf2docx` again (entry 390, unwired) when the PDF-to-DOCX writer sets a paragraph beside a table or the reader gives glyph advances; `govdocs1-000153` (108, renders 109), `000887` (169, 203) and `002174` (32, 35) still spill on pages entry 474 did not touch.
 - Close the AVIF speed gap of `wm-deep-dart.png` (entry 469, 0.94 to 0.97 on CI): about 2.2 ms of sandbox chain and input handoff against the reference's bare `avifenc`; revisit when the sandbox chain is restructured or libavif reads PNG on several threads.
+- Offer the DWG release as an option (`autocad_version`, the reference's enum from R9 to 2010) for `dxf` and `dwg` to DWG and `dwg` to DXF together, once the outputs of a release other than 2000 read back without faults (entry 471 measured more reader faults from 2004 on).
+- Compare the binary CGM writer of entry 468 with the CGM code of the starred CGM projects (twenzel/CGM, a reader and writer in C#; check its licence first) and copy what fits with attribution if it is permissive, since entry 468 followed it for behaviour only.
 
 ## Operations and security
 - Revoke the GitHub token that the production host's `ubuntu` user had stored for ghcr.io (removed from `~/.docker/config.json` on 2026-11-22; the deploy runner logs in per job since entry 389), if it is a long-lived personal token.
@@ -30,6 +32,7 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Confirm the Paddle checkout script under the nonce policy (entry 370) in the first sandbox purchase.
 - Pick a free package name before publishing the SDKs (PyPI `easyconvert` belongs to another project; npm `@easyconvert/sdk` is unpublished) and add install lines to their READMEs.
 - Watch `auth_mail_budget level=warn` (350 mails/day; verification stops at 400, resets at 480, entry 288) and move auth mail to a dedicated provider before sign-ups reach the cap, raising `AUTH_MAIL_DAILY_WARN`, `AUTH_MAIL_DAILY_VERIFY_CAP` and `AUTH_MAIL_DAILY_HARD_CAP` via `.env` (entry 326).
+- Make the deploy check of the convert route independent of the anonymous daily quota: on 2026-11-28 the check from the host's loopback got 429 after manual conversions from the same address used the 10 credits, and the deploy rolled back (a dedicated identity for the check, or a check that stops before the quota).
 
 ## Tests, CI and code health
 - Report real LCOV coverage to SonarCloud from the CI shards, then drop `sonar.coverage.exclusions` in `.sonarcloud.properties` and switch to a CI scanner step.
