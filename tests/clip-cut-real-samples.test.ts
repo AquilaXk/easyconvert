@@ -39,6 +39,11 @@ const CASES: readonly PageCase[] = [
   { id: 'asf-apachecon2020.ai', extension: 'ai', page: 1, clip: 'a circle, over a square of paint', pagePoints: { width: 1200, height: 1200 }, minEntities: 20, pictures: 0 },
   { id: 'govdocs1-002145.pdf', extension: 'pdf', page: 4, clip: 'the plot areas of three charts, each under two clips', pagePoints: { width: 612, height: 792 }, minEntities: 2000, pictures: 2 },
   { id: 'pdf-pypdf-geotopo.pdf', extension: 'pdf', page: 33, clip: 'the hatching of two circles, cut at the circle', pagePoints: { width: 595.28, height: 841.89 }, minEntities: 2000, pictures: 0 },
+  // Clips of rectangles that abut (policy 475): the cells of a table drawn as four bars that share their edges, and a chart frame.
+  { id: 'govdocs1-000166.pdf', extension: 'pdf', page: 2, clip: 'the cells of a table, four rectangles of one clip that share edges', pagePoints: { width: 612, height: 792 }, minEntities: 2000, pictures: 0 },
+  { id: 'gd-070040.pdf', extension: 'pdf', page: 39, clip: 'the frame of a chart, rectangles of one clip that share edges', pagePoints: { width: 612, height: 792 }, minEntities: 2000, pictures: 0 },
+  // 153 clips, two of them of 537 edges: 9.6 million edge tests before the clip edges were indexed by their y, 1.5 million after (policy 475).
+  { id: 'gd-649126.pdf', extension: 'pdf', page: 1, clip: 'a map and a table under 153 clips', pagePoints: { width: 612, height: 792 }, minEntities: 3500, pictures: 0 },
 ];
 
 /** The number of bitmap records of an EMF or WMF file, found by walking its records. */

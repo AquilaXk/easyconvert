@@ -575,14 +575,20 @@ describe('hostile clips', () => {
     expectWithinHangGuard('hostile clip', performance.now() - start, HOSTILE_GUARD);
   });
 
-  it('a cut is charged to the work limit as its vertices times the edges of the clip', () => {
-    const ring = Array.from({ length: 1000 }, (_, i) => `${100 + 40 * Math.cos((i * 2 * Math.PI) / 1000)} ${50 + 40 * Math.sin((i * 2 * Math.PI) / 1000)}`);
-    const clip = pathClip(`M ${ring.join(' L ')} Z`);
+  it('a cut is charged to the work limit as its vertices times the edges that share their y, which for a clip whose edges all span one band is all of them', () => {
+    const teeth = Array.from({ length: 1000 }, (_, i) => `${10 + (i * 180) / 1000} ${i % 2 === 0 ? 20 : 80}`);
+    const clip = pathClip(`M 10 90 L ${teeth.join(' L ')} L 190 90 Z`);
     const line = stroke(`M 100 50${' L 100 51 L 101 51'.repeat(2500)} L 190 50`);
     const { result, ms } = timed(clipped(clip, line));
     expect(result).toMatch(/^CadGeometryUnavailableError: SVG clip-path work exceeds/);
     expectWithinHangGuard('hostile clip', ms, HOSTILE_GUARD);
     expect(refusal(clipped(clip, stroke('M 100 50 L 100 51 L 190 50')))).toBe('converted');
+  });
+
+  it('a cut is charged for the edges that share the y of each vertex only, so a ring of a thousand edges costs a few edges for each of them', () => {
+    const ring = Array.from({ length: 1000 }, (_, i) => `${100 + 40 * Math.cos((i * 2 * Math.PI) / 1000)} ${50 + 40 * Math.sin((i * 2 * Math.PI) / 1000)}`);
+    const line = stroke(`M 100 50${' L 100 51 L 101 51'.repeat(2500)} L 190 50`);
+    expect(refusal(clipped(pathClip(`M ${ring.join(' L ')} Z`), line))).toBe('converted');
   });
 
   it(`${MAX_ACTIVE_CLIPS} nested clips that each cut leave the line inside all of them`, () => {

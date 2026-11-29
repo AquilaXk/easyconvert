@@ -1,6 +1,7 @@
 import { CadGeometryUnavailableError, UnsupportedOptionError } from '../types';
 import type { AffineMatrix } from './svg-geometry';
 import { cutAreasAtRegion, engineWork, GRID_UNITS_PER_PIXEL, holeVertices, joinedPolygons, polygonRegion, type PolygonRegion, type RegionShape } from './svg-clip-polygons';
+import { EdgeIndex } from './svg-clip-edge-index';
 import { PAGE_CLIP_TOLERANCE_PIXELS, type ClipNode } from './svg-page-clip';
 import { excerpt, type SvgPenMode } from './svg-pen';
 
@@ -33,7 +34,8 @@ import { excerpt, type SvgPenMode } from './svg-pen';
  *
  * The limits are this reader's own (neither reference has any): MAX_ACTIVE_CLIPS clips under one element, MAX_CLIP_EDGES edges
  * in one clip, MAX_CLIP_WORK edge tests in a document, on top of the document's vertex budget, which the clip shapes are
- * charged to once per clip. A clip that cannot be measured exactly (a bounding-box unit, a clip on the clip, text, a picture or
+ * charged to once per clip. A point or a segment is tested against the edges of a shape that share its y (`EdgeIndex`, policy 475),
+ * and the edges it meets are charged before they are tested, so a table frame of hundreds of edges costs a few for each vertex. A clip that cannot be measured exactly (a bounding-box unit, a clip on the clip, text, a picture or
  * a group as its shape) stays refused.
  */
 
@@ -135,10 +137,11 @@ interface ClipDefinition {
   pointCount: number;
 }
 
-/** One shape in device space: the edges as `ax, ay, bx, by` runs. */
+/** One shape in device space: the edges as `ax, ay, bx, by` runs, and their index by extent in y. */
 interface DeviceShape {
   rule: FillRule;
   edges: Float64Array;
+  index: EdgeIndex;
 }
 
 /** A convex polygon in device space, its vertices in order without a repeated first one, and the sign of its area. */
@@ -282,7 +285,11 @@ function deviceRegion(definition: ClipDefinition, ctm: AffineMatrix, work: ClipW
     const placed = shape.polygons.map((polygon) => simplePolygon(polygon.map((p) => transformPoint(ctm, p)))).filter((polygon) => !fillsNothing(polygon));
     if (shape.joined) work.charge(engineWork({ paths: [], edgeCount: 0 }, placed));
     const [rule, polygons] = shape.joined ? (['nonzero', joinedPolygons({ rule: shape.rule, polygons: placed })] as const) : ([shape.rule, placed] as const);
-    if (polygons.length > 0) shapes.push({ rule, edges: edgeRuns(polygons) });
+    if (polygons.length > 0) {
+      const edges = edgeRuns(polygons);
+      work.charge(EdgeIndex.buildCost(edges.length / 4));
+      shapes.push({ rule, edges, index: new EdgeIndex(edges) });
+    }
     outlines.push({ rule, polygons });
     devicePolygons.push(...polygons);
   }
@@ -293,15 +300,20 @@ function deviceRegion(definition: ClipDefinition, ctm: AffineMatrix, work: ClipW
 }
 
 /**
- * Zero for a point inside the region, otherwise its distance to the region (Infinity when the region is empty). One pass over
- * the edges of a shape gives both the winding count of cairo's `_cairo_in_fill_add_edge` and the nearest edge.
+ * Zero for a point inside the region, otherwise its distance to the region when that is at most `cap`, and a value above `cap`
+ * (Infinity when no edge is near) when it is not. One pass over the edges of a shape gives both the winding count of cairo's
+ * `_cairo_in_fill_add_edge` and the nearest edge. Only the edges whose extent in y meets `[y - cap, y + cap]` are passed: the
+ * edges that count in the winding of the point span `y`, and an edge within `cap` of the point reaches into that band, so neither
+ * is missed, and the others are farther than `cap`.
  */
-function distanceOutside(region: ClipRegion, x: number, y: number): number {
+function distanceOutside(region: ClipRegion, x: number, y: number, cap: number, work: ClipWork): number {
   let nearest = Infinity;
-  for (const { rule, edges } of region.shapes) {
+  for (const { rule, edges, index } of region.shapes) {
+    const count = index.collect(y - cap, y + cap, work);
     let winding = 0;
     let shapeNearest = Infinity;
-    for (let i = 0; i < edges.length; i += 4) {
+    for (let k = 0; k < count; k++) {
+      const i = index.found[k];
       const [ax, ay, bx, by] = [edges[i], edges[i + 1], edges[i + 2], edges[i + 3]];
       const [dx, dy] = [bx - ax, by - ay];
       const lengthSquared = dx * dx + dy * dy;
@@ -320,11 +332,13 @@ function distanceOutside(region: ClipRegion, x: number, y: number): number {
 }
 
 /** Where a segment from `p` to `q` crosses an edge of the region, as parameters strictly between 0 and 1, in order. */
-function crossings(region: ClipRegion, p: Point, q: Point): number[] {
+function crossings(region: ClipRegion, p: Point, q: Point, work: ClipWork): number[] {
   const [rx, ry] = [q.x - p.x, q.y - p.y];
   const found: number[] = [];
-  for (const { edges } of region.shapes) {
-    for (let i = 0; i < edges.length; i += 4) {
+  for (const { edges, index } of region.shapes) {
+    const count = index.collect(Math.min(p.y, q.y), Math.max(p.y, q.y), work);
+    for (let k = 0; k < count; k++) {
+      const i = index.found[k];
       const [sx, sy] = [edges[i + 2] - edges[i], edges[i + 3] - edges[i + 1]];
       const denominator = rx * sy - ry * sx;
       if (denominator === 0) continue;
@@ -344,18 +358,17 @@ type Piece = [a: number, distanceA: number, b: number, distanceB: number];
  * The most a piece of the segment from `p` to `q` that crosses no edge of the region is outside it, or the first distance past
  * `tolerance`. No edge crosses the piece, so it is inside or outside as a whole, and its middle says which. The distance to
  * a region changes by at most the distance moved, so on a piece of length L with ends at d0 and d1 no point is farther than
- * (d0 + d1 + L) / 2; a piece is halved, each middle measured and charged to the work, until that bound is within the tolerance.
+ * (d0 + d1 + L) / 2; a piece is halved, each middle measured (its edges charged to the work), until that bound is within the tolerance.
  */
-function farthestOnPiece(region: ClipRegion, p: Point, q: Point, piece: Piece, tolerance: number, work: ClipWork): number {
+function farthestOnPiece(region: ClipRegion, p: Point, q: Point, piece: Piece, tolerance: number, cap: number, work: ClipWork): number {
   const length = Math.hypot(q.x - p.x, q.y - p.y);
   const pending: Piece[] = [piece];
   let farthest = 0;
   while (pending.length > 0) {
     const [a, distanceA, b, distanceB] = pending.pop() as Piece;
     if ((distanceA + distanceB + (b - a) * length) / 2 <= tolerance) continue;
-    work.charge(region.edgeCount);
     const middle = (a + b) / 2;
-    const distance = distanceOutside(region, p.x + middle * (q.x - p.x), p.y + middle * (q.y - p.y));
+    const distance = distanceOutside(region, p.x + middle * (q.x - p.x), p.y + middle * (q.y - p.y), cap, work);
     farthest = Math.max(farthest, distance);
     if (distance === 0) continue;
     if (!(distance <= tolerance)) return farthest;
@@ -365,27 +378,30 @@ function farthestOnPiece(region: ClipRegion, p: Point, q: Point, piece: Piece, t
 }
 
 /**
- * The most any point of `subpaths` is outside the region (0 when all are inside), measured on its vertices and, against a
- * region that is not one convex polygon, on each piece of a segment between its crossings of the region's edges. Against a
- * convex region the distance along a segment is convex, so the vertices hold its largest value. A crossing is on an edge,
- * and every edge borders the region (`deviceRegion`), so a crossing is at distance 0.
+ * Whether any point of `subpaths` is outside the region by more than `tolerance`, measured on its vertices and, against a
+ * region that is not one convex polygon, on each piece of a segment between its crossings of the region's edges. Returns the
+ * first distance found past the tolerance, which is not the farthest and is exact only when `exact` is set (then no distance is
+ * capped and the farthest of all is returned), else the largest distance within the tolerance. Against a convex region the
+ * distance along a segment is convex, so the vertices hold its largest value. A crossing is on an edge, and every edge borders
+ * the region (`deviceRegion`), so a crossing is at distance 0.
  */
-function farthestOutside(region: ClipRegion, subpaths: readonly (readonly Point[])[], tolerance: number, work: ClipWork): number {
+function farthestOutside(region: ClipRegion, subpaths: readonly (readonly Point[])[], tolerance: number, work: ClipWork, exact = false): number {
+  const cap = exact ? Infinity : tolerance;
   let farthest = 0;
   for (const subpath of subpaths) {
-    work.charge(subpath.length * region.edgeCount);
     let previous = 0;
     for (let i = 0; i < subpath.length; i++) {
       pointOnPage(subpath[i]);
-      const distance = distanceOutside(region, subpath[i].x, subpath[i].y);
+      const distance = distanceOutside(region, subpath[i].x, subpath[i].y, cap, work);
       farthest = Math.max(farthest, distance);
+      if (!exact && !(distance <= tolerance)) return farthest;
       if (!region.isConvex && i > 0) {
         const [p, q] = [subpath[i - 1], subpath[i]];
-        work.charge(region.edgeCount);
-        const cuts = [0, ...crossings(region, p, q), 1];
+        const cuts = [0, ...crossings(region, p, q, work), 1];
         for (let k = 1; k < cuts.length; k++) {
           const piece: Piece = [cuts[k - 1], k === 1 ? previous : 0, cuts[k], k === cuts.length - 1 ? distance : 0];
-          farthest = Math.max(farthest, farthestOnPiece(region, p, q, piece, tolerance, work));
+          farthest = Math.max(farthest, farthestOnPiece(region, p, q, piece, tolerance, cap, work));
+          if (!exact && !(farthest <= tolerance)) return farthest;
         }
       }
       previous = distance;
@@ -471,7 +487,7 @@ function cutLines(region: ConvexRegion, line: readonly Point[]): Point[][] {
 /**
  * The pieces of a polyline inside any region: each segment is split where it crosses an edge, and a piece is kept when its
  * middle is inside, a point on an edge or within the rounding of the polygon cut being inside, so a line along the edge of its
- * clip stays whole. Each segment is charged its scan for crossings and each piece its test of the middle. The structure is that of
+ * clip stays whole. Each segment is charged the edges that share its y for its crossings and each piece those that share the y of its middle. The structure is that of
  * `ConcaveClippingPolygon2d.clip_line` of ezdxf (mozman/ezdxf, `src/ezdxf/math/clipping.py`, MIT): the crossings of the segment with
  * the edges in order, and a test of the middle of a piece that may lie on an edge, where collinear counts as inside. No code is copied.
  */
@@ -481,16 +497,14 @@ function cutLinesAtRegion(region: ClipRegion, line: readonly Point[], work: Clip
   let cut = false;
   for (let i = 1; i < line.length; i++) {
     const [p, q] = [line[i - 1], line[i]];
-    work.charge(region.edgeCount);
-    const bounds = [0, ...crossings(region, p, q), 1];
+    const bounds = [0, ...crossings(region, p, q, work), 1];
     const length = Math.hypot(q.x - p.x, q.y - p.y);
     for (let k = 1; k < bounds.length; k++) {
       const [a, b] = [bounds[k - 1], bounds[k]];
       // A piece within the rounding is a crossing at a corner of the region counted twice, not a piece.
       if ((b - a) * length <= CUT_SNAP_PIXELS) continue;
-      work.charge(region.edgeCount);
       const middle = pointAt(p, q, (a + b) / 2);
-      if (distanceOutside(region, middle.x, middle.y) > CUT_SNAP_PIXELS) {
+      if (distanceOutside(region, middle.x, middle.y, CUT_SNAP_PIXELS, work) > CUT_SNAP_PIXELS) {
         [open, cut] = [null, true];
         continue;
       }
@@ -594,9 +608,8 @@ export class ActiveClips {
    * the shape must be inside each.
    */
   assertWithin(subpaths: readonly (readonly Point[])[]): void {
-    const nested = this.stack.length > 1;
     const [first] = this.reaching(subpaths);
-    if (first) throw clipRefusal(first.value, this.reach(first.farthest, nested));
+    if (first) throw clipRefusal(first.value, this.reach(farthestOutside(first.region, subpaths, this.toleranceUnderClips(), this.work, true), this.stack.length > 1));
   }
 
   /**
@@ -649,8 +662,13 @@ export class ActiveClips {
     return drawn;
   }
 
+  /** None under nested clips, where a point a little outside each can be far outside their intersection. */
+  private toleranceUnderClips(): number {
+    return this.stack.length > 1 ? 0 : this.tolerance;
+  }
+
   private reaching(subpaths: readonly (readonly Point[])[], filledBy: FillRule | null = null): (ActiveClip & { region: ClipRegion; farthest: number })[] {
-    const tolerance = this.stack.length > 1 ? 0 : this.tolerance;
+    const tolerance = this.toleranceUnderClips();
     return this.stack
       .map((clip) => {
         const region = this.regionOf(clip);
