@@ -63,8 +63,8 @@ APPARMOR_PROFILE='easyconvert'
 APPARMOR_INSTALLED="${APPARMOR_INSTALLED:-/etc/apparmor.d/easyconvert}"
 BASE_IMAGE_LABEL='org.opencontainers.image.base.name'
 SMOKE_PROBE_LABEL='easyconvert.smoke-probe'
-# The options the convert-route check sends: not JSON, so that /api/convert refuses the request with `invalid_options` after its
-# parser, guard, reservation and concurrency slot, and before it converts (see smoke_convert_route).
+# The options the convert-route check sends: not JSON, so that /api/convert refuses the request with `invalid_options` before it
+# converts, whatever is left of the day's credits (see smoke_convert_route).
 SMOKE_ROUTE_OPTIONS='not-json'
 SMOKE_ROUTE_CODE='invalid_options'
 PNG_SIGNATURE='89504e470d0a1a0a'
@@ -334,11 +334,14 @@ expect_png() {
 }
 
 # The convert route, checked without a conversion and so without a charge. The upload is a valid multipart request whose options
-# are not JSON. /api/convert reads the caller, reserves a unit, takes a concurrency slot and parses the form before it reads the
-# options, and refuses them with 400 and the code SMOKE_ROUTE_CODE before it reads the file's bytes or starts an engine. The
-# route gives the unit back when it refuses, and only a conversion that succeeded is charged (policy entry 15), so the check spends
-# none of the anonymous allowance and the route has no exemption for it. A request that fails earlier (guard, quota store, slot,
-# parser) answers another status or code. The engine itself is checked by the probe.
+# are not JSON, with its length declared (curl does that for a file). /api/convert reads the caller and applies the burst limit,
+# then asks for a credit. With credits left it reserves one, takes a concurrency slot, parses the form and refuses the options
+# with 400 and the code SMOKE_ROUTE_CODE before it reads the file's bytes or starts an engine, giving the unit back (only a
+# conversion that succeeded is charged, policy entry 15). With the day's credits used up, a small body of declared length is
+# read for its options and the same 400 answers, with no credit reserved (policy entry 477), so the check passes whatever the
+# quota; it covers the guard, the reservation and its rollback, and the slot only on a day when credits remain. The route has no
+# exemption for the check. A request that fails earlier (guard, quota store, burst limit, parser) answers another status or code.
+# The engine itself is checked by the probe.
 smoke_convert_route() {
   http_status "$SMOKE_DIR" --max-time 60 -o "$SMOKE_DIR/route.json" -F "file=@$SMOKE_DIR/smoke.ppm;filename=smoke.ppm" -F targetFormat=png \
     -F "options=$SMOKE_ROUTE_OPTIONS" "$CONVERT_SMOKE_URL"
