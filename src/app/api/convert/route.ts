@@ -22,10 +22,11 @@ import {
   WorkerOutputMissingError,
   WORKER_OUTPUT_MISSING_DETAIL,
 } from '@/lib/types';
-import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversionUnit, withReservedUnit, type ConversionRefusal } from '@/lib/api-keys/guard';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { malformedOptionsRefusal } from '@/lib/api/used-up-options-check';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { fileSentAsText, formText, isMultipartBody, readMultipartForm, releaseMultipartForm } from '@/lib/api/multipart-body';
@@ -164,9 +165,21 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
 
   const caller = auth.user;
   const unit = await reserveConversionUnit(caller);
-  if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
+  if (!unit.reserved) return refusedUnitResponse(req, unit.refusal, instanceUri);
   return withReservedUnit(unit.reservationId, (reserved) => convertFile(req, caller, reserved, instanceUri, startTime, trace));
 })));
+
+/**
+ * The answer for a unit the guard refused. A caller whose credits are used up still gets the 400 for options that are not JSON,
+ * which never needed a credit (entry 477); every other request, and every other refusal, gets the refusal as before.
+ */
+async function refusedUnitResponse(req: NextRequest, refused: ConversionRefusal, instanceUri: string): Promise<NextResponse> {
+  if (refused.reason === 'used-up') {
+    const malformed = await malformedOptionsRefusal(req, instanceUri, (detail) => refusal(400, 'invalid_options', detail));
+    if (malformed) return malformed;
+  }
+  return conversionRefusalResponse(refused, instanceUri);
+}
 
 /** Converts the file of an authenticated request whose unit is reserved; the unit is charged only once the conversion succeeded. */
 async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, instanceUri: string, startTime: number, trace: ConversionTrace): Promise<NextResponse> {

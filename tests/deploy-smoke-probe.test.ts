@@ -250,7 +250,7 @@ describe('a smoke conversion that does not stop at its deadline', () => {
 });
 
 describe('the deploy check of the convert route', () => {
-  /** The form deploy.sh posts: the options field is the one the route refuses, after its parser, guard, reservation and slot. */
+  /** The form deploy.sh posts: the options field is the one the route refuses, before it converts; `declared` adds the length curl declares. */
   const deploySh = readFileSync(path.join(__dirname, '..', 'deploy', 'oci', 'deploy.sh'), 'utf-8');
   const checkOptions = /^SMOKE_ROUTE_OPTIONS='([^']*)'$/m.exec(deploySh)?.[1];
 
@@ -261,6 +261,18 @@ describe('the deploy check of the convert route', () => {
     form.append('targetFormat', 'png');
     form.append('options', checkOptions as string);
     return new NextRequest('http://127.0.0.1:8090/api/convert', { method: 'POST', headers, body: form });
+  }
+
+  /** The same form with the body written out and its length declared, as curl sends it. */
+  async function declaredRouteCheckRequest(headers: Record<string, string>) {
+    const sent = routeCheckRequest(headers);
+    const response = new Response(await sent.formData());
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return new NextRequest(sent.url, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': response.headers.get('content-type') as string, 'content-length': String(bytes.byteLength) },
+      body: bytes,
+    });
   }
 
   it('is refused with invalid_options once the route has parsed the upload, reserved a unit and taken a slot, and converts nothing', async () => {
@@ -292,9 +304,30 @@ describe('the deploy check of the convert route', () => {
     expect((await convertRoute(convertRequest({ 'x-forwarded-for': BRIDGE_GATEWAY }))).status).not.toBe(HTTP_TOO_MANY_REQUESTS);
   });
 
-  it('gives a public caller nothing the guard would not: it is metered and refused like any upload once its allowance is spent', async () => {
+  it('passes whatever the quota: with the allowance spent, the form as curl sends it is refused with invalid_options and reserves nothing', async () => {
+    await spendAllowance(BRIDGE_GATEWAY);
+    const reserve = vi.spyOn(redisKeyStore, 'reserveQuota');
+    const commit = vi.spyOn(redisKeyStore, 'commitQuota');
+    reserve.mockClear();
+    commit.mockClear();
+    const res = await convertRoute(await declaredRouteCheckRequest({ 'x-forwarded-for': BRIDGE_GATEWAY }));
+    expect(res.status).toBe(HTTP_BAD_REQUEST);
+    expect(await res.text()).toContain('"code":"invalid_options"');
+    // The guard asked for a credit once and was refused: no unit was granted, so none is committed or given back.
+    expect(await Promise.all(reserve.mock.results.map((r) => r.value))).toEqual([expect.objectContaining({ allowed: false })]);
+    expect(commit).not.toHaveBeenCalled();
+    expect(await usedToday(BRIDGE_GATEWAY)).toBe(getAnonymousDailyLimit());
+    expect(syncSlotsInUse()).toBe(0);
+    expect(dispatchConversion).not.toHaveBeenCalled();
+  });
+
+  it('gives a public caller nothing the guard would not: a valid upload of a caller whose allowance is spent is refused like any other', async () => {
     await spendAllowance(PUBLIC_CLIENT);
-    const res = await convertRoute(routeCheckRequest({ 'x-forwarded-for': PUBLIC_CLIENT, ...FORGED_HEADERS }));
+    const form = new FormData();
+    form.append('file', new File([Buffer.from('P6\n1 1\n255\n\xff\x00\x00', 'latin1')], 'smoke.ppm'));
+    form.append('targetFormat', 'png');
+    form.append('options', '{}');
+    const res = await convertRoute(new NextRequest('http://127.0.0.1:8090/api/convert', { method: 'POST', headers: { 'x-forwarded-for': PUBLIC_CLIENT, ...FORGED_HEADERS }, body: form }));
     expect(res.status).toBe(HTTP_TOO_MANY_REQUESTS);
   });
 });

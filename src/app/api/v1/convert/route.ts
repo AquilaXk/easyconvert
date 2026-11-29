@@ -4,6 +4,7 @@ import { validateApiAccess, authErrorHeaders, creditsUsedUp, reserveConversionUn
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { malformedOptionsRefusal } from '@/lib/api/used-up-options-check';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { fileSentAsText, formText, isMultipartBody, readMultipartForm, releaseMultipartForm, type MultipartRead } from '@/lib/api/multipart-body';
@@ -204,6 +205,21 @@ function quotaExhaustedResponse(user: User, quota: QuotaUsage, instanceUri: stri
   return conversionRefusalResponse(creditsUsedUp(user, quota, 1), instanceUri);
 }
 
+/**
+ * The answer before the body for a caller whose credits are used up: the 400 for options that are not JSON, which never needed a
+ * credit and is read only from a small body of declared length (entry 477), else the 429 with nothing of the body read.
+ */
+async function usedUpResponse(options: ConvertAdmissionOptions & { quota: QuotaUsage }): Promise<NextResponse> {
+  const { req, user, instanceUri, state, quota } = options;
+  const malformed = await malformedOptionsRefusal(
+    req,
+    instanceUri,
+    (detail) => createProblemDetailsResponse(HTTP_BAD_REQUEST, detail, instanceUri, undefined, undefined, state.rateLimitHeaders, undefined, { code: 'invalid_options' }),
+    state.rateLimitHeaders
+  );
+  return malformed ?? quotaExhaustedResponse(user, quota, instanceUri);
+}
+
 /** Handles an `Idempotency-Key` with a prior record, preserving 200/409/422 replay before quota or slot gates. */
 async function admitExistingIdempotentConvert(
   options: ConvertAdmissionOptions & { rawIdempotencyKey: string; quota: QuotaUsage }
@@ -251,7 +267,7 @@ async function admitFreshConvert(
   const { rateLimitHeaders } = state;
 
   if (quota.remaining <= 0) {
-    return { response: quotaExhaustedResponse(user, quota, instanceUri) };
+    return { response: await usedUpResponse(options) };
   }
 
   if (!isMultipartBody(req)) {
