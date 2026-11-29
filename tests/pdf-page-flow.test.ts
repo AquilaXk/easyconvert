@@ -103,6 +103,46 @@ describe('a paragraph at the foot of its page', () => {
   });
 });
 
+describe('the frames of a page set by frames', () => {
+  const wrap: PageSetup = { ...SETUP, wrap: { metrics: new WrapMetrics('serif'), bodySize: 12 } };
+  const style = { bold: false, italic: false, monospace: false };
+
+  it('gives a line the width of its words in the writer\'s face, which is wider than the page\'s here, so that the line is not wrapped', () => {
+    const text = 'The momentum sum rule did not work';
+    const own = new WrapMetrics('serif').textWidth(style, text, 12) ?? 0;
+    // The page set the line 10 percent narrower than the writer's face sets it.
+    const line = paragraphOf([lineOf(text, 72, 72 + own * 0.9, 100)]);
+    line.runs = [{ text, ...style }];
+    const plain = new PageFlow(wrap).frameFormat(line);
+    const fitted = new PageFlow(wrap).frameFormat(line, true);
+    expect(plain.frame?.widthPt).toBeLessThan(own);
+    expect(fitted.frame?.widthPt).toBeGreaterThanOrEqual(own);
+  });
+
+  it('gives a paragraph the width at which the writer breaks it where the page did, and the same width as before where the face cannot tell', () => {
+    const metrics = new WrapMetrics('serif');
+    const words = 'one sentence of several words that the page set in three lines of about the same width as this'.split(' ');
+    const lines: string[] = [];
+    let current = '';
+    for (const word of words) {
+      const trial = current === '' ? word : `${current} ${word}`;
+      if (current !== '' && (metrics.textWidth(style, trial, 12) ?? 0) > 150) {
+        lines.push(current);
+        current = word;
+      } else current = trial;
+    }
+    lines.push(current);
+    // The page's lines are 5 percent narrower than the writer's face sets them, so at the page's width the writer would set a line more.
+    const paragraph = paragraphOf(lines.map((text, index) => lineOf(text, 72, 72 + (metrics.textWidth(style, text, 12) ?? 0) * 0.95, 100 + index * 14)));
+    paragraph.runs = [{ text: lines.join(' '), ...style }];
+    const fitted = new PageFlow(wrap).frameFormat(paragraph, true).frame?.widthPt ?? 0;
+    const widest = Math.max(...lines.map((text) => metrics.textWidth(style, text, 12) ?? 0));
+    expect(fitted).toBeGreaterThanOrEqual(widest);
+    expect(fitted).toBeLessThan(widest * 1.15);
+    expect(new PageFlow(SETUP).frameFormat(paragraph, true).frame?.widthPt).toBeCloseTo(new PageFlow(SETUP).frameFormat(paragraph).frame?.widthPt ?? 0, 5);
+  });
+});
+
 describe('a line turned a quarter', () => {
   const turned = (turn: 'up' | 'down'): Paragraph => {
     const line: LayoutLine = { ...lineOf('Segment Name', 84, 84, 755.5, 13), turn };

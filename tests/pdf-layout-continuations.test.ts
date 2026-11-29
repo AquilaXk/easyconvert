@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinContinuations, type PageBlock } from '../src/lib/conversions/pdf-layout';
 import { continuesInNextFlow } from '../src/lib/conversions/pdf-layout/paragraphs';
-import type { DetectedTable, TableCell } from '../src/lib/conversions/pdf-layout/types';
+import type { DetectedTable, LayoutLine, TableCell } from '../src/lib/conversions/pdf-layout/types';
 import { generateProseLine, openParagraph, paragraphOf, seeded } from './pdf-layout-reference';
 
 /**
@@ -135,5 +135,41 @@ describe(`joinContinuations over ${CASES} generated block lists (seed ${SEED.toS
     expect(lists.some((blocks) => tablesOf(blocks).some((table, index, all) => index > 0 && table.rows.length > 0 && all[index - 1].rows[0] === table.rows[0]))).toBe(true);
     expect(lists.some((blocks) => tablesOf(blocks).some((table) => table.rows.length === 0))).toBe(true);
     expect(joinedLists.some(({ joined }) => joined.some((block) => block.kind === 'paragraph' && (block as ParagraphEntry).paragraph.lines.length > 8))).toBe(true);
+  });
+});
+
+describe('a paragraph that goes on in the next column', () => {
+  const line = (text: string, x0: number, x1: number, baseline: number, monospace = false): LayoutLine => ({
+    runs: [{ text, bold: false, italic: false, monospace }],
+    text,
+    box: { x0, y0: baseline - 12, x1, y1: baseline + 3 },
+    baseline,
+    size: 12,
+    bold: false,
+    italic: false,
+    monospace,
+    rtl: false,
+    fontKey: 'Body',
+    vertical: false,
+  });
+  const column = (x0: number, flow: number, texts: string[], monospace = false): PageBlock => ({
+    kind: 'paragraph',
+    paragraph: paragraphOf(texts.map((text, index) => line(text, x0, x0 + 250, 100 + index * 14, monospace)), flow, 3, false),
+    full: false,
+    columns: 2,
+    band: 1,
+  });
+
+  it('is one paragraph on a page of columns, and two on a page set by frames, where each column is a frame', () => {
+    const blocks = [column(40, 1, ['the first column ends with the first half of a', 'sentence that goes on in the next']), column(320, 2, ['column where the second half of it stands.'])];
+    expect(joinContinuations(blocks, 'page')).toHaveLength(1);
+    expect(joinContinuations(blocks, 'page', new Set([3]))).toHaveLength(2);
+    expect(joinContinuations(blocks, 'page', new Set([4]))).toHaveLength(1);
+  });
+
+  it('still goes on in fixed-pitch text on a page set by frames: its columns are those of a table of data', () => {
+    const texts = [['AK ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK', 'ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK'], ['ANCHORAGE AK ANCHORAGE AK ANCHORAGE.']];
+    const blocks = [column(40, 1, texts[0], true), column(320, 2, texts[1].map((text) => text.toLowerCase()), true)];
+    expect(joinContinuations(blocks, 'page', new Set([3]))).toHaveLength(1);
   });
 });

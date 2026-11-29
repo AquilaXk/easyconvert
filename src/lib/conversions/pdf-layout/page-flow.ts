@@ -21,6 +21,8 @@ const ALIGN_TOLERANCE = 2;
 /** Points, and share of the text area's width, added to the width a paragraph wraps at, so a font a hair wider than the page's keeps the page's last word on its line. */
 const WRAP_SLACK = 3;
 const WRAP_SLACK_SHARE = 0.01;
+/** Share of the width of a paragraph of a frame that its frame may be wider by, where that makes the writer break its lines where the page's were. */
+const FRAME_FIT_ROOM_SHARE = 0.1;
 /** Share of the length of a run turned a quarter that its frame is longer by, for a face wider than the page's (measured: a bold label of a slide, `QUASISTEADY G`, set 10 percent wider and lost its last letters in a frame as long as the label). */
 const TURNED_ROOM_SHARE = 0.25;
 const MIN_JUSTIFIED_LINES = 3;
@@ -251,14 +253,36 @@ export class PageFlow {
   }
 
   /** The format of a paragraph set as a frame at its place on the page; the flow does not move. */
-  frameFormat(paragraph: Paragraph): ParagraphFormat {
+  frameFormat(paragraph: Paragraph, fitted = false): ParagraphFormat {
     const { lines } = paragraph;
     const lineHeightPt = lineHeightOf(lines, undefined);
     const x0 = Math.min(...lines.map((line) => line.box.x0));
     const x1 = Math.max(...lines.map((line) => line.box.x1));
-    const widthPt = x1 - x0 + Math.max(WRAP_SLACK, (x1 - x0) * WRAP_SLACK_SHARE);
+    const widthPt = fitted ? this.fittedFrameWidth(paragraph, x1 - x0) : x1 - x0 + Math.max(WRAP_SLACK, (x1 - x0) * WRAP_SLACK_SHARE);
     const yPt = lines[0].baseline - (lineHeightPt - DESCENT_SHARE * lines[0].size);
     return { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0, frame: { xPt: x0, yPt, widthPt } };
+  }
+
+  /**
+   * The width of a frame of a page set by frames, in which the writer breaks the paragraph where the page did, so that a face wider than
+   * the page's does not set a line more and run over the frame below: the width that breaks as the page did within the room the
+   * page's width has to spare (as for a paragraph in a column, `wrappingFit`), or for one line the width of the line in the writer's face.
+   * @param width the width of the page's lines
+   */
+  private fittedFrameWidth(paragraph: Paragraph, width: number): number {
+    const slack = Math.max(WRAP_SLACK, width * WRAP_SLACK_SHARE);
+    const { wrap } = this.page;
+    if (!wrap) return width + slack;
+    const size = writtenSize(Math.abs(paragraph.size - wrap.bodySize) > 0.5 ? paragraph.size : wrap.bodySize);
+    if (paragraph.lines.length === 1) {
+      const words = wrap.metrics.wordsOf(paragraph.runs, size);
+      const own = words?.reduce((sum, word, index) => sum + word.width + (index === 0 ? 0 : word.gap), 0) ?? 0;
+      return Math.max(width + slack, own + WRAP_SLACK);
+    }
+    const room = width + Math.max(WRAP_SLACK, width * FRAME_FIT_ROOM_SHARE);
+    const fit = wrappingFit(paragraph, size, wrap.metrics, () => room, room - width - slack);
+    // Never narrower than the page's lines: the page's words fit there, and a narrower frame wraps what the page did not.
+    return fit ? Math.max(width + slack, room - fit.indent) : width + slack;
   }
 
   /**

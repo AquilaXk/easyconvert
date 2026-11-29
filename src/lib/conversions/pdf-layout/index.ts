@@ -220,13 +220,14 @@ class TableRun {
 
 /**
  * Tables that continue on a following page become one, and with `'all'` so do paragraphs that continue into the next flow (column or page).
- * With `'page'` nothing is joined across a page, and paragraphs that continue into the next column of their page are.
+ * With `'page'` nothing is joined across a page, and paragraphs that continue into the next column of their page are, but on the pages `apart`
+ * names (pages set by frames, where each column is a frame of its own), except fixed-pitch text, whose columns are the columns of a table of data.
  * A run of tables or of paragraphs that continue into one another is gathered once and made a table or a paragraph when the run ends:
  * building the merged block at every step copies the rows or the lines before it, which a document of pages that are each one open
  * paragraph, or one table, turns into work quadratic in the page count. The block that starts a run stays at the end of `joined` as it
  * was built until the run ends. A caller that keeps only the tables asks for `'tables'` and merges no paragraph. Exported for its tests.
  */
-export function joinContinuations(blocks: PageBlock[], join: 'all' | 'tables' | 'page' = 'all'): PageBlock[] {
+export function joinContinuations(blocks: PageBlock[], join: 'all' | 'tables' | 'page' = 'all', apart: ReadonlySet<number> = new Set()): PageBlock[] {
   const flowRight = new Map<number, number>();
   for (const block of blocks) {
     if (join !== 'tables' && block.kind === 'paragraph') {
@@ -251,7 +252,7 @@ export function joinContinuations(blocks: PageBlock[], join: 'all' | 'tables' | 
       continue;
     }
     // A full paragraph (vertical, angled, or one that fills its flow) never continues, and its stored box is not the one its lines give.
-    if (join !== 'tables' && block.kind === 'paragraph' && last?.kind === 'paragraph' && !last.paragraph.full && last.paragraph.flow !== block.paragraph.flow && (join === 'all' || last.paragraph.pageNumber === block.paragraph.pageNumber)) {
+    if (join !== 'tables' && block.kind === 'paragraph' && last?.kind === 'paragraph' && !last.paragraph.full && last.paragraph.flow !== block.paragraph.flow && (join === 'all' || (last.paragraph.pageNumber === block.paragraph.pageNumber && !(apart.has(last.paragraph.pageNumber) && !last.paragraph.monospace)))) {
       const open = paragraphRun ?? builderOf(last.paragraph);
       const end = open.end();
       if (continuesInNextFlow(end, block.paragraph, flowRight.get(last.paragraph.flow) ?? end.x1)) {
@@ -462,6 +463,11 @@ interface PageKeeping {
   columnGaps: ReadonlyMap<number, number>;
 }
 
+/** The blocks as the analysis of the columns of a page reads them: the page, the columns and the boxes of the lines. */
+function columnedBlocksOf(blocks: readonly PageBlock[]): { pageNumber: number; columns: number; boxes: Box[] }[] {
+  return blocks.map((block) => ({ pageNumber: pageOfBlock(block), columns: block.columns, boxes: block.kind === 'paragraph' ? block.paragraph.lines.map((line) => line.box) : [blockBox(block)] }));
+}
+
 function pageKeepingOf(
   blocks: PageBlock[],
   furniture: PageFurniture,
@@ -475,7 +481,7 @@ function pageKeepingOf(
   const pageWidths = new Map(pages.map((page) => [page.pageNumber, page.width]));
   const pageHeights = new Map(pages.map((page) => [page.pageNumber, page.height]));
   const pageWidth = pages[0]?.width ?? 0;
-  const columned = blocks.map((block) => ({ pageNumber: pageOfBlock(block), columns: block.columns, boxes: block.kind === 'paragraph' ? block.paragraph.lines.map((line) => line.box) : [blockBox(block)] }));
+  const columned = columnedBlocksOf(blocks);
   const framed = irregularColumnPages(columned);
   const columnGaps = regularColumnGaps(columned, framed, pageWidths, pageWidth, margins);
   return { flow: new PageFlow({ margins, pageWidth, pageTops: tops.starts, pageWidths, pageHeights, columnGaps, wrap }), framed, tops, margins, pageSizes, columnGaps };
@@ -732,7 +738,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
   // A framed page has its paragraphs where the page had them, so its flow is one column.
   const columnsAt = (page: number, columns: number): number => (framed?.has(page) ? 1 : columns);
   const formatOf = (paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined =>
-    framed?.has(paragraph.pageNumber) && columns > 1 ? flow?.frameFormat(paragraph) : flow?.paragraph(paragraph, columns, marker);
+    framed?.has(paragraph.pageNumber) && columns > 1 ? flow?.frameFormat(paragraph, true) : flow?.paragraph(paragraph, columns, marker);
   const push = (block: Block, columns: number, page: number, origin: BlockOrigin | null = null): void => {
     body.model.push(block);
     body.columnsOf.push(columns);
@@ -779,10 +785,12 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
         // A page that is kept sets the weight of its heading itself: the heading style's bold would set a regular title bold.
         const headingInk = inkOfParagraph(paragraph, plainWeight(inlineRuns(paragraph.runs), flow === undefined && paragraph.lines.every((line) => line.bold)), ink);
         const styleSize = headingSizes[level - 1];
-        // A heading of a kept page that wraps is set at its own size, not the mean of its level that the style has: the writer wraps it by that size.
-        const ownSize = flow !== undefined && paragraph.lines.length > 1 && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
+        const format = formatOf(paragraph, entry.columns);
+        // A heading of a kept page that wraps, or that stands in a frame of a page set by frames or in the frame of a turned line (whose length is the page's), is set at its own size, not the mean of its level that the style has: the writer wraps it by that size.
+        const framedHere = format?.frame !== undefined && (framed?.has(paragraph.pageNumber) === true || format.frame.direction !== undefined);
+        const ownSize = flow !== undefined && (paragraph.lines.length > 1 || framedHere) && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
         const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl, ...(ownSize ? { size: paragraph.size } : {}) };
-        push(formatted(heading, formatOf(paragraph, entry.columns)), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
+        push(formatted(heading, format), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
       } else {
         push(formatted(paragraphBlockOf(paragraph, bodySize, false, ink), formatOf(paragraph, entry.columns)), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
       }
@@ -856,7 +864,9 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
     });
     placeImages(layout, decoded);
   });
-  const furniture = splitPageFurniture(joinContinuations(layouts.flatMap((layout) => layout.blocks), options.pages ? 'page' : 'all'), pages);
+  const laidOut = layouts.flatMap((layout) => layout.blocks);
+  // A page set by frames has a frame for each column, so no paragraph continues from a column into the next there.
+  const furniture = splitPageFurniture(joinContinuations(laidOut, options.pages ? 'page' : 'all', options.pages ? irregularColumnPages(columnedBlocksOf(laidOut)) : undefined), pages);
   const blocks = furniture.body;
   const tables = joinContinuations(blocks, 'tables').flatMap((block) => (block.kind === 'table' ? [block.table] : []));
 

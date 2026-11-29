@@ -65,6 +65,8 @@ const POINT_OPERANDS = 2;
 const HORIZONTAL_TOLERANCE_RAD = 0.03;
 /** A baseline this many radians off the vertical still counts as a quarter turn (the same tolerance as the horizontal one). */
 const QUARTER_TURN_TOLERANCE_RAD = HORIZONTAL_TOLERANCE_RAD;
+/** A run turned a quarter has at least this many glyphs: a page that draws a turned word glyph by glyph (an axis spelled in letters) has a run for each, which stay as they were drawn, apart. */
+const MIN_TURNED_GLYPHS = 2;
 /** Ruling lines: at most this thick, at least this long, and straight to within this many points. */
 const RULE_MAX_THICKNESS = 3;
 const RULE_MIN_LENGTH = 4;
@@ -303,7 +305,7 @@ function textItemsOf(
       font: fonts.indexOf(candidate.fontName, () => describeFont(page, candidate.fontName, style)),
       rtl: candidate.dir === 'rtl' || RTL_LETTER.test(text),
       angled: geometry.angled,
-      ...(geometry.turn ? { turn: geometry.turn } : {}),
+      ...(geometry.turn && Array.from(text.trim()).length >= MIN_TURNED_GLYPHS ? { turn: geometry.turn } : {}),
       vertical,
       ...(candidate.annotation === true ? { annotation: true } : {}),
       ...(colors ? { colors } : {}),

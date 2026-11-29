@@ -163,11 +163,11 @@ describe('input that must be refused', () => {
 });
 
 describe('the direction of a run on a page that /Rotate turns', () => {
-  async function itemsOf(rotation: number): Promise<{ turn?: string; angled: boolean; text: string }[]> {
+  async function itemsOf(rotation: number, text = 'Rotated label'): Promise<{ turn?: string; angled: boolean; text: string }[]> {
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 300]);
     page.setRotation(degrees(rotation));
-    page.drawText('Rotated label', { x: 40, y: 150, size: 12 });
+    page.drawText(text, { x: 40, y: 150, size: 12 });
     const extracted = await extractPdfDocument(Buffer.from(await doc.save()), { pages: true });
     return extracted.pages[0].items.map(({ turn, angled, text }) => ({ turn, angled, text }));
   }
@@ -177,5 +177,9 @@ describe('the direction of a run on a page that /Rotate turns', () => {
     expect(await itemsOf(270)).toEqual([{ turn: 'up', angled: true, text: 'Rotated label' }]);
     expect(await itemsOf(90)).toEqual([{ turn: 'down', angled: true, text: 'Rotated label' }]);
     expect(await itemsOf(0)).toEqual([{ turn: undefined, angled: false, text: 'Rotated label' }]);
+  });
+
+  it('leaves a run of one glyph as it was drawn, angled and not turned: a word drawn glyph by glyph is not one frame', async () => {
+    expect(await itemsOf(270, 'g')).toEqual([{ turn: undefined, angled: true, text: 'g' }]);
   });
 });
