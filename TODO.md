@@ -22,6 +22,8 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Close the AVIF speed gap of `wm-deep-dart.png` (entry 469, 0.94 to 0.97 on CI): about 2.2 ms of sandbox chain and input handoff against the reference's bare `avifenc`; revisit when the sandbox chain is restructured or libavif reads PNG on several threads.
 - Offer the DWG release as an option (`autocad_version`, the reference's enum from R9 to 2010) for `dxf` and `dwg` to DWG and `dwg` to DXF together, once the outputs of a release other than 2000 read back without faults (entry 471 measured more reader faults from 2004 on).
 - Compare the binary CGM writer of entry 468 with the CGM code of the starred CGM projects (twenzel/CGM, a reader and writer in C#; check its licence first) and copy what fits with attribution if it is permissive, since entry 468 followed it for behaviour only.
+- Write the metafile pages that still need a region bitmap after entry 478 as records where a record can hold them: gradients with a stop that fades out (2 pages of the corpus scan) and tiling patterns (13 pages); masks stay bitmaps (a polygon record has no alpha, entry 478).
+- Check the outer box of the chart on `gd-070040` page 39 as EMF, which looks lighter than the source since entry 475 (the fidelity test passes on the page; the cause is not looked at).
 
 ## Operations and security
 - Revoke the GitHub token that the production host's `ubuntu` user had stored for ghcr.io (removed from `~/.docker/config.json` on 2026-11-22; the deploy runner logs in per job since entry 389), if it is a long-lived personal token.
@@ -30,6 +32,7 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Confirm the Paddle checkout script under the nonce policy (entry 370) in the first sandbox purchase.
 - Pick a free package name before publishing the SDKs (PyPI `easyconvert` belongs to another project; npm `@easyconvert/sdk` is unpublished) and add install lines to their READMEs.
 - Watch `auth_mail_budget level=warn` (350 mails/day; verification stops at 400, resets at 480, entry 288) and move auth mail to a dedicated provider before sign-ups reach the cap, raising `AUTH_MAIL_DAILY_WARN`, `AUTH_MAIL_DAILY_VERIFY_CAP` and `AUTH_MAIL_DAILY_HARD_CAP` via `.env` (entry 326).
+- Count the bytes of a used-up caller's small form against its declared length in `src/lib/api/used-up-options-check.ts` (entry 477), so a slow 1 MiB body cannot hold a connection until the request timeout, and add a test that the form's scratch directory is gone after that read (review notes, non-blocking).
 
 ## Tests, CI and code health
 - Report real LCOV coverage to SonarCloud from the CI shards, then drop `sonar.coverage.exclusions` in `.sonarcloud.properties` and switch to a CI scanner step.
