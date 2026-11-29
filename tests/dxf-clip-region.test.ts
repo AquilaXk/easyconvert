@@ -188,7 +188,11 @@ describe('a clip of any other shape', () => {
   it('measures the farthest point of a piece of a segment outside the clip, not only its middle', () => {
     const frame = 'M 0 0 H 200 V 100 H 0 Z M 20 10 H 180 V 90 H 20 Z';
     const across = stroke('M 10 50 L 190 50');
-    expect(refusal(clipped(pathClip(`${frame} M 99 10 H 101 L 100 49.5 Z`, 'evenodd'), across)), 'needle on the edge of the hole').toMatch(CLIP_REFUSAL);
+    // The needle that hangs from the edge of the hole is joined with the frame, so its top edge no longer lies on the edge of the hole and the line is cut the same.
+    expect(linesOf(clipped(pathClip(`${frame} M 99 10 H 101 L 100 49.5 Z`, 'evenodd'), across)), 'needle on the edge of the hole').toEqual([
+      [[10, 50], [20, 50]],
+      [[180, 50], [190, 50]],
+    ]);
     // The line is 0.5 pixels under the tip of the needle at one place and 40 pixels from the region over the hole: the hole is cut out.
     expect(linesOf(clipped(pathClip(`${frame} M 99 10.5 H 101 L 100 49.5 Z`, 'evenodd'), across)), 'needle in the hole').toEqual([
       [[10, 50], [20, 50]],
@@ -396,11 +400,32 @@ describe('a clip that cannot be computed exactly', () => {
     }
   });
 
-  it('is refused when two of its edges lie on one another, since such an edge may border nothing and the nearest edge is not then the region', () => {
+  it('joins the shapes of one path that abut, so the four bars of a table frame are the frame', () => {
+    // The top and bottom bars, and the left and right bars between them: each pair shares an edge, as the rectangles of a table of a PDF do.
+    const frame = 'M 50 20 L 150 20 L 150 30 L 50 30 Z M 140 30 L 150 30 L 150 70 L 140 70 Z M 50 30 L 60 30 L 60 70 L 50 70 Z M 50 70 L 150 70 L 150 80 L 50 80 Z M 50 70';
+    // Across the hole of the frame only its two side bars are left; along the top bar the line stays whole.
+    expect(linesOf(clipped(pathClip(frame), stroke('M 40 50 L 160 50')))).toEqual([
+      [[50, 50], [60, 50]],
+      [[140, 50], [150, 50]],
+    ]);
+    expect(linesOf(clipped(pathClip(frame), stroke('M 40 25 L 160 25')))).toEqual([[[50, 75], [150, 75]]]);
+    // A line from the hole across the left bar is cut at the outer edge, not at the edge that the bar shares with the top.
+    expect(linesOf(clipped(pathClip(frame), stroke('M 100 50 L 20 50')))).toEqual([[[60, 50], [50, 50]]]);
+  });
+
+  it('joins a path that is drawn twice and a spike of no width, which the region does not hold', () => {
     const spike = 'M 0 0 H 200 V 50 H 120 V 95 V 50 H 0 Z';
-    expect(refusal(clipped(pathClip(spike), stroke('M 120.5 60 L 120.5 90'))), 'zero-width spike').toMatch(CLIP_REFUSAL);
+    expect(refusal(clipped(pathClip(spike), stroke('M 120.5 60 L 120.5 90'))), 'zero-width spike').toMatch(NOTHING_LEFT);
+    expect(linesOf(clipped(pathClip(spike), stroke('M 100 10 L 100 90')))).toEqual([[[100, 90], [100, 50]]]);
     const doubled = `${BOX} ${BOX}`;
-    expect(refusal(clipped(pathClip(doubled, 'evenodd'), stroke('M 60 21 L 140 21'))), 'a path drawn twice under evenodd').toMatch(CLIP_REFUSAL);
+    expect(refusal(clipped(pathClip(doubled, 'evenodd'), stroke('M 60 21 L 140 21'))), 'a path drawn twice under evenodd covers nothing').toMatch(NOTHING_LEFT);
+    expect(linesOf(clipped(pathClip(doubled, 'nonzero'), stroke('M 40 50 L 160 50')))).toEqual([[[50, 50], [150, 50]]]);
+  });
+
+  it('is refused when the join of its shapes has more than the edges a clip may have', () => {
+    // 33 bars across 33 bars cross in 1,089 squares, and one more bar abuts the first, so the shape is joined.
+    const bars = Array.from({ length: 33 }, (_, i) => `M 0 ${i * 3} H 99 V ${i * 3 + 1} H 0 Z M ${i * 3} 0 V 99 H ${i * 3 + 1} V 0 Z`).join(' ');
+    expect(refusal(clipped(pathClip(`${bars} M 0 99 H 99 V 100 H 0 Z`), stroke('M 10 10 L 90 90')))).toMatch(new RegExp(`${CLIP_REFUSAL.source}it has more than ${MAX_CLIP_EDGES} edges`));
   });
 
   it('keeps a polygon of no area that still fills: a bow tie under nonzero cuts its reversed half out of a rectangle', () => {
@@ -550,14 +575,20 @@ describe('hostile clips', () => {
     expectWithinHangGuard('hostile clip', performance.now() - start, HOSTILE_GUARD);
   });
 
-  it('a cut is charged to the work limit as its vertices times the edges of the clip', () => {
-    const ring = Array.from({ length: 1000 }, (_, i) => `${100 + 40 * Math.cos((i * 2 * Math.PI) / 1000)} ${50 + 40 * Math.sin((i * 2 * Math.PI) / 1000)}`);
-    const clip = pathClip(`M ${ring.join(' L ')} Z`);
+  it('a cut is charged to the work limit as its vertices times the edges that share their y, which for a clip whose edges all span one band is all of them', () => {
+    const teeth = Array.from({ length: 1000 }, (_, i) => `${10 + (i * 180) / 1000} ${i % 2 === 0 ? 20 : 80}`);
+    const clip = pathClip(`M 10 90 L ${teeth.join(' L ')} L 190 90 Z`);
     const line = stroke(`M 100 50${' L 100 51 L 101 51'.repeat(2500)} L 190 50`);
     const { result, ms } = timed(clipped(clip, line));
     expect(result).toMatch(/^CadGeometryUnavailableError: SVG clip-path work exceeds/);
     expectWithinHangGuard('hostile clip', ms, HOSTILE_GUARD);
     expect(refusal(clipped(clip, stroke('M 100 50 L 100 51 L 190 50')))).toBe('converted');
+  });
+
+  it('a cut is charged for the edges that share the y of each vertex only, so a ring of a thousand edges costs a few edges for each of them', () => {
+    const ring = Array.from({ length: 1000 }, (_, i) => `${100 + 40 * Math.cos((i * 2 * Math.PI) / 1000)} ${50 + 40 * Math.sin((i * 2 * Math.PI) / 1000)}`);
+    const line = stroke(`M 100 50${' L 100 51 L 101 51'.repeat(2500)} L 190 50`);
+    expect(refusal(clipped(pathClip(`M ${ring.join(' L ')} Z`), line))).toBe('converted');
   });
 
   it(`${MAX_ACTIVE_CLIPS} nested clips that each cut leave the line inside all of them`, () => {

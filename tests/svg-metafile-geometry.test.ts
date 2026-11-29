@@ -622,6 +622,15 @@ describe('SVG document model for metafile encoders', () => {
       expect(ringsOf('nonzero')).toEqual([6400]);
     });
 
+    it('cut a fill at a region of rectangles that abut, the frame of a table, as one outer ring and one hole', () => {
+      const bars = 'M 0 0 L 100 0 L 100 20 L 0 20 Z M 80 20 L 100 20 L 100 80 L 80 80 Z M 0 20 L 20 20 L 20 80 L 0 80 Z M 0 80 L 100 80 L 100 100 L 0 100 Z';
+      const frame = `<defs><clipPath id="c"><path d="${bars}"/></clipPath></defs>`;
+      for (const shapes of [emfShapes(`${frame}<g clip-path="url(#c)"><rect x="10" y="10" width="80" height="80" fill="#000"/></g>`), wmfShapes(`${frame}<g clip-path="url(#c)"><rect x="10" y="10" width="80" height="80" fill="#000"/></g>`)]) {
+        // The fill 10..90 keeps the frame between 10..90 and 20..80: 6400 less 3600.
+        expect(filledShapes(shapes).flatMap((shape) => shape.rings.map(areaOf)).sort((a, b) => b - a)).toEqual([6400, 3600]);
+      }
+    });
+
     it('keep a stroke that runs along the edge of its own curved clip whole, where the clipper drops some segments of a path on its edge', () => {
       const drawn =
         '<g clip-path="url(#c)"><circle cx="50" cy="50" r="30" fill="none" stroke="#0000ff"/><line x1="0" y1="50" x2="100" y2="50" stroke="#ff0000"/></g>';
