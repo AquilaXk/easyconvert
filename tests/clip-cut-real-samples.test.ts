@@ -96,4 +96,35 @@ describe.skipIf(toolsMissing)('real pages under a clip that is not one convex po
       CONVERSION_TIMEOUT_MS
     );
   }
+
+  it(
+    'gd-070040.pdf page 39 EMF preserves all four black outer-box border rectangles at 1/16 px logical precision',
+    async (ctx) => {
+      const { bytes } = await requireRealworldSample(ctx, 'gd-070040.pdf');
+      const emf = await onlyPage((await dispatchConversion(bytes, 'pdf', 'emf', { pages: '39' }, 'gd-070040.pdf')).buffer);
+      // Walk EMR_CREATEBRUSHINDIRECT (39) and EMR_POLYGON16 (86) to confirm all four outer-box borders are solid black at 10 logical units (0.625 CSS px, matching the PDF 0.48 pt fill).
+      let brushRgb = -1;
+      const blackBars: Array<{ w: number; h: number }> = [];
+      for (let at = 0; at + 8 <= emf.length; at += emf.readUInt32LE(at + 4)) {
+        const type = emf.readUInt32LE(at);
+        if (type === 39) brushRgb = emf.readUInt32LE(at + 16);
+        if (type === 86 && brushRgb === 0 && emf.readUInt32LE(at + 24) === 4) {
+          let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let k = 0; k < 4; k++) {
+            const x = emf.readInt16LE(at + 28 + k * 4);
+            const y = emf.readInt16LE(at + 30 + k * 4);
+            x0 = Math.min(x0, x);
+            y0 = Math.min(y0, y);
+            x1 = Math.max(x1, x);
+            y1 = Math.max(y1, y);
+          }
+          if (x1 - x0 > 5000 || y1 - y0 > 4000) blackBars.push({ w: x1 - x0, h: y1 - y0 });
+        }
+      }
+      // Top bar (~9226 x 10), bottom bar (~9216 x 10), left bar (10 x ~5799), right bar (10 x ~5799).
+      expect(blackBars.filter((b) => b.w > 9000 && b.h === 10)).toHaveLength(2);
+      expect(blackBars.filter((b) => b.h > 5000 && b.w === 10)).toHaveLength(2);
+    },
+    CONVERSION_TIMEOUT_MS
+  );
 });

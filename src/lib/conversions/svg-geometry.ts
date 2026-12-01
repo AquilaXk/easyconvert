@@ -6,6 +6,7 @@ import { ExtentBox, type PixelRect, type RasterRegions } from './svg-raster-regi
 import { isDrawnPicture, isFullyTransparent, type LeftOutPictures } from './svg-picture';
 import { ActiveClips, ClipWork } from './svg-clip-region';
 import { GradientPaints } from './svg-gradient';
+import { PatternPaints } from './svg-pattern';
 import { parseLength, requireFinite, rootUnitPx } from './svg-length';
 import { createPageClipCheck, type ClipNode } from './svg-page-clip';
 import { CHAR_SLASH, MAX_SVG_INPUT_CHARS, endOfMarkup, endOfTag, malformedXml, scanXmlTags, skipNonElementMarkup } from './svg-xml';
@@ -1103,6 +1104,8 @@ interface RenderState {
   clips: ActiveClips;
   /** The gradients a metafile writer draws as stepped polygons; none for a DXF, which paints no area. */
   gradients: GradientPaints | undefined;
+  /** The tiling patterns a metafile writer expands into clipped vector tiles; none for a DXF. */
+  patterns: PatternPaints | undefined;
 }
 
 /** Upper bound on rendered nodes, so nested <use> fan-out cannot explode. */
@@ -1195,12 +1198,12 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
       `Stroked SVG <${node.name}> under a non-uniform scale or skew is not supported: a metafile pen has one width.`
     );
   }
-  const paintGradient = node.name !== 'line' ? gradientPainter(ctx, state) : undefined;
+  const paintServer = node.name !== 'line' ? (gradientPainter(ctx, state) ?? patternPainter(ctx, state)) : undefined;
   const element: SvgGeometryElement = {
     subpaths: deviceSubpaths,
     isClosed: shape.isClosed,
     fillable: node.name !== 'line',
-    fill: paintGradient ? GRADIENT_PLACEHOLDER_FILL : resolvePaint(ctx.fill, ctx.color, 'fill'),
+    fill: paintServer ? GRADIENT_PLACEHOLDER_FILL : resolvePaint(ctx.fill, ctx.color, 'fill'),
     fillRule,
     stroke,
     strokeWidth: strokeWidth * lengthScale,
@@ -1209,20 +1212,69 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
     strokeMiterlimit: parseSvgNumber(ctx.strokeMiterlimit, 'stroke-miterlimit'),
     strokeDash: stroke && ctx.dashArray && lengthScale > 0 ? devicePattern(ctx.dashArray, lengthScale, ctx.strokeLinecap.trim() !== 'butt') : null,
   };
-  const parts = paintGradient && element.stroke ? [{ ...element, stroke: null }, { ...element, fill: null }] : [element];
+  const parts = paintServer && element.stroke ? [{ ...element, stroke: null }, { ...element, fill: null }] : [element];
   const drawn = hiding.length === 0 ? parts : parts.flatMap((part) => state.clips.cutElement(part, hiding, state.pens, state.vertices));
-  state.elements.push(...(paintGradient ? drawn.flatMap((part) => (part.fill ? paintGradient(part) : [part])) : drawn));
+  state.elements.push(...(paintServer ? drawn.flatMap((part) => (part.fill ? paintServer(part) : [part])) : drawn));
 }
 
-/** The fill of an element whose paint is a gradient, until the steps replace it: each piece that still has a fill is painted by the gradient. */
+/** The fill of an element whose paint is a paint server, until the expanded pieces replace it. */
 const GRADIENT_PLACEHOLDER_FILL: RgbColor = { r: 0, g: 0, b: 0 };
+
+function subpathsBox(subpaths: readonly { x: number; y: number }[][]): PixelRect {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const sub of subpaths) {
+    for (const p of sub) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x > x1) x1 = p.x;
+      if (p.y > y1) y1 = p.y;
+    }
+  }
+  return { x0, y0, x1, y1 };
+}
+
+function isAxisAlignedRectCovering(subpath: readonly { x: number; y: number }[], target: PixelRect): boolean {
+  const open = subpath.length > 3 && subpath[0].x === subpath[subpath.length - 1].x && subpath[0].y === subpath[subpath.length - 1].y ? subpath.slice(0, -1) : subpath;
+  if (open.length !== 4) return false;
+  const box = subpathsBox([open]);
+  for (const p of open) {
+    const onX = Math.abs(p.x - box.x0) <= 1e-6 || Math.abs(p.x - box.x1) <= 1e-6;
+    const onY = Math.abs(p.y - box.y0) <= 1e-6 || Math.abs(p.y - box.y1) <= 1e-6;
+    if (!onX || !onY) return false;
+  }
+  return box.x0 <= target.x0 + 1e-6 && box.y0 <= target.y0 + 1e-6 && box.x1 >= target.x1 - 1e-6 && box.y1 >= target.y1 - 1e-6;
+}
+
+/** Returns the colour of an earlier opaque filled rectangle strictly covering `part` with no intervening overlap, or undefined. */
+function uniformBackdropOf(elements: readonly SvgGeometryElement[], part: SvgGeometryElement, regions?: RasterRegions): RgbColor | undefined {
+  const target = subpathsBox(part.subpaths);
+  if (!Number.isFinite(target.x0)) return undefined;
+  if (regions?.rects.some((r) => r.x1 >= target.x0 && r.x0 <= target.x1 && r.y1 >= target.y0 && r.y0 <= target.y1)) return undefined;
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const el = elements[i];
+    const box = subpathsBox(el.subpaths);
+    const pad = el.stroke ? el.strokeWidth / 2 : 0;
+    if (box.x1 + pad < target.x0 || box.x0 - pad > target.x1 || box.y1 + pad < target.y0 || box.y0 - pad > target.y1) continue;
+    if (el.fill && !el.stroke && el.subpaths.length === 1 && isAxisAlignedRectCovering(el.subpaths[0], target)) return el.fill;
+    return undefined;
+  }
+  return undefined;
+}
 
 /** The painter of the gradient an element is filled with, under its matrix, when the page's writer paints gradients and the fill names one; refuses a gradient it cannot step. */
 function gradientPainter(ctx: StyleContext, state: RenderState): ((part: SvgGeometryElement) => SvgGeometryElement[]) | undefined {
   const { gradients } = state;
   if (!gradients?.names(ctx.fill)) return undefined;
   const placement = gradients.place(ctx.fill, ctx.ctm);
-  return (part) => gradients.paint(part, placement);
+  return (part) => gradients.paint(part, placement, uniformBackdropOf(state.elements, part, state.rasterRegions));
+}
+
+/** The painter of a tiling `<pattern>` fill, under its matrix, when the page's writer expands patterns. */
+function patternPainter(ctx: StyleContext, state: RenderState): ((part: SvgGeometryElement) => SvgGeometryElement[]) | undefined {
+  const { patterns } = state;
+  if (!patterns?.names(ctx.fill)) return undefined;
+  const placement = patterns.place(ctx.fill, ctx.ctm);
+  return (part) => patterns.paint(part, placement);
 }
 
 function renderNode(node: SvgNode, parent: StyleContext, state: RenderState): void {
@@ -1390,7 +1442,20 @@ export function parseSvgGeometries(svgContent: string, { bitmapGlyphs = new Bitm
     work
   );
   const gradients = pens === 'metafile' ? new GradientPaints({ ids, transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)) }, vertices, work) : undefined;
-  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips, gradients };
+  const patterns =
+    pens === 'metafile'
+      ? new PatternPaints(
+          {
+            ids,
+            declaredOf: (node) => declaredProperties(node.attrs, node.name, sheet),
+            shapeOf: (node) => shapeGeometry(node.name, node.attrs, vertices),
+            transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)),
+          },
+          vertices,
+          work
+        )
+      : undefined;
+  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips, gradients, patterns };
   indexIds(root, state.ids, parents);
   if (declared.get('display') !== 'none') renderChildren(root, rootCtx, state);
   return { width: viewport.width, height: viewport.height, unitPx: rootUnitPx(root.attrs), elements: state.elements };

@@ -308,4 +308,45 @@ describe('a page of gradients written by the metafile writers', () => {
     const boxed = Buffer.from(page('<rect x="10" y="10" width="180" height="80" fill="url(#g)"/>', '<linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>'));
     expect(readMetafilePage(boxed, 'emf').regions).toHaveLength(1);
   });
+
+  it('clips zero-opacity gradient wings cleanly without assuming a backdrop colour', () => {
+    const winged =
+      '<linearGradient id="w" gradientUnits="userSpaceOnUse" x1="50" y1="0" x2="150" y2="0">' +
+      '<stop offset="0" stop-color="#000" stop-opacity="0"/>' +
+      '<stop offset="0" stop-color="#ff0000" stop-opacity="1"/>' +
+      '<stop offset="1" stop-color="#0000ff" stop-opacity="1"/>' +
+      '<stop offset="1" stop-color="#000" stop-opacity="0"/>' +
+      '</linearGradient>';
+    const doc = parseSvgGeometries(page('<rect x="0" y="10" width="200" height="80" fill="url(#w)"/>', winged));
+    expect(paintedAt(doc.elements, 20, 50)).toBeUndefined();
+    expect(paintedAt(doc.elements, 180, 50)).toBeUndefined();
+    expectWithinSteps(paintedAt(doc.elements, 55, 50), [242, 0, 13]);
+    expectWithinSteps(paintedAt(doc.elements, 100, 50), [128, 0, 128]);
+    expectWithinSteps(paintedAt(doc.elements, 145, 50), [13, 0, 242]);
+  });
+
+  it('composites a fading gradient over a provably uniform prior opaque backdrop, and refuses when an earlier shape overlaps it', () => {
+    const fading =
+      '<linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="180" y2="0">' +
+      '<stop offset="0" stop-color="#0000ff" stop-opacity="0.8"/>' +
+      '<stop offset="1" stop-color="#ff0000" stop-opacity="0.2"/>' +
+      '</linearGradient>';
+    const overWhite = parseSvgGeometries(
+      page('<rect x="0" y="0" width="200" height="100" fill="#ffffff"/><rect x="20" y="10" width="160" height="80" fill="url(#fade)"/>', fading)
+    );
+    // At t = 0.5 (x = 100): c = (127.5, 0, 127.5), a = 0.5 over white (255, 255, 255) => (191.25, 127.5, 191.25).
+    expectWithinSteps(paintedAt(overWhite.elements, 100, 50), [191.25, 127.5, 191.25]);
+    // At t = 0 (x = 21): a = 0.8 of blue over white => (51, 51, 255).
+    expectWithinSteps(paintedAt(overWhite.elements, 21, 50), [54, 52, 253]);
+
+    // An intervening stroke across the gradient makes the backdrop non-uniform, so it must refuse to bitmap fallback.
+    const obstructed = page(
+      '<rect x="0" y="0" width="200" height="100" fill="#ffffff"/>' +
+        '<line x1="20" y1="50" x2="180" y2="50" stroke="#000000" stroke-width="2"/>' +
+        '<rect x="20" y="10" width="160" height="80" fill="url(#fade)"/>',
+      fading
+    );
+    expect(() => parseSvgGeometries(obstructed)).toThrow(UnsupportedOptionError);
+    expect(() => parseSvgGeometries(obstructed)).toThrow(/paint server/);
+  });
 });

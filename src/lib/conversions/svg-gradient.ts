@@ -1,7 +1,7 @@
 import { UnsupportedOptionError } from '../types';
 import type { AffineMatrix } from './svg-geometry';
 import { resolvePaint, type RgbColor } from './svg-paint';
-import { buildRamp, colourAt, isOpaqueOver, MAX_STEPS, stepsBetween, type Ramp, type RampStop, type Steps } from './svg-gradient-ramp';
+import { buildRamp, colourAt, compositeRampOver, isOpaqueOver, MAX_STEPS, stepsBetween, zeroOpacityOpaqueSpan, type Ramp, type RampStop, type Steps } from './svg-gradient-ramp';
 import { cutByDisc, cutByHalfPlane, cutWithPolygon, discCorners, halfPlaneCorners, newScratch, RING_STRIDE, sidesWithin, type CutResult, type CutScratch, type DiscPolygon, type FlatRing, type SpaceMaps, type WorkCount } from './svg-gradient-cut';
 import type { PolygonFillRule } from './svg-clip-polygons';
 
@@ -294,15 +294,33 @@ export class GradientPaints {
    * The elements that paint `element` (a filled shape, its fill replaced by the gradient) in steps: the shape in the first step's
    * colour, then what lies past each step's edge in that step's colour. The vertices the pieces add and the points the cuts test
    * are charged to the document; a shape that needs more than is left is refused, with nothing drawn of it.
+   *
+   * If a gradient has non-opaque stops over the shape:
+   * - zero-opacity wings outside a single opaque stretch are clipped away cleanly with no backdrop assumption;
+   * - semi-transparent stops are composited over `backdrop` only when the caller proved a uniform opaque backdrop covers the shape.
    */
-  paint<T extends SteppedElement>(element: T, placement: GradientPlacement): T[] {
+  paint<T extends SteppedElement>(element: T, placement: GradientPlacement, backdrop?: RgbColor): T[] {
     const working = workingRings(element, placement);
     if (working.rings.length === 0) return [];
     const { gradient } = placement;
     const reach = gradient.kind === 'linear' ? linearReach(gradient, working, placement) : radialReach(gradient, working, placement);
-    if (!isOpaqueOver(gradient.ramp, reach.from, reach.to)) throw refusal(placement.value, 'a stop is not opaque where the shape is');
-    if (reach.solid) return [withFill(element, element.subpaths, colourAt(gradient.ramp, reach.from))];
-    const steps = stepsBetween(gradient.ramp, reach.from, reach.to, Math.min(MAX_STEPS, Math.max(1, Math.ceil(reach.pixels))));
+    let ramp = gradient.ramp;
+    if (!isOpaqueOver(ramp, reach.from, reach.to)) {
+      const span = zeroOpacityOpaqueSpan(ramp, reach.from, reach.to);
+      if (span !== null && this.clipToOpaqueSpan(gradient, working, placement, reach, span)) {
+        if (working.rings.length === 0) return [];
+        ramp = span.ramp;
+      } else if (backdrop !== undefined) {
+        ramp = compositeRampOver(ramp, [backdrop.r, backdrop.g, backdrop.b]);
+      } else {
+        throw refusal(placement.value, 'a stop is not opaque where the shape is');
+      }
+    }
+    if (reach.solid) {
+      const subpaths = working.rings.map(closedRing);
+      return [withFill(element, subpaths as T['subpaths'], colourAt(ramp, reach.from))];
+    }
+    const steps = stepsBetween(ramp, reach.from, reach.to, Math.min(MAX_STEPS, Math.max(1, Math.ceil(reach.pixels))));
     const shape = gradient.kind === 'linear' ? linearShape(gradient, steps, working) : radialShape(gradient, steps, working, placement.scale);
     const order = steps.starts.map((_, k) => (gradient.kind === 'linear' ? k : steps.starts.length - 1 - k));
     let pieces: Piece[];
@@ -315,6 +333,44 @@ export class GradientPaints {
     this.work.charge(working.work.points);
     const painted = pieces.map((piece) => withFill(element, piece.subpaths, piece.colour));
     return painted.map((step, k) => (k === 0 ? step : { ...step, stepOf: painted[0] }));
+  }
+
+  /** Clips `working.rings` to `[span.from, span.to]` when zero-opacity wings surround an opaque stretch; returns false if radial inner hole is needed. */
+  private clipToOpaqueSpan(gradient: Gradient, working: Working, placement: GradientPlacement, reach: Reach, span: { from: number; to: number }): boolean {
+    if (span.from > span.to) {
+      working.rings = [];
+      return true;
+    }
+    if (gradient.kind === 'linear') {
+      const len2 = gradient.vx * gradient.vx + gradient.vy * gradient.vy;
+      if (len2 === 0) return false;
+      const [a, b, c] = [gradient.vx / len2, gradient.vy / len2, -(gradient.x * gradient.vx + gradient.y * gradient.vy) / len2];
+      const clipPlane = (pa: number, pb: number, pc: number): void => {
+        const res = cutRings(working, { cut: (ring, out) => cutByHalfPlane(ring, out, pa, pb, pc, working.work), corners: (rings) => halfPlaneCorners(rings, pa, pb, pc) }, 0);
+        if (working.work.points > this.work.remaining) throw refusal(placement.value, 'the steps need more work than the page has left');
+        working.free.push(...res.retired);
+        working.rings = res.next;
+      };
+      if (span.from > reach.from) clipPlane(a, b, c - span.from);
+      if (working.rings.length > 0 && span.to < reach.to) clipPlane(-a, -b, span.to - c);
+      reach.from = Math.max(reach.from, span.from);
+      reach.to = Math.min(reach.to, span.to);
+      return true;
+    }
+    if (span.from > reach.from || !(span.to < reach.to) || !(span.to > 0)) return false;
+    const [dx, dy] = [gradient.cx - gradient.fx, gradient.cy - gradient.fy];
+    const disc: DiscPolygon = {
+      x: gradient.fx + span.to * dx,
+      y: gradient.fy + span.to * dy,
+      radius: span.to * gradient.r,
+      sides: sidesWithin(span.to * gradient.r * placement.scale, TOLERANCE_PIXELS),
+    };
+    const res = cutRings(working, { cut: (ring, out) => cutByDisc(ring, out, disc, working.scratch, working.work), corners: () => discCorners(disc) }, 0);
+    if (working.work.points > this.work.remaining) throw refusal(placement.value, 'the steps need more work than the page has left');
+    working.free.push(...res.retired);
+    working.rings = res.next;
+    reach.to = span.to;
+    return true;
   }
 
   /**

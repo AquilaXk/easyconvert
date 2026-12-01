@@ -38,6 +38,12 @@ const CASES: readonly PageCase[] = [
   { id: 'gd-499819.pdf', extension: 'pdf', page: 14, what: 'gradient bars of a chart, two regions before', pictures: 0, emfBytesBelow: 450_000 },
   { id: 'govdocs1-000618.pdf', extension: 'pdf', page: 1, what: 'a gradient band under text', pictures: 0, emfBytesBelow: 650_000 },
   { id: 'gd-499819.pdf', extension: 'pdf', page: 35, what: 'a gradient fill under a clip (policy 475), with its pictures', pictures: 2, emfBytesBelow: 450_000 },
+  // Tiling patterns (policy 482): Poppler 8x8 bilevel stipple masks, pure-vector hatching, and opaque 2-colour PNG tiles.
+  { id: 'govdocs1-000012.pdf', extension: 'pdf', page: 1, what: '22 dotted table rules (61% page bitmap, 1.25 MB before)', pictures: 0, emfBytesBelow: 750_000 },
+  { id: 'govdocs1-004701.pdf', extension: 'pdf', page: 20, what: 'rotated striped rule pattern', pictures: 0, emfBytesBelow: 300_000 },
+  { id: 'cc-4000041.pdf', extension: 'pdf', page: 13, what: 'diagonally hatched cross-section tile', pictures: 0, emfBytesBelow: 500_000 },
+  { id: 'govdocs1-002731.pdf', extension: 'pdf', page: 11, what: 'three 2-colour stippled boxes plus two photographs (5 bitmaps before)', pictures: 2, emfBytesBelow: 900_000 },
+  { id: 'govdocs1-000324.pdf', extension: 'pdf', page: 3, what: 'vector diagonal hatch and bilevel stipple tiles beside dashed strokes', pictures: 1, emfBytesBelow: 550_000 },
 ];
 
 /** The number of bitmap records of an EMF or WMF file, found by walking its records. */

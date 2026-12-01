@@ -118,6 +118,86 @@ export function isOpaqueOver(ramp: Ramp, from: number, to: number): boolean {
   return true;
 }
 
+/**
+ * When a non-opaque ramp over `[from, to]` has only `opacity === 0` outside a single contiguous opaque (`opacity === 1`) stretch
+ * (e.g. Poppler's `/Extend [false false]` zero-opacity wings), returns that opaque sub-interval (`from > to` when wholly invisible)
+ * together with a clean opaque sub-ramp containing only the opaque stops so invisible jumps never skew colour lookup or step density.
+ * Returns null if any reached stop has intermediate opacity (`0 < opacity < 1`) or if opaque bands are disconnected.
+ */
+export function zeroOpacityOpaqueSpan(ramp: Ramp, from: number, to: number): { from: number; to: number; ramp: Ramp } | null {
+  const last = ramp.offsets.length - 1;
+  let opFrom = Infinity;
+  let opTo = -Infinity;
+  const include = (a: number, b: number, opA: number, opB: number): boolean => {
+    if (b <= a) return true;
+    if (opA === 0 && opB === 0) return true;
+    if (opA !== 1 || opB !== 1) return false;
+    if (opTo >= opFrom && a > opTo) return false;
+    opFrom = Math.min(opFrom, a);
+    opTo = Math.max(opTo, b);
+    return true;
+  };
+  if (from < ramp.offsets[0] && !include(from, Math.min(to, ramp.offsets[0]), ramp.opacities[0], ramp.opacities[0])) return null;
+  for (let k = 0; k < last; k++) {
+    const segA = Math.max(from, ramp.offsets[k]);
+    const segB = Math.min(to, ramp.offsets[k + 1]);
+    if (segB > segA && !include(segA, segB, ramp.opacities[k], ramp.opacities[k + 1])) return null;
+  }
+  if (to > ramp.offsets[last] && !include(Math.max(from, ramp.offsets[last]), to, ramp.opacities[last], ramp.opacities[last])) return null;
+  if (opFrom > opTo) return { from: 1, to: 0, ramp };
+  const opaqueStops: RampStop[] = [];
+  for (let k = 0; k <= last; k++) {
+    if (ramp.opacities[k] !== 1) continue;
+    const off = ramp.offsets[k];
+    const inSpan = off >= opFrom && off <= opTo;
+    const bracketsStart = k < last && off < opFrom && ramp.offsets[k + 1] > opFrom;
+    const bracketsEnd = k > 0 && ramp.offsets[k - 1] < opTo && off > opTo;
+    if (inSpan || bracketsStart || bracketsEnd) {
+      opaqueStops.push({ offset: off, rgb: [ramp.channels[k * CHANNELS], ramp.channels[k * CHANNELS + 1], ramp.channels[k * CHANNELS + 2]], opacity: 1 });
+    }
+  }
+  if (opaqueStops.length === 0) return null;
+  return { from: opFrom, to: opTo, ramp: buildRamp(opaqueStops) };
+}
+
+/** Maximum subdivisions inserted between two stops when both colour and opacity vary together (quadratic compositing curve). */
+const MAX_COMPOSITE_SUBDIVISIONS = 16;
+const COMPOSITE_ERROR_LEVELS = 0.5;
+
+/**
+ * Composites a ramp with stop opacities over a known uniform opaque `backdrop`, subdividing any stop interval where both
+ * colour and opacity change so the resulting opaque piecewise-linear ramp stays within 0.5/255 of exact alpha compositing.
+ */
+export function compositeRampOver(ramp: Ramp, backdrop: readonly [number, number, number]): Ramp {
+  const stops: RampStop[] = [];
+  const mixOver = (rgb: readonly [number, number, number], alpha: number): [number, number, number] => [
+    alpha * rgb[0] + (1 - alpha) * backdrop[0],
+    alpha * rgb[1] + (1 - alpha) * backdrop[1],
+    alpha * rgb[2] + (1 - alpha) * backdrop[2],
+  ];
+  const last = ramp.offsets.length - 1;
+  for (let k = 0; k <= last; k++) {
+    const c0: [number, number, number] = [ramp.channels[k * CHANNELS], ramp.channels[k * CHANNELS + 1], ramp.channels[k * CHANNELS + 2]];
+    const a0 = Math.min(1, Math.max(0, ramp.opacities[k]));
+    stops.push({ offset: ramp.offsets[k], rgb: mixOver(c0, a0), opacity: 1 });
+    if (k === last || ramp.offsets[k + 1] <= ramp.offsets[k]) continue;
+    const c1: [number, number, number] = [ramp.channels[(k + 1) * CHANNELS], ramp.channels[(k + 1) * CHANNELS + 1], ramp.channels[(k + 1) * CHANNELS + 2]];
+    const a1 = Math.min(1, Math.max(0, ramp.opacities[k + 1]));
+    const maxDeltaC = Math.max(Math.abs(c1[0] - c0[0]), Math.abs(c1[1] - c0[1]), Math.abs(c1[2] - c0[2]));
+    const midError = 0.25 * Math.abs(a1 - a0) * maxDeltaC;
+    if (midError <= COMPOSITE_ERROR_LEVELS) continue;
+    const subs = Math.min(MAX_COMPOSITE_SUBDIVISIONS, Math.ceil(Math.sqrt(midError / COMPOSITE_ERROR_LEVELS)));
+    for (let s = 1; s < subs; s++) {
+      const u = s / subs;
+      const offset = ramp.offsets[k] + u * (ramp.offsets[k + 1] - ramp.offsets[k]);
+      const cu: [number, number, number] = [c0[0] + u * (c1[0] - c0[0]), c0[1] + u * (c1[1] - c0[1]), c0[2] + u * (c1[2] - c0[2])];
+      const au = a0 + u * (a1 - a0);
+      stops.push({ offset, rgb: mixOver(cu, au), opacity: 1 });
+    }
+  }
+  return buildRamp(stops);
+}
+
 /** A gradient cut into steps: the offset at which each step starts (the first at the lowest offset painted) and each step's colour. */
 export interface Steps {
   starts: number[];
