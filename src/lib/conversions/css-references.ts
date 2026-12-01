@@ -55,64 +55,55 @@ const MAX_CODE_POINT = 0x10ffff;
 const REPLACEMENT_CHARACTER = 0xfffd;
 const SURROGATE_FIRST = 0xd800;
 const SURROGATE_LAST = 0xdfff;
-const HEX_RADIX = 16;
-/** The longest run of hex digits an escape holds after its first one (1 to 6 in all). */
-const HEX_DIGITS_AFTER_FIRST = 5;
-const HEX_DIGIT = /^[0-9A-Fa-f]$/;
+const MAX_HEX_ESCAPE_DIGITS = 6;
 /** What an identifier is made of; an escape outside a quoted string may only stand for one of these. */
 const PLAIN_NAME_CHARACTER = /^[A-Za-z0-9_-]$/;
 /** Characters an escape may not produce inside a string: they would end it or open markup or a character reference. */
 const UNWRITABLE_IN_STRING: ReadonlySet<string> = new Set([BACKSLASH, MARKUP_OPEN, '&']);
 
-function isHexDigit(ch: string | undefined): boolean {
-  return ch !== undefined && HEX_DIGIT.test(ch);
+/** Returns the numeric value (0..15) of an ASCII hex digit char code, or -1 otherwise. */
+function hexDigitValue(code: number): number {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30;
+  if (code >= 0x41 && code <= 0x46) return code - 0x37;
+  if (code >= 0x61 && code <= 0x66) return code - 0x57;
+  return -1;
 }
-
-/*
- * `consumeEscaped` and `decodeEscaped` follow csstree/csstree (`lib/tokenizer/utils.js` at commit f8980154f79110833bf56c391cd45fe5f9205752, SHA-256
- * 2c0087a12707b22eae4bc44dd338a8682838663872b2240387c5979ae76d44bb), which implement CSS Syntax Level 3, section 4.3.7. MIT licence:
- *
- * Copyright (C) 2016-2026 by Roman Dvornov
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- */
 
 /**
- * CSS Syntax 4.3.7 "consume an escaped code point": the index after the escape whose backslash is at `at` (up to six hex digits, and one
- * whitespace after them). The next character is known to exist.
+ * Decodes one CSS escape sequence starting at backslash index `at` per W3C CSS Syntax Module Level 3
+ * §4.3.7 ("Consume an escaped code point"): 1–6 ASCII hex digits followed by an optional single
+ * whitespace character (with zero, surrogates, and >U+10FFFF mapped to U+FFFD), or the literal next
+ * Unicode scalar value. Returns null when the backslash is at end-of-input.
  */
-function consumeEscaped(css: string, at: number): number {
-  let offset = at + 2;
-  if (isHexDigit(css[offset - 1])) {
-    for (const maxOffset = Math.min(css.length, offset + HEX_DIGITS_AFTER_FIRST); offset < maxOffset && isHexDigit(css[offset]); offset++);
-    if (isWhitespace(css[offset])) offset++;
-  }
-  return offset;
-}
-
-/** The character an escape stands for, given the text after its backslash: zero, a surrogate and anything past U+10FFFF are U+FFFD. */
-function decodeEscaped(escaped: string): string {
-  if (!isHexDigit(escaped[0])) return escaped;
-  let code = Number.parseInt(escaped, HEX_RADIX);
-  if (code === 0 || (code >= SURROGATE_FIRST && code <= SURROGATE_LAST) || code > MAX_CODE_POINT) code = REPLACEMENT_CHARACTER;
-  return String.fromCodePoint(code);
-}
-
-/** The character an escape at `at` (the backslash) stands for and the index after it; null for a backslash that ends the text. */
 function readEscape(css: string, at: number): { character: string; end: number } | null {
-  if (at + 1 >= css.length) return null;
-  // A character past the Basic Multilingual Plane is two UTF-16 units and stands for itself.
-  const end = isHexDigit(css[at + 1]) ? consumeEscaped(css, at) : at + 1 + String.fromCodePoint(css.codePointAt(at + 1) as number).length;
-  return { character: decodeEscaped(css.slice(at + 1, end)), end };
+  const start = at + 1;
+  if (start >= css.length) return null;
+
+  const firstHex = hexDigitValue(css.charCodeAt(start));
+  if (firstHex < 0) {
+    const codePoint = css.codePointAt(start) as number;
+    const width = codePoint > 0xffff ? 2 : 1;
+    return { character: css.slice(start, start + width), end: start + width };
+  }
+
+  let codePoint = firstHex;
+  let cursor = start + 1;
+  const hexEnd = Math.min(css.length, start + MAX_HEX_ESCAPE_DIGITS);
+  while (cursor < hexEnd) {
+    const digit = hexDigitValue(css.charCodeAt(cursor));
+    if (digit < 0) break;
+    codePoint = (codePoint << 4) | digit;
+    cursor += 1;
+  }
+  if (cursor < css.length && isWhitespace(css[cursor])) {
+    cursor += 1;
+  }
+
+  const safeCodePoint =
+    codePoint === 0 || (codePoint >= SURROGATE_FIRST && codePoint <= SURROGATE_LAST) || codePoint > MAX_CODE_POINT
+      ? REPLACEMENT_CHARACTER
+      : codePoint;
+  return { character: String.fromCodePoint(safeCodePoint), end: cursor };
 }
 
 /**

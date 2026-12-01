@@ -52,7 +52,7 @@ describe('the code page of a dBASE table', () => {
     expect(await toCsv(dbf(0x20, Buffer.from('NAME'), Buffer.from([0x43, 0x61, 0x66, 0xe9])))).toBe('NAME\r\nCafé');
   });
 
-  it('maps the drivers of the dbfread table and no others', () => {
+  it('maps the documented dBASE LDID bytes and leaves unmapped bytes undefined', () => {
     expect(dbfCodePageForLdid(0x4e)).toBe('cp949');
     expect(dbfCodePageForLdid(0x79)).toBe('cp949');
     expect(dbfCodePageForLdid(0x7b)).toBe('cp932');

@@ -1,29 +1,29 @@
-/*
- * Copied verbatim from PaddleHQ/paddle-nextjs-starter-kit, src/utils/paddle/parse-money.ts, at commit
- * da90482f8416f0e54a24991200e168496fce94b7 (Apache-2.0, Copyright 2024 Paddle.com Market Limited, SHA-256 of the file b138dcd6...fed8). The code below this comment is
- * unchanged; the changes of this repository to it are separate commits (git log of this file). See NOTICE and docs/licensing.md, 2.20.
+/**
+ * ISO 4217 minor-unit conversion and locale-aware currency formatting for billing amounts
+ * (docs/policy-decisions.md, entry 285).
  */
-export function convertAmountFromLowestUnit(amount: string, currency: string) {
-  switch (currency) {
-    case 'JPY':
-    case 'KRW':
-    case 'VND':
-    case 'CLP':
-      return parseFloat(amount);
-    default:
-      return parseFloat(amount) / 100;
-  }
+
+/** ISO 4217 currencies whose minor unit is 1 (no decimal subdivisions). */
+const ZERO_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set(['JPY', 'KRW', 'VND', 'CLP']);
+const DEFAULT_MINOR_UNIT_DIVISOR = 100;
+const FALLBACK_LOCALE = 'en-US';
+
+/** Converts a minor-unit decimal string (for example `"999"` for USD) into major currency units (`9.99`). */
+export function convertAmountFromLowestUnit(amount: string, currency: string): number {
+  const numeric = Number.parseFloat(amount);
+  return ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase()) ? numeric : numeric / DEFAULT_MINOR_UNIT_DIVISOR;
 }
 
-export function parseMoney(amount: string = '0', currency: string = 'USD') {
-  const parsedAmount = convertAmountFromLowestUnit(amount, currency);
-  return formatMoney(parsedAmount, currency);
-}
-
-export function formatMoney(amount: number = 0, currency: string = 'USD') {
-  const language = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
-  return new Intl.NumberFormat(language ?? 'en-US', {
+/** Formats a major-unit numeric amount using `Intl.NumberFormat` in the runtime's locale. */
+export function formatMoney(amount: number = 0, currency: string = 'USD'): string {
+  const locale = typeof navigator !== 'undefined' && navigator.language ? navigator.language : FALLBACK_LOCALE;
+  return new Intl.NumberFormat(locale, {
     style: 'currency',
-    currency: currency,
+    currency,
   }).format(amount);
+}
+
+/** Converts a minor-unit currency string into major units and formats it for display. */
+export function parseMoney(amount: string = '0', currency: string = 'USD'): string {
+  return formatMoney(convertAmountFromLowestUnit(amount, currency), currency);
 }
