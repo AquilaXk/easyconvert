@@ -1034,6 +1034,7 @@
   "tests/pdf-text-reading-order.test.ts": 0.2,
   "tests/pdf-text-real-samples.test.ts": 50.1,
   "tests/pdf-text-standard-glyph-order.test.ts": 4.4,
+  "tests/pdf-text-symbol-order.test.ts": 1.0,
   "tests/pdf-text-thread-start.test.ts": 1.7,
   "tests/pdf-text-type3-figure-page.test.ts": 0.8,
   "tests/pdf-text-unmapped-glyphs.test.ts": 2,

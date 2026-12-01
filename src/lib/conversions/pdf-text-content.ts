@@ -1,6 +1,7 @@
 import { BLACK, GlyphColours, ItemColours, parseColour, type Rgb } from './pdf-content-colours';
 import { extentOf, isLightColour, markFillBehindLightText, ShapeCollector, type Paint, type Subpath } from './pdf-content-shapes';
 import { hasUnmappedGlyphs, recoverUnmappedGlyphs, type RecoverableFont } from './pdf-glyph-recovery';
+import { mapOpenSymbolAccent } from './pdf-opensymbol-map';
 import { ImageExtractor, type ImageSource } from './pdf-text-images';
 import {
   axialShadingGradient,
@@ -164,6 +165,25 @@ function isTextItem(candidate: unknown): candidate is TextItemLike {
 }
 
 const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+/** Leading optional whitespace followed by a Unicode base letter to receive a positioned math accent. */
+const LEADING_BASE_LETTER = /^(\s*\p{L})/u;
+/** Geometric tolerances (multiples of font size) for attaching a standalone OpenSymbol over-accent to its base letter. */
+const ACCENT_BASELINE_TOLERANCE = 0.5;
+const ACCENT_X_TOLERANCE = 0.6;
+const ACCENT_CENTER_PAD = 0.35;
+const ACCENT_MIN_BASE_WIDTH = 0.6;
+const ACCENT_NEIGHBOR_OFFSETS: readonly number[] = [0, 1, -1, -2];
+/** Most positioned accents that may attach to a single text item (prevents hostile combining-mark stacking). */
+const MAX_ACCENTS_PER_ITEM = 4;
+
+interface PendingOpenSymbolAccent {
+  mark: string;
+  x: number;
+  baseline: number;
+  width: number;
+  size: number;
+  itemIndex: number;
+}
 
 /** Maps the private-use bullets of the Symbol and Wingdings families to the characters they draw. */
 export function normalizeSymbolBullets(text: string): string {
@@ -253,6 +273,54 @@ function resolvedFont(page: ContentPage, fontId: string): RecoverableFont | null
   return page.commonObjs.has(fontId) ? (page.commonObjs.get(fontId) as RecoverableFont | null) : null;
 }
 
+function findAccentBaseIndex(accent: PendingOpenSymbolAccent, items: readonly PdfContentItem[], attachedCounts: readonly number[]): number {
+  const accentCenter = accent.x + accent.width / 2;
+  for (const offset of ACCENT_NEIGHBOR_OFFSETS) {
+    const index = accent.itemIndex + offset;
+    const base = items[index];
+    if (base === undefined || base.angled || base.vertical || (attachedCounts[index] ?? 0) >= MAX_ACCENTS_PER_ITEM) continue;
+    const refSize = Math.max(accent.size, base.size);
+    if (refSize <= 0 || Math.abs(accent.baseline - base.baseline) > refSize * ACCENT_BASELINE_TOLERANCE) continue;
+    if (Math.abs(accent.x - base.x) > refSize * ACCENT_X_TOLERANCE) continue;
+    const baseEnd = base.x + Math.max(base.width, refSize * ACCENT_MIN_BASE_WIDTH);
+    if (accentCenter < base.x - refSize * ACCENT_CENTER_PAD || accentCenter > baseEnd + refSize * ACCENT_CENTER_PAD) continue;
+    if (LEADING_BASE_LETTER.test(base.text)) return index;
+  }
+  return -1;
+}
+
+function attachPendingOpenSymbolAccents(
+  pending: readonly PendingOpenSymbolAccent[],
+  items: PdfContentItem[],
+  itemCandidates: TextItemLike[],
+  characters: number,
+  pageNumber: number
+): number {
+  let unmapped = 0;
+  let totalChars = characters;
+  const attachedCounts = new Array<number>(items.length).fill(0);
+  for (const accent of pending) {
+    const baseIndex = findAccentBaseIndex(accent, items, attachedCounts);
+    if (baseIndex < 0) {
+      unmapped++;
+      continue;
+    }
+    totalChars += accent.mark.length;
+    if (totalChars > PDF_TEXT_MAX_CHARS_PER_PAGE) throw pageCharactersError(pageNumber);
+    const base = items[baseIndex];
+    const insertAt = (LEADING_BASE_LETTER.exec(base.text) as RegExpExecArray)[1].length;
+    base.text = base.text.slice(0, insertAt) + accent.mark + base.text.slice(insertAt);
+    itemCandidates[baseIndex].str = base.text;
+    if (base.colors) {
+      for (const stretch of base.colors) {
+        if (stretch.end >= insertAt) stretch.end += accent.mark.length;
+      }
+    }
+    attachedCounts[baseIndex]++;
+  }
+  return unmapped;
+}
+
 /**
  * The items of the page. The glyphs of an item that no Unicode value was found for are read from the names of the font's
  * encoding where they have one and left out (or written as `unmappedMark`) otherwise; `content.items` gets the same text, so
@@ -269,6 +337,8 @@ function textItemsOf(
   const { unmappedMark, colours } = reading;
   checkItemLimits(content, pageNumber);
   const items: PdfContentItem[] = [];
+  const itemCandidates: TextItemLike[] = [];
+  const pendingAccents: PendingOpenSymbolAccent[] = [];
   let unmapped = 0;
   let unmappedType3 = 0;
   // The font of each item, for the pass over a page that is mostly unmapped.
@@ -283,6 +353,16 @@ function textItemsOf(
     let text = normalizeSymbolBullets(candidate.str);
     if (hasUnmappedGlyphs(text)) {
       const font = resolvedFont(page, candidate.fontName);
+      const accentMark =
+        unmappedMark === '' && !vertical && !geometry.angled && text.length === 1 && typeof font?.name === 'string'
+          ? mapOpenSymbolAccent(font.name, text.charCodeAt(0))
+          : undefined;
+      if (accentMark !== undefined) {
+        const [a, b] = candidate.transform;
+        pendingAccents.push({ mark: accentMark, x: geometry.x, baseline: geometry.baseline, width: geometry.width, size: Math.hypot(a, b), itemIndex: items.length });
+        candidate.str = '';
+        continue;
+      }
       const recovered = recoverUnmappedGlyphs(text, font, PDF_TEXT_MAX_CHARS_PER_PAGE - characters, unmappedMark);
       text = recovered.text;
       unmapped += recovered.unmapped;
@@ -310,7 +390,11 @@ function textItemsOf(
       ...(candidate.annotation === true ? { annotation: true } : {}),
       ...(colors ? { colors } : {}),
     });
+    itemCandidates.push(candidate);
     itemFonts.push(candidate.fontName);
+  }
+  if (pendingAccents.length > 0) {
+    unmapped += attachPendingOpenSymbolAccents(pendingAccents, items, itemCandidates, characters, pageNumber);
   }
   if (unmapped > 0 && unmapped > visibleGlyphsOf(items)) markType3Items(page, items, itemFonts);
   return { items, unmapped, unmappedType3 };

@@ -30,6 +30,15 @@ const ALPHANUMERIC = /^[0-9A-Za-z]$/;
 const WIDTH_TOLERANCE = 0.13;
 const MIN_CHECKED = 10;
 const MIN_MATCHING_SHARE = 0.9;
+/** Advent 3B2 math-symbol Type 1 font (`AdvP4C4E74`, OMS/MTSY slots `C0` = minus, `C1` = periodcentered). */
+const ADVP_MATH_SYMBOL_FONT = /^AdvP4C4E74$/;
+const ADVP_MAX_DIFFERENCES = 4096;
+const ADVP_SIMPLE_CODES = 0x100;
+const ADVP_WIDTH_TOLERANCE = 15;
+const ADVP_SLOT_MAP: ReadonlyMap<string, readonly [codePoint: number, expectedWidth: number]> = new Map([
+  ['C0', [0x2212, 770]], // MINUS SIGN (OMS slot 0 / MTSY minus)
+  ['C1', [0x00b7, 270]], // MIDDLE DOT (OMS slot 1 / MTSY periodcentered)
+]);
 
 /** The slice of a simple font dictionary this reading needs. */
 export interface GlyphNumberFont {
@@ -92,4 +101,36 @@ export function glyphNumberTexts(font: GlyphNumberFont): CodeText[] {
   }
   if (checked < MIN_CHECKED || matching < checked * MIN_MATCHING_SHARE) return [];
   return listed.map(({ code }): CodeText => [code, code + GLYPH_TO_CHARACTER]);
+}
+
+/** Whether `baseFont` (subset tag or not) names the Advent 3B2 math-symbol Type 1 font `AdvP4C4E74`. */
+export function isAdvpMathSymbolFont(baseFont: string | null): boolean {
+  return baseFont !== null && ADVP_MATH_SYMBOL_FONT.test(baseFont.replace(SUBSET_TAG, ''));
+}
+
+/**
+ * Width-verified `/ToUnicode` entries for the Advent 3B2 math-symbol Type 1 font `AdvP4C4E74`
+ * (`C0` = minus U+2212 at ~770 em, `C1` = middle dot U+00B7 at ~270 em), skipping codes already
+ * covered by the font's own `/ToUnicode` stream. Fails closed when any slot's width disagrees.
+ */
+export function advpMathSymbolTexts(font: GlyphNumberFont, covered?: (code: number) => boolean): CodeText[] {
+  if (!isAdvpMathSymbolFont(font.baseFont)) return [];
+  if (font.differences === null || font.differences.length > ADVP_MAX_DIFFERENCES) return [];
+  if (font.firstChar === null || font.widths === null) return [];
+  const entries: CodeText[] = [];
+  let code = 0;
+  for (const item of font.differences) {
+    if (typeof item === 'number') {
+      code = item;
+      continue;
+    }
+    const current = code++;
+    if (typeof item !== 'string' || current < 0 || current >= ADVP_SIMPLE_CODES) continue;
+    const slot = ADVP_SLOT_MAP.get(item);
+    if (slot === undefined || covered?.(current) === true) continue;
+    const width = font.widths[current - font.firstChar];
+    if (typeof width !== 'number' || !Number.isFinite(width) || Math.abs(width - slot[1]) > ADVP_WIDTH_TOLERANCE) return [];
+    entries.push([current, slot[0]]);
+  }
+  return entries.sort((first, second) => first[0] - second[0]);
 }

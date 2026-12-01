@@ -47,13 +47,33 @@ describe('the catalogue name of a glyph in a pi font', () => {
     expect(piGlyphNameToText('H11270', 'MathematicalPi-Six')).toBe('\u226a');
   });
 
+  it('writes the glyph the table calls a double overline as equals (govdocs1-002737.pdf)', () => {
+    expect(piGlyphNameToText('H33527', 'MathematicalPi-Five')).toBe('=');
+  });
+
+  it('maps visually verified catalogue names absent from MathematicalPi.dat across pi families', () => {
+    expect(piGlyphNameToText('H20848', 'Universal-GreekwithMathPi')).toBe('∫');
+    expect(piGlyphNameToText('H11509', 'Universal-GreekwithMathPi')).toBe('∂');
+    expect(piGlyphNameToText('H18528', 'Universal-NewswithCommPi')).toBe('⋅');
+    expect(piGlyphNameToText('H17039', 'MathematicalPi-Six')).toBe('■');
+    expect(piGlyphNameToText('H20879', 'MathematicalPi-Three')).toBe('|');
+    expect(piGlyphNameToText('H20870', 'MathematicalPi-Three')).toBe('|');
+    expect(piGlyphNameToText('H14067', 'Universal-NewswithCommPi')).toBe('‖');
+    expect(piGlyphNameToText('H11341', 'MathematicalPi-One')).toBe('|');
+    expect(piGlyphNameToText('H17015', 'Universal-NewswithCommPi')).toBe('©');
+    expect(piGlyphNameToText('L50776', 'EuropeanPi-Three')).toBe('▶');
+    expect(piGlyphNameToText('L50776', 'Helvetica')).toBeNull();
+  });
+
   it('keeps a base character with its combining mark and the letters that are not Greek', () => {
     expect(piGlyphNameToText('H11325', 'MathematicalPi-Six')).toBe('≦̸');
     expect(piGlyphNameToText('H11928', 'MathematicalPi-Six')).toBe('ℍ');
   });
 
   it('leaves out a glyph that is a combining mark alone, which would attach to the wrong letter', () => {
-    expect(piGlyphNameToText('H33527', 'MathematicalPi-Five')).toBeNull();
+    expect(piGlyphNameToText('H6013', 'MathematicalPi-Five')).toBeNull();
+    expect(piGlyphNameToText('H6023', 'MathematicalPi-Five')).toBeNull();
+    expect(piGlyphNameToText('H11420', 'MathematicalPi-Five')).toBeNull();
   });
 
   it('reads a subset of the family and nothing in another font', () => {
