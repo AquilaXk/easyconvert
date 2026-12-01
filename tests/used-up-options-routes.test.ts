@@ -14,6 +14,7 @@ import { SMALL_REQUEST_BODY_MAX_BYTES } from '../src/lib/api/request-body-limit'
 import { malformedOptionsRefusal } from '../src/lib/api/used-up-options-check';
 import { syncSlotsInUse } from '../src/lib/queue/concurrency-limit';
 import { ANONYMOUS_DAILY_CREDITS, FREE_DAILY_CREDITS } from '../src/lib/plan-limits';
+import { expectNoHang } from './helpers/timing';
 
 /**
  * A request whose options are not JSON is a client error and needs no credit (policy entry 477): a caller whose credits for the day
@@ -324,18 +325,17 @@ describe('small form byte counting, slow-body timeout, and scratch cleanup', () 
         duplex: 'half',
       } as RequestInit);
 
-      const started = Date.now();
-      const result = await malformedOptionsRefusal(
-        req,
-        '/api/convert',
-        (detail) => NextResponse.json({ detail }, { status: 400 }),
-        undefined,
-        60
+      const result = await expectNoHang('used-up slow multipart read timeout', () =>
+        malformedOptionsRefusal(
+          req,
+          '/api/convert',
+          (detail) => NextResponse.json({ detail }, { status: 400 }),
+          undefined,
+          60
+        )
       );
-      const elapsedMs = Date.now() - started;
 
       expect(result).toBeUndefined();
-      expect(elapsedMs).toBeLessThan(1_000);
       expect(cancelled).toBe(true);
       expect(tracker.dirs.length).toBeGreaterThanOrEqual(1);
       for (const dir of tracker.dirs) {

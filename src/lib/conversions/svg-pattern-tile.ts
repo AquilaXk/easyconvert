@@ -12,7 +12,7 @@ import type { RgbColor } from './svg-paint';
 
 export interface PatternNode {
   name: string;
-  attrs: ReadonlyMap<string, string>;
+  attrs: Map<string, string>;
   children: readonly PatternNode[];
 }
 

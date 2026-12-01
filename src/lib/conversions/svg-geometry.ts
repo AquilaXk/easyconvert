@@ -1220,7 +1220,7 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
 /** The fill of an element whose paint is a paint server, until the expanded pieces replace it. */
 const GRADIENT_PLACEHOLDER_FILL: RgbColor = { r: 0, g: 0, b: 0 };
 
-function subpathsBox(subpaths: readonly { x: number; y: number }[][]): PixelRect {
+function subpathsBox(subpaths: readonly (readonly { x: number; y: number }[])[]): PixelRect {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const sub of subpaths) {
     for (const p of sub) {
