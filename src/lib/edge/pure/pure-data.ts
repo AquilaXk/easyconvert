@@ -6,7 +6,7 @@
  */
 
 import Papa from 'papaparse';
-import yaml from 'js-yaml';
+import { parseDocument as parseYamlDocument, stringify as stringifyYaml, visit as visitYaml } from 'yaml';
 import { detectDelimiter, nominalDelimiter, parseDelimitedRecords } from '../../conversions/delimited-detect';
 import { FORMULA_TRIGGER } from '../../conversions/delimited-rules';
 
@@ -56,20 +56,31 @@ function assertBoundedYamlExpansion(root: unknown, maxValues: number): void {
 }
 
 function loadBoundedYaml(textContent: string): unknown {
+  const doc = parseYamlDocument(textContent, { merge: true });
+  if (doc.errors.length > 0) {
+    throw new Error(doc.errors[0].message);
+  }
   let aliases = 0;
   let sourceNodes = 0;
-  const loaded = yaml.load(textContent, {
-    listener(op, state) {
-      if (op !== 'open') return;
-      sourceNodes++;
-      if (state.input.charCodeAt(state.position) === 0x2a) {
-        aliases++;
-        if (aliases > MAX_YAML_ALIAS_COUNT) {
-          throw new Error(`alias count exceeds limit (${MAX_YAML_ALIAS_COUNT})`);
-        }
+  visitYaml(doc, {
+    Alias() {
+      aliases += 1;
+      sourceNodes += 1;
+      if (aliases > MAX_YAML_ALIAS_COUNT) {
+        throw new Error(`alias count exceeds limit (${MAX_YAML_ALIAS_COUNT})`);
       }
     },
+    Scalar() {
+      sourceNodes += 1;
+    },
+    YAMLMap() {
+      sourceNodes += 1;
+    },
+    YAMLSeq() {
+      sourceNodes += 1;
+    },
   });
+  const loaded = doc.toJS({ maxAliasCount: -1 });
   if (aliases > 0) {
     const maxExpanded = Math.max(YAML_MIN_EXPANDED_VALUES, sourceNodes * YAML_EXPANSION_FACTOR);
     assertBoundedYamlExpansion(loaded, maxExpanded);
@@ -160,7 +171,7 @@ export function convertPureData(
   if (tgt === 'json') {
     outputText = JSON.stringify(intermediate ?? {}, null, 2);
   } else if (tgt === 'yaml' || tgt === 'yml') {
-    outputText = yaml.dump(intermediate ?? {});
+    outputText = stringifyYaml(intermediate ?? {});
   } else if (tgt === 'csv' || tgt === 'tsv' || tgt === 'tab') {
     const targetDelim = tgt === 'tsv' || tgt === 'tab' ? '\t' : ',';
     let arrayData: Record<string, unknown>[];

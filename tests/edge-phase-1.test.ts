@@ -62,7 +62,7 @@ describe('Phase 1: Pure Isomorphic Fast-Path & Edge Infrastructure (L0)', () => 
 
     it('pure-data.ts reaches no package beyond the YAML and CSV parsers, and no server-side conversion module', () => {
       const graph = pureGraph('pure-data');
-      expect(graph.externalSpecifiers).toEqual(['js-yaml', 'papaparse']);
+      expect(graph.externalSpecifiers).toEqual(['papaparse', 'yaml']);
       expect(relativeFiles(graph).filter((file) => /office|pdf|sharp|vector-cad/i.test(file))).toEqual([]);
     });
 

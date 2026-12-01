@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { load as loadYaml } from 'js-yaml';
+import { parse as parseYaml } from 'yaml';
 import { execForm, parseDockerfile } from './helpers/dockerfile';
 import {
   yieldToEventLoop,
@@ -222,7 +222,7 @@ describe('Phase 4: Security Sandboxing, Event Loop & Zero-Trust Hardening', () =
     });
 
     it('verifies docker-compose.yml security directives (init, cap_drop, no-new-privileges)', () => {
-      const compose = loadYaml(fs.readFileSync(path.resolve(__dirname, '../docker-compose.yml'), 'utf-8')) as {
+      const compose = parseYaml(fs.readFileSync(path.resolve(__dirname, '../docker-compose.yml'), 'utf-8'), { merge: true }) as {
         services: Record<string, Record<string, unknown>>;
       };
       const worker = compose.services.worker;

@@ -1,4 +1,4 @@
-import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
+import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from './prometheus';
 import {
   AUTH_MAIL_BUDGET_LEVELS,
   BILLING_RESULTS,

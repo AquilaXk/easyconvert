@@ -5,7 +5,7 @@
 - Licence: MIT, Copyright (c) 2019 Dishu(Lester) Lyu (the text is in LICENSE next to this file)
 - Files copied: `index.js`, `LICENSE`, `formulas/`, `grammar/` (without `grammar/diagram.js`, a documentation tool that reads the file system) and `ssf/`, byte for byte from the repository at that commit. Tests, examples, logos, the webpack config and the build output were left out.
 - Part under another licence: `ssf/ssf.js` is the SheetJS number format code (ssf 0.10.3, Apache-2.0, Copyright 2013-present SheetJS LLC), carried inside the repository.
-- Runtime dependencies, from npm: chevrotain (Apache-2.0), jstat (MIT), bessel (Apache-2.0), bahttext (MIT).
+- Runtime dependencies, from npm: chevrotain (Apache-2.0), jstat (MIT), bessel (Apache-2.0). (`bahttext` was replaced with an inline Excel `BAHTTEXT` implementation in `formulas/functions/text.js`.)
 - Local changes are listed under "Local changes" below; they were made in the commit after the copy. `index.d.ts` is a type declaration written for EasyConvert. The adapter that bounds ranges, narrows the function set and fills the functions this version does not implement is `../../spreadsheet-formula.ts`.
 
 SHA-256 of each file as copied:
@@ -45,14 +45,14 @@ The copy above is the upstream code byte for byte. These edits came after it, ea
 - `formulas/operators.js` be89819bd95b7a1116006231c03481d1730ed07b568bc94fa1647159f5174060
 - `formulas/helpers.js` 3fe0f1f2d7e471a4bdf3bea73cb01ee3e454621404575a63b91d098e55b577ad
 - `formulas/functions/statistical.js` 9a509eaf5029656eca40781b5441f876d2e54fa1264da18a0257cc3af189de8d
-- `formulas/functions/text.js` b2036d4ad9445b23d7fd04351dbfb937ad89ab783f94e60f9364af7dda14ce2c
+- `formulas/functions/text.js` d9beb662a1e2f0408d2610dc5bc563d7d44c34b24e01f0b9fcc69186b440272f
 - `formulas/functions/reference.js` 6edc3f2e0f4452981b7606823904975549abb557a8aa4542f806e8221730cfde
 - `formulas/functions/math.js` 3ac07a0b129dd752845c66cf7b491280772d7258740535ce31e72dc280be8213
 
 - `formulas/operators.js`, `compareOp`: text compares without regard to case, as Excel does (`"A"="a"` was FALSE); an empty cell is `""` next to text (`Z99=""` was FALSE).
 - `formulas/helpers.js`, `Criteria.parse` and `WildCard.toExactRegex`: a wildcard criterion matches the whole text and ignores case (`"*e"` matched every text with an `e` in it); `"<>"` and `"="` alone mean not empty and empty (they compared with 0).
 - `formulas/functions/reference.js`, `VLOOKUP` and `HLOOKUP`: an exact lookup ignores the case of text and a wildcard matches the whole text.
-- `formulas/functions/text.js`, `SEARCH`: a search without wildcards ignores case (`SEARCH("L","hello")` was `#VALUE!`).
+- `formulas/functions/text.js`, `SEARCH`: a search without wildcards ignores case (`SEARCH("L","hello")` was `#VALUE!`); `BAHTTEXT`: replaced the `bahttext` npm package with an inline clean-room Thai Baht numeral implementation.
 - `formulas/functions/statistical.js`, `AVERAGE`: no number gives `#DIV/0!`, not `#VALUE!`.
 - `formulas/functions/math.js`, `SUMPRODUCT`: the products go into a copy; the original wrote into the arrays it was given, which are the cells a later formula reads (after `SUMPRODUCT(A1:A5,B1:B5)`, `GEOMEAN(A1:A5)` read other numbers).
 - `formulas/helpers.js`, `flattenDeep`: one output array instead of a copy of the array for every element. `SUM(A1:A90000)` took 4.2 s and takes 8 ms (every function that reads a range goes through it).

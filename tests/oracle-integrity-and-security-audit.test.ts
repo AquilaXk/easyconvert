@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { load as loadYaml } from 'js-yaml';
+import { parse as parseYaml } from 'yaml';
 import {
   checkIsoBmffIntegrity,
   checkEbmlIntegrity,
@@ -721,7 +721,7 @@ describe('Differential Oracle Hollow-Pass Eradication & Zero-Trust Audit Testnet
     });
 
     it('verifies the compose worker drops every capability, never adds SYS_ADMIN and sets no-new-privileges', () => {
-      const compose = loadYaml(fs.readFileSync(path.resolve(__dirname, '../docker-compose.yml'), 'utf-8')) as {
+      const compose = parseYaml(fs.readFileSync(path.resolve(__dirname, '../docker-compose.yml'), 'utf-8'), { merge: true }) as {
         services: Record<string, { cap_drop?: string[]; cap_add?: string[]; security_opt?: string[] }>;
       };
       const worker = compose.services.worker;
