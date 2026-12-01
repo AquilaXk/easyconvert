@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import Papa from 'papaparse';
+import { unparseDelimited } from './delimited-codec';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 import {
   Document as YamlDocument,
@@ -132,9 +132,8 @@ function writeDelimited(fields: string[], rows: readonly (readonly unknown[])[],
   const delimiter = tgt === 'tsv' ? '\t' : ',';
   const escapeFormulas = options.escapeFormulas ?? true;
   const withBom = options.bom ?? writesBomByDefault(tgt);
-  // Papa.unparse turns null/undefined into '' except that its quotes callback is skipped on null; only a 1-column empty cell needs quoting.
   const data = (fields.length === 1 ? rows.map((row) => (row[0] == null ? [''] : row)) : rows) as unknown[][];
-  const text = Papa.unparse(
+  const text = unparseDelimited(
     { fields, data },
     {
       delimiter,

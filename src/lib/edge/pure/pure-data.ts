@@ -5,7 +5,7 @@
  * with zero Node.js/native dependencies (strictly zero pdfkit or office imports).
  */
 
-import Papa from 'papaparse';
+import { unparseDelimited as formatDelimited } from '../../conversions/delimited-codec';
 import { parseDocument as parseYamlDocument, stringify as stringifyYaml, visit as visitYaml } from 'yaml';
 import { detectDelimiter, nominalDelimiter, parseDelimitedRecords } from '../../conversions/delimited-detect';
 import { FORMULA_TRIGGER } from '../../conversions/delimited-rules';
@@ -93,7 +93,7 @@ function unparseDelimited(
   delimiter: string,
   options: PureDataOptions
 ): string {
-  return Papa.unparse(arrayData, {
+  return formatDelimited(arrayData, {
     delimiter,
     escapeFormulae: options.escapeFormulas === false ? false : FORMULA_TRIGGER,
   });
