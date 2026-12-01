@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { CreditCard } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useBillingErrorWording } from '../i18n/error-wording';

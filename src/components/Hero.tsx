@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import HeroDropzoneCard from './workbench/HeroDropzoneCard';
 import { formatsTitle } from './workbench/hero-copy';
 import { useHeroUpload, type HeroOperation } from './hero/useHeroUpload';

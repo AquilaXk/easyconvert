@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 
 const MS_PER_SECOND = 1000;
 const UNITS = [

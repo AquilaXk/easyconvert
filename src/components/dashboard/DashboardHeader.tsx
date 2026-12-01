@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import Image from 'next/image';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { FileText, Key, Layers, Lock, LogOut, Send, Shield } from 'lucide-react';
 import type { User } from '@/lib/auth/types';
 import type { DashboardTab } from './dashboard-types';

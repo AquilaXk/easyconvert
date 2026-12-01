@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { NextIntlClientProvider } from 'next-intl';
-import { getMessages, getTranslations } from 'next-intl/server';
+import { NextIntlClientProvider } from '#intl';
+import { getMessages, getTranslations } from '#intl/server';
 import { localizeSlugCopy } from '@/components/converter/slug-copy';
 import type { ParsedSlug } from '@/lib/slug-parser';
 import { clientMessages, type ClientMessagesPage } from './client-messages';

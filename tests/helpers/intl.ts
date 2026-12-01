@@ -1,4 +1,4 @@
-import { createTranslator, type Messages, type NamespaceKeys, type NestedKeyOf } from 'next-intl';
+import { createTranslator, type Messages, type NamespaceKeys, type NestedKeyOf } from '#intl';
 import { localizeSlugCopy } from '../../src/components/converter/slug-copy';
 import { parseConverterSlug, type ParsedSlug } from '../../src/lib/slug-parser';
 import { testMessages, type TestLocale } from './intl-messages';

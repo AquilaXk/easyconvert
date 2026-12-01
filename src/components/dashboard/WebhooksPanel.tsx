@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { Eye, Inbox, Loader2, Play, RefreshCw, Trash2, X } from 'lucide-react';
 import type { WebhookDlqEntry } from '@/lib/api-keys/types';
 import { ConfirmDialog } from './ConfirmDialog';

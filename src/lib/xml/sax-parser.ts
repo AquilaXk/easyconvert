@@ -165,6 +165,14 @@ export class XmlSaxParser<TNs extends boolean = false> {
     this.forceXMLVersion = Boolean(options.forceXMLVersion);
   }
 
+  get position(): number {
+    return this.pos;
+  }
+
+  get tags(): readonly { name: string }[] {
+    return this.stack;
+  }
+
   on(event: 'opentag', handler: (tag: TNs extends true ? XmlSaxTagNS : XmlSaxTagPlain) => void): this;
   on(event: 'closetag', handler: (tag: TNs extends true ? XmlSaxTagNS : XmlSaxTagPlain) => void): this;
   on(event: 'text' | 'cdata' | 'doctype' | 'comment', handler: (text: string) => void): this;

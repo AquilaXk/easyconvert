@@ -1,5 +1,5 @@
 import React from 'react';
-import { useFormatter, useNow, useTranslations } from 'next-intl';
+import { useFormatter, useNow, useTranslations } from '#intl';
 import { Key, Trash2 } from 'lucide-react';
 import type { ApiKey } from '@/lib/api-keys/types';
 

@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: string }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace as never),

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { ChevronDown, Globe, HardDrive, Upload } from 'lucide-react';
 import UrlImportModal from '../UrlImportModal';
 import { usePopoverDismiss } from './usePopoverDismiss';

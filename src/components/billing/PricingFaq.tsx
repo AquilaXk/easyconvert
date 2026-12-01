@@ -1,4 +1,4 @@
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { serializeJsonLd } from '@/i18n/metadata';
 
 export const PRICING_FAQ_ITEMS = ['credits', 'baseCost', 'free', 'account', 'packageOrSubscription', 'combine', 'cancel', 'limits', 'deletion', 'api'] as const;

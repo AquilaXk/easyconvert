@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { defaultToolOptions, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';

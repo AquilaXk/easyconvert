@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Loader2 } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { AuthShell } from '@/components/auth/AuthShell';

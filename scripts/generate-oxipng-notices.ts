@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseToml10 as parse } from '../src/lib/conversions/data-toml-codec';
+import { parseToml10 as parse } from '../src/lib/toml/codec';
 import {
   APACHE_ID,
   APACHE_LICENSE_SHA256,

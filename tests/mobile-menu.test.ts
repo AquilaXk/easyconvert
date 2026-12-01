@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOL_GROUPS, TOOL_ROUTES } from '../src/components/site-links';
 import { testMessages, type TestLocale } from './helpers/intl-messages';

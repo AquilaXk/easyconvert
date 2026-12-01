@@ -2,7 +2,7 @@
 
 import React, { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import {
   HELP_TEXT_CLASS,
   INPUT_CLASS,

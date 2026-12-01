@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { LEGAL_DOCUMENTS } from '@/lib/legal/documents';

@@ -290,7 +290,6 @@ function openSocket(
           {
             host: address,
             port: options.port,
-            family,
             servername: options.host,
             minVersion: options.tls?.minVersion ?? 'TLSv1.2',
             rejectUnauthorized: options.tls?.rejectUnauthorized ?? true,

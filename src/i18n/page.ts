@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { hasLocale } from 'next-intl';
-import { getTranslations, setRequestLocale } from 'next-intl/server';
+import { hasLocale } from '#intl';
+import { getTranslations, setRequestLocale } from '#intl/server';
 import { localeAlternates, socialMetadata } from './metadata';
 import { routing, type AppLocale } from './routing';
 

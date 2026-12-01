@@ -39,8 +39,8 @@ import type { ConversionOptions, ConversionQueueItem } from '../src/lib/types';
 import { attrOf, renderDom, select, visibleText } from './helpers/rendered-dom';
 import { testTranslator } from './helpers/intl';
 
-vi.mock('next-intl', async (importOriginal) =>
-  (await import('./helpers/intl-messages')).contextFreeNextIntl(importOriginal as () => Promise<typeof import('next-intl')>)
+vi.mock('#intl', async (importOriginal) =>
+  (await import('./helpers/intl-messages')).contextFreeNextIntl(importOriginal as () => Promise<typeof import('#intl')>)
 );
 
 interface ControlProps {

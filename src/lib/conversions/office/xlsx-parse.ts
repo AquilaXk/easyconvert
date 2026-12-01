@@ -510,13 +510,13 @@ function fastVerifyXmlTail(xml: string, from: number, openTags: readonly { name:
 }
 
 function streamWorksheetXmlChunks(
-  parser: SaxesParser,
+  parser: XmlSaxParser<false>,
   sheetXml: string,
   partPath: string,
   canUseTailScanner: (offset: number) => boolean,
   disableTailScanner: () => void
 ): void {
-  const parserWithTags = parser as unknown as { tags: readonly { name: string }[] };
+  const parserWithTags = parser;
   let offset = 0;
   while (offset < sheetXml.length) {
     let end = Math.min(sheetXml.length, offset + XML_PARSE_CHUNK_CHARS);

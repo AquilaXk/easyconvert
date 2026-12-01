@@ -1,4 +1,4 @@
-import type { Messages, useTranslations } from 'next-intl';
+import type { Messages, useTranslations } from '#intl';
 import { FORMAT_REGISTRY, getAvailableTargetFormats } from '@/lib/registry';
 import { otherFormats } from '@/lib/format-aliases';
 import type { FormatCategory } from '@/lib/types';

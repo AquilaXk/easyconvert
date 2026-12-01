@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getTranslations } from 'next-intl/server';
+import { getTranslations } from '#intl/server';
 import ApiDocsPageView from '@/components/pages/ApiDocsPageView';
 import { API_DOC_SUBPAGES, apiDocsHref, findApiDocTopic, type ApiDocTopic } from '@/components/api-docs/topics';
 import { localeAlternates, socialMetadata } from '@/i18n/metadata';

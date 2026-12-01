@@ -16,7 +16,7 @@ vi.mock('next/font/local', () => ({ default: (options: { variable: string }) => 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers(request.nonce === null ? {} : { 'x-nonce': request.nonce }),
 }));
-vi.mock('next-intl/server', () => ({
+vi.mock('#intl/server', () => ({
   setRequestLocale: () => undefined,
   getMessages: async () => ({}),
   getTranslations: async () => (key: string) => key,

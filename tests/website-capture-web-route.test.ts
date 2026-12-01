@@ -66,8 +66,8 @@ open(out, 'wb').write(body + request['url'].encode())
 sys.stdout.write(json.dumps({'ok': True, 'output': request['output'], 'finalUrl': request['url'], 'title': 'Captured', 'blocked': []}) + '\\n')
 `;
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   getTranslations: async (arg: string | { locale: 'en' | 'ko'; namespace: string }) => {
     const { locale, namespace } = typeof arg === 'string' ? { locale: 'en' as const, namespace: arg } : arg;

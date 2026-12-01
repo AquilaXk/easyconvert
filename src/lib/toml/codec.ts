@@ -1,5 +1,15 @@
 import { DataLimitExceededError, DataParseError } from '../types';
-import { positionOf } from './data-json';
+function positionOf(text: string, index: number): { line: number; column: number } {
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0; i < index && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      line++;
+      lineStart = i + 1;
+    }
+  }
+  return { line, column: index - lineStart + 1 };
+}
 
 /**
  * Clean-room TOML v1.0.0 parser and serializer written directly from the TOML v1.0.0 ABNF

@@ -1,4 +1,4 @@
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import type { DocAccess, DocBody, DocOperation } from './api-reference';
 import CodeBlock from './CodeBlock';
 import { DOC, richText } from './doc-text';

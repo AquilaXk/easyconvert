@@ -3,7 +3,7 @@
 import React, { Suspense } from 'react';
 import NextLink from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useLocale, useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from '#intl';
 import { getPathname, usePathname } from '@/i18n/navigation';
 import { LOCALE_COOKIE, routing, type AppLocale } from '@/i18n/routing';
 

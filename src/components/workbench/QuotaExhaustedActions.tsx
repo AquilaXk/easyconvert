@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Link } from '@/i18n/navigation';
 import { usePaidPlansOnSale, useViewerPlan } from '@/hooks/useViewerPlan';
 import type { ConversionFailure } from '@/lib/conversion-failure';

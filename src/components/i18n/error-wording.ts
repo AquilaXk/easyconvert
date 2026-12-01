@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useFormatter, useMessages, useTranslations, type Messages } from 'next-intl';
+import { useFormatter, useMessages, useTranslations, type Messages } from '#intl';
 import type { ConversionFailure } from '@/lib/conversion-failure';
 import { PLAN_MAX_FILE_BYTES, URL_IMPORT_MAX_BYTES, maxFileBytes, type Plan, type QuotaPeriod } from '@/lib/plan-limits';
 import {

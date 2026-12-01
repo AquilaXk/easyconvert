@@ -7,8 +7,8 @@ import { FORMAT_NAME_ALIASES } from '../src/lib/format-aliases';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { aliasRedirectSlug, parseConverterSlug } from '../src/lib/slug-parser';
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
 }));
 

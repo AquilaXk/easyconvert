@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { useFormatter, useLocale, useTranslations } from 'next-intl';
+import { useFormatter, useLocale, useTranslations } from '#intl';
 import { Check } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useViewerAccount } from '@/hooks/useViewerPlan';

@@ -1,5 +1,5 @@
 import { unparseDelimited } from './delimited-codec';
-import { parseToml10, stringifyToml10 } from './data-toml-codec';
+import { parseToml10, stringifyToml10 } from '../toml/codec';
 import {
   Document as YamlDocument,
   Scalar as YamlScalar,

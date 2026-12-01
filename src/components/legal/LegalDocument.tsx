@@ -1,5 +1,5 @@
 import React from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import type { AppLocale } from '@/i18n/routing';
 import { LEGAL_DOCUMENTS, type LegalDocumentId } from '@/lib/legal/documents';
 import { legalPage } from '@/lib/legal/render';
