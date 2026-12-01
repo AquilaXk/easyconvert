@@ -117,23 +117,56 @@ interface LogicalSpace {
   scale: number;
 }
 
-/** The finest refinement of the logical space: 16 logical units per pixel keeps a vertex within 1/32 pixel of its position. */
+/** The finest refinement of the EMF logical space: 16 logical units per pixel keeps a vertex within 1/32 pixel of its position. */
 const MAX_REFINEMENT = 16;
+/** MS-WMF 2.3.2.3 / Aldus placeable header convention caps Inch below 1440 twips/inch; 14 * 96 = 1344 keeps vertices within 1/28 pixel. */
+const WMF_MAX_UNITS_PER_INCH = 1440;
+const WMF_MAX_REFINEMENT = Math.floor((WMF_MAX_UNITS_PER_INCH - 1) / CSS_PX_PER_INCH);
 
-function computeLogicalSpace(ops: DrawOp[], width: number, height: number, refine = false): LogicalSpace {
+interface LogicalSpaceOptions {
+  /** Upper multiplier on 96 units/inch when geometry fits inside signed 16-bit coordinates (default 1: no refinement). */
+  maxRefinement?: number;
+  /** Maximum logical pen width allowed in the format (e.g. INT16_MAX for WMF LogPen.Width); caps refinement without shrinking scale below 1. */
+  maxPenLogical?: number;
+  /** Region bitmap extents whose scaled coordinates must also fit inside signed 16-bit space. */
+  bitmaps?: readonly RegionBitmap[];
+}
+
+function computeLogicalSpace(ops: DrawOp[], width: number, height: number, options: LogicalSpaceOptions = {}): LogicalSpace {
+  const { maxRefinement = 1, maxPenLogical, bitmaps } = options;
   let maxAbs = Math.max(width, height);
+  let maxPenWidth = 0;
+  let nonFinitePen = false;
   for (const op of ops) {
     const groups = op.kind === 'fill' ? op.rings : op.lines;
     for (const pts of groups) {
       for (const p of pts) maxAbs = Math.max(maxAbs, Math.abs(p.x), Math.abs(p.y));
+    }
+    if (maxPenLogical !== undefined && op.pen) {
+      if (!Number.isFinite(op.pen.width)) nonFinitePen = true;
+      else maxPenWidth = Math.max(maxPenWidth, Math.abs(op.pen.width));
+    }
+  }
+  if (bitmaps) {
+    for (const bitmap of bitmaps) {
+      const { x0, y0, x1, y1 } = bitmap.rect;
+      maxAbs = Math.max(maxAbs, Math.abs(x0), Math.abs(y0), Math.abs(x1), Math.abs(y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
     }
   }
   if (!Number.isFinite(maxAbs)) {
     throw new CadGeometryUnavailableError('Drawing extent is not a finite number.');
   }
   if (maxAbs <= INT16_MAX) {
-    // Whole-pixel vertices move every curved edge by up to half a pixel; a finer logical unit carries them to the metafile.
-    const scale = refine ? Math.max(1, Math.min(MAX_REFINEMENT, Math.floor(INT16_MAX / maxAbs))) : 1;
+    // Whole-pixel vertices move every curved edge and thin fill by up to half a pixel; a finer logical unit carries them to the metafile.
+    let scale = 1;
+    if (maxRefinement > 1 && !nonFinitePen) {
+      const coordCap = Math.floor(INT16_MAX / maxAbs);
+      const penCap = maxPenLogical !== undefined && maxPenWidth > 0 ? Math.floor(maxPenLogical / maxPenWidth) : maxRefinement;
+      scale = Math.max(1, Math.min(maxRefinement, coordCap, penCap));
+      while (scale > 1 && (Math.round(maxAbs * scale) > INT16_MAX || (maxPenLogical !== undefined && Math.round(maxPenWidth * scale) > maxPenLogical))) {
+        scale--;
+      }
+    }
     return { unitsPerInch: CSS_PX_PER_INCH * scale, scale };
   }
   const unitsPerInch = Math.floor((CSS_PX_PER_INCH * INT16_MAX) / maxAbs);
@@ -529,7 +562,7 @@ function writeEmf(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]
 
   const deviceOps = planDocument(doc);
   assertEstimatedSize(deviceOps, 'emf', bitmapBytes(bitmaps, 'emf'));
-  const space = computeLogicalSpace(deviceOps, width, height, true);
+  const space = computeLogicalSpace(deviceOps, width, height, { maxRefinement: MAX_REFINEMENT, bitmaps });
   const records: Buffer[] = [...createEmfStateRecords(space)];
 
   const state: EmfState = { fillMode: EMF_POLYFILL_WINDING, scale: space.scale };
@@ -759,7 +792,11 @@ function writeWmf(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]
 
   const deviceOps = planDocument(doc);
   assertEstimatedSize(deviceOps, 'wmf', bitmapBytes(bitmaps, 'wmf'));
-  const space = computeLogicalSpace(deviceOps, width, height);
+  const space = computeLogicalSpace(deviceOps, width, height, {
+    maxRefinement: WMF_MAX_REFINEMENT,
+    maxPenLogical: INT16_MAX,
+    bitmaps,
+  });
   const logicalOps = scaleOps(deviceOps, space.scale);
   const logicalWidth = Math.round(width * space.scale);
   const logicalHeight = Math.round(height * space.scale);

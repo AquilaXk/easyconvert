@@ -21,7 +21,6 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Close the AVIF speed gap of `wm-deep-dart.png` (entry 469, 0.94 to 0.97 on CI): about 2.2 ms of sandbox chain and input handoff against the reference's bare `avifenc`; revisit when the sandbox chain is restructured or libavif reads PNG on several threads.
 - Offer the DWG release as an option (`autocad_version`, the reference's enum from R9 to 2010) for `dxf` and `dwg` to DWG and `dwg` to DXF together, once the outputs of a release other than 2000 read back without faults (entry 471 measured more reader faults from 2004 on).
 - Compare the binary CGM writer of entry 468 with the CGM code of the starred CGM projects (twenzel/CGM, a reader and writer in C#; check its licence first) and copy what fits with attribution if it is permissive, since entry 468 followed it for behaviour only.
-- Consider refining WMF logical space (`unitsPerInch` below MS-WMF's 1440 cap, keeping WMF pen-width limits intact) so sub-pixel thin vertical fills like the 0.64 px outer chart borders of `gd-070040` page 39 do not round to zero width at 96 units/inch (entry 482).
 
 ## Operations and security
 - Revoke the GitHub token that the production host's `ubuntu` user had stored for ghcr.io (removed from `~/.docker/config.json` on 2026-11-22; the deploy runner logs in per job since entry 389), if it is a long-lived personal token.

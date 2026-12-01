@@ -127,4 +127,40 @@ describe.skipIf(toolsMissing)('real pages under a clip that is not one convex po
     },
     CONVERSION_TIMEOUT_MS
   );
+
+  it(
+    'gd-070040.pdf page 39 WMF preserves all four black outer-box border rectangles at refined logical precision below 1440 units/inch',
+    async (ctx) => {
+      const { bytes } = await requireRealworldSample(ctx, 'gd-070040.pdf');
+      const wmf = await onlyPage((await dispatchConversion(bytes, 'pdf', 'wmf', { pages: '39' }, 'gd-070040.pdf')).buffer);
+      expect(wmf.readUInt32LE(0)).toBe(WMF_PLACEABLE_KEY);
+      const inch = wmf.readUInt16LE(14);
+      expect(inch).toBe(1344);
+      expect(inch).toBeLessThan(1440);
+      expect(wmf.readInt16LE(10) / inch).toBeCloseTo(8.5, 4);
+      expect(wmf.readInt16LE(12) / inch).toBeCloseTo(11, 4);
+      // Walk META_CREATEBRUSHINDIRECT (0x02fc) and META_POLYGON (0x0324) to confirm neither vertical border collapses to width 0.
+      let brushRgb = -1;
+      const blackBars: Array<{ w: number; h: number }> = [];
+      for (let at = WMF_PLACEABLE_HEADER_BYTES + WMF_HEADER_BYTES; at + 6 <= wmf.length; at += wmf.readUInt32LE(at) * 2) {
+        const fn = wmf.readUInt16LE(at + 4);
+        if (fn === 0x02fc) brushRgb = wmf.readUInt32LE(at + 8);
+        if (fn === 0x0324 && brushRgb === 0 && wmf.readInt16LE(at + 6) === 4) {
+          let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let k = 0; k < 4; k++) {
+            const x = wmf.readInt16LE(at + 8 + k * 4);
+            const y = wmf.readInt16LE(at + 10 + k * 4);
+            x0 = Math.min(x0, x);
+            y0 = Math.min(y0, y);
+            x1 = Math.max(x1, x);
+            y1 = Math.max(y1, y);
+          }
+          if (x1 - x0 > 5000 || y1 - y0 > 4000) blackBars.push({ w: x1 - x0, h: y1 - y0 });
+        }
+      }
+      expect(blackBars.filter((b) => b.w > 7500 && b.h >= 8 && b.h <= 10)).toHaveLength(2);
+      expect(blackBars.filter((b) => b.h > 4500 && b.w >= 8 && b.w <= 10)).toHaveLength(2);
+    },
+    CONVERSION_TIMEOUT_MS
+  );
 });
