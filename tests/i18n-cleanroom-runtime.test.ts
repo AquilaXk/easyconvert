@@ -193,4 +193,16 @@ describe('clean-room routing middleware and href localization', () => {
     expect(stripLocalePrefix('/ko/api-docs', routing.locales)).toBe('/api-docs');
     expect(stripLocalePrefix('/korean/page', routing.locales)).toBe('/korean/page');
   });
+
+  it('collapses repeated slashes and trims trailing slashes on rewritten and redirected paths', () => {
+    const handle = createIntlMiddleware(routing);
+    const trailing = handle(new NextRequest('https://example.com/_assets/ocr/7.0.0//'));
+    expect(trailing.headers.get('x-middleware-rewrite')).toBe('https://example.com/en/_assets/ocr/7.0.0');
+
+    const doubled = handle(new NextRequest('https://example.com/_assets/ocr/7.0.0//worker.min.js'));
+    expect(doubled.headers.get('x-middleware-rewrite')).toBe('https://example.com/en/_assets/ocr/7.0.0/worker.min.js');
+
+    const root = handle(new NextRequest('https://example.com/'));
+    expect(root.headers.get('x-middleware-rewrite')).toBe('https://example.com/en');
+  });
 });

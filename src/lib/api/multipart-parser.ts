@@ -124,19 +124,16 @@ function parseDispositionParams(headerValue: string): DispositionInfo {
 
     let val = '';
     if (pos < len && paramsText[pos] === '"') {
+      // RFC 7578 §4.2 / WHATWG FormData: backslashes in Content-Disposition quoted values
+      // are literal path characters (e.g. Windows paths like `dir\file.csv`), not escape prefixes.
       pos += 1;
-      while (pos < len) {
-        const ch = paramsText[pos];
-        if (ch === '\\' && pos + 1 < len) {
-          val += paramsText[pos + 1];
-          pos += 2;
-        } else if (ch === '"') {
-          pos += 1;
-          break;
-        } else {
-          val += ch;
-          pos += 1;
-        }
+      const closeQuote = paramsText.indexOf('"', pos);
+      if (closeQuote >= 0) {
+        val = paramsText.slice(pos, closeQuote);
+        pos = closeQuote + 1;
+      } else {
+        val = paramsText.slice(pos);
+        pos = len;
       }
     } else {
       const nextSemi = paramsText.indexOf(';', pos);

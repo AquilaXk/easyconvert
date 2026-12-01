@@ -708,5 +708,22 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     const lwspErr = new Promise<Error>((resolve) => lwspFlood.on('error', resolve));
     lwspFlood.end(Buffer.from(`--abc${' '.repeat(70 * 1024)}\r\nContent-Disposition: form-data; name="a"\r\n\r\nv\r\n`));
     expect((await lwspErr).message).toMatch(/preamble|boundary/i);
+
+    // RFC 7578 §4.2: backslashes inside quoted filename parameters are literal path separators, not escapes.
+    const winParser = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    let capturedFilename: string | undefined;
+    const winDone = new Promise<void>((resolve, reject) => {
+      winParser.on('error', reject);
+      winParser.on('file', (_name, stream, filename) => {
+        capturedFilename = filename;
+        stream.resume();
+      });
+      winParser.on('finish', resolve);
+    });
+    winParser.end(
+      Buffer.from('--abc\r\nContent-Disposition: form-data; name="file"; filename="..\\dir\\scores.csv"\r\n\r\na,b\r\n--abc--\r\n')
+    );
+    await winDone;
+    expect(capturedFilename).toBe('..\\dir\\scores.csv');
   });
 });

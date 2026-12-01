@@ -60,8 +60,10 @@ interface FieldToken {
 const DEFAULT_FORMULA_PATTERN = /^[=+\-@\t\r]/;
 const QUOTE_CHAR = '"';
 const QUOTE_CODE = 0x22;
+const SPACE_CODE = 0x20;
 const CR_CODE = 0x0d;
 const LF_CODE = 0x0a;
+const BOM_CODE = 0xfeff;
 const GUESS_WINDOW_CHARS = 1024 * 1024;
 const QUOTED_SPAN_PATTERN = /"([^]*?)"/gm;
 
@@ -231,10 +233,12 @@ function cellToString(value: unknown): string {
 }
 
 function needsQuoting(text: string, delimiter: string): boolean {
+  if (text.length === 0) return false;
+  if (text.charCodeAt(0) === SPACE_CODE || text.charCodeAt(text.length - 1) === SPACE_CODE) return true;
   if (text.includes(QUOTE_CHAR) || text.includes(delimiter)) return true;
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
-    if (code === CR_CODE || code === LF_CODE) return true;
+    if (code === CR_CODE || code === LF_CODE || code === BOM_CODE) return true;
   }
   return false;
 }

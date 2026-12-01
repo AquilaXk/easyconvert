@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { convertFile } from '../src/lib/conversions';
-import { parseDelimited } from '../src/lib/conversions/delimited-codec';
+import { parseDelimited, unparseDelimited } from '../src/lib/conversions/delimited-codec';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { oracleTest } from './helpers/oracle-test';
 
@@ -106,5 +106,16 @@ describe('CSV headers named like Object.prototype members keep their values', ()
     const emptyDelim = parseDelimited('a,b\n1,2', { delimiter: '' });
     expect(emptyDelim.meta.delimiter).toBe(',');
     expect(emptyDelim.data).toEqual([['a', 'b'], ['1', '2']]);
+  });
+
+  it('quotes cells with leading/trailing ASCII spaces or embedded UTF-8 BOM to match direct columnar fast paths', () => {
+    const out = unparseDelimited(
+      {
+        fields: ['a', 'b', 'c', 'd'],
+        data: [[' lead', 'trail ', 'mid\ufeffbom', 'plain']],
+      },
+      { delimiter: ',', newline: '\r\n' }
+    );
+    expect(out).toBe('a,b,c,d\r\n" lead","trail ","mid\ufeffbom",plain');
   });
 });

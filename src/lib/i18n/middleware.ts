@@ -77,11 +77,17 @@ function withoutLocaleHeader(request: NextRequest): Headers {
   return headers;
 }
 
-function buildSameOriginUrl(request: NextRequest, pathname: string) {
-  const target = request.nextUrl.clone();
-  // Collapse multiple leading slashes so `/en//evil.com` can never turn into a protocol-relative redirect.
-  const safePath = pathname.replace(/^\/+/, '/');
-  target.pathname = safePath.startsWith('/') ? safePath : `/${safePath}`;
+function normalizePathname(pathname: string): string {
+  // Collapse consecutive slashes so `/en//evil.com` can never turn into a protocol-relative redirect
+  // and `/a//b` normalizes to `/a/b`, then trim trailing slashes on non-root paths (`trailingSlash: false`).
+  const collapsed = pathname.replace(/\/+/g, '/');
+  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function buildSameOriginUrl(request: NextRequest, pathname: string): URL {
+  const target = new URL(normalizePathname(pathname), request.url);
+  target.search = request.nextUrl.search;
   return target;
 }
 
