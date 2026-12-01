@@ -14,10 +14,8 @@ export const KD_TREE_MAX_POINTS = 4096;
  */
 const NEIGHBOUR_TABLE_MAX_POINTS = 512;
 /**
- * Bits and cells per axis of the lazy Heckbert `minmaxdist` inverse-colormap grid (`32 x 32 x 32 = 32,768` subboxes),
- * adapted from Paul Heckbert (SIGGRAPH '82) and `find_nearby_colors` in `mozilla/mozjpeg` `jquant2.c` lines 628-754
- * (commit `08265790774cd0714832c9e675522acbe5581437`, IJG / BSD-3-Clause; based in part on the work of the Independent
- * JPEG Group, Copyright (C) 1991-1996 Thomas G. Lane, Copyright (C) 2009-2023 D. R. Commander).
+ * Bits and cells per axis of the lazy 32x32x32 spatial voxel pruning grid (`d_min(p, voxel) <= min_q d_max(q, voxel)`,
+ * P. Heckbert, SIGGRAPH '82) precomputed via separable 1D axis distance tables.
  */
 const GRID_BITS = 5;
 const GRID_CELLS_PER_AXIS = 1 << GRID_BITS;

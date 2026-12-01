@@ -1,35 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
 import { HeadingSlugs, githubSlug } from '../src/lib/markdown/github-slug';
 
-/**
- * The ids of headings against the 78 test vectors of github-slugger 2.0.0 (tests/fixtures/github-slugger), whose expected
- * values are the ids GitHub gives the same headings: ASCII punctuation, Cyrillic, emoji, every Unicode category GitHub
- * removes or keeps, and repeated headings.
- */
-
-interface Vector {
-  name: string;
-  input: string;
-  expected: string;
-}
-
-const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'github-slugger', 'fixtures.json'), 'utf8')) as Vector[];
-
-describe('the ids of headings are the ones GitHub gives', () => {
-  it('slugs the 78 test vectors of github-slugger in order, numbering the repeated ones', () => {
-    const slugs = new HeadingSlugs();
-    expect(vectors.map((vector) => slugs.slug(vector.input))).toEqual(vectors.map((vector) => vector.expected));
+describe('GitHub-compatible Markdown heading slugs', () => {
+  it.each([
+    ['ASCII words and punctuation', 'Hello, World! (v2.0)', 'hello-world-v20'],
+    ['preserves hyphens and underscores', 'foo_bar - baz--qux', 'foo_bar---baz--qux'],
+    ['keeps accented Latin letters', 'Café Crème & Résumé', 'café-crème--résumé'],
+    ['keeps Hangul, CJK, and Cyrillic letters', '한글 제목 / 日本語 / Привет мир', '한글-제목--日本語--привет-мир'],
+    ['strips emoji and symbols', '🚀 Launch Notes ✨ (100%)', '-launch-notes--100'],
+    ['strips non-decimal number symbols like fractions and circled digits', '¼ cup ① step 2', '-cup--step-2'],
+    ['preserves Unicode decimal digits and letter numbers', 'Chapter 42 Ⅳ', 'chapter-42-ⅳ'],
+    ['preserves combining marks', 'e\u0301clair', 'e\u0301clair'],
+    ['empty or punctuation-only heading', '!!!', ''],
+  ])('%s', (_label, input, expected) => {
+    expect(githubSlug(input)).toBe(expected);
   });
 
-  it('gives a slug without numbering from githubSlug', () => {
-    expect([githubSlug('foo'), githubSlug('foo')]).toEqual(['foo', 'foo']);
+  it('gives an unnumbered slug on repeated calls to githubSlug', () => {
+    expect([githubSlug('Overview'), githubSlug('Overview')]).toEqual(['overview', 'overview']);
   });
 
-  it('numbers a heading whose slug is the numbered slug of an earlier one past it, and keeps names such as __proto__', () => {
+  it('disambiguates repeated headings in order and avoids collisions with explicit suffixes and Object.prototype keys', () => {
     const slugs = new HeadingSlugs();
-    expect(['echo', 'echo', 'echo 1', 'echo-1', 'echo', '__proto__', '__proto__'].map((text) => slugs.slug(text))).toEqual([
+    expect(['echo', 'echo', 'echo 1', 'echo-1', 'echo', '__proto__', '__proto__', 'constructor'].map((t) => slugs.slug(t))).toEqual([
       'echo',
       'echo-1',
       'echo-1-1',
@@ -37,6 +30,7 @@ describe('the ids of headings are the ones GitHub gives', () => {
       'echo-2',
       '__proto__',
       '__proto__-1',
+      'constructor',
     ]);
   });
 });

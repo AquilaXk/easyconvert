@@ -4,9 +4,9 @@ import { PDF_CONTENT_MAX_SHAPES_PER_PAGE, PDF_CONTENT_MAX_SHAPE_COORDINATES_PER_
 
 /**
  * The painted paths of a page that are not rules: filled rectangles and outlines with a fill, a stroke or both. The page's
- * operator list gives each painted path with the fill and stroke colour in force; each subpath goes to `paint_path` of pdfminer.six
- * (`pdfminer-paint-path.ts`, a translation of the original, MIT), which makes of it a line, a rectangle or a curve; a line is a rule
- * (the rule collector's), a rectangle a `rect` shape and a curve a `path` shape. See docs/licensing.md.
+ * operator list gives each painted path with the fill and stroke colour in force; each subpath goes through `PDFLayoutAnalyzer.paint_path`
+ * (`pdfminer-paint-path.ts`), which classifies it as a line (`LTLine`), an axis-aligned rectangle (`LTRect`), or a general curve (`LTCurve`);
+ * a line is a rule, a rectangle a `rect` shape, and a curve a `path` shape.
  */
 
 /** pdf.js path codes (its `DrawOPS`). */

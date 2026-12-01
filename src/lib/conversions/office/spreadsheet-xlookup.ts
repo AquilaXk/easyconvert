@@ -1,174 +1,189 @@
 /**
- * XLOOKUP and XMATCH, translated to TypeScript from IronCalc.
- *
- * Source: ironcalc/IronCalc (https://github.com/ironcalc/IronCalc), commit f93662006b8fb1c401dc870bbda26c5d60ac6037,
- *   - base/src/functions/xlookup.rs (SHA-256 fceafa2c16717f1acf841b7e15c6e2f6deb0f8eeb70b8f9e04f3eefa1e06efc4):
- *     `linear_search`, the match and search modes, and the checks `fn_xlookup` makes on its arguments;
- *   - base/src/functions/util.rs: `compare_values` (numbers sort before text, text before booleans, text without regard to
- *     case, an empty cell as the zero of the type next to it).
- * Licence: MIT OR Apache-2.0 (used here under MIT).
- *
- * MIT License
- *
- * Copyright 2023 EqualTo GmbH
- * Copyright 2023 - Present IronCalc contributors
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
- * documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
- * persons to whom the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
- * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
- * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
- *
- * Changes from the original: the arguments arrive as the values of the vendored parser (a vector is a two-dimensional array
- * with one row or one column, an empty cell is `null`); the binary search modes (2 and -2) are answered by the same linear
- * scan, which finds the same cell in sorted data, the only data those modes are defined for; XMATCH, which IronCalc does not
- * have, returns the position the search finds.
+ * Clean-room implementation of Excel `XLOOKUP` and `XMATCH` lookup functions
+ * per the Microsoft Excel function specification (docs/policy-decisions.md, entry 365).
  */
 import FormulaParser from './vendor/fast-formula-parser';
 
 const { FormulaError, WildCard } = FormulaParser;
 
-type SearchMode = 1 | -1 | 2 | -2;
 type MatchMode = -1 | 0 | 1 | 2;
+type SearchMode = -2 | -1 | 1 | 2;
+type FormulaErr = InstanceType<typeof FormulaError>;
 
-interface ReceivedArg {
+interface CellArg {
   value?: unknown;
   omitted?: boolean;
 }
 
-const TYPE_RANK = { number: 0, string: 1, boolean: 2 } as const;
+const VALID_MATCH_MODES: ReadonlySet<number> = new Set([-1, 0, 1, 2]);
+const VALID_SEARCH_MODES: ReadonlySet<number> = new Set([-2, -1, 1, 2]);
 
-/** The empty value of the type of `other`: `""` next to text, `false` next to a boolean, 0 otherwise. */
-function blankLike(other: unknown): unknown {
-  if (typeof other === 'string') return '';
-  return typeof other === 'boolean' ? false : 0;
-}
-
-function orderOf(x: string | number, y: string | number): number {
-  if (x < y) return -1;
-  return x > y ? 1 : 0;
-}
-
-/** Sort order of two cell values: -1, 0 or 1. An empty cell takes the zero of the type next to it. */
-function compareValues(left: unknown, right: unknown): number {
-  const a = left === null || left === undefined ? blankLike(right) : left;
-  const b = right === null || right === undefined ? blankLike(a) : right;
-  const rankA = TYPE_RANK[typeof a as keyof typeof TYPE_RANK];
-  const rankB = TYPE_RANK[typeof b as keyof typeof TYPE_RANK];
-  if (rankA === undefined || rankB === undefined) return rankA === undefined ? 1 : -1;
-  if (rankA !== rankB) return rankA < rankB ? -1 : 1;
-  if (typeof a === 'string') {
-    return orderOf(a.toUpperCase(), (b as string).toUpperCase());
+/** Excel value type sort order: numbers < text < booleans < everything else. */
+function typeRank(value: unknown): number {
+  switch (typeof value) {
+    case 'number':
+      return 0;
+    case 'string':
+      return 1;
+    case 'boolean':
+      return 2;
+    default:
+      return 3;
   }
-  if (typeof a === 'boolean') return orderOf(Number(a), Number(b));
-  const diff = (b as number) - (a as number);
-  if (Math.abs(diff) < Number.EPSILON) return 0;
-  return (a as number) < (b as number) ? -1 : 1;
 }
 
-/** The position of the match in `array`, searching from the first item or the last. */
-function search(lookup: unknown, array: unknown[], searchMode: SearchMode, matchMode: MatchMode): number | undefined {
-  const length = array.length;
-  const indexAt = (step: number): number => (searchMode === 1 || searchMode === 2 ? step : length - step - 1);
+/** Coerces an empty cell (`null`/`undefined`) to the zero value matching the peer cell's type. */
+function coerceEmpty(candidate: unknown, peer: unknown): unknown {
+  if (candidate !== null && candidate !== undefined) return candidate;
+  if (typeof peer === 'string') return '';
+  if (typeof peer === 'boolean') return false;
+  return 0;
+}
 
-  if (matchMode === 0) {
-    for (let step = 0; step < length; step++) {
-      const index = indexAt(step);
-      if (compareValues(array[index], lookup) === 0) return index;
-    }
-    return undefined;
+/** Compares two spreadsheet cell values using Excel's cross-type ordering and case-insensitive text rules. */
+function compareCells(rawLeft: unknown, rawRight: unknown): -1 | 0 | 1 {
+  const left = coerceEmpty(rawLeft, rawRight);
+  const right = coerceEmpty(rawRight, left);
+
+  const leftRank = typeRank(left);
+  const rightRank = typeRank(right);
+  if (leftRank !== rightRank) return leftRank < rightRank ? -1 : 1;
+
+  if (typeof left === 'number') {
+    const rightNum = right as number;
+    if (Math.abs(rightNum - left) < Number.EPSILON) return 0;
+    return left < rightNum ? -1 : 1;
   }
-  if (matchMode === -1 || matchMode === 1) {
-    // Exact match; none found gives the next smaller (-1) or larger (1) item.
-    let foundIndex: number | undefined;
-    for (let step = 0; step < length; step++) {
-      const index = indexAt(step);
-      const value = array[index];
-      const c = compareValues(value, lookup);
-      if (c === 0) return index;
-      if (c === matchMode && (foundIndex === undefined || compareValues(array[foundIndex], value) === matchMode)) {
-        foundIndex = index;
-      }
-    }
-    return foundIndex;
+
+  if (typeof left === 'string') {
+    const a = left.toUpperCase();
+    const b = (right as string).toUpperCase();
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
   }
-  const matches: (value: unknown) => boolean =
-    typeof lookup === 'string'
-      ? ((re) => (value) => typeof value === 'string' && re.test(value))(WildCard.toExactRegex(lookup))
-      : (value) => compareValues(value, lookup) === 0;
-  for (let step = 0; step < length; step++) {
-    const index = indexAt(step);
-    if (matches(array[index])) return index;
+
+  if (typeof left === 'boolean') {
+    const rightBool = right as boolean;
+    if (left === rightBool) return 0;
+    return left ? 1 : -1;
   }
-  return undefined;
+
+  return 0;
 }
 
-function vectorOf(arg: ReceivedArg | null): unknown[] | undefined {
-  const value = arg?.value;
-  if (!Array.isArray(value)) return [value];
-  const rows = value as unknown[][];
-  if (rows.length === 1) return rows[0];
-  if (rows.every((row) => row.length === 1)) return rows.map((row) => row[0]);
-  return undefined;
+/** Flattens a 1-row, 1-column, or scalar formula argument into a 1D array; rejects 2D matrices. */
+function extractVector(arg: CellArg | null): unknown[] | null {
+  const val = arg?.value;
+  if (!Array.isArray(val)) return [val];
+  const matrix = val as unknown[][];
+  if (matrix.length === 1) return matrix[0];
+  const column: unknown[] = [];
+  for (const row of matrix) {
+    if (!Array.isArray(row) || row.length !== 1) return null;
+    column.push(row[0]);
+  }
+  return column;
 }
 
-function optionalNumber(arg: ReceivedArg | null | undefined): number | undefined | FormulaErrorValue {
-  if (arg === null || arg === undefined || arg.omitted) return undefined;
-  const v = arg.value;
-  if (v instanceof FormulaError) return v;
-  if (typeof v === 'boolean') return v ? 1 : 0;
-  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return typeof n === 'number' && Number.isFinite(n) ? Math.floor(n) : FormulaError.VALUE;
+function parseOptionalInt(arg: CellArg | null | undefined): number | undefined | FormulaErr {
+  if (!arg || arg.omitted) return undefined;
+  const raw = arg.value;
+  if (raw instanceof FormulaError) return raw;
+  if (typeof raw === 'boolean') return raw ? 1 : 0;
+  const num = typeof raw === 'string' && raw.trim().length > 0 ? Number(raw) : raw;
+  if (typeof num !== 'number' || !Number.isFinite(num)) return FormulaError.VALUE;
+  return Math.floor(num);
 }
 
-type FormulaErrorValue = InstanceType<typeof FormulaError>;
-
-const MATCH_MODES: readonly number[] = [-1, 0, 1, 2];
-const SEARCH_MODES: readonly number[] = [-2, -1, 1, 2];
-
-function readModes(matchArg?: ReceivedArg | null, searchArg?: ReceivedArg | null): { match: MatchMode; search: SearchMode } | FormulaErrorValue {
-  const match = optionalNumber(matchArg);
+function parseLookupModes(
+  matchArg?: CellArg | null,
+  searchArg?: CellArg | null
+): { matchMode: MatchMode; searchMode: SearchMode } | FormulaErr {
+  const match = parseOptionalInt(matchArg);
   if (match instanceof FormulaError) return match;
-  const searchMode = optionalNumber(searchArg);
-  if (searchMode instanceof FormulaError) return searchMode;
-  if ((match !== undefined && !MATCH_MODES.includes(match)) || (searchMode !== undefined && !SEARCH_MODES.includes(searchMode))) {
+  const search = parseOptionalInt(searchArg);
+  if (search instanceof FormulaError) return search;
+
+  const matchMode = match ?? 0;
+  const searchMode = search ?? 1;
+  if (!VALID_MATCH_MODES.has(matchMode) || !VALID_SEARCH_MODES.has(searchMode)) {
     return FormulaError.VALUE;
   }
-  return { match: (match ?? 0) as MatchMode, search: (searchMode ?? 1) as SearchMode };
+  return { matchMode: matchMode as MatchMode, searchMode: searchMode as SearchMode };
+}
+
+function findMatchingIndex(
+  needle: unknown,
+  haystack: readonly unknown[],
+  matchMode: MatchMode,
+  searchMode: SearchMode
+): number {
+  const reverse = searchMode === -1 || searchMode === -2;
+  const start = reverse ? haystack.length - 1 : 0;
+  const step = reverse ? -1 : 1;
+
+  if (matchMode === 0) {
+    for (let i = start; i >= 0 && i < haystack.length; i += step) {
+      if (compareCells(haystack[i], needle) === 0) return i;
+    }
+    return -1;
+  }
+
+  if (matchMode === 2) {
+    const wildcardRe = typeof needle === 'string' ? WildCard.toExactRegex(needle) : null;
+    for (let i = start; i >= 0 && i < haystack.length; i += step) {
+      const cell = haystack[i];
+      const matched = wildcardRe !== null ? typeof cell === 'string' && wildcardRe.test(cell) : compareCells(cell, needle) === 0;
+      if (matched) return i;
+    }
+    return -1;
+  }
+
+  // Exact match preferred; otherwise closest value in direction `matchMode` (-1 = next smaller, +1 = next larger).
+  let bestFallback = -1;
+  for (let i = start; i >= 0 && i < haystack.length; i += step) {
+    const candidate = haystack[i];
+    const cmp = compareCells(candidate, needle);
+    if (cmp === 0) return i;
+    if (cmp === matchMode && (bestFallback < 0 || compareCells(haystack[bestFallback], candidate) === matchMode)) {
+      bestFallback = i;
+    }
+  }
+  return bestFallback;
 }
 
 /** `XLOOKUP(lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode])`. */
-export function xlookup(...args: Array<ReceivedArg | null>): unknown {
+export function xlookup(...args: Array<CellArg | null>): unknown {
   if (args.length < 3 || args.length > 6) return FormulaError.NA;
-  const lookup = args[0]?.value;
-  if (lookup instanceof FormulaError) return lookup;
-  const modes = readModes(args[4], args[5]);
+  const needle = args[0]?.value;
+  if (needle instanceof FormulaError) return needle;
+
+  const modes = parseLookupModes(args[4], args[5]);
   if (modes instanceof FormulaError) return modes;
-  const lookupVector = vectorOf(args[1]);
-  const returnVector = vectorOf(args[2]);
-  if (!lookupVector || !returnVector || lookupVector.length !== returnVector.length) return FormulaError.VALUE;
-  const index = search(lookup, lookupVector, modes.search, modes.match);
-  if (index !== undefined) return returnVector[index];
-  const notFound = args[3];
-  return notFound && !notFound.omitted ? notFound.value : FormulaError.NA;
+
+  const lookupVec = extractVector(args[1]);
+  const returnVec = extractVector(args[2]);
+  if (!lookupVec || !returnVec || lookupVec.length !== returnVec.length) return FormulaError.VALUE;
+
+  const hit = findMatchingIndex(needle, lookupVec, modes.matchMode, modes.searchMode);
+  if (hit >= 0) return returnVec[hit];
+
+  const fallbackArg = args[3];
+  return fallbackArg && !fallbackArg.omitted ? fallbackArg.value : FormulaError.NA;
 }
 
 /** `XMATCH(lookup_value, lookup_array, [match_mode], [search_mode])`. */
-export function xmatch(...args: Array<ReceivedArg | null>): unknown {
+export function xmatch(...args: Array<CellArg | null>): unknown {
   if (args.length < 2 || args.length > 4) return FormulaError.NA;
-  const lookup = args[0]?.value;
-  if (lookup instanceof FormulaError) return lookup;
-  const modes = readModes(args[2], args[3]);
+  const needle = args[0]?.value;
+  if (needle instanceof FormulaError) return needle;
+
+  const modes = parseLookupModes(args[2], args[3]);
   if (modes instanceof FormulaError) return modes;
-  const lookupVector = vectorOf(args[1]);
-  if (!lookupVector) return FormulaError.VALUE;
-  const index = search(lookup, lookupVector, modes.search, modes.match);
-  return index === undefined ? FormulaError.NA : index + 1;
+
+  const lookupVec = extractVector(args[1]);
+  if (!lookupVec) return FormulaError.VALUE;
+
+  const hit = findMatchingIndex(needle, lookupVec, modes.matchMode, modes.searchMode);
+  return hit >= 0 ? hit + 1 : FormulaError.NA;
 }

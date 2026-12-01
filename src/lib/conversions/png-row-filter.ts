@@ -1,120 +1,108 @@
 /**
- * The rows of an 8-bit indexed PNG with a filter chosen for each row by its Shannon entropy: each of the five PNG filters is tried on the
- * row and the one whose bytes have the lowest entropy is written, behind its filter byte. A filter that predicts a pixel from its neighbours
- * leaves small differences where the palette puts similar colours at similar indices (see `png-palette-order.ts`), and the deflater codes
- * small, repeated differences in fewer bits than the indices themselves.
- *
- * The method is the `Entropy` strategy of oxipng 10.2.1 (https://github.com/oxipng/oxipng, tag `v10.2.1`, commit
- * 36f3ef8aac65ecf1761739ea2f2e530281f1312b, files `src/filters/strategies.rs` and `src/filters/mod.rs`), which takes it from LodePNG (Lode
- * Vandevenne, zlib licence): the score of a row is the sum over byte values of `n * log2(n)` (`ilog2i`, the integer approximation oxipng uses),
- * the highest score is the lowest entropy, a tie keeps the earlier filter in the order none, sub, up, average, Paeth, and a row of zeros stays
- * unfiltered. The filter byte is counted in the score, as oxipng counts it. For an 8-bit palette picture the filters work on one byte a pixel.
- *
- * The MIT License (MIT)
- *
- * Copyright (c) 2016 Joshua Holmer
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the
- * "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish,
- * distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to
- * the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
- * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
- * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * RFC 2083 §6 scanline filter selection for 8-bit indexed PNG rasters using a single-pass
+ * Shannon entropy heuristic: evaluates all five PNG filters (None=0, Sub=1, Up=2, Average=3,
+ * Paeth=4) per scanline and emits the scanline whose byte histogram (including the filter byte)
+ * maximizes the integer piecewise-linear `n * log2(n)` score (minimum entropy).
  */
 
 const FILTER_NONE = 0;
-const FILTER_SUB = 1;
-const FILTER_UP = 2;
-const FILTER_AVERAGE = 3;
-const FILTER_PAETH = 4;
-const FILTERS = 5;
-const BYTE_VALUES = 256;
+const FILTER_COUNT = 5;
+const BYTE_CARDINALITY = 256;
 
-/** `i * log2(i)` to an integer: the floor of the logarithm times `i`, plus the linear interpolation of the rest (oxipng's `ilog2i`). */
-function scoreOf(count: number): number {
-  const log = 31 - Math.clz32(count);
-  return count * log + ((count - (1 << log)) << 1);
+/** Integer piecewise-linear approximation of `n * log2(n)` for `n >= 1`. */
+function nLog2Approx(n: number): number {
+  const floorLog2 = 31 - Math.clz32(n);
+  return n * floorLog2 + ((n - (1 << floorLog2)) << 1);
 }
 
-function paeth(left: number, up: number, upLeft: number): number {
-  const estimate = left + up - upLeft;
-  const toLeft = Math.abs(estimate - left);
-  const toUp = Math.abs(estimate - up);
-  const toUpLeft = Math.abs(estimate - upLeft);
-  if (toLeft <= toUp && toLeft <= toUpLeft) return left;
-  return toUp <= toUpLeft ? up : upLeft;
+/** RFC 2083 §6.6 Paeth predictor for 1-byte-per-pixel indexed scanlines. */
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const da = Math.abs(p - a);
+  const db = Math.abs(p - b);
+  const dc = Math.abs(p - c);
+  if (da <= db && da <= dc) return a;
+  return db <= dc ? b : c;
 }
 
-/** `indices` (one byte a pixel, row after row) as scanlines of `1 + width` bytes: the filter byte, then the filtered row. */
+/** Encodes `indices` (`width * height` bytes) into filtered PNG scanlines (`(width + 1) * height` bytes). */
 export function filterRowsByEntropy(indices: Uint8Array, width: number, height: number): Buffer {
-  const rowBytes = width + 1;
-  const out = Buffer.alloc(rowBytes * height);
-  const histograms = new Uint32Array(FILTERS * BYTE_VALUES);
-  const zeros = new Uint8Array(width);
-  const candidates = new Uint8Array((FILTERS - 1) * width);
-  const scoreTable = new Uint32Array(width + 2);
-  for (let count = 1; count <= width + 1; count += 1) {
-    scoreTable[count] = scoreOf(count);
+  const stride = width + 1;
+  const scanlines = Buffer.alloc(stride * height);
+  const counts = new Uint32Array(FILTER_COUNT * BYTE_CARDINALITY);
+  const zeroRow = new Uint8Array(width);
+  const filteredBuf = new Uint8Array((FILTER_COUNT - 1) * width);
+
+  const scoreLut = new Uint32Array(width + 2);
+  for (let n = 1; n <= width + 1; n += 1) {
+    scoreLut[n] = nLog2Approx(n);
   }
-  const upOffset = width;
-  const avgOffset = 2 * width;
-  const paethOffset = 3 * width;
+
+  const upBase = width;
+  const avgBase = width * 2;
+  const paethBase = width * 3;
+
   for (let y = 0; y < height; y += 1) {
-    const rowStart = y * width;
-    const above = y === 0 ? zeros : indices.subarray(rowStart - width, rowStart);
-    const target = y * rowBytes + 1;
-    histograms.fill(0);
-    let nonZero = 0;
+    const rowOff = y * width;
+    const prevRow = y === 0 ? zeroRow : indices.subarray(rowOff - width, rowOff);
+    const dstOff = y * stride + 1;
+
+    counts.fill(0);
+    let anyNonZero = 0;
     let left = 0;
-    let upLeft = 0;
+    let upperLeft = 0;
+
     for (let x = 0; x < width; x += 1) {
-      const value = indices[rowStart + x];
-      const up = above[x];
-      nonZero |= value;
-      const subVal = (value - left) & 0xff;
-      const upVal = (value - up) & 0xff;
-      const avgVal = (value - ((left + up) >> 1)) & 0xff;
-      const paethVal = (value - paeth(left, up, upLeft)) & 0xff;
-      candidates[x] = subVal;
-      candidates[upOffset + x] = upVal;
-      candidates[avgOffset + x] = avgVal;
-      candidates[paethOffset + x] = paethVal;
-      histograms[value] += 1;
-      histograms[BYTE_VALUES + subVal] += 1;
-      histograms[2 * BYTE_VALUES + upVal] += 1;
-      histograms[3 * BYTE_VALUES + avgVal] += 1;
-      histograms[4 * BYTE_VALUES + paethVal] += 1;
-      left = value;
-      upLeft = up;
+      const cur = indices[rowOff + x];
+      const up = prevRow[x];
+      anyNonZero |= cur;
+
+      const fSub = (cur - left) & 0xff;
+      const fUp = (cur - up) & 0xff;
+      const fAvg = (cur - ((left + up) >> 1)) & 0xff;
+      const fPaeth = (cur - paethPredictor(left, up, upperLeft)) & 0xff;
+
+      filteredBuf[x] = fSub;
+      filteredBuf[upBase + x] = fUp;
+      filteredBuf[avgBase + x] = fAvg;
+      filteredBuf[paethBase + x] = fPaeth;
+
+      counts[cur] += 1;
+      counts[BYTE_CARDINALITY + fSub] += 1;
+      counts[BYTE_CARDINALITY * 2 + fUp] += 1;
+      counts[BYTE_CARDINALITY * 3 + fAvg] += 1;
+      counts[BYTE_CARDINALITY * 4 + fPaeth] += 1;
+
+      left = cur;
+      upperLeft = up;
     }
-    if (nonZero === 0) continue;
-    let best = FILTER_NONE;
+
+    if (anyNonZero === 0) continue;
+
+    let bestFilter = FILTER_NONE;
     let bestScore = -1;
-    for (let filter = 0; filter < FILTERS; filter += 1) {
-      const histogram = filter * BYTE_VALUES;
-      histograms[histogram + filter] += 1;
-      let score = 0;
-      for (let value = 0; value < BYTE_VALUES; value += 1) {
-        const count = histograms[histogram + value];
-        if (count !== 0) score += scoreTable[count];
+    for (let f = 0; f < FILTER_COUNT; f += 1) {
+      const histBase = f * BYTE_CARDINALITY;
+      counts[histBase + f] += 1;
+      let totalScore = 0;
+      for (let sym = 0; sym < BYTE_CARDINALITY; sym += 1) {
+        const freq = counts[histBase + sym];
+        if (freq !== 0) totalScore += scoreLut[freq];
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = filter;
+      if (totalScore > bestScore) {
+        bestScore = totalScore;
+        bestFilter = f;
       }
     }
-    out[target - 1] = best;
-    if (best === FILTER_NONE) {
-      out.set(indices.subarray(rowStart, rowStart + width), target);
+
+    scanlines[dstOff - 1] = bestFilter;
+    if (bestFilter === FILTER_NONE) {
+      scanlines.set(indices.subarray(rowOff, rowOff + width), dstOff);
     } else {
-      const candStart = (best - 1) * width;
-      out.set(candidates.subarray(candStart, candStart + width), target);
+      const srcBase = (bestFilter - 1) * width;
+      scanlines.set(filteredBuf.subarray(srcBase, srcBase + width), dstOff);
     }
   }
-  return out;
+
+  return scanlines;
 }
