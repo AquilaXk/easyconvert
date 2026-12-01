@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import type { MetafileFormat, MetafilePage } from './metafile-page-frame';
 
 /**
@@ -69,7 +69,7 @@ function manifestXml(picturePath: string, pictureMime: string): string {
 /** The OpenDocument Graphics package of a metafile on a page of the given size. */
 export async function metafileFrameDocument(metafile: Buffer, format: MetafileFormat, page: MetafilePage): Promise<Buffer> {
   const picturePath = `Pictures/metafile.${format}`;
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('mimetype', ODG_MIME, { compression: 'STORE' });
   zip.file('META-INF/manifest.xml', manifestXml(picturePath, PICTURE_MIME[format]));
   zip.file('styles.xml', stylesXml(page));

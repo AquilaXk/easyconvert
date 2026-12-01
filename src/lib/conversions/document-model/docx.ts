@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import sharp from 'sharp';
 import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
@@ -1086,7 +1086,7 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   const hasSettings = hasFootnotes || hasEndnotes;
   const hasCore = Boolean(title || model.author || language);
 
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   const add = (name: string, data: string | Uint8Array): void => {
     zip.file(name, data, { createFolders: false });
   };

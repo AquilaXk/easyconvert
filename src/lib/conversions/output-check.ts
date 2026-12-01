@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import JSZip from 'jszip';
+import { ZipArchive } from '../archive/zip-archive';
 import type { WorkerConversionResult } from '../../worker/engines';
 import { InvalidConversionOutputError } from '../types';
 import { readZipEntryBytes } from './zip-entry-reader';
@@ -47,7 +47,7 @@ function isContainer(sample: Buffer): boolean {
 
 /** Whether a declared archive of text files is a readable ZIP whose members are all text, not containers. */
 async function isTextArchive(result: Pick<WorkerConversionResult, 'filePath' | 'buffer'>): Promise<boolean> {
-  const zip = await JSZip.loadAsync(result.buffer).catch(() => null);
+  const zip = await ZipArchive.loadAsync(result.buffer).catch(() => null);
   if (zip === null) return false;
   for (const member of Object.values(zip.files)) {
     if (member.dir) continue;

@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../archive/zip-archive';
 
 const ODG_MIMETYPE = 'application/vnd.oasis.opendocument.graphics';
 const PICTURE_PATH = 'Pictures/image1.png';
@@ -39,7 +39,7 @@ function pageSizeCm(widthPx: number, heightPx: number): { width: string; height:
  */
 export async function buildOdgPackage(png: Buffer, widthPx: number, heightPx: number): Promise<Buffer> {
   const size = pageSizeCm(widthPx, heightPx);
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   const entry = { createFolders: false };
   // The mimetype entry comes first and is stored uncompressed, as the OpenDocument packaging rules require.
   zip.file('mimetype', ODG_MIMETYPE, { ...entry, compression: 'STORE' });

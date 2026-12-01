@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import { CorruptStreamError, DecompressionLimitError } from '../types';
 
@@ -210,4 +211,34 @@ export function inflateRawSalvage(data: Buffer, options: InflateSalvageOptions):
     inflater.on('error', () => finish(false));
     inflater.end(data);
   });
+}
+
+const STREAM_FEED_CHUNK_BYTES = 16 * 1024;
+const STREAM_INFLATE_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Streams a raw RFC 1951 deflate payload in bounded input/output slices so callers enforcing a byte cap
+ * (such as `scanZipEntry`) stop decompression immediately upon destroying the returned stream.
+ */
+export function createChunkedInflateRawStream(compressed: Buffer): Readable {
+  let offset = 0;
+  const source = new Readable({
+    read() {
+      if (offset >= compressed.length) {
+        this.push(null);
+        return;
+      }
+      const end = Math.min(offset + STREAM_FEED_CHUNK_BYTES, compressed.length);
+      const slice = compressed.subarray(offset, end);
+      offset = end;
+      this.push(slice);
+    },
+  });
+  const inflater = zlib.createInflateRaw({ chunkSize: STREAM_INFLATE_CHUNK_BYTES });
+  source.pipe(inflater);
+  inflater.once('close', () => {
+    source.unpipe(inflater);
+    source.destroy();
+  });
+  return inflater;
 }

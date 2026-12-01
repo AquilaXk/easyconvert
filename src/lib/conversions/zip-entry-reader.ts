@@ -1,11 +1,11 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike, ZipEntryLike } from '../archive/zip-archive';
 import { CorruptStreamError, DecompressionLimitError } from '../types';
 import { InflateBudget, MAX_STREAM_INFLATE_BYTES } from './bounded-inflate';
 
 /**
  * Reads one entry of a ZIP package while it inflates, counting the decoded bytes and aborting past the cap. Every
  * reader of an attacker-supplied ZIP-based package (OOXML, ODF, HWPX, EPUB) goes through here instead of calling
- * `JSZip.file(...).async(...)`, which decodes the whole entry first and trusts the declared size of the central
+ * `ZipArchiveLike.file(...).async(...)`, which decodes the whole entry first and trusts the declared size of the central
  * directory. The caps never rely on a declared size: a lying header is refused as soon as the stream passes it.
  */
 
@@ -36,7 +36,7 @@ export interface ZipEntryReadOptions {
   budget?: InflateBudget;
 }
 
-function declaredSize(entry: JSZip.JSZipObject): number | undefined {
+function declaredSize(entry: ZipEntryLike): number | undefined {
   const declared = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data?.uncompressedSize;
   return typeof declared === 'number' && Number.isFinite(declared) ? declared : undefined;
 }
@@ -46,7 +46,7 @@ function declaredSize(entry: JSZip.JSZipObject): number | undefined {
  * DecompressionLimitError (413), a broken or lying entry a CorruptStreamError (400), and an error that `consume` throws ends the read
  * and rejects with that error. The bytes are charged to the package budget once the entry ends.
  */
-export function scanZipEntry(entry: JSZip.JSZipObject, consume: (chunk: Buffer) => void, options: ZipEntryReadOptions = {}): Promise<number> {
+export function scanZipEntry(entry: ZipEntryLike, consume: (chunk: Buffer) => void, options: ZipEntryReadOptions = {}): Promise<number> {
   const label = options.label ?? `ZIP entry '${entry.name}'`;
   const budgetRemaining = options.budget ? options.budget.remaining : Number.POSITIVE_INFINITY;
   const entryCap = options.maxBytes ?? MAX_ZIP_ENTRY_BYTES;
@@ -109,7 +109,7 @@ export function scanZipEntry(entry: JSZip.JSZipObject, consume: (chunk: Buffer) 
 }
 
 /** The decoded bytes of `entry`, read under the caps of {@link scanZipEntry}. */
-export async function readZipEntryBytes(entry: JSZip.JSZipObject, options: ZipEntryReadOptions = {}): Promise<Buffer> {
+export async function readZipEntryBytes(entry: ZipEntryLike, options: ZipEntryReadOptions = {}): Promise<Buffer> {
   const declared = declaredSize(entry);
   const chunks: Buffer[] = [];
   // With a declared size the bytes go straight into one buffer, so a large part is not held twice while it is joined.
@@ -132,7 +132,7 @@ export async function readZipEntryBytes(entry: JSZip.JSZipObject, options: ZipEn
 }
 
 /** The UTF-8 text of `entry`, read under the same caps as {@link readZipEntryBytes}. */
-export async function readZipEntryText(entry: JSZip.JSZipObject, options: ZipEntryReadOptions = {}): Promise<string> {
+export async function readZipEntryText(entry: ZipEntryLike, options: ZipEntryReadOptions = {}): Promise<string> {
   return (await readZipEntryBytes(entry, options)).toString('utf-8');
 }
 

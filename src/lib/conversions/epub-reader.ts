@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike } from '../archive/zip-archive';
 import { InflateBudget } from './bounded-inflate';
 import { readZipEntryBytes } from './zip-entry-reader';
 import { ConversionFailedError, PayloadLimitError } from '../types';
@@ -52,7 +52,7 @@ export interface EpubPackage {
   read(path: string, what: string): Promise<Buffer>;
 }
 
-async function encryptedPaths(zip: JSZip, budget: InflateBudget): Promise<Set<string>> {
+async function encryptedPaths(zip: ZipArchiveLike, budget: InflateBudget): Promise<Set<string>> {
   const encrypted = new Set<string>();
   const file = zip.file(EPUB_ENCRYPTION_PATH);
   if (!file) return encrypted;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
-import JSZip from 'jszip';
+import { ZipArchive } from '../archive/zip-archive';
 import { ConversionFailedError, PayloadLimitError } from '../types';
 import { escapeXmlQuoted } from '../text/escape';
 import { loadFontCoverageIndex, toDrawableText, type PdfFontFace } from './pdf-fonts';
@@ -163,7 +163,7 @@ class GlyphWriter {
   /** Each face is hashed once: its bytes are megabytes, and every text run asks for its URI. */
   private readonly guids = new Map<PdfFontFace, string>();
 
-  constructor(private readonly zip: JSZip) {}
+  constructor(private readonly zip: ZipArchive) {}
 
   fontUri(face: PdfFontFace): string {
     let guid = this.guids.get(face);
@@ -203,7 +203,7 @@ export async function buildOpenXpsPackage(
   pages: XpsPageInput[],
   docTitle: string = 'Document'
 ): Promise<Buffer> {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   await loadFontCoverageIndex();
   const outputPages: OutputPage[] = [];
   for (const page of pages) {

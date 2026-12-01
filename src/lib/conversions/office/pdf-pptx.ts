@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import { ConversionFailedError, PayloadLimitError, type ConversionOptions } from '../../types';
 import { escapeXmlText } from '../document-model/xml-text';
 import { layoutPdfPages, type PageBlock } from '../pdf-layout';
@@ -451,7 +451,7 @@ function relationships(entries: readonly { id: string; type: string; target: str
 }
 
 function addPptxPackageScaffold(
-  zip: JSZip,
+  zip: ZipArchive,
   slideCount: number,
   slide: { cx: number; cy: number },
   title: string,
@@ -536,7 +536,7 @@ function titledSlideXml(slide: TitledSlide): string {
 /** Writes an ECMA-376 16:9 presentation from titled bullet slides. */
 export async function writeTitledSlidePackage(slides: readonly TitledSlide[], title: string): Promise<Buffer> {
   if (slides.length === 0) throw new ConversionFailedError('There is no text to put on slides.');
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   const slideRel = relationships([{ id: 'rId1', type: 'slideLayout', target: '../slideLayouts/slideLayout1.xml' }]);
   slides.forEach((slide, idx) => {
     const number = idx + 1;
@@ -595,7 +595,7 @@ export async function writePackage(
     );
   }
   const slide = slideSizeOf(pages[0]);
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   // A picture the pages place more than once is one file of the package.
   const mediaOf = new Map<Uint8Array, { name: string; mime: string }>();
   const mediaNames: string[] = [];

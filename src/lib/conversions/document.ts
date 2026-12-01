@@ -1,7 +1,6 @@
 import { remainingJobMs } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
 import { skippedOcrWarning } from './pdf-ocr-refusal';
-import JSZip from 'jszip';
 import { ConversionOptions, ConversionResult, ConversionFailedError, UnsupportedTargetError, EngineUnavailableError } from '../types';
 import { buildOpenXpsPackage } from './openxps';
 import { unconvertibleOfficeTarget } from './native-engine-pairs';

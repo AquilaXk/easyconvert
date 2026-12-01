@@ -3,7 +3,7 @@ import { pageLoopBudget, type PageLoopBudget } from './page-loop-budget';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import JSZip from 'jszip';
+import { ZipArchive } from '../lib/archive/zip-archive';
 import {
   ConversionOptions, ConversionResult, ConversionFailedError, ArchiveEncryptionUnavailableError, ArchiveNotEncryptedError,
   UnsupportedOptionError, EngineUnavailableError, InvalidPageRangeError, isTypedRefusal, ComplexScriptRequiresNativeEngineError,
@@ -1452,7 +1452,7 @@ async function reencodeRenderedPages(
       assertRasterOutputWithinLimit(pageBuffer.length, targetExtension, ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE, false);
       return await persistChainOutput(pageBuffer, targetExtension, context);
     }
-    const pages = await JSZip.loadAsync(rendered.buffer);
+    const pages = await ZipArchive.loadAsync(rendered.buffer);
     const entryNames = Object.keys(pages.files)
       .filter((name) => !pages.files[name].dir)
       .sort((a, b) => a.localeCompare(b));

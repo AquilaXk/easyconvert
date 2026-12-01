@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
 import { ConversionFailedError, CorruptStreamError, PayloadLimitError } from '../../types';
 import { InflateBudget, MAX_DOCUMENT_INFLATE_BYTES } from '../bounded-inflate';
 import { decodeXmlBytes, openPackage, readPackageEntry, resolvePackagePath } from '../package-access';
@@ -153,7 +153,7 @@ class XpsPackage {
   private readonly budget = new InflateBudget(MAX_DOCUMENT_INFLATE_BYTES);
 
   constructor(
-    private readonly zip: JSZip,
+    private readonly zip: ZipArchiveLike,
     private readonly signal: AbortSignal | undefined
   ) {}
 

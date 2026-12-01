@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike, ZipEntryLike } from '../../archive/zip-archive';
 import { ConversionFailedError } from '../../types';
 import { InflateBudget } from '../bounded-inflate';
 import { openPackage } from '../package-access';
@@ -214,7 +214,7 @@ class WorksheetExtent {
 }
 
 /** The parts that `[Content_Types].xml` gives the content type of a worksheet, at most `XLSX_MAX_PART_ENTRIES` of its entries read. */
-async function worksheetPartsByContentType(zip: JSZip, budget: InflateBudget): Promise<string[]> {
+async function worksheetPartsByContentType(zip: ZipArchiveLike, budget: InflateBudget): Promise<string[]> {
   const types = zip.file('[Content_Types].xml');
   if (types === null) return [];
   const parts: string[] = [];
@@ -236,9 +236,9 @@ async function worksheetPartsByContentType(zip: JSZip, budget: InflateBudget): P
  * under `xl/worksheets/` and the parts typed as worksheets that are in the package. A sheet the workbook lists whose part is
  * missing is a refusal.
  */
-async function worksheetEntriesToCheck(zip: JSZip, budget: InflateBudget): Promise<Map<string, JSZip.JSZipObject>> {
+async function worksheetEntriesToCheck(zip: ZipArchiveLike, budget: InflateBudget): Promise<Map<string, ZipEntryLike>> {
   const { sheets, unnamedSheetParts } = await discoverXlsxSheets(zip, { budget });
-  const entries = new Map<string, JSZip.JSZipObject>();
+  const entries = new Map<string, ZipEntryLike>();
   for (const part of [...sheets.map((sheet) => sheet.path), ...unnamedSheetParts]) {
     const entry = zip.file(part);
     if (entry === null) throw new ConversionFailedError(`The workbook lists a sheet at "${part}", which is not in the package, so it cannot be checked against the .xls bounds.`);

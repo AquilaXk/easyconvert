@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
 import { SaxesParser } from 'saxes';
 import { newRelationshipAllowance, readPartRelationships, type OpcReadOptions } from './opc-parts';
 import { readZipEntryText } from '../zip-entry-reader';
@@ -20,7 +20,7 @@ import { parseA1Range } from './spreadsheet-ranges';
 import { SpreadsheetDagEngine } from './spreadsheet-formula';
 
 /** The charts of the drawings a worksheet shows (worksheet to drawing to chart parts), in the order each drawing places them. */
-async function readWorksheetCharts(zip: JSZip, drawingParts: readonly string[], options: OpcReadOptions): Promise<OpenXmlChartData[]> {
+async function readWorksheetCharts(zip: ZipArchiveLike, drawingParts: readonly string[], options: OpcReadOptions): Promise<OpenXmlChartData[]> {
   const charts: OpenXmlChartData[] = [];
   for (const drawingPart of drawingParts) {
     const drawingFile = zip.file(drawingPart);
@@ -721,7 +721,7 @@ function parseWorksheetXml(
 }
 
 async function resolveSheetRelationships(
-  zip: JSZip,
+  zip: ZipArchiveLike,
   sheetPath: string,
   wantedIds: ReadonlySet<string>,
   rawLinks: readonly RawSheetLink[],
@@ -753,7 +753,7 @@ async function resolveSheetRelationships(
  * cells, and a table past that is refused (413) rather than cut. The items are handed to the list one at a time as the scanner finds
  * them; the list itself is held whole, bounded by that count and not by bytes.
  */
-async function readSharedStrings(zip: JSZip, budget?: InflateBudget): Promise<string[]> {
+async function readSharedStrings(zip: ZipArchiveLike, budget?: InflateBudget): Promise<string[]> {
   const sstFile = zip.file('xl/sharedStrings.xml');
   if (!sstFile) return [];
   const sstXml = await readZipEntryText(sstFile, { budget });
@@ -868,13 +868,13 @@ function readWorkbookPrintAreas(
 }
 
 /**
- * Parses all worksheets from an XLSX JSZip instance, discovering sheets from workbook.xml
+ * Parses all worksheets from an XLSX ZipArchiveLike instance, discovering sheets from workbook.xml
  * and workbook.xml.rels, resolving shared strings, NumberFormats, and formulas.
  */
-export async function parseAllXlsxWorksheets(zipOrBuffer: JSZip | Buffer | Uint8Array): Promise<OfficeWorksheet[]> {
+export async function parseAllXlsxWorksheets(zipOrBuffer: ZipArchiveLike | Buffer | Uint8Array): Promise<OfficeWorksheet[]> {
   const zip =
-    zipOrBuffer && typeof (zipOrBuffer as JSZip).file === 'function'
-      ? (zipOrBuffer as JSZip)
+    zipOrBuffer && typeof (zipOrBuffer as ZipArchiveLike).file === 'function'
+      ? (zipOrBuffer as ZipArchiveLike)
       : await openOpcPackage(zipOrBuffer as Buffer | Uint8Array, 'XLSX');
 
   const partOptions = { budget: new InflateBudget(), relationships: newRelationshipAllowance() };

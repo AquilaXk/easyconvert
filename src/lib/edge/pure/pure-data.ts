@@ -73,10 +73,10 @@ function loadBoundedYaml(textContent: string): unknown {
     Scalar() {
       sourceNodes += 1;
     },
-    YAMLMap() {
+    Map() {
       sourceNodes += 1;
     },
-    YAMLSeq() {
+    Seq() {
       sourceNodes += 1;
     },
   });

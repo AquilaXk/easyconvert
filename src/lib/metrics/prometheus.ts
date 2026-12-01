@@ -169,6 +169,10 @@ export class Counter<TLabel extends string = never> implements MetricCollector {
     }
     return [...this.series.values()].map(({ labels, value }) => ({ labels: { ...labels }, value }));
   }
+
+  async get(): Promise<MetricJson> {
+    return { name: this.name, help: this.help, type: this.type, values: this.collect() };
+  }
 }
 
 export class Gauge<TLabel extends string = never> implements MetricCollector {
@@ -200,6 +204,10 @@ export class Gauge<TLabel extends string = never> implements MetricCollector {
 
   collect(): MetricSampleJson[] {
     return [...this.series.values()].map(({ labels, value }) => ({ labels: { ...labels }, value }));
+  }
+
+  async get(): Promise<MetricJson> {
+    return { name: this.name, help: this.help, type: this.type, values: this.collect() };
   }
 }
 
@@ -286,6 +294,10 @@ export class Histogram<TLabel extends string = never> implements MetricCollector
       });
     }
     return samples;
+  }
+
+  async get(): Promise<MetricJson> {
+    return { name: this.name, help: this.help, type: this.type, values: this.collect() };
   }
 }
 

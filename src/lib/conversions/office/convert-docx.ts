@@ -1,6 +1,6 @@
 import { renderModelTarget } from '../document-targets';
 import { ConversionFailedError, ConversionOptions, ConversionResult, DecompressionLimitError, EngineUnavailableError, UnsupportedTargetError } from '../../types';
-import JSZip from 'jszip';
+import type { ZipArchiveLike, ZipEntryLike } from '../../archive/zip-archive';
 import { InflateBudget } from '../bounded-inflate';
 import { readZipEntryText } from '../zip-entry-reader';
 import { safeExtractXmlElements } from '../safe-xml-scanner';
@@ -33,10 +33,10 @@ async function docxTextToPptx(text: string, options: ConversionOptions, baseName
   };
 }
 
-async function loadDocxChartMap(zip: JSZip, budget: InflateBudget): Promise<Map<string, string>> {
+async function loadDocxChartMap(zip: ZipArchiveLike, budget: InflateBudget): Promise<Map<string, string>> {
   const chartMap = new Map<string, string>();
   const chartXmlByPath = new Map<string, string>();
-  const readCached = async (entry: JSZip.JSZipObject): Promise<string> => {
+  const readCached = async (entry: ZipEntryLike): Promise<string> => {
     const existing = chartXmlByPath.get(entry.name);
     if (existing !== undefined) return existing;
     const text = await readZipEntryText(entry, { budget });

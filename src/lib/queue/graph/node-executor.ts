@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { baseCredits, minuteSurcharge } from '../../billing/credits';
 import { Readable } from 'node:stream';
-import JSZip from 'jszip';
 import type { Job } from '../bullmq-engine';
 import type { ConversionJobData, ConversionJobResult } from '../../types';
 import { storageProvider } from '../../storage';

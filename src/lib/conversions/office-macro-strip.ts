@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveLike, type ZipEntryLike } from '../archive/zip-archive';
 import { InflateBudget, MAX_DOCUMENT_INFLATE_BYTES } from './bounded-inflate';
 import { declaredPackageEntries, startsWithBytes, ZIP_LOCAL_HEADER_SIGNATURE } from './package-access';
 import { newRelationshipAllowance, forEachRelationship } from './office/opc-parts';
@@ -86,14 +86,14 @@ function applyEdits(text: string, edits: readonly Edit[]): string {
 }
 
 /** The part names of `zip` that are not directories, listed once. */
-function partNames(zip: JSZip): string[] {
+function partNames(zip: ZipArchiveLike): string[] {
   const names: string[] = [];
   for (const entry of Object.values(zip.files)) if (!entry.dir) names.push(entry.name);
   return names;
 }
 
 /** Finds a non-directory entry in `zip` matching `path` case-insensitively (ECMA-376 Part 2 §6.2.2.4). */
-function findEntry(zip: JSZip, path: string): JSZip.JSZipObject | null {
+function findEntry(zip: ZipArchiveLike, path: string): ZipEntryLike | null {
   const exact = zip.file(path);
   if (exact) return exact;
   const lower = path.toLowerCase();
@@ -107,7 +107,7 @@ function refuseTooMany(what: string, count: number, limit: number): never {
   throw new ConversionFailedError(`The package lists ${count} ${what}, more than the ${limit} an office file may.`);
 }
 
-function assertEntryCount(zip: JSZip): void {
+function assertEntryCount(zip: ZipArchiveLike): void {
   const count = Object.keys(zip.files).length;
   if (count > MACRO_STRIP_MAX_ENTRIES) refuseTooMany('entries', count, MACRO_STRIP_MAX_ENTRIES);
 }
@@ -223,7 +223,7 @@ function markRewritten(edits: OfficePackageEdits, name: string, text: string): v
 }
 
 async function readCurrentEntryText(
-  entry: JSZip.JSZipObject,
+  entry: ZipEntryLike,
   edits: OfficePackageEdits,
   budget: InflateBudget
 ): Promise<string | undefined> {
@@ -257,14 +257,14 @@ function rewriteContentTypesXml(
  * Serializes `zip` with declarative `edits` into one ZIP buffer while enforcing {@link MAX_DOCUMENT_INFLATE_BYTES} across all emitted entries
  * and streaming one decoded entry at a time through {@link ZipWriter}.
  */
-export async function serializeBoundedOfficePackage(zip: JSZip, edits: OfficePackageEdits): Promise<Buffer> {
+export async function serializeBoundedOfficePackage(zip: ZipArchiveLike, edits: OfficePackageEdits): Promise<Buffer> {
   const budget = new InflateBudget(MAX_DOCUMENT_INFLATE_BYTES);
   const chunks: Uint8Array[] = [];
   const writer = new ZipWriter((chunk) => {
     chunks.push(chunk);
   });
 
-  const emitEntry = async (entry: JSZip.JSZipObject, method?: 'store' | 'deflate' | 'auto'): Promise<void> => {
+  const emitEntry = async (entry: ZipEntryLike, method?: 'store' | 'deflate' | 'auto'): Promise<void> => {
     const data = edits.rewritten.get(entry.name);
     if (data !== undefined) {
       budget.charge(data.length, `ZIP entry '${entry.name}'`);
@@ -292,7 +292,7 @@ export async function serializeBoundedOfficePackage(zip: JSZip, edits: OfficePac
   return Buffer.concat(chunks, writer.bytesWritten);
 }
 
-async function stripOoxmlMacros(zip: JSZip, budget: InflateBudget, edits: OfficePackageEdits): Promise<StripOutcome> {
+async function stripOoxmlMacros(zip: ZipArchiveLike, budget: InflateBudget, edits: OfficePackageEdits): Promise<StripOutcome> {
   const typesEntry = findEntry(zip, CONTENT_TYPES_PART);
   if (!typesEntry || edits.removed.has(typesEntry.name)) return 'unchanged';
   assertEntryCount(zip);
@@ -341,7 +341,7 @@ async function stripOoxmlMacros(zip: JSZip, budget: InflateBudget, edits: Office
   return macroParts.size > 0 ? 'dropped' : 'retyped';
 }
 
-async function stripOpenDocumentMacros(zip: JSZip, budget: InflateBudget, edits: OfficePackageEdits): Promise<StripOutcome> {
+async function stripOpenDocumentMacros(zip: ZipArchiveLike, budget: InflateBudget, edits: OfficePackageEdits): Promise<StripOutcome> {
   // The manifest is what makes a package an OpenDocument one for the office suite, which loads a package without a `mimetype` entry as well.
   const manifestRoot = findEntry(zip, ODF_MANIFEST_ROOT);
   if (!manifestRoot || edits.removed.has(manifestRoot.name)) return 'unchanged';
@@ -383,12 +383,12 @@ function strongerOutcome(a: StripOutcome, b: StripOutcome): StripOutcome {
 export async function stripOfficeMacros(buffer: Buffer): Promise<MacroStripResult> {
   const unchanged: MacroStripResult = { buffer, droppedMacros: false };
   if (!startsWithBytes(buffer, ZIP_LOCAL_HEADER_SIGNATURE)) return unchanged;
-  // Before JSZip makes an object for every entry the directory declares.
+  // Before ZipArchiveLike makes an object for every entry the directory declares.
   const declared = declaredPackageEntries(buffer);
   if (declared !== undefined && declared > MACRO_STRIP_MAX_ENTRIES) refuseTooMany('entries', declared, MACRO_STRIP_MAX_ENTRIES);
-  let zip: JSZip;
+  let zip: ZipArchiveLike;
   try {
-    zip = await JSZip.loadAsync(buffer);
+    zip = await ZipArchive.loadAsync(buffer);
   } catch {
     return unchanged;
   }

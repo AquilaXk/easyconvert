@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
 import { PayloadLimitError } from '../../types';
 import { SafeXmlDepthExceededError, safeExtractXmlElements, type SafeXmlElement } from '../safe-xml-scanner';
 import { readZipEntryText, type ZipEntryReadOptions } from '../zip-entry-reader';
@@ -135,7 +135,7 @@ export function relationshipsPartOf(part: string): string {
 /**
  * The relationships of a package part that `accept` keeps, read under the package's decoded-byte budget when the options carry one. A part without a relationships part has none.
  */
-export async function readPartRelationships(zip: JSZip, part: string, options: OpcReadOptions, accept: RelationshipFilter): Promise<Map<string, PartRelationship>> {
+export async function readPartRelationships(zip: ZipArchiveLike, part: string, options: OpcReadOptions, accept: RelationshipFilter): Promise<Map<string, PartRelationship>> {
   const relsFile = zip.file(relationshipsPartOf(part));
   if (!relsFile) return new Map();
   const { relationships, ...read } = options;

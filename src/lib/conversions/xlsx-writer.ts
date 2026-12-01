@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../archive/zip-archive';
 import { stringifyJsonLossless, type DataValue } from './data-json';
 import { SHEET_MAX_CELL_CHARS, assertSheetCount, sheetLimitError } from './office/sheet-bounds';
 import { gridLimitError, gridOf } from './table-grid';
@@ -390,7 +390,7 @@ export async function writeXlsxWorkbook(sheets: readonly WorkbookSheet[], textCe
     `${strings.strings.map(sharedStringItem).join('')}</sst>`;
   const { contentTypes, workbook, relationships } = workbookParts(sheets);
 
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('[Content_Types].xml', contentTypes);
   zip.file('_rels/.rels', PACKAGE_RELATIONSHIPS);
   zip.file('xl/workbook.xml', workbook);

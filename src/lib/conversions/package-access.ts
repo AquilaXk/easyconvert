@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveLike } from '../archive/zip-archive';
 import { readZipDirectory, readZipEntryCount } from './archive-zip-reader';
 import { readZipEntryBytes } from './zip-entry-reader';
 import type { InflateBudget } from './bounded-inflate';
@@ -42,7 +42,7 @@ export function decodeXmlBytes(bytes: Buffer, what: string): string {
 }
 
 /**
- * Most entries a package may hold. JSZip builds an object for every entry of the central directory (about 1.7 KB each, measured at
+ * Most entries a package may hold. ZipArchive builds an object for every entry of the central directory (about 1.7 KB each, measured at
  * 100,000 entries), so a file of a million tiny entries would cost it gigabytes before any part is read. A document holds hundreds;
  * this is the limit the macro check has always had (`MACRO_STRIP_MAX_ENTRIES`).
  */
@@ -58,8 +58,8 @@ export function declaredPackageEntries(input: Uint8Array): number | undefined {
 }
 
 /**
- * Refuses a ZIP package whose end records declare more than `MAX_PACKAGE_ENTRIES` entries, before JSZip reads its directory. A file whose end
- * records cannot be read is refused too: JSZip finds the end record by its own rules, and the entries it would then read are not counted.
+ * Refuses a ZIP package whose end records declare more than `MAX_PACKAGE_ENTRIES` entries, before ZipArchive reads its directory. A file whose end
+ * records cannot be read is refused too: ZipArchive finds the end record by its own rules, and the entries it would then read are not counted.
  * @throws PayloadLimitError (413) for too many entries.
  * @throws ConversionFailedError (400) when the end records cannot be read.
  */
@@ -72,10 +72,10 @@ export function assertPackageEntryCount(input: Uint8Array, format: string, packa
 }
 
 /** Opens a ZIP package; anything that is not one is a typed 400 error naming the format, and one with too many entries a 413. */
-export async function openPackage(input: Buffer | Uint8Array, format: string, packageKind = 'ZIP package'): Promise<JSZip> {
+export async function openPackage(input: Buffer | Uint8Array, format: string, packageKind = 'ZIP package'): Promise<ZipArchive> {
   assertPackageEntryCount(input, format, packageKind);
   try {
-    return await JSZip.loadAsync(input);
+    return await ZipArchive.loadAsync(input);
   } catch {
     throw new ConversionFailedError(`The ${format} file is not a valid ${packageKind}.`);
   }
@@ -86,7 +86,7 @@ export async function openPackage(input: Buffer | Uint8Array, format: string, pa
  * holds a part name twice has no single part to read: the ZIP reader keeps the last entry and drops the first, so
  * the cells or text it reads are the ones of whichever the writer put last. That is a typed 400 error.
  */
-export async function openOpcPackage(input: Buffer | Uint8Array, format: string): Promise<JSZip> {
+export async function openOpcPackage(input: Buffer | Uint8Array, format: string): Promise<ZipArchive> {
   const zip = await openPackage(input, format);
   const names = new Set<string>();
   for (const entry of readZipDirectory(Buffer.from(input.buffer, input.byteOffset, input.byteLength), { MAX_FILES: Number.MAX_SAFE_INTEGER }).entries) {
@@ -100,7 +100,7 @@ export async function openOpcPackage(input: Buffer | Uint8Array, format: string)
  * Reads one package entry as bytes, refusing one that declares more than `limit` bytes or inflates past it. A reader that
  * opens many entries of one package passes a `budget`, which every entry it reads is charged to.
  */
-export async function readPackageEntry(zip: JSZip, entryPath: string, limit: number, what: string, budget?: InflateBudget): Promise<Buffer> {
+export async function readPackageEntry(zip: ZipArchiveLike, entryPath: string, limit: number, what: string, budget?: InflateBudget): Promise<Buffer> {
   const entry = zip.file(entryPath);
   if (!entry) throw new ConversionFailedError(`The ${what} names "${entryPath}", which is not in the package.`);
   const declared = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;

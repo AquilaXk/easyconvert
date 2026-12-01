@@ -1,6 +1,6 @@
 import { buildHwpCompoundFile } from '../hwp';
 import { ConversionFailedError, ConversionOptions } from '../../types';
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import { type DocumentModel } from '../document-model/model';
 import { markdownToDocumentModel } from '../source-model';
 import { htmlToDocumentModel } from '../html-model';
@@ -75,7 +75,7 @@ export async function generateDocxFromText(
   options: ConversionOptions,
   title: string
 ): Promise<Buffer> {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
 
   // [Content_Types].xml
   zip.file(

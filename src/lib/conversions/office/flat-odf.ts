@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import { ConversionFailedError, ConversionOptions, ConversionResult, PayloadLimitError } from '../../types';
 import { decodeXmlBytes } from '../package-access';
 import { assertWellFormedXml } from '../xml-wellformed';
@@ -203,7 +203,7 @@ export async function flatOdfToZippedPackage(inputBuffer: Buffer, format: FlatOd
   assertWellFormedXml(`${format}.xml`, xml, format.toUpperCase());
   assertFlatOdfStructure(xml, format, spec);
 
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('mimetype', spec.mime, { compression: 'STORE' });
   zip.file(
     'META-INF/manifest.xml',
