@@ -1,4 +1,4 @@
-import { CLOSE, CURVE_TO, LINE_TO, MOVE_TO, QUADRATIC_TO } from '../pdf-content-shapes';
+import { CLOSE, COORDINATES_OF, CURVE_TO, extentOf, LINE_TO, MOVE_TO, QUADRATIC_TO } from '../pdf-content-shapes';
 import type { PageShape } from './model';
 import { NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shapeProperties, wordShapeAnchor } from './shape-xml';
 
@@ -10,16 +10,14 @@ import { NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shapeProperties, wordSha
  * triggers quadratic `SdrObject`/`SwAnchoredObject` import and layout cost in LibreOffice Writer
  * (`writerfilter/source/dmapper/GraphicHelpers.cxx`, `sw/source/core/layout/`).
  *
- * For dense runs, this module preserves exact paint order and visual appearance while collapsing
- * shapes into far fewer DrawingML objects:
- *  1. Undashed opaque axis-aligned straight line segments (`>= 0.5 pt`, flat/butt cap) normalize
- *     to their exact filled rectangles so rules of varying widths merge into one colour batch.
- *  2. Same-style opaque non-gradient shapes batch together across non-overlapping (or identical
+ * For dense runs, this module preserves exact paint order, stroke vs fill semantics, and visual
+ * appearance while collapsing shapes into far fewer DrawingML objects:
+ *  1. Same-style opaque non-gradient shapes batch together across non-overlapping (or identical
  *     uniform opaque colour) intervening batches using a bounded lookback window (strictly O(N)).
- *  3. Filled batches pack AABB-disjoint shapes into layers (`<a:path>` inside `<a:pathLst>`,
+ *  2. Filled batches pack AABB-disjoint shapes into layers (`<a:path>` inside `<a:pathLst>`,
  *     ECMA-376 §20.1.9.15) via a fixed spatial grid so overlapping filled shapes never XOR out
- *     under even-odd filling.
- *  4. Multi-batch runs wrap inside one `<wpg:wgp>` WordprocessingGroup (`[MS-ODRAWXML]` §2.6.2.1)
+ *     under even-odd filling; stroke-only batches share one `<a:path fill="none">`.
+ *  3. Multi-batch runs wrap inside one `<wpg:wgp>` WordprocessingGroup (`[MS-ODRAWXML]` §2.6.2.1)
  *     so an entire page's background shapes occupy a single `<wp:anchor>`.
  */
 
@@ -33,9 +31,11 @@ export const PAGE_SHAPE_BATCH_THRESHOLD = 32;
 /** Paragraph-relative shape count above which a non-`pageFlow` paragraph's shapes batch. */
 export const FLOW_SHAPE_BATCH_THRESHOLD = 512;
 
-/** Minimum stroke width (points) for normalizing an axis-aligned straight rule into its exact filled rectangle (keeps hairline strokes stroked). */
-const MIN_RULE_FILL_PT = 0.5;
-const AXIS_EPSILON_PT = 0.01;
+/** Minimum overlap padding (points) for stroked shapes so zero-width/hairline collinear lines never commute past each other. */
+const MIN_STROKE_PAD_PT = 0.25;
+/** Signed EMU coordinate cap keeping all offsets and extents strictly inside OOXML 32-bit ST_Coordinate bounds. */
+const MAX_COORD_EMU = 1_000_000_000;
+const HEX_COLOR_RE = /^[0-9A-Fa-f]{6}$/;
 /** Maximum earlier batches inspected when trying to merge a shape while preserving painter's order. */
 const MAX_PAINTER_LOOKBACK = 64;
 /** Above this batch size, overlap checks fall back to the batch's aggregate AABB so painter lookback stays O(1). */
@@ -56,10 +56,16 @@ interface PaddedBox {
   y1: number;
 }
 
+interface EmuExtents {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 interface StyleBatch {
   key: string | null;
   color: string | null;
-  hasFillAndStroke: boolean;
   items: PageShape[];
   boxes: PaddedBox[];
   bounds: PaddedBox;
@@ -73,47 +79,58 @@ interface EmittedWsp {
   cy: number;
 }
 
-function isFiniteShape(shape: PageShape): boolean {
-  return (
-    Number.isFinite(shape.x) &&
-    Number.isFinite(shape.y) &&
-    Number.isFinite(shape.width) &&
-    Number.isFinite(shape.height)
-  );
+function isInEmuRange(points: number): boolean {
+  const emu = pointsToEmu(points);
+  return Number.isFinite(emu) && Math.abs(emu) <= MAX_COORD_EMU;
 }
 
-/** Expands a single undashed opaque axis-aligned stroked segment (`>= 0.5 pt`) into its exact filled rectangle (flat/butt cap). */
-function normalizeAxisAlignedRule(shape: PageShape): PageShape {
-  if (shape.fill !== undefined || shape.gradient !== undefined || shape.stroke === undefined || shape.dashed || shape.strokeAlpha !== undefined) {
-    return shape;
+function isValidGradient(gradient: NonNullable<PageShape['gradient']>): boolean {
+  if (!Number.isFinite(gradient.angleDeg) || gradient.stops.length === 0) return false;
+  for (let i = 0; i < gradient.stops.length; i++) {
+    const stop = gradient.stops[i];
+    if (!Number.isFinite(stop.pos) || !HEX_COLOR_RE.test(stop.color)) return false;
+    if (stop.alpha !== undefined && !Number.isFinite(stop.alpha)) return false;
   }
-  const strokeWidth = shape.strokeWidthPt ?? 0;
-  if (!Number.isFinite(strokeWidth) || strokeWidth < MIN_RULE_FILL_PT || !shape.path || shape.path.length !== 6) {
-    return shape;
+  return true;
+}
+
+function isValidShapeStyle(shape: PageShape): boolean {
+  if (shape.fill !== undefined && !HEX_COLOR_RE.test(shape.fill)) return false;
+  if (shape.stroke !== undefined) {
+    if (!HEX_COLOR_RE.test(shape.stroke)) return false;
+    if (shape.strokeWidthPt !== undefined && (!Number.isFinite(shape.strokeWidthPt) || shape.strokeWidthPt < 0)) return false;
   }
-  if (shape.path[0] !== MOVE_TO || shape.path[3] !== LINE_TO) return shape;
-  const x0 = shape.x + shape.path[1];
-  const y0 = shape.y + shape.path[2];
-  const x1 = shape.x + shape.path[4];
-  const y1 = shape.y + shape.path[5];
-  if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return shape;
-  const half = strokeWidth / 2;
-  const dx = Math.abs(x1 - x0);
-  const dy = Math.abs(y1 - y0);
-  if (dy <= AXIS_EPSILON_PT && dx > AXIS_EPSILON_PT) {
-    return { kind: 'rect', x: Math.min(x0, x1), y: y0 - half, width: dx, height: strokeWidth, fill: shape.stroke, ...(shape.pageRelative ? { pageRelative: true as const } : {}) };
+  if (shape.alpha !== undefined && (!Number.isFinite(shape.alpha) || shape.alpha < 0 || shape.alpha > 1)) return false;
+  if (shape.strokeAlpha !== undefined && (!Number.isFinite(shape.strokeAlpha) || shape.strokeAlpha < 0 || shape.strokeAlpha > 1)) return false;
+  if (shape.gradient !== undefined && !isValidGradient(shape.gradient)) return false;
+  return true;
+}
+
+function isValidShape(shape: PageShape): boolean {
+  if (!Number.isFinite(shape.x) || !Number.isFinite(shape.y) || !Number.isFinite(shape.width) || !Number.isFinite(shape.height)) {
+    return false;
   }
-  if (dx <= AXIS_EPSILON_PT && dy > AXIS_EPSILON_PT) {
-    return { kind: 'rect', x: x0 - half, y: Math.min(y0, y1), width: strokeWidth, height: dy, fill: shape.stroke, ...(shape.pageRelative ? { pageRelative: true as const } : {}) };
+  if (shape.width < 0 || shape.height < 0 || !isValidShapeStyle(shape)) return false;
+  if (shape.kind === 'path' && shape.path !== undefined) {
+    const ext = extentOf(shape.path);
+    if (!Number.isFinite(ext.x0) || !Number.isFinite(ext.y0) || !Number.isFinite(ext.x1) || !Number.isFinite(ext.y1)) return false;
+    return isInEmuRange(shape.x + ext.x0) && isInEmuRange(shape.x + ext.x1) && isInEmuRange(shape.y + ext.y0) && isInEmuRange(shape.y + ext.y1);
   }
-  return shape;
+  return isInEmuRange(shape.x) && isInEmuRange(shape.x + shape.width) && isInEmuRange(shape.y) && isInEmuRange(shape.y + shape.height);
+}
+
+function shapePointBox(shape: PageShape): PaddedBox {
+  if (shape.kind === 'path' && shape.path) {
+    const ext = extentOf(shape.path);
+    return { x0: shape.x + ext.x0, y0: shape.y + ext.y0, x1: shape.x + ext.x1, y1: shape.y + ext.y1 };
+  }
+  return { x0: shape.x, y0: shape.y, x1: shape.x + shape.width, y1: shape.y + shape.height };
 }
 
 function paddedBoxOf(shape: PageShape): PaddedBox {
-  const pad = shape.stroke !== undefined ? Math.max(0, shape.strokeWidthPt ?? 0) / 2 : 0;
-  const width = Math.max(0, shape.width);
-  const height = Math.max(0, shape.height);
-  return { x0: shape.x - pad, y0: shape.y - pad, x1: shape.x + width + pad, y1: shape.y + height + pad };
+  const base = shapePointBox(shape);
+  const pad = shape.stroke !== undefined ? Math.max(MIN_STROKE_PAD_PT, Math.max(0, shape.strokeWidthPt ?? 0) / 2) : 0;
+  return { x0: base.x0 - pad, y0: base.y0 - pad, x1: base.x1 + pad, y1: base.y1 + pad };
 }
 
 function boxesOverlap(a: PaddedBox, b: PaddedBox): boolean {
@@ -139,32 +156,36 @@ function batchOverlapsBox(batch: StyleBatch, box: PaddedBox): boolean {
 /** Uniform opaque colour of a shape when both fill and stroke (if present) paint the exact same solid colour, else null. */
 function uniformOpaqueColor(shape: PageShape): string | null {
   if (shape.gradient !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) return null;
-  if (shape.fill !== undefined && shape.stroke === undefined) return shape.fill;
-  if (shape.fill === undefined && shape.stroke !== undefined) return shape.stroke;
-  if (shape.fill !== undefined && shape.stroke === shape.fill) return shape.fill;
+  const fill = shape.fill?.toUpperCase();
+  const stroke = shape.stroke?.toUpperCase();
+  if (fill !== undefined && stroke === undefined) return fill;
+  if (fill === undefined && stroke !== undefined) return stroke;
+  if (fill !== undefined && stroke === fill) return fill;
   return null;
 }
 
 function styleKeyOf(shape: PageShape): string | null {
-  if (!isFiniteShape(shape) || shape.gradient !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
+  if (shape.gradient !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
     return null;
   }
-  const strokeEmu = shape.stroke === undefined ? '' : String(Math.max(pointsToEmu(shape.strokeWidthPt ?? 0), 1));
-  return `${shape.fill ?? ''}|${shape.stroke ?? ''}|${strokeEmu}|${shape.dashed ? '1' : '0'}`;
+  const fill = shape.fill?.toUpperCase() ?? '';
+  const stroke = shape.stroke?.toUpperCase() ?? '';
+  const strokeEmu = stroke === '' ? '' : String(Math.max(pointsToEmu(shape.strokeWidthPt ?? 0), 1));
+  return `${fill}|${stroke}|${strokeEmu}|${shape.dashed ? '1' : '0'}`;
 }
 
 /**
  * Groups shapes into same-style batches while strictly preserving painter's order.
  * Two opaque shapes of the exact same uniform colour commute visually; otherwise a shape never crosses an overlapping earlier batch.
  */
-function batchShapesByStyle(rawShapes: readonly PageShape[]): PageShape[][] {
+function batchShapesByStyle(validShapes: readonly PageShape[]): PageShape[][] {
   const batches: StyleBatch[] = [];
-  for (let idx = 0; idx < rawShapes.length; idx++) {
-    const shape = normalizeAxisAlignedRule(rawShapes[idx]);
+  for (let idx = 0; idx < validShapes.length; idx++) {
+    const shape = validShapes[idx];
     const key = styleKeyOf(shape);
     const color = uniformOpaqueColor(shape);
     const box = paddedBoxOf(shape);
-    const hasFillAndStroke = shape.fill !== undefined && shape.stroke !== undefined && shape.fill !== shape.stroke;
+    const hasFillAndStroke = shape.fill !== undefined && shape.stroke !== undefined && shape.fill.toUpperCase() !== shape.stroke.toUpperCase();
     let placed = false;
 
     if (key !== null) {
@@ -186,40 +207,37 @@ function batchShapesByStyle(rawShapes: readonly PageShape[]): PageShape[][] {
     }
 
     if (!placed) {
-      batches.push({ key, color, hasFillAndStroke, items: [shape], boxes: [box], bounds: { ...box } });
+      batches.push({ key, color, items: [shape], boxes: [box], bounds: { ...box } });
     }
   }
   return batches.map((batch) => batch.items);
 }
 
-/** Exact integer-EMU bounding box of a single shape, accounting for all vertices in `path`. */
-function shapeEmuExtents(shape: PageShape): { x0: number; y0: number; x1: number; y1: number } {
-  const x0 = pointsToEmu(shape.x);
-  const y0 = pointsToEmu(shape.y);
-  let minX = x0;
-  let minY = y0;
-  let maxX = pointsToEmu(shape.x + Math.max(0, shape.width));
-  let maxY = pointsToEmu(shape.y + Math.max(0, shape.height));
-  if (shape.kind === 'path' && shape.path) {
-    const path = shape.path;
-    let at = 0;
-    while (at < path.length) {
-      const code = path[at++];
-      let pairs = 0;
-      if (code === MOVE_TO || code === LINE_TO) pairs = 1;
-      else if (code === QUADRATIC_TO) pairs = 2;
-      else if (code === CURVE_TO) pairs = 3;
-      else if (code === CLOSE) pairs = 0;
-      else break;
-      for (let p = 0; p < pairs; p++) {
-        const px = pointsToEmu(shape.x + path[at++]);
-        const py = pointsToEmu(shape.y + path[at++]);
-        if (px < minX) minX = px;
-        if (py < minY) minY = py;
-        if (px > maxX) maxX = px;
-        if (py > maxY) maxY = py;
-      }
+/** Exact integer-EMU bounding box of a validated shape's rendered geometry. */
+function shapeEmuExtents(shape: PageShape): EmuExtents {
+  if (shape.kind !== 'path' || !shape.path) {
+    const x0 = pointsToEmu(shape.x);
+    const y0 = pointsToEmu(shape.y);
+    return { x0, y0, x1: pointsToEmu(shape.x + shape.width), y1: pointsToEmu(shape.y + shape.height) };
+  }
+  const path = shape.path;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let at = 0;
+  while (at < path.length) {
+    const count = COORDINATES_OF[path[at++]];
+    if (count === undefined || at + count > path.length) break;
+    for (let i = 0; i < count; i += 2) {
+      const px = pointsToEmu(shape.x + path[at + i]);
+      const py = pointsToEmu(shape.y + path[at + i + 1]);
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
     }
+    at += count;
   }
   return { x0: minX, y0: minY, x1: maxX, y1: maxY };
 }
@@ -228,8 +246,8 @@ function shapeSubpathXml(shape: PageShape, baseX: number, baseY: number): string
   if (shape.kind === 'rect' || !shape.path) {
     const x0 = pointsToEmu(shape.x) - baseX;
     const y0 = pointsToEmu(shape.y) - baseY;
-    const x1 = pointsToEmu(shape.x + Math.max(0, shape.width)) - baseX;
-    const y1 = pointsToEmu(shape.y + Math.max(0, shape.height)) - baseY;
+    const x1 = pointsToEmu(shape.x + shape.width) - baseX;
+    const y1 = pointsToEmu(shape.y + shape.height) - baseY;
     return (
       `<a:moveTo><a:pt x="${x0}" y="${y0}"/></a:moveTo>` +
       `<a:lnTo><a:pt x="${x1}" y="${y0}"/></a:lnTo>` +
@@ -243,23 +261,14 @@ function shapeSubpathXml(shape: PageShape, baseX: number, baseY: number): string
   const pt = (index: number): string => `<a:pt x="${pointsToEmu(shape.x + path[index]) - baseX}" y="${pointsToEmu(shape.y + path[index + 1]) - baseY}"/>`;
   while (at < path.length) {
     const code = path[at++];
-    if (code === MOVE_TO) {
-      out += `<a:moveTo>${pt(at)}</a:moveTo>`;
-      at += 2;
-    } else if (code === LINE_TO) {
-      out += `<a:lnTo>${pt(at)}</a:lnTo>`;
-      at += 2;
-    } else if (code === CURVE_TO) {
-      out += `<a:cubicBezTo>${pt(at)}${pt(at + 2)}${pt(at + 4)}</a:cubicBezTo>`;
-      at += 6;
-    } else if (code === QUADRATIC_TO) {
-      out += `<a:quadBezTo>${pt(at)}${pt(at + 2)}</a:quadBezTo>`;
-      at += 4;
-    } else if (code === CLOSE) {
-      out += '<a:close/>';
-    } else {
-      break;
-    }
+    const count = COORDINATES_OF[code];
+    if (count === undefined || at + count > path.length) break;
+    if (code === MOVE_TO) out += `<a:moveTo>${pt(at)}</a:moveTo>`;
+    else if (code === LINE_TO) out += `<a:lnTo>${pt(at)}</a:lnTo>`;
+    else if (code === CURVE_TO) out += `<a:cubicBezTo>${pt(at)}${pt(at + 2)}${pt(at + 4)}</a:cubicBezTo>`;
+    else if (code === QUADRATIC_TO) out += `<a:quadBezTo>${pt(at)}${pt(at + 2)}</a:quadBezTo>`;
+    else if (code === CLOSE) out += '<a:close/>';
+    at += count;
   }
   return out;
 }
@@ -346,9 +355,11 @@ function buildPathListXml(batch: readonly PageShape[], baseX: number, baseY: num
     if (boxes[i].x1 > maxX) maxX = boxes[i].x1;
     if (boxes[i].y1 > maxY) maxY = boxes[i].y1;
   }
-  const useGrid = batch.length > LAYER_GRID_THRESHOLD && maxX > minX && maxY > minY;
-  const invW = useGrid ? LAYER_GRID_SIDE / (maxX - minX) : 0;
-  const invH = useGrid ? LAYER_GRID_SIDE / (maxY - minY) : 0;
+  const rawInvW = maxX > minX ? LAYER_GRID_SIDE / (maxX - minX) : 0;
+  const rawInvH = maxY > minY ? LAYER_GRID_SIDE / (maxY - minY) : 0;
+  const useGrid = batch.length > LAYER_GRID_THRESHOLD && Number.isFinite(rawInvW) && Number.isFinite(rawInvH) && rawInvW > 0 && rawInvH > 0;
+  const invW = useGrid ? rawInvW : 0;
+  const invH = useGrid ? rawInvH : 0;
 
   const layers: SpatialLayer[] = [];
   const overflowPaths: string[] = [];
@@ -379,17 +390,33 @@ function buildPathListXml(batch: readonly PageShape[], baseX: number, baseY: num
   return layers.map((layer) => `<a:path w="${cx}" h="${cy}">${layer.cmds.join('')}</a:path>`).join('') + overflowPaths.join('');
 }
 
+function singletonGeometryBox(shape: PageShape): { minEmuX: number; minEmuY: number; cx: number; cy: number } {
+  if (shape.kind === 'path' && shape.path) {
+    const box = extentOf(shape.path);
+    return {
+      minEmuX: pointsToEmu(shape.x + box.x0),
+      minEmuY: pointsToEmu(shape.y + box.y0),
+      cx: Math.max(pointsToEmu(box.x1 - box.x0), 1),
+      cy: Math.max(pointsToEmu(box.y1 - box.y0), 1),
+    };
+  }
+  return {
+    minEmuX: pointsToEmu(shape.x),
+    minEmuY: pointsToEmu(shape.y),
+    cx: Math.max(pointsToEmu(shape.width), 1),
+    cy: Math.max(pointsToEmu(shape.height), 1),
+  };
+}
+
 function emitBatchWsp(batch: readonly PageShape[], groupOriginX: number, groupOriginY: number, inGroup: boolean, z: number): EmittedWsp {
   if (batch.length === 1) {
     const shape = batch[0];
-    const ext = shapeEmuExtents(shape);
-    const cx = Math.max(ext.x1 - ext.x0, 1);
-    const cy = Math.max(ext.y1 - ext.y0, 1);
+    const box = singletonGeometryBox(shape);
     const scale = inGroup
       ? { x: (pt: number) => pointsToEmu(shape.x + pt) - groupOriginX, y: (pt: number) => pointsToEmu(shape.y + pt) - groupOriginY, length: pointsToEmu }
       : { x: () => 0, y: () => 0, length: pointsToEmu };
     const spPr = shapeProperties(pageShapeContent(shape, z), scale, 'wps:spPr');
-    return { xml: `<wps:wsp><wps:cNvSpPr/>${spPr}<wps:bodyPr/></wps:wsp>`, minEmuX: ext.x0, minEmuY: ext.y0, cx, cy };
+    return { xml: `<wps:wsp><wps:cNvSpPr/>${spPr}<wps:bodyPr/></wps:wsp>`, ...box };
   }
 
   let minEmuX = Number.POSITIVE_INFINITY;
@@ -410,12 +437,12 @@ function emitBatchWsp(batch: readonly PageShape[], groupOriginX: number, groupOr
 
   const first = batch[0];
   const pathList = buildPathListXml(batch, minEmuX, minEmuY, cx, cy);
-  const fillXml = first.fill === undefined ? '<a:noFill/>' : `<a:solidFill><a:srgbClr val="${first.fill}"/></a:solidFill>`;
+  const fillXml = first.fill === undefined ? '<a:noFill/>' : `<a:solidFill><a:srgbClr val="${first.fill.toUpperCase()}"/></a:solidFill>`;
   const dashXml = first.dashed ? '<a:prstDash val="dash"/>' : '';
   const lineXml =
     first.stroke === undefined
       ? '<a:ln><a:noFill/></a:ln>'
-      : `<a:ln w="${Math.max(pointsToEmu(first.strokeWidthPt ?? 0), 1)}"><a:solidFill><a:srgbClr val="${first.stroke}"/></a:solidFill>${dashXml}</a:ln>`;
+      : `<a:ln w="${Math.max(pointsToEmu(first.strokeWidthPt ?? 0), 1)}"><a:solidFill><a:srgbClr val="${first.stroke.toUpperCase()}"/></a:solidFill>${dashXml}</a:ln>`;
   const xml =
     `<wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="${offX}" y="${offY}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>` +
     `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>${pathList}</a:pathLst></a:custGeom>` +
@@ -449,7 +476,7 @@ function wrapAnchor(spec: AnchorSpec): string {
 }
 
 function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDrawingId: () => number): string {
-  const valid = run.filter(isFiniteShape);
+  const valid = run.filter(isValidShape);
   if (valid.length === 0) return '';
   const batches = batchShapesByStyle(valid);
   if (batches.length === 1) {
@@ -474,6 +501,14 @@ function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDraw
   let maxEmuY = Number.NEGATIVE_INFINITY;
   for (let b = 0; b < batches.length; b++) {
     const items = batches[b];
+    if (items.length === 1) {
+      const box = singletonGeometryBox(items[0]);
+      if (box.minEmuX < minEmuX) minEmuX = box.minEmuX;
+      if (box.minEmuY < minEmuY) minEmuY = box.minEmuY;
+      if (box.minEmuX + box.cx > maxEmuX) maxEmuX = box.minEmuX + box.cx;
+      if (box.minEmuY + box.cy > maxEmuY) maxEmuY = box.minEmuY + box.cy;
+      continue;
+    }
     for (let i = 0; i < items.length; i++) {
       const ext = shapeEmuExtents(items[i]);
       if (ext.x0 < minEmuX) minEmuX = ext.x0;

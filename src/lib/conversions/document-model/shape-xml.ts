@@ -88,8 +88,10 @@ export function shapeProperties(shape: PdfContentShape, scale: SlideScale, tag =
       : `<a:ln w="${Math.max(scale.length(shape.strokeWidth ?? 0), 1)}">${solidFill(shape.stroke, shape.strokeAlpha)}${dash}</a:ln>`;
   const fill = shapeFillXml(shape);
   if (shape.kind === 'rect' || !shape.path) {
+    const width = Math.max(scale.length(Math.max(0, shape.x1 - shape.x0)), 1);
+    const height = Math.max(scale.length(Math.max(0, shape.y1 - shape.y0)), 1);
     return (
-      `<${tag}><a:xfrm><a:off x="${scale.x(shape.x0)}" y="${scale.y(shape.y0)}"/><a:ext cx="${scale.length(shape.x1 - shape.x0)}" cy="${scale.length(shape.y1 - shape.y0)}"/></a:xfrm>` +
+      `<${tag}><a:xfrm><a:off x="${scale.x(shape.x0)}" y="${scale.y(shape.y0)}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm>` +
       `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${line}</${tag}>`
     );
   }

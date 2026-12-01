@@ -9,11 +9,13 @@ import {
   multiplyMatrix,
   transformPoint,
   computeGroupTransformMatrix,
+  parseDocxXml,
   parseDrawingMlShapes,
   parsePptxSlideSceneGraph,
   convertOffice,
   type Matrix2D,
 } from '../src/lib/conversions/office';
+import { wordParagraphShapesXml } from '../src/lib/conversions/document-model/word-shape-batch';
 
 describe('DrawingML 2D Scene Graph & Affine Transform Matrix (ISO/IEC 29500-1 §20.1.7.6)', () => {
   describe('1. Homogeneous 2D Affine Matrix Math', () => {
@@ -257,6 +259,29 @@ describe('DrawingML 2D Scene Graph & Affine Transform Matrix (ISO/IEC 29500-1 §
       expect(shapes).toHaveLength(1);
       expect(shapes[0].svgPath).toContain('M 0 0 L 40 0 Z');
       expect(shapes[0].svgPath).toContain('M 50 50 L 100 50 Z');
+    });
+
+    it('parses grouped <w:drawing><wp:anchor>...<wpg:wgp> without duplicate wrapper shapes and preserves solidFill with <a:ln><a:noFill/></a:ln>', () => {
+      let id = 0;
+      const drawingRun = wordParagraphShapesXml(
+        [
+          { kind: 'rect', x: 10, y: 10, width: 40, height: 20, fill: 'FF0000', pageRelative: true },
+          { kind: 'rect', x: 60, y: 10, width: 40, height: 20, fill: '0000FF', pageRelative: true },
+        ],
+        () => ++id,
+        true
+      );
+      const parsed = parseDrawingMlShapes(drawingRun);
+      expect(parsed).toHaveLength(2);
+      expect(parsed.map((s) => s.fillColor)).toEqual(['#FF0000', '#0000FF']);
+      expect(parsed.map((s) => s.strokeColor)).toEqual(['none', 'none']);
+
+      const docXml = `<w:document><w:body><w:p>${drawingRun}<w:r><w:t>body</w:t></w:r></w:p></w:body></w:document>`;
+      const parsedDoc = parseDocxXml(docXml);
+      const drawings = parsedDoc.elements.filter((el) => el.type === 'drawing');
+      expect(drawings).toHaveLength(1);
+      expect(drawings[0].type === 'drawing' ? drawings[0].shapes : []).toHaveLength(2);
+      expect(drawings[0].type === 'drawing' ? drawings[0].shapes?.map((s) => s.fillColor) : []).toEqual(['#FF0000', '#0000FF']);
     });
   });
 

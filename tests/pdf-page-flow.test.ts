@@ -4,7 +4,7 @@ import { documentToDocx } from '../src/lib/conversions/document-model/docx';
 import { blankDocument } from '../src/lib/conversions/document-model/build';
 import type { Block, DocumentModel, PageShape, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
 import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from '../src/lib/conversions/document-model/word-shape-batch';
-import { LINE_TO, MOVE_TO } from '../src/lib/conversions/pdf-content-shapes';
+import { CLOSE, LINE_TO, MOVE_TO } from '../src/lib/conversions/pdf-content-shapes';
 import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
 import { WrapMetrics, writtenSize } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
@@ -1115,7 +1115,7 @@ describe('the DOCX the pages are written as', () => {
     expect(dense.xml.match(/<wps:wsp>/g) ?? []).toHaveLength(4);
   });
 
-  it('preserves painter order across overlapping colours, separates overlapping fills into distinct a:path layers, and normalizes axis-aligned opaque rules', () => {
+  it('preserves painter order across overlapping colours and zero-width strokes, separates overlapping fills into distinct a:path layers, and keeps stroked rules as strokes', () => {
     let nextId = 0;
     const id = () => ++nextId;
 
@@ -1130,6 +1130,15 @@ describe('the DOCX the pages are written as', () => {
     const colors = [...layeredXml.matchAll(/<a:srgbClr val="([0-9A-F]{6})"\/>/g)].map((m) => m[1]);
     expect(colors).toEqual(['FF0000', '0000FF', 'FF0000']);
 
+    // 1b. Zero-strokeWidth overlapping collinear horizontal lines keep red -> blue -> red paint order.
+    const collinearZeroStroke: PageShape[] = [
+      { kind: 'path', x: 0, y: 50, width: 100, height: 0, stroke: 'FF0000', strokeWidthPt: 0, path: [MOVE_TO, 0, 0, LINE_TO, 100, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 50, width: 100, height: 0, stroke: '0000FF', strokeWidthPt: 0, path: [MOVE_TO, 0, 0, LINE_TO, 100, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 50, width: 100, height: 0, stroke: 'FF0000', strokeWidthPt: 0, path: [MOVE_TO, 0, 0, LINE_TO, 100, 0], pageRelative: true },
+    ];
+    const collinearXml = wordParagraphShapesXml(collinearZeroStroke, id, true);
+    expect(collinearXml.match(/<wps:wsp>/g) ?? []).toHaveLength(3);
+
     // 2. Overlapping same-colour filled rects share 1 <wps:wsp> with 2 separate <a:path> elements (avoiding even-odd XOR holes).
     const overlappingSameColor: PageShape[] = [
       { kind: 'rect', x: 0, y: 0, width: 50, height: 50, fill: '0000FF', pageRelative: true },
@@ -1140,10 +1149,11 @@ describe('the DOCX the pages are written as', () => {
     expect(noXorXml.match(/<wps:wsp>/g) ?? []).toHaveLength(1);
     expect(noXorXml.match(/<a:path /g) ?? []).toHaveLength(2);
 
-    // 3. Opaque axis-aligned straight rules (>= 0.5 pt) normalize into filled rects and merge with same-colour fills, while hairlines (< 0.5 pt), dashed, gradients, and semi-transparent shapes stay distinct.
+    // 3. Stroked rules stay stroked (batching same-width strokes together without blurring thin lines into filled rects), while dashed, gradients, semi-transparent, and overlapping fill+stroke shapes stay distinct.
     const mixed: PageShape[] = [
       { kind: 'rect', x: 0, y: 0, width: 20, height: 20, fill: '000000', pageRelative: true },
-      { kind: 'path', x: 0, y: 10, width: 30, height: 0, stroke: '000000', strokeWidthPt: 1.5, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 10, width: 30, height: 0, stroke: '000000', strokeWidthPt: 0.75, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 12, width: 30, height: 0, stroke: '000000', strokeWidthPt: 0.75, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
       { kind: 'path', x: 0, y: 15, width: 30, height: 0, stroke: '000000', strokeWidthPt: 0.25, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
       { kind: 'path', x: 0, y: 20, width: 30, height: 0, stroke: '000000', strokeWidthPt: 1.5, dashed: true, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
       { kind: 'rect', x: 50, y: 0, width: 20, height: 20, fill: '000000', alpha: 0.5, pageRelative: true },
@@ -1152,14 +1162,38 @@ describe('the DOCX the pages are written as', () => {
       { kind: 'rect', x: 15, y: 15, width: 20, height: 20, fill: 'FFFFFF', stroke: '000000', strokeWidthPt: 1, pageRelative: true },
     ];
     const mixedXml = wordParagraphShapesXml(mixed, id, true);
-    // 1 merged black fill (rect + 1.5pt horizontal rule), 1 hairline stroke, 1 dashed stroke, 1 semi-transparent, 1 gradient, 2 overlapping fill+stroke boxes = 7 <wps:wsp>.
-    expect(mixedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(7);
+    // 1 black fill, 1 batched 0.75pt stroke (2 lines), 1 hairline stroke, 1 dashed stroke, 1 semi-transparent, 1 gradient, 2 overlapping fill+stroke boxes = 8 <wps:wsp>.
+    expect(mixedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(8);
+    expect(mixedXml).toContain('<a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>');
     expect(mixedXml).toContain('<a:prstDash val="dash"/>');
     expect(mixedXml).toContain('<a:alpha val="50000"/>');
     expect(mixedXml).toContain('<a:gradFill ');
+
+    // 4. Singleton path shape with non-zero path origin positions anchor posOffset and wp:extent identically to a:ext.
+    const offsetPathXml = wordParagraphShapesXml(
+      [
+        {
+          kind: 'path',
+          x: 100,
+          y: 100,
+          width: 50,
+          height: 50,
+          fill: 'FF0000',
+          path: [MOVE_TO, 10, 10, LINE_TO, 40, 10, LINE_TO, 40, 40, CLOSE],
+          pageRelative: true,
+        },
+        { kind: 'rect', x: Number.NaN, y: 0, width: 10, height: 10, fill: '00FF00', pageRelative: true },
+      ],
+      id,
+      true
+    );
+    expect(offsetPathXml).toContain('<wp:positionH relativeFrom="page"><wp:posOffset>1397000</wp:posOffset></wp:positionH>');
+    expect(offsetPathXml).toContain('<wp:positionV relativeFrom="page"><wp:posOffset>1397000</wp:posOffset></wp:positionV>');
+    expect(offsetPathXml).toContain('<wp:extent cx="381000" cy="381000"/>');
+    expect(offsetPathXml).toContain('<a:ext cx="381000" cy="381000"/>');
   });
 
-  it('bounds work and stays well-formed on adversarial stacked, alternating, mixed-relative, and non-finite shape inputs', () => {
+  it('bounds work and stays well-formed on adversarial stacked, alternating, mixed-relative, malformed-path, and non-finite shape inputs', () => {
     let nextId = 0;
     const id = () => ++nextId;
 
@@ -1180,19 +1214,30 @@ describe('the DOCX the pages are written as', () => {
     expect(stackedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(2); // 4096 + 904
     expect(stackedXml).not.toContain('NaN');
 
-    // Non-finite, negative, zero-size, and mixed pageRelative runs stay safe and positive-extent.
+    // Non-finite, truncated/empty/close-only paths, negative dimensions, XML-injection hex, out-of-range EMU, zero-size, lowercase hex, and mixed pageRelative runs stay safe and positive-extent.
     const edgeShapes: PageShape[] = [
       { kind: 'rect', x: Number.NaN, y: 0, width: 10, height: 10, fill: '111111', pageRelative: true },
+      { kind: 'path', x: 10, y: 10, width: 20, height: 20, fill: '111111', path: [MOVE_TO, Number.NaN, 0, LINE_TO, 20, 20, CLOSE], pageRelative: true },
+      { kind: 'path', x: 10, y: 10, width: 20, height: 20, fill: '111111', path: [MOVE_TO, 0], pageRelative: true },
+      { kind: 'path', x: 10, y: 10, width: 20, height: 20, fill: '111111', path: [], pageRelative: true },
+      { kind: 'path', x: 10, y: 10, width: 20, height: 20, fill: '111111', path: [CLOSE], pageRelative: true },
+      { kind: 'rect', x: 10, y: 10, width: 20, height: 20, stroke: '111111', strokeWidthPt: Number.NaN, pageRelative: true },
+      { kind: 'rect', x: 10, y: 10, width: -20, height: -10, fill: '111111', pageRelative: true },
+      { kind: 'rect', x: 10, y: 10, width: 10, height: 10, fill: '"/><evil/>', pageRelative: true },
+      { kind: 'rect', x: 1e12, y: 10, width: 10, height: 10, fill: '111111', pageRelative: true },
       { kind: 'rect', x: -5, y: -3, width: 0, height: 0, fill: '111111', pageRelative: true },
-      { kind: 'rect', x: 20, y: 20, width: 10, height: 10, fill: '222222', pageRelative: true },
+      { kind: 'rect', x: 20, y: 20, width: 10, height: 10, fill: '2222aa', pageRelative: true },
       { kind: 'rect', x: 5, y: 5, width: 10, height: 10, fill: '333333' },
     ];
     const edgeXml = wordParagraphShapesXml(edgeShapes, id, true);
     expect(edgeXml).not.toContain('NaN');
     expect(edgeXml).not.toContain('Infinity');
+    expect(edgeXml).not.toContain('evil');
+    expect(edgeXml).toContain('2222AA');
     expect(edgeXml).toContain('relativeFrom="page"');
     expect(edgeXml).toContain('relativeFrom="paragraph"');
-    expect(edgeXml).not.toMatch(/<wp:extent[^>]*\b(?:cx|cy)="0"/);
-    expect(edgeXml).not.toMatch(/<a:path[^>]*\b(?:w|h)="0"/);
+    expect(edgeXml).not.toMatch(/<wp:extent[^>]*\b(?:cx|cy)="(?:0|-)/);
+    expect(edgeXml).not.toMatch(/<a:ext[^>]*\b(?:cx|cy)="(?:0|-)/);
+    expect(edgeXml).not.toMatch(/<a:path[^>]*\b(?:w|h)="(?:0|-)/);
   });
 });
