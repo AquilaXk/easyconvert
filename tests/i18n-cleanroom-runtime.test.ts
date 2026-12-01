@@ -155,7 +155,7 @@ describe('clean-room routing middleware and href localization', () => {
   it('prevents open redirects on protocol-relative paths behind locale prefixes and strips untrusted locale headers on malformed escapes', () => {
     const handle = createIntlMiddleware(routing);
 
-    for (const rawPath of ['/en//evil.com/phish', '/en///evil.com/phish', '/KO//evil.com/phish']) {
+    for (const rawPath of ['/en//evil.com/phish', '/en///evil.com/phish', '/KO//evil.com/phish', '/en/\\evil.com/phish', '/KO/\\evil.com']) {
       const res = handle(new NextRequest(`https://example.com${rawPath}`));
       expect(res.status).toBe(307);
       const location = res.headers.get('location');

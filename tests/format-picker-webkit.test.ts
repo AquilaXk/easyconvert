@@ -64,4 +64,15 @@ describe('where the popover sits in WebKit', () => {
     await settled();
     expect(document.querySelector<HTMLDialogElement>('dialog[open]')!.style).toMatchObject({ top: '264px', maxHeight: '234px' });
   });
+
+  it('does not apply WebKit visual-viewport offset compensation on Gecko (Firefox) when -moz-appearance is supported', async () => {
+    vi.stubGlobal('CSS', {
+      supports: (property: string) => property === '-webkit-backdrop-filter' || property === '-moz-appearance',
+    });
+    screen.viewport = { width: 390, height: 508, offsetLeft: 0, offsetTop: 200 };
+    screen.trigger = new DOMRect(20, 300, 128, 44);
+    openPicker();
+    await settled();
+    expect(document.querySelector<HTMLDialogElement>('dialog[open]')!.style).toMatchObject({ top: '346px', maxHeight: '321px' });
+  });
 });

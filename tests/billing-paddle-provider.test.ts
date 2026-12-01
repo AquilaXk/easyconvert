@@ -394,4 +394,17 @@ describe('Paddle clean-room REST client hardening', () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it('strips prototype-polluting keys during webhook camelCase normalization while preserving safe custom_data keys', async () => {
+    const { Webhooks } = await import('../src/lib/billing/paddle-client');
+    const payload = JSON.parse(
+      '{"event_id":"evt_1","event_type":"transaction.completed","occurred_at":"2026-01-01T00:00:00Z","data":{"id":"txn_1","__proto__":{"polluted":true},"constructor":{"bad":1},"custom_data":{"easyconvert_user_id":"u_1","__proto__":{"polluted":true}}}}'
+    );
+    const parsed = Webhooks.fromJson(payload);
+    expect(parsed.data.id).toBe('txn_1');
+    expect(parsed.data.customData).toEqual({ easyconvert_user_id: 'u_1' });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(parsed.data, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed.data, 'constructor')).toBe(false);
+  });
 });

@@ -78,15 +78,18 @@ function withoutLocaleHeader(request: NextRequest): Headers {
 }
 
 function normalizePathname(pathname: string): string {
-  // Collapse consecutive slashes so `/en//evil.com` can never turn into a protocol-relative redirect
-  // and `/a//b` normalizes to `/a/b`, then trim trailing slashes on non-root paths (`trailingSlash: false`).
-  const collapsed = pathname.replace(/\/+/g, '/');
+  // Collapse consecutive slashes and treat backslashes as slashes so `/en//evil.com` or
+  // `/en/\evil.com` can never parse as a protocol-relative cross-origin URL under WHATWG URL rules,
+  // then trim trailing slashes on non-root paths (`trailingSlash: false`).
+  const collapsed = pathname.replace(/[\\/]+/g, '/');
   const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 
 function buildSameOriginUrl(request: NextRequest, pathname: string): URL {
-  const target = new URL(normalizePathname(pathname), request.url);
+  const base = new URL(request.url);
+  const target = new URL(base.origin);
+  target.pathname = normalizePathname(pathname);
   target.search = request.nextUrl.search;
   return target;
 }

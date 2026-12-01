@@ -391,6 +391,18 @@ describe('TOML output', () => {
     expect(tooBig.message).toMatch(/64-bit/);
   });
 
+  it('serializes Date instances as RFC 3339 timestamps and rejects out-of-range BigInts or invalid Dates directly in stringifyToml10', async () => {
+    const { parseToml10, stringifyToml10 } = await import('../src/lib/toml/codec');
+    const serialized = stringifyToml10({ created: new Date('2026-01-02T03:04:05.678Z'), count: 9223372036854775807n });
+    expect(serialized).toContain('created = 2026-01-02T03:04:05.678Z');
+    expect(parseToml10(serialized)).toEqual({
+      created: '2026-01-02T03:04:05.678Z',
+      count: 9223372036854775807n,
+    });
+    expect(() => stringifyToml10({ big: 1n << 63n })).toThrow(/64-bit/);
+    expect(() => stringifyToml10({ bad: new Date('invalid') })).toThrow(/Date/);
+  });
+
   oracleTest('keeps the sign of a negative zero as the float -0.0', ['python3'], async () => {
     const json = '{"z": -0.0, "list": [-0.0, 0, "-0.0"], "t": {"w": -0}}';
     const result = await convertFile(Buffer.from(json, 'utf-8'), 'json', 'toml', {}, 'zero.json');

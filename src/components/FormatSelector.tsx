@@ -98,14 +98,12 @@ interface ViewportFrame {
 function readViewportFrame(): ViewportFrame {
   const vv = window.visualViewport;
   // WebKit reports getBoundingClientRect() in visual-viewport coordinates while `position: fixed`
-  // anchors to the layout viewport; Chromium also supports `-webkit-backdrop-filter` but already
-  // returns layout-viewport coordinates.
+  // anchors to the layout viewport; Chromium and Firefox also alias `-webkit-backdrop-filter` but
+  // already return layout-viewport coordinates.
   const isChromium = typeof window !== 'undefined' && 'chrome' in window;
-  const addVisualOffset =
-    !isChromium &&
-    typeof CSS !== 'undefined' &&
-    typeof CSS.supports === 'function' &&
-    CSS.supports('-webkit-backdrop-filter', 'none');
+  const supportsCss = typeof CSS !== 'undefined' && typeof CSS.supports === 'function';
+  const isGecko = supportsCss && CSS.supports('-moz-appearance', 'none');
+  const addVisualOffset = !isChromium && !isGecko && supportsCss && CSS.supports('-webkit-backdrop-filter', 'none');
   return {
     left: vv?.offsetLeft ?? 0,
     top: vv?.offsetTop ?? 0,

@@ -57,27 +57,27 @@ function camelToSnake(key: string): string {
   return key.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
 }
 
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function convertKeysToCamel(value: unknown, preserveDirectKeys = false): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => convertKeysToCamel(item, false));
+    return value.map((item) => convertKeysToCamel(item, preserveDirectKeys));
   }
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  if (preserveDirectKeys) {
-    return value;
-  }
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    const camel = snakeToCamel(key);
-    out[camel] = convertKeysToCamel(val, key === 'custom_data' || camel === 'customData');
+    const mappedKey = preserveDirectKeys ? key : snakeToCamel(key);
+    if (UNSAFE_OBJECT_KEYS.has(key) || UNSAFE_OBJECT_KEYS.has(mappedKey)) continue;
+    out[mappedKey] = convertKeysToCamel(val, preserveDirectKeys || key === 'custom_data' || mappedKey === 'customData');
   }
   return out;
 }
 
-function convertKeysToSnake(value: unknown): unknown {
+function convertKeysToSnake(value: unknown, preserveDirectKeys = false): unknown {
   if (Array.isArray(value)) {
-    return value.map(convertKeysToSnake);
+    return value.map((item) => convertKeysToSnake(item, preserveDirectKeys));
   }
   if (value === null || typeof value !== 'object') {
     return value;
@@ -85,7 +85,9 @@ function convertKeysToSnake(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
     if (val === undefined) continue;
-    out[camelToSnake(key)] = key === 'customData' ? val : convertKeysToSnake(val);
+    const mappedKey = preserveDirectKeys ? key : camelToSnake(key);
+    if (UNSAFE_OBJECT_KEYS.has(key) || UNSAFE_OBJECT_KEYS.has(mappedKey)) continue;
+    out[mappedKey] = convertKeysToSnake(val, preserveDirectKeys || key === 'customData');
   }
   return out;
 }

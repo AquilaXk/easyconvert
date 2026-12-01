@@ -284,7 +284,7 @@ class SmtpConnection {
       const tlsSocket = tls.connect(
         {
           socket: rawSocket,
-          servername: host,
+          servername: tlsServername(host),
           minVersion: tlsOpts?.minVersion ?? 'TLSv1.2',
           rejectUnauthorized: tlsOpts?.rejectUnauthorized ?? true,
         },
@@ -314,6 +314,12 @@ class SmtpConnection {
   }
 }
 
+function tlsServername(host: string): string | undefined {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  // RFC 6066 §3 forbids IP address literals in the TLS SNI host_name extension.
+  return net.isIP(bare) !== 0 ? undefined : host;
+}
+
 function openSocket(
   address: string,
   family: number,
@@ -339,7 +345,7 @@ function openSocket(
           {
             host: address,
             port: options.port,
-            servername: options.host,
+            servername: tlsServername(options.host),
             minVersion: options.tls?.minVersion ?? 'TLSv1.2',
             rejectUnauthorized: options.tls?.rejectUnauthorized ?? true,
           },

@@ -725,5 +725,24 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     );
     await winDone;
     expect(capturedFilename).toBe('..\\dir\\scores.csv');
+
+    // Quoted parameters before boundary must not spoof boundary extraction, and valueless
+    // Content-Disposition parameters before name/filename must be skipped cleanly.
+    const quotedBoundaryParser = new MultipartStreamParser({
+      contentType: 'multipart/form-data; note="; boundary=spoofed"; boundary="real-boundary"',
+    });
+    const fields: Record<string, string> = {};
+    const quotedDone = new Promise<void>((resolve, reject) => {
+      quotedBoundaryParser.on('error', reject);
+      quotedBoundaryParser.on('field', (name, val) => {
+        fields[name] = val;
+      });
+      quotedBoundaryParser.on('finish', resolve);
+    });
+    quotedBoundaryParser.end(
+      Buffer.from('--real-boundary\r\nContent-Disposition: form-data; flag; name="target"\r\n\r\npdf\r\n--real-boundary--\r\n')
+    );
+    await quotedDone;
+    expect(fields).toEqual({ target: 'pdf' });
   });
 });

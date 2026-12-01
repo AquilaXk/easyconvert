@@ -109,7 +109,9 @@ function makeTable(): Record<string, unknown> {
 }
 
 function isPlainTable(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null && !Array.isArray(val);
+  if (typeof val !== 'object' || val === null || Array.isArray(val)) return false;
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
 }
 
 function hasKey(obj: Record<string, unknown>, key: string): boolean {
@@ -776,8 +778,20 @@ function serializeInlineValue(value: unknown, depth: number, maxDepth: number): 
   }
   if (typeof value === 'string') return escapeBasicString(value);
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'bigint') return String(value);
+  if (typeof value === 'bigint') {
+    if (value < INT64_MIN || value > INT64_MAX) {
+      throw new DataParseError(`TOML integer ${value} is outside signed 64-bit range.`);
+    }
+    return String(value);
+  }
   if (typeof value === 'number') return formatNumber(value);
+  if (value instanceof Date) {
+    const year = value.getUTCFullYear();
+    if (Number.isNaN(year) || year < 0 || year > 9999) {
+      throw new DataParseError('Cannot serialize invalid or out-of-range Date to TOML.');
+    }
+    return value.toISOString();
+  }
   if (Array.isArray(value)) {
     return `[${value.map((item) => serializeInlineValue(item, depth + 1, maxDepth)).join(', ')}]`;
   }
@@ -837,6 +851,9 @@ function emitTableBody(
 
 /** Serializes a plain table object into valid TOML v1.0.0 text. */
 export function stringifyToml10(value: Record<string, unknown>, options: TomlStringifyOptions = {}): string {
+  if (!isPlainTable(value)) {
+    throw new DataParseError('TOML root value must be a plain table object.');
+  }
   const lines: string[] = [];
   emitTableBody(value, [], lines, 0, options.maxDepth ?? DEFAULT_MAX_DEPTH);
   return lines.length > 0 ? `${lines.join('\n')}\n` : '';

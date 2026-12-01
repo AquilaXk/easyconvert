@@ -276,4 +276,35 @@ describe('clean-room SMTP transport protocol hardening', () => {
       await new Promise<void>((resolve) => badSrv.close(() => resolve()));
     }
   });
+
+  it('omits TLS SNI servername when connecting to an IP literal per RFC 6066', async () => {
+    const net = await import('node:net');
+    const { createTransport } = await vi.importActual<typeof import('../src/lib/auth/smtp-transport')>('../src/lib/auth/smtp-transport');
+
+    const clientHelloChunks: Buffer[] = [];
+    const srv = net.createServer((sock) => {
+      sock.once('data', (chunk) => {
+        clientHelloChunks.push(chunk);
+        sock.destroy();
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const port = (srv.address() as import('node:net').AddressInfo).port;
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.message);
+    process.on('warning', onWarning);
+
+    const tp = createTransport({ host: '127.0.0.1', port, secure: true, tls: { rejectUnauthorized: false } });
+    try {
+      await expect(tp.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'hi', text: 'body' })).rejects.toThrow();
+      const clientHello = Buffer.concat(clientHelloChunks);
+      expect(clientHello.length).toBeGreaterThan(0);
+      expect(clientHello.includes(Buffer.from('127.0.0.1'))).toBe(false);
+      expect(warnings.filter((msg) => /RFC 6066|ServerName/i.test(msg))).toEqual([]);
+    } finally {
+      process.off('warning', onWarning);
+      tp.close();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });

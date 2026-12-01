@@ -37,21 +37,79 @@ const MAX_BOUNDARY_LWSP_BYTES = 1024;
 const CRLF = Buffer.from('\r\n');
 const HEADER_END = Buffer.from('\r\n\r\n');
 
+function readQuotedHeaderParam(text: string, start: number): { value: string; nextPos: number; closed: boolean } {
+  let value = '';
+  let pos = start + 1;
+  while (pos < text.length) {
+    const ch = text[pos];
+    if (ch === '\\' && pos + 1 < text.length) {
+      value += text[pos + 1];
+      pos += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return { value, nextPos: pos + 1, closed: true };
+    }
+    value += ch;
+    pos += 1;
+  }
+  return { value, nextPos: text.length, closed: false };
+}
+
 function extractBoundary(contentType: string): string {
   const firstSemi = contentType.indexOf(';');
   const mediaType = (firstSemi >= 0 ? contentType.slice(0, firstSemi) : contentType).trim().toLowerCase();
   if (mediaType !== 'multipart/form-data') {
     throw new TypeError('Unsupported content type: expected multipart/form-data.');
   }
-  const match = /;\s*boundary\s*=\s*(?:"([^"]*)"|([^\s;]*))/i.exec(contentType);
-  if (!match) {
+  const paramsText = firstSemi >= 0 ? contentType.slice(firstSemi + 1) : '';
+  let boundary: string | undefined;
+  let pos = 0;
+  const len = paramsText.length;
+  while (pos < len) {
+    while (pos < len && (paramsText[pos] === ';' || paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
+    if (pos >= len) break;
+    const nextSemi = paramsText.indexOf(';', pos);
+    const eq = paramsText.indexOf('=', pos);
+    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
+      pos = nextSemi + 1;
+      continue;
+    }
+    if (eq < 0) break;
+    const key = paramsText.slice(pos, eq).trim().toLowerCase();
+    pos = eq + 1;
+    while (pos < len && (paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
+
+    let val: string;
+    if (pos < len && paramsText[pos] === '"') {
+      const quoted = readQuotedHeaderParam(paramsText, pos);
+      if (!quoted.closed) {
+        if (key === 'boundary') break;
+        pos = quoted.nextPos;
+        continue;
+      }
+      val = quoted.value;
+      pos = quoted.nextPos;
+    } else {
+      let end = pos;
+      while (end < len && paramsText[end] !== ';' && paramsText[end] !== ' ' && paramsText[end] !== '\t') end += 1;
+      val = paramsText.slice(pos, end);
+      const endSemi = paramsText.indexOf(';', end);
+      pos = endSemi >= 0 ? endSemi : len;
+    }
+
+    if (key === 'boundary') {
+      boundary = val.trim();
+      break;
+    }
+  }
+  if (boundary === undefined) {
     throw new TypeError('Multipart: Boundary not found.');
   }
-  const raw = (match[1] ?? match[2] ?? '').trim();
-  if (raw.length === 0 || raw.length > MAX_BOUNDARY_BYTES) {
+  if (boundary.length === 0 || boundary.length > MAX_BOUNDARY_BYTES) {
     throw new TypeError('Multipart: Boundary is empty or exceeds RFC 2046 limit.');
   }
-  return raw;
+  return boundary;
 }
 
 /**
@@ -116,7 +174,12 @@ function parseDispositionParams(headerValue: string): DispositionInfo {
   while (pos < len) {
     while (pos < len && (paramsText[pos] === ';' || paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
     if (pos >= len) break;
+    const nextSemi = paramsText.indexOf(';', pos);
     const eq = paramsText.indexOf('=', pos);
+    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
+      pos = nextSemi + 1;
+      continue;
+    }
     if (eq < 0) break;
     const key = paramsText.slice(pos, eq).trim().toLowerCase();
     pos = eq + 1;
