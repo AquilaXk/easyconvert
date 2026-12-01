@@ -28,6 +28,14 @@ export const isMultipartBody = (req: Request): boolean =>
 /** A multipart body read whole: its form, or the parser/stream error for a body that is truncated or not well-formed multipart. */
 export type MultipartRead = { form: FormData; malformed?: undefined } | { malformed: Error; form?: undefined };
 
+/** Optional stricter limits applied when reading a single multipart request body. */
+export interface MultipartReadOptions {
+  /** Maximum raw body bytes accepted from `req.body` (clamped to `MAX_MULTIPART_BODY_BYTES`). */
+  maxBodyBytes?: number;
+  /** Caller-controlled abort signal (for example a bounded read timeout) that cancels the stream and removes scratch files. */
+  signal?: AbortSignal;
+}
+
 type MultipartSlot =
   | { name: string; kind: 'field'; value: string }
   | { name: string; kind: 'file'; promise: Promise<File> };
@@ -234,7 +242,9 @@ async function pumpBodyToBusboy(
   body: ReadableStream<Uint8Array>,
   bb: BusboyInstance,
   req: Request,
-  state: MultipartParseState
+  state: MultipartParseState,
+  maxBodyBytes: number,
+  callerSignal?: AbortSignal
 ): Promise<void> {
   const reader = body.getReader();
   const abortWait = new Promise<never>((_resolve, reject) => {
@@ -258,7 +268,7 @@ async function pumpBodyToBusboy(
       const chunk = result.value;
       if (!chunk || chunk.byteLength === 0) continue;
       totalBytes += chunk.byteLength;
-      if (totalBytes > MAX_MULTIPART_BODY_BYTES) {
+      if (totalBytes > maxBodyBytes) {
         failState(state, 'fatal', new PayloadLimitError('Multipart request body exceeds the single-request size limit.'));
         break;
       }
@@ -266,7 +276,7 @@ async function pumpBodyToBusboy(
     }
   } catch (err: unknown) {
     if (err !== ABORT_SENTINEL) {
-      if (req.signal.aborted) {
+      if (req.signal.aborted || callerSignal?.aborted) {
         failState(state, 'fatal', new RequestAbortedError({ cause: err }));
       } else {
         failState(state, 'malformed', toError(err));
@@ -319,8 +329,11 @@ function createBusboyParser(contentType: string): BusboyInstance {
 async function streamIntoBusboy(
   req: Request,
   body: ReadableStream<Uint8Array>,
-  bb: BusboyInstance
+  bb: BusboyInstance,
+  options?: MultipartReadOptions
 ): Promise<MultipartRead> {
+  const maxBodyBytes = Math.min(options?.maxBodyBytes ?? MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_BODY_BYTES);
+  const callerSignal = options?.signal;
   const state: MultipartParseState = {
     activeFileStreams: new Set(),
     activeWriteStreams: new Set(),
@@ -332,16 +345,23 @@ async function streamIntoBusboy(
   const onReqAbort = () => {
     failState(state, 'fatal', new RequestAbortedError({ cause: req.signal.reason }));
   };
+  const onCallerAbort = () => {
+    failState(state, 'fatal', new RequestAbortedError({ cause: callerSignal?.reason }));
+  };
   req.signal.addEventListener('abort', onReqAbort, { once: true });
+  if (callerSignal) {
+    if (callerSignal.aborted) onCallerAbort();
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
 
   try {
     const settled = attachBusboyHandlers(bb, state);
-    await Promise.all([pumpBodyToBusboy(body, bb, req, state), settled]);
+    await Promise.all([pumpBodyToBusboy(body, bb, req, state, maxBodyBytes, callerSignal), settled]);
     if (!state.parseAbort.signal.aborted) {
       await Promise.all(state.fileTasks);
     }
-    if (req.signal.aborted) {
-      throw new RequestAbortedError({ cause: state.fatalError ?? req.signal.reason });
+    if (req.signal.aborted || callerSignal?.aborted) {
+      throw new RequestAbortedError({ cause: state.fatalError ?? req.signal.reason ?? callerSignal?.reason });
     }
     if (state.fatalError) {
       throw state.fatalError;
@@ -358,7 +378,7 @@ async function streamIntoBusboy(
     return { form };
   } catch (error: unknown) {
     await cleanupParseResources(state, bb);
-    if (req.signal.aborted && !(error instanceof RequestAbortedError)) {
+    if ((req.signal.aborted || callerSignal?.aborted) && !(error instanceof RequestAbortedError)) {
       throw new RequestAbortedError({ cause: error });
     }
     if (error instanceof PayloadLimitError || error instanceof RequestAbortedError) {
@@ -373,20 +393,24 @@ async function streamIntoBusboy(
     throw error;
   } finally {
     req.signal.removeEventListener('abort', onReqAbort);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
   }
 }
 
-async function parseMultipartOnce(req: Request): Promise<MultipartRead> {
+async function parseMultipartOnce(req: Request, options?: MultipartReadOptions): Promise<MultipartRead> {
   if (Object.hasOwn(req, 'formData')) {
     try {
       return { form: await req.formData() };
     } catch (error: unknown) {
-      if (req.signal.aborted) throw new RequestAbortedError({ cause: error });
+      if (req.signal.aborted || options?.signal?.aborted) throw new RequestAbortedError({ cause: error });
       return { malformed: toError(error) };
     }
   }
   if (req.signal.aborted) {
     throw new RequestAbortedError({ cause: req.signal.reason });
+  }
+  if (options?.signal?.aborted) {
+    throw new RequestAbortedError({ cause: options.signal.reason });
   }
   if (!req.body) {
     return { malformed: new TypeError('Request body is empty or not multipart/form-data.') };
@@ -398,11 +422,11 @@ async function parseMultipartOnce(req: Request): Promise<MultipartRead> {
     bb = createBusboyParser(contentType);
   } catch (error: unknown) {
     await req.body.cancel().catch(() => undefined);
-    if (req.signal.aborted) throw new RequestAbortedError({ cause: error });
+    if (req.signal.aborted || options?.signal?.aborted) throw new RequestAbortedError({ cause: error });
     return { malformed: toError(error) };
   }
 
-  return streamIntoBusboy(req, req.body, bb);
+  return streamIntoBusboy(req, req.body, bb, options);
 }
 
 /**
@@ -410,10 +434,10 @@ async function parseMultipartOnce(req: Request): Promise<MultipartRead> {
  * scratch directory (`0o700` dir, `0o600` files) wrapped as lazy disk-backed `File` instances via `fs.openAsBlob`.
  * Callers must invoke `releaseMultipartForm(req)` in `finally` after reading any file payloads.
  */
-export function readMultipartForm(req: Request): Promise<MultipartRead> {
+export function readMultipartForm(req: Request, options?: MultipartReadOptions): Promise<MultipartRead> {
   let cached = parsedMultipartCache.get(req);
   if (!cached) {
-    cached = parseMultipartOnce(req);
+    cached = parseMultipartOnce(req, options);
     cached.catch(() => {});
     parsedMultipartCache.set(req, cached);
   }

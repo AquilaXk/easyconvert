@@ -1,6 +1,7 @@
+import fs from 'node:fs';
 import type Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { POST as v1ConvertRoute } from '../src/app/api/v1/convert/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
@@ -10,6 +11,7 @@ import { anonymousUserId } from '../src/lib/auth/anonymous-identity';
 import { RATE_LIMITED_PROBLEM_TYPE } from '../src/lib/api/problem-details';
 import { QUOTA_EXCEEDED_PROBLEM_TYPE } from '../src/lib/refusal-codes';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '../src/lib/api/request-body-limit';
+import { malformedOptionsRefusal } from '../src/lib/api/used-up-options-check';
 import { syncSlotsInUse } from '../src/lib/queue/concurrency-limit';
 import { ANONYMOUS_DAILY_CREDITS, FREE_DAILY_CREDITS } from '../src/lib/plan-limits';
 
@@ -209,5 +211,150 @@ describe('the burst limit', () => {
     expect(statuses.slice(0, 2)).toEqual([400, 400]);
     expect(statuses.slice(2)).toEqual([429, 429]);
     expect((await (last as Response).json()).type).toBe(RATE_LIMITED_PROBLEM_TYPE);
+  });
+});
+
+describe('small form byte counting, slow-body timeout, and scratch cleanup', () => {
+  function trackMultipartScratchDirs(): { dirs: string[]; restore: () => void } {
+    const dirs: string[] = [];
+    const realMkdtemp = fs.promises.mkdtemp.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'mkdtemp').mockImplementation(async (prefix, options) => {
+      const created = await realMkdtemp(prefix, options as Parameters<typeof fs.promises.mkdtemp>[1]);
+      if (String(prefix).includes('easyconvert-multipart-')) dirs.push(String(created));
+      return created;
+    });
+    return { dirs, restore: () => spy.mockRestore() };
+  }
+
+  it.each(ROUTES)('$name removes the multipart scratch directory after reading a used-up caller form (400 and 429)', async ({ url, post }) => {
+    const caller = await signedInKey();
+    await spend(caller.userId, FREE_DAILY_CREDITS);
+    const tracker = trackMultipartScratchDirs();
+    try {
+      const bad = await post(await declaredRequest(url, caller.headers, NOT_JSON));
+      expect(bad.status).toBe(400);
+      const valid = await post(await declaredRequest(url, caller.headers, '{}'));
+      expect(valid.status).toBe(429);
+
+      expect(tracker.dirs.length).toBeGreaterThanOrEqual(2);
+      for (const dir of tracker.dirs) {
+        expect(fs.existsSync(dir)).toBe(false);
+      }
+    } finally {
+      tracker.restore();
+    }
+  });
+
+  it('stops reading immediately when a body sends more bytes than its declared Content-Length and keeps 429', async () => {
+    const { url, post } = ROUTES[0];
+    const caller = anonymousVisitor();
+    await spend(caller.userId, ANONYMOUS_DAILY_CREDITS);
+    const { contentType, bytes } = await serializedForm(NOT_JSON);
+    const declaredBytes = Math.min(120, Math.floor(bytes.byteLength / 2));
+    const chunks = [bytes.subarray(0, 80), bytes.subarray(80, 160), bytes.subarray(160, 240), bytes.subarray(240)];
+    let pulled = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (pulled < chunks.length) {
+            controller.enqueue(chunks[pulled++]);
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    const tracker = trackMultipartScratchDirs();
+    try {
+      const req = new NextRequest(url, {
+        method: 'POST',
+        headers: { ...caller.headers, 'content-type': contentType, 'content-length': String(declaredBytes) },
+        body: stream,
+        duplex: 'half',
+      });
+      const res = await post(req);
+
+      expect(res.status).toBe(429);
+      expect(pulled).toBe(2);
+      expect(cancelled).toBe(true);
+      for (const dir of tracker.dirs) {
+        expect(fs.existsSync(dir)).toBe(false);
+      }
+    } finally {
+      tracker.restore();
+    }
+  });
+
+  it('aborts a slow body at the bounded read timeout, cancels the stream, and removes its scratch directory', async () => {
+    const boundary = '----SlowUsedUpBoundary';
+    const partialFilePart = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="slow.csv"\r\nContent-Type: text/csv\r\n\r\n${CSV}`
+    );
+    let emitted = false;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (!emitted) {
+            emitted = true;
+            controller.enqueue(partialFilePart);
+          }
+          // Stall without closing to simulate a slowloris body.
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    const tracker = trackMultipartScratchDirs();
+    try {
+      const req = new Request('http://localhost/api/convert', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'content-length': String(SMALL_REQUEST_BODY_MAX_BYTES),
+        },
+        body: stream,
+        duplex: 'half',
+      } as RequestInit);
+
+      const started = Date.now();
+      const result = await malformedOptionsRefusal(
+        req,
+        '/api/convert',
+        (detail) => NextResponse.json({ detail }, { status: 400 }),
+        undefined,
+        60
+      );
+      const elapsedMs = Date.now() - started;
+
+      expect(result).toBeUndefined();
+      expect(elapsedMs).toBeLessThan(1_000);
+      expect(cancelled).toBe(true);
+      expect(tracker.dirs.length).toBeGreaterThanOrEqual(1);
+      for (const dir of tracker.dirs) {
+        expect(fs.existsSync(dir)).toBe(false);
+      }
+    } finally {
+      tracker.restore();
+    }
+  });
+
+  it('keeps 429 with zero stream reads when Content-Length is 0', async () => {
+    const { url, post } = ROUTES[0];
+    const caller = anonymousVisitor();
+    await spend(caller.userId, ANONYMOUS_DAILY_CREDITS);
+    const zero = await chunkedRequest(url, { ...caller.headers, 'content-length': '0' }, NOT_JSON);
+
+    const res = await post(zero.req);
+
+    expect(res.status).toBe(429);
+    expect(zero.reads()).toBe(0);
   });
 });
