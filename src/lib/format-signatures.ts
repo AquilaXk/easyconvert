@@ -744,8 +744,12 @@ function startsWith(magic: readonly number[]): (buf: Uint8Array) => boolean {
   return (buf) => startsWithBytes(buf, magic);
 }
 
+/**
+ * A PalmDB database name (32 bytes at offset 0): printable bytes followed by NUL padding, or all 32 NUL bytes
+ * when a book has no ASCII title (e.g. calibre's MOBI 6/8 writers NUL-pad an empty `ascii_filename(title)`).
+ * Rejects control bytes before NUL and any non-NUL byte after NUL so binary headers starting with 0x00 do not pass.
+ */
 function hasValidPalmDbName(buf: Uint8Array): boolean {
-  if (buf[0] < 0x20 || buf[0] === 0x7f || buf[0] === 0xff) return false;
   let seenNul = false;
   for (let i = 0; i < PALM_PDB_NAME_BYTES; i++) {
     const b = buf[i];

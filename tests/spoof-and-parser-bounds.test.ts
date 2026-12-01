@@ -192,6 +192,22 @@ describe('Launch-blocking spoof and parser bounds (#761)', () => {
       const fullNamePdb = makePalmPdbHeader('Universal Declaration of Human R', 'TEXtTlDc', 4);
       fullNamePdb.write('Universal Declaration of Human R', 0, 'ascii');
       expect(isFormatCompatibleWithMagicBytes(fullNamePdb, 'pdb')).toBe(true);
+      const emptyNameMobi = makePalmPdbHeader('', 'BOOKMOBI', 7);
+      expect(isFormatCompatibleWithMagicBytes(emptyNameMobi, 'mobi')).toBe(true);
+      expect(isFormatCompatibleWithMagicBytes(emptyNameMobi, 'azw3')).toBe(true);
+      expect(isFormatCompatibleWithMagicBytes(emptyNameMobi, 'pdb')).toBe(false);
+      expect(isFormatCompatibleWithMagicBytes(emptyNameMobi, 'txt')).toBe(false);
+      const emptyNamePdb = makePalmPdbHeader('', 'TEXtREAd', 2);
+      expect(isFormatCompatibleWithMagicBytes(emptyNamePdb, 'pdb')).toBe(true);
+      expect(isFormatCompatibleWithMagicBytes(emptyNamePdb, 'mobi')).toBe(true);
+      expect(isFormatCompatibleWithMagicBytes(emptyNamePdb, 'txt')).toBe(false);
+      const nulThenDataMobi = makePalmPdbHeader('', 'BOOKMOBI', 2);
+      nulThenDataMobi[1] = 0x41;
+      expect(isFormatCompatibleWithMagicBytes(nulThenDataMobi, 'mobi')).toBe(false);
+      const controlStartMobi = makePalmPdbHeader('', 'BOOKMOBI', 2);
+      controlStartMobi[0] = 0x01;
+      expect(isFormatCompatibleWithMagicBytes(controlStartMobi, 'mobi')).toBe(false);
+      expect(isFormatCompatibleWithMagicBytes(Buffer.alloc(78, 0), 'mobi')).toBe(false);
     });
 
     it('accepts Zstandard skippable frames, bare BIFF streams, pre-OLE2 Word headers, and HWP 3.0 headers only for their families', () => {
