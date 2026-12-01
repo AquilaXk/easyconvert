@@ -12,6 +12,7 @@ import { hangShapes, type BodyBlocks } from '../src/lib/conversions/pdf-layout/f
 import { PageInk } from '../src/lib/conversions/pdf-layout/ink';
 import type { Box, DetectedTable, LayoutLine, Paragraph } from '../src/lib/conversions/pdf-layout/types';
 import type { PdfPageContent } from '../src/lib/conversions/pdf-text-types';
+import { expectNoHang } from './helpers/timing';
 
 /**
  * The part of PDF to DOCX that keeps the pages: what `PageFlow` makes of the lines of a page (gap, line height, indents, alignment,
@@ -1193,7 +1194,7 @@ describe('the DOCX the pages are written as', () => {
     expect(offsetPathXml).toContain('<a:ext cx="381000" cy="381000"/>');
   });
 
-  it('bounds work and stays well-formed on adversarial stacked, alternating, mixed-relative, malformed-path, and non-finite shape inputs', () => {
+  it('bounds work and stays well-formed on adversarial stacked, alternating, mixed-relative, malformed-path, and non-finite shape inputs', async () => {
     let nextId = 0;
     const id = () => ++nextId;
 
@@ -1207,9 +1208,7 @@ describe('the DOCX the pages are written as', () => {
       fill: '0000FF',
       pageRelative: true,
     }));
-    const t0 = performance.now();
-    const stackedXml = wordParagraphShapesXml(stacked, id, true);
-    expect(performance.now() - t0).toBeLessThan(2_000);
+    const stackedXml = await expectNoHang('batching 5000 stacked page shapes', () => wordParagraphShapesXml(stacked, id, true));
     expect(stackedXml.match(/<wp:anchor\b/g) ?? []).toHaveLength(1);
     expect(stackedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(2); // 4096 + 904
     expect(stackedXml).not.toContain('NaN');

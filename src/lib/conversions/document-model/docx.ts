@@ -1003,7 +1003,8 @@ function shouldEmitAnchoredShapes(model: DocumentModel, maxAnchoredShapes: numbe
   return maxAnchoredShapes === undefined || countAnchoredShapesInBlocks(bodyBlocks(model), maxAnchoredShapes) <= maxAnchoredShapes;
 }
 
-function shouldBatchPageShapes(model: DocumentModel): boolean {
+function shouldBatchPageShapes(model: DocumentModel, emitAnchoredShapes: boolean): boolean {
+  if (!emitAnchoredShapes) return false;
   let count = 0;
   walkBlocks(bodyBlocks(model), (block) => {
     if (count > PAGE_SHAPE_BATCH_THRESHOLD) return;
@@ -1059,7 +1060,7 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
 
   const availableTwips = twips(model.pageWidthPt - model.margins.left - model.margins.right);
   const emitAnchoredShapes = shouldEmitAnchoredShapes(model, options.maxAnchoredShapes);
-  const batchPageShapes = emitAnchoredShapes && shouldBatchPageShapes(model);
+  const batchPageShapes = shouldBatchPageShapes(model, emitAnchoredShapes);
   const documentPart = new PartWriter(model, state, availableTwips, emitAnchoredShapes, batchPageShapes);
   const bodyParts: string[] = [];
   model.sections.forEach((section, sectionIndex) => {
