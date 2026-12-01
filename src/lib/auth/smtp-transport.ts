@@ -1,0 +1,384 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns';
+import net from 'node:net';
+import os from 'node:os';
+import tls from 'node:tls';
+
+/**
+ * Clean-room RFC 5321 / RFC 5322 SMTP transport over Node's built-in `net`, `tls`, and `dns` modules.
+ * Supports implicit TLS (port 465) and mandatory STARTTLS upgrade (port 587), AUTH PLAIN / LOGIN,
+ * strict CRLF header-injection rejection, dot-stuffed UTF-8 MIME framing, and bounded stage timeouts.
+ */
+
+export interface SmtpTransportOptions {
+  host: string;
+  port: number;
+  secure?: boolean;
+  requireTLS?: boolean;
+  auth?: { user: string; pass: string };
+  tls?: { minVersion?: tls.SecureVersion; rejectUnauthorized?: boolean };
+  connectionTimeout?: number;
+  greetingTimeout?: number;
+  socketTimeout?: number;
+  dnsTimeout?: number;
+  disableFileAccess?: boolean;
+  disableUrlAccess?: boolean;
+}
+
+export interface SmtpMailMessage {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+}
+
+export interface SmtpSendResult {
+  messageId: string;
+  response: string;
+}
+
+export interface SmtpTransport {
+  sendMail(message: SmtpMailMessage): Promise<SmtpSendResult>;
+  close(): void;
+}
+
+const DEFAULT_CONNECTION_TIMEOUT_MS = 5_000;
+const DEFAULT_GREETING_TIMEOUT_MS = 5_000;
+const DEFAULT_SOCKET_TIMEOUT_MS = 8_000;
+const DEFAULT_DNS_TIMEOUT_MS = 4_000;
+const MAX_REPLY_BYTES = 64 * 1024;
+const HEADER_CRLF = /[\r\n]/;
+
+function codedError(code: string, message: string): Error & { code: string } {
+  return Object.assign(new Error(message), { code });
+}
+
+function extractEnvelopeAddress(headerAddr: string): string {
+  if (HEADER_CRLF.test(headerAddr)) {
+    throw codedError('EENVELOPE', 'Address contains illegal line break');
+  }
+  const angleMatch = /<([^<>]+)>/.exec(headerAddr);
+  const addr = (angleMatch ? angleMatch[1] : headerAddr).trim();
+  if (!addr || /\s/.test(addr) || !addr.includes('@')) {
+    throw codedError('EENVELOPE', 'Invalid envelope address');
+  }
+  return addr;
+}
+
+function encodeHeaderSubject(subject: string): string {
+  if (HEADER_CRLF.test(subject)) {
+    throw codedError('EENVELOPE', 'Subject contains illegal line break');
+  }
+  if (/^[\x20-\x7e]*$/.test(subject)) return subject;
+  return `=?UTF-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`;
+}
+
+function wrapBase64Lines(b64: string): string {
+  const lines: string[] = [];
+  for (let i = 0; i < b64.length; i += 76) {
+    lines.push(b64.slice(i, i + 76));
+  }
+  return lines.join('\r\n');
+}
+
+function buildMimePayload(message: SmtpMailMessage, domain: string): { messageId: string; data: string } {
+  if (HEADER_CRLF.test(message.from) || HEADER_CRLF.test(message.to)) {
+    throw codedError('EENVELOPE', 'Header contains illegal line break');
+  }
+  const messageId = `<${crypto.randomUUID()}@${domain}>`;
+  const normalizedBody = message.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+  const encodedBody = wrapBase64Lines(Buffer.from(normalizedBody, 'utf-8').toString('base64'));
+  const headers = [
+    `From: ${message.from}`,
+    `To: ${message.to}`,
+    `Subject: ${encodeHeaderSubject(message.subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: ${messageId}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: base64',
+  ].join('\r\n');
+
+  // RFC 5321 §4.5.2 dot-stuffing on lines starting with '.'
+  const raw = `${headers}\r\n\r\n${encodedBody}`;
+  const stuffed = raw.replace(/(^|\r\n)\./g, '$1..');
+  return { messageId, data: `${stuffed}\r\n.\r\n` };
+}
+
+function lookupHost(host: string, timeoutMs: number): Promise<{ address: string; family: number }> {
+  if (net.isIP(host) !== 0) {
+    return Promise.resolve({ address: host, family: net.isIPv6(host) ? 6 : 4 });
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(codedError('EDNS', 'DNS lookup timed out'));
+    }, timeoutMs);
+    dns.lookup(host, { verbatim: true }, (err, address, family) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve({ address, family });
+    });
+  });
+}
+
+interface SmtpReply {
+  code: number;
+  lines: string[];
+}
+
+class SmtpConnection {
+  private socket: net.Socket | tls.TLSSocket;
+  private buffer = '';
+  private closed = false;
+  private readonly socketTimeoutMs: number;
+
+  constructor(socket: net.Socket | tls.TLSSocket, socketTimeoutMs: number) {
+    this.socket = socket;
+    this.socketTimeoutMs = socketTimeoutMs;
+  }
+
+  destroy(): void {
+    this.closed = true;
+    this.socket.destroy();
+  }
+
+  private waitReply(timeoutMs: number): Promise<SmtpReply> {
+    return new Promise<SmtpReply>((resolve, reject) => {
+      if (this.closed) {
+        reject(codedError('ECONNECTION', 'SMTP connection closed'));
+        return;
+      }
+      const lines: string[] = [];
+      let done = false;
+      const timer = setTimeout(() => finish(codedError('ETIMEDOUT', 'SMTP response timed out')), timeoutMs);
+
+      const finish = (err: Error | null, reply?: SmtpReply): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.socket.off('data', onData);
+        this.socket.off('error', onError);
+        this.socket.off('close', onClose);
+        if (err) reject(err);
+        else resolve(reply!);
+      };
+
+      const drainBuffer = (): void => {
+        while (true) {
+          const nl = this.buffer.indexOf('\n');
+          if (nl === -1) break;
+          const line = this.buffer.slice(0, nl).replace(/\r$/, '');
+          this.buffer = this.buffer.slice(nl + 1);
+          if (line.length < 3 || !/^\d{3}/.test(line)) {
+            finish(codedError('EPROTOCOL', 'Malformed SMTP reply'));
+            return;
+          }
+          lines.push(line);
+          if (line[3] !== '-') {
+            finish(null, { code: Number.parseInt(line.slice(0, 3), 10), lines });
+            return;
+          }
+        }
+        if (this.buffer.length > MAX_REPLY_BYTES) {
+          finish(codedError('EPROTOCOL', 'SMTP reply exceeds size limit'));
+        }
+      };
+
+      const onData = (chunk: Buffer | string): void => {
+        this.buffer += typeof chunk === 'string' ? chunk : chunk.toString('latin1');
+        drainBuffer();
+      };
+      const onError = (err: Error): void => finish(err);
+      const onClose = (): void => finish(codedError('ECONNRESET', 'SMTP socket closed unexpectedly'));
+
+      this.socket.on('data', onData);
+      this.socket.once('error', onError);
+      this.socket.once('close', onClose);
+      drainBuffer();
+    });
+  }
+
+  readGreeting(greetingTimeoutMs: number): Promise<SmtpReply> {
+    return this.waitReply(greetingTimeoutMs);
+  }
+
+  async command(cmd: string, expectedCodes: readonly number[], errCode = 'EPROTOCOL'): Promise<SmtpReply> {
+    if (this.closed) throw codedError('ECONNECTION', 'SMTP connection closed');
+    await new Promise<void>((resolve, reject) => {
+      this.socket.write(`${cmd}\r\n`, 'utf-8', (err) => (err ? reject(err) : resolve()));
+    });
+    const reply = await this.waitReply(this.socketTimeoutMs);
+    if (!expectedCodes.includes(reply.code)) {
+      throw codedError(errCode, `Unexpected SMTP reply ${reply.code}`);
+    }
+    return reply;
+  }
+
+  async writeData(payload: string): Promise<SmtpReply> {
+    if (this.closed) throw codedError('ECONNECTION', 'SMTP connection closed');
+    await new Promise<void>((resolve, reject) => {
+      this.socket.write(payload, 'utf-8', (err) => (err ? reject(err) : resolve()));
+    });
+    const reply = await this.waitReply(this.socketTimeoutMs);
+    if (reply.code !== 250) {
+      throw codedError('EPROTOCOL', `Unexpected SMTP DATA reply ${reply.code}`);
+    }
+    return reply;
+  }
+
+  async upgradeStartTls(host: string, tlsOpts: SmtpTransportOptions['tls'], timeoutMs: number): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(codedError('ETIMEDOUT', 'STARTTLS handshake timed out'));
+      }, timeoutMs);
+      const tlsSocket = tls.connect(
+        {
+          socket: this.socket,
+          servername: host,
+          minVersion: tlsOpts?.minVersion ?? 'TLSv1.2',
+          rejectUnauthorized: tlsOpts?.rejectUnauthorized ?? true,
+        },
+        () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.socket = tlsSocket;
+          this.buffer = '';
+          resolve();
+        }
+      );
+      tlsSocket.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+}
+
+function openSocket(
+  address: string,
+  family: number,
+  options: SmtpTransportOptions,
+  timeoutMs: number
+): Promise<net.Socket | tls.TLSSocket> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (err: Error | null, sock?: net.Socket | tls.TLSSocket): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(sock!);
+    };
+    const timer = setTimeout(() => {
+      sock.destroy();
+      done(codedError('ETIMEDOUT', 'SMTP connection timed out'));
+    }, timeoutMs);
+
+    const sock: net.Socket | tls.TLSSocket = options.secure
+      ? tls.connect(
+          {
+            host: address,
+            port: options.port,
+            family,
+            servername: options.host,
+            minVersion: options.tls?.minVersion ?? 'TLSv1.2',
+            rejectUnauthorized: options.tls?.rejectUnauthorized ?? true,
+          },
+          () => done(null, sock)
+        )
+      : net.connect({ host: address, port: options.port, family }, () => done(null, sock));
+
+    sock.once('error', (err) => done(err));
+  });
+}
+
+function parseCapabilities(ehloLines: readonly string[]): Set<string> {
+  const caps = new Set<string>();
+  for (let i = 1; i < ehloLines.length; i += 1) {
+    const body = ehloLines[i].slice(4).trim().toUpperCase();
+    for (const token of body.split(/\s+/)) {
+      if (token) caps.add(token);
+    }
+  }
+  return caps;
+}
+
+async function authenticate(conn: SmtpConnection, auth: { user: string; pass: string }, caps: Set<string>): Promise<void> {
+  if (caps.has('PLAIN')) {
+    const token = Buffer.from(`\u0000${auth.user}\u0000${auth.pass}`, 'utf-8').toString('base64');
+    await conn.command(`AUTH PLAIN ${token}`, [235], 'EAUTH');
+    return;
+  }
+  await conn.command('AUTH LOGIN', [334], 'EAUTH');
+  await conn.command(Buffer.from(auth.user, 'utf-8').toString('base64'), [334], 'EAUTH');
+  await conn.command(Buffer.from(auth.pass, 'utf-8').toString('base64'), [235], 'EAUTH');
+}
+
+export function createTransport(options: SmtpTransportOptions): SmtpTransport {
+  const activeConnections = new Set<SmtpConnection>();
+  const connTimeout = options.connectionTimeout ?? DEFAULT_CONNECTION_TIMEOUT_MS;
+  const greetTimeout = options.greetingTimeout ?? DEFAULT_GREETING_TIMEOUT_MS;
+  const sockTimeout = options.socketTimeout ?? DEFAULT_SOCKET_TIMEOUT_MS;
+  const dnsTimeout = options.dnsTimeout ?? DEFAULT_DNS_TIMEOUT_MS;
+  const ehloHost = os.hostname().replace(/[^A-Za-z0-9.-]/g, '') || 'localhost';
+
+  return {
+    async sendMail(message: SmtpMailMessage): Promise<SmtpSendResult> {
+      const fromAddr = extractEnvelopeAddress(message.from);
+      const toAddr = extractEnvelopeAddress(message.to);
+      const domain = fromAddr.slice(fromAddr.indexOf('@') + 1) || ehloHost;
+      const mime = buildMimePayload(message, domain);
+
+      const { address, family } = await lookupHost(options.host, dnsTimeout);
+      const sock = await openSocket(address, family, options, connTimeout);
+      const conn = new SmtpConnection(sock, sockTimeout);
+      activeConnections.add(conn);
+
+      try {
+        const greeting = await conn.readGreeting(greetTimeout);
+        if (greeting.code !== 220) throw codedError('EPROTOCOL', `Unexpected SMTP greeting ${greeting.code}`);
+
+        let ehlo = await conn.command(`EHLO ${ehloHost}`, [250]);
+        let caps = parseCapabilities(ehlo.lines);
+
+        if (!options.secure && options.requireTLS) {
+          if (!caps.has('STARTTLS')) throw codedError('ETLS', 'SMTP server does not advertise STARTTLS');
+          await conn.command('STARTTLS', [220], 'ETLS');
+          await conn.upgradeStartTls(options.host, options.tls, connTimeout);
+          ehlo = await conn.command(`EHLO ${ehloHost}`, [250]);
+          caps = parseCapabilities(ehlo.lines);
+        }
+
+        if (options.auth) {
+          await authenticate(conn, options.auth, caps);
+        }
+
+        await conn.command(`MAIL FROM:<${fromAddr}>`, [250]);
+        await conn.command(`RCPT TO:<${toAddr}>`, [250, 251]);
+        await conn.command('DATA', [354]);
+        const sent = await conn.writeData(mime.data);
+        await conn.command('QUIT', [221]).catch(() => undefined);
+        return { messageId: mime.messageId, response: sent.lines.join('\n') };
+      } finally {
+        activeConnections.delete(conn);
+        conn.destroy();
+      }
+    },
+
+    close(): void {
+      for (const conn of activeConnections) conn.destroy();
+      activeConnections.clear();
+    },
+  };
+}

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { ApiError, Environment, Paddle, Webhooks } from '@paddle/paddle-node-sdk';
+import { ApiError, Environment, Paddle, Webhooks } from './paddle-client';
 import { priceIdOf, productOfPriceId, type BillingConfig } from './config';
 import type { Product, SubscriptionSize } from './credits';
 import {
@@ -18,9 +18,8 @@ import {
 import { SIGNATURE_WINDOW_SECONDS, checkSignature, sameText } from './webhook-signature';
 
 /**
- * Paddle Billing as the payment provider, following the official Node SDK (PaddleHQ/paddle-node-sdk, Apache-2.0: event classes,
- * customer portal sessions; its signature check is `webhook-signature.ts`, which reads every h1 of a header) and the checkout of the Paddle Next.js starter kit
- * (PaddleHQ/paddle-nextjs-starter-kit, Apache-2.0: Paddle.js overlay with the account carried as custom data).
+ * Paddle Billing payment provider using the internal REST client (`paddle-client.ts`) and HMAC-SHA256
+ * webhook verification (`webhook-signature.ts`), carrying server-authenticated account bindings in checkout custom data.
  */
 
 const SUBSCRIPTION_EVENT_TYPES: ReadonlySet<string> = new Set([
@@ -83,7 +82,8 @@ interface SubscriptionData {
 }
 
 /** The most credits among the subscription prices of the subscription's items; undefined when none is a price this configuration sells. */
-function creditsOfItems(config: BillingConfig, items: SubscriptionData['items']): SubscriptionSize | undefined {
+function creditsOfItems(config: BillingConfig, items: SubscriptionData['items'] | undefined): SubscriptionSize | undefined {
+  if (!Array.isArray(items)) return undefined;
   const sold = items.flatMap((item) => {
     const product = item.price ? productOfPriceId(config, item.price.id) : undefined;
     return product?.kind === 'subscription' ? [product.credits] : [];
@@ -114,20 +114,22 @@ interface AdjustmentData {
 /** What an approved refund or chargeback adjustment gives back (of an event or of the list), or null for any other adjustment. */
 function mapAdjustment(data: AdjustmentData, occurredAt: number | undefined): PackageRefund | null {
   // A refund that is still waiting for approval, was rejected or was reversed gives nothing back yet.
-  if (occurredAt === undefined || data.status !== 'approved' || !REFUND_ACTIONS.has(data.action)) return null;
+  if (occurredAt === undefined || data.status !== 'approved' || !REFUND_ACTIONS.has(data.action) || !data.totals) return null;
+  const items = Array.isArray(data.items) ? data.items : [];
   return {
     adjustmentId: data.id,
     transactionId: data.transactionId,
     amount: data.totals.total,
     currency: data.currencyCode,
-    full: data.items.some((item) => item.type === 'full'),
+    full: items.some((item) => item.type === 'full'),
     action: data.action as PackageRefund['action'],
     occurredAt,
   };
 }
 
 /** The credits of the package items of a payment, quantity included; 0 when it buys no package of this configuration. */
-function packageCreditsOf(config: BillingConfig, items: TransactionData['items']): number {
+function packageCreditsOf(config: BillingConfig, items: TransactionData['items'] | undefined): number {
+  if (!Array.isArray(items)) return 0;
   let credits = 0;
   for (const item of items) {
     const product = item.price ? productOfPriceId(config, item.price.id) : undefined;

@@ -5,7 +5,7 @@ const transport = vi.hoisted(() => ({
   sendMail: vi.fn(),
   close: vi.fn(),
 }));
-vi.mock('nodemailer', () => ({
+vi.mock('../src/lib/auth/smtp-transport', () => ({
   createTransport: (options: Record<string, unknown>) => {
     transport.options.push(options);
     return { sendMail: transport.sendMail, close: transport.close };
