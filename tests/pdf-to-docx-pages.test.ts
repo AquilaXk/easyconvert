@@ -281,6 +281,11 @@ const SPILL_REGRESSION_SAMPLES = [
   { id: 'govdocs1-002473.pdf', minRecall: 0.98, checkPageSizes: false },
   { id: 'govdocs1-000153.pdf', minRecall: 0.98, checkPageSizes: true },
   { id: 'govdocs1-003843.pdf', minRecall: 0.96, checkPageSizes: false },
+  // Final four spill documents (policy 481): inline column breaks and figure/column separation (000887), wrapNone floating tables (004647), full-em arrow/circled-operator widths and tight 1-line leading (002166), and rendered running-header foot height (003205).
+  { id: 'govdocs1-004647.pdf', minRecall: 0.85, checkPageSizes: false },
+  { id: 'govdocs1-002166.pdf', minRecall: 0.9, checkPageSizes: false },
+  { id: 'govdocs1-003205.pdf', minRecall: 0.8, checkPageSizes: false },
+  { id: 'govdocs1-000887.pdf', minRecall: 0.98, checkPageSizes: false },
 ] as const;
 
 describe('unequal columns, anchored picture runs, mixed page sizes, omitted footers and tiny runs keep the PDF page count', () => {

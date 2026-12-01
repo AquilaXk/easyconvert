@@ -37,6 +37,9 @@ const LATIN_TABLE_CODES = 256;
 const MISSING_GLYPH = -1;
 /** Thousandths of an em a character that the face lacks (a minus, an infinity, a Greek letter) is taken to be wide when a paragraph is wrapped: the width of a digit, which the symbols of a formula stand beside. */
 const WRAP_MISSING_UNITS = 556;
+/** Thousandths of an em for wide square symbols (arrows `\u2190-\u21FF` and circled operators `\u2295-\u229F`, full em in Liberation/Arial/DejaVu fallback faces). */
+const WRAP_WIDE_SYMBOL_UNITS = 1000;
+const WIDE_SYMBOL_CHAR = /^[\u2190-\u21FF\u2295-\u229F]$/u;
 /** The characters whose width a stand-in gives: symbols, punctuation, and the Greek and Latin letters the Adobe faces lack. A script of other widths (Han, Hangul) is left to the old slack. */
 const STAND_IN_CHAR = /^[\p{S}\p{P}\p{Script=Greek}\p{Script=Latin}]$/u;
 const HIGH_SURROGATE_START = 0xd800;
@@ -96,8 +99,9 @@ function widthOf(face: Font, text: string, size: number, missingUnits?: number):
         continue;
       }
     }
-    if (missingUnits === undefined || !STAND_IN_CHAR.test(String.fromCodePoint(code))) return undefined;
-    units += missingUnits;
+    const ch = String.fromCodePoint(code);
+    if (missingUnits === undefined || !STAND_IN_CHAR.test(ch)) return undefined;
+    units += WIDE_SYMBOL_CHAR.test(ch) ? WRAP_WIDE_SYMBOL_UNITS : missingUnits;
   }
   return (units * size) / PER_MILLE;
 }
@@ -115,10 +119,11 @@ export function writtenSize(size: number): number {
   return Math.round(size * HALF_POINTS_PER_POINT) / HALF_POINTS_PER_POINT;
 }
 
-/** A word of a paragraph as the writer sets it: its width, and the width of the space that stands before it. */
+/** A word of a paragraph as the writer sets it: its width, the width of the space that stands before it, and whether a column break opens its line. */
 interface Word {
   width: number;
   gap: number;
+  breakBefore?: true;
 }
 
 /** Measures the words of paragraphs in the face the writer sets a document in. */
@@ -140,7 +145,13 @@ export class WrapMetrics {
     const words: Word[] = [];
     let open = false;
     let gap = 0;
+    let pendingBreak = false;
     for (const run of runs) {
+      if (run.columnBreak) {
+        pendingBreak = true;
+        open = false;
+        continue;
+      }
       const face = this.face(run);
       const runSize = run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size;
       for (const piece of run.text.split(/(\s+)/u)) {
@@ -156,7 +167,10 @@ export class WrapMetrics {
         if (natural === undefined) return undefined;
         const width = (natural * (run.widthPercent ?? PERCENT)) / PERCENT;
         if (open) words[words.length - 1].width += width;
-        else words.push({ width, gap: words.length === 0 ? 0 : gap });
+        else {
+          words.push({ width, gap: words.length === 0 || pendingBreak ? 0 : gap, ...(pendingBreak ? { breakBefore: true as const } : {}) });
+          pendingBreak = false;
+        }
         open = true;
       }
     }
@@ -170,6 +184,7 @@ function lineStarts(paragraph: Paragraph): (number | undefined)[] {
   let cursor = 0;
   let continued = false;
   for (const line of paragraph.lines) {
+    if (line.columnBreakBefore) continued = false;
     const count = line.text.trim() === '' ? 0 : line.text.trim().split(/\s+/u).length;
     starts.push(continued ? undefined : cursor);
     cursor += count - (continued ? 1 : 0);
@@ -188,16 +203,28 @@ function wrapStarts(words: readonly Word[], room: (line: number) => number, slac
     const limit = room(line++);
     let width = words[at].width;
     let next = at + 1;
-    while (next < words.length && width + words[next].gap + words[next].width <= limit - slack) width += words[next].gap + words[next++].width;
+    while (next < words.length && !words[next].breakBefore && width + words[next].gap + words[next].width <= limit - slack) width += words[next].gap + words[next++].width;
     at = next;
   }
   return starts;
+}
+
+/** Counts how many wrapped lines fall in each column segment separated by `breakBefore` markers. */
+function segmentLineCounts(words: readonly Word[], starts: ReadonlySet<number>): number[] {
+  const counts = [0];
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0 && words[i].breakBefore) counts.push(0);
+    if (starts.has(i)) counts[counts.length - 1]++;
+  }
+  return counts;
 }
 
 /** The right indent that makes the writer break a paragraph where the page did, and the lines the writer then sets the paragraph in. */
 export interface WrapFit {
   indent: number;
   lines: number;
+  /** Lines per column segment separated by inline column breaks (length 1 when the paragraph has no inline column break). */
+  segmentLines: number[];
 }
 
 /**
@@ -226,7 +253,7 @@ export function wrappingFit(paragraph: Paragraph, size: number, metrics: WrapMet
       const room = baseOf(index);
       edges.push(room - width);
       const after = words[at + lineWords];
-      if (after) edges.push(room - width - after.gap - after.width);
+      if (after && !after.breakBefore) edges.push(room - width - after.gap - after.width);
     }
     at += lineWords - (wanted[index + 1] === undefined ? 1 : 0);
   });
@@ -246,7 +273,8 @@ export function wrappingFit(paragraph: Paragraph, size: number, metrics: WrapMet
   }
   if (!best) return undefined;
   const { indent } = best;
-  return { indent, lines: wrapStarts(words, (line) => baseOf(line) - indent, WRITER_LINE_SLACK_PT).size };
+  const finalStarts = wrapStarts(words, (line) => baseOf(line) - indent, WRITER_LINE_SLACK_PT);
+  return { indent, lines: finalStarts.size, segmentLines: segmentLineCounts(words, finalStarts) };
 }
 
 /**

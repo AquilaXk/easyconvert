@@ -114,7 +114,13 @@ function layoutPage(page: PdfPageContent, fonts: FontList, flows: Counter, bandB
   const vertical = extractVerticalLines(page.items, fonts, budget);
   const lattice = detectLatticeTables(page.rules, vertical.rest, fonts, budget, page.pageNumber);
   let rows = buildRows(lattice.remaining, fonts, budget);
-  rows = detectStreamTables(rows, fonts, budget, page.pageNumber);
+  rows = detectStreamTables(
+    rows,
+    fonts,
+    budget,
+    page.pageNumber,
+    lattice.tables.map((table) => table.box)
+  );
   rows = sortedRows([...rows, ...lattice.tables.map(tableRow)]);
   const groups: LineGroup[] = orderRows(rows, budget, isRightToLeftRegion(rows));
 
@@ -218,6 +224,33 @@ class TableRun {
   }
 }
 
+type JoinMode = 'all' | 'tables' | 'page';
+
+/** Whether `block` is a paragraph that may continue `last` under `join` and `apart`. */
+function canContinueParagraph(last: PageBlock | undefined, block: PageBlock, join: JoinMode, apart: ReadonlySet<number>): last is ParagraphEntry {
+  if (join === 'tables' || block.kind !== 'paragraph' || last?.kind !== 'paragraph') return false;
+  // A full paragraph (vertical, angled, or one that fills its flow) never continues, and its stored box is not the one its lines give.
+  if (last.paragraph.full || last.paragraph.flow === block.paragraph.flow) return false;
+  if (join === 'all') return true;
+  if (last.paragraph.pageNumber !== block.paragraph.pageNumber) return false;
+  if (last.columns > 1 && block.columns > 1 && last.band !== block.band) return false;
+  return !apart.has(last.paragraph.pageNumber) || last.paragraph.monospace;
+}
+
+/** Lines to append when `block` continues `last`, marking an inline column break when flow rises into the next column of the same band. */
+function continuationLines(
+  last: ParagraphEntry,
+  block: ParagraphEntry,
+  end: ReturnType<ParagraphBuilder['end']>,
+  join: JoinMode,
+  apart: ReadonlySet<number>
+): readonly LayoutLine[] {
+  const { lines } = block.paragraph;
+  const risesToNextColumn = lines.length > 0 && lines[0].baseline < end.lastLine.baseline - end.size;
+  const inlineBreak = join === 'page' && last.columns > 1 && block.columns > 1 && !apart.has(last.paragraph.pageNumber) && risesToNextColumn;
+  return inlineBreak ? [{ ...lines[0], columnBreakBefore: true as const }, ...lines.slice(1)] : lines;
+}
+
 /**
  * Tables that continue on a following page become one, and with `'all'` so do paragraphs that continue into the next flow (column or page).
  * With `'page'` nothing is joined across a page, and paragraphs that continue into the next column of their page are, but on the pages `apart`
@@ -227,7 +260,7 @@ class TableRun {
  * paragraph, or one table, turns into work quadratic in the page count. The block that starts a run stays at the end of `joined` as it
  * was built until the run ends. A caller that keeps only the tables asks for `'tables'` and merges no paragraph. Exported for its tests.
  */
-export function joinContinuations(blocks: PageBlock[], join: 'all' | 'tables' | 'page' = 'all', apart: ReadonlySet<number> = new Set()): PageBlock[] {
+export function joinContinuations(blocks: PageBlock[], join: JoinMode = 'all', apart: ReadonlySet<number> = new Set()): PageBlock[] {
   const flowRight = new Map<number, number>();
   for (const block of blocks) {
     if (join !== 'tables' && block.kind === 'paragraph') {
@@ -251,12 +284,12 @@ export function joinContinuations(blocks: PageBlock[], join: 'all' | 'tables' | 
       tableRun.add(block.table);
       continue;
     }
-    // A full paragraph (vertical, angled, or one that fills its flow) never continues, and its stored box is not the one its lines give.
-    if (join !== 'tables' && block.kind === 'paragraph' && last?.kind === 'paragraph' && !last.paragraph.full && last.paragraph.flow !== block.paragraph.flow && (join === 'all' || (last.paragraph.pageNumber === block.paragraph.pageNumber && !(apart.has(last.paragraph.pageNumber) && !last.paragraph.monospace)))) {
+    if (canContinueParagraph(last, block, join, apart)) {
+      const next = block as ParagraphEntry;
       const open = paragraphRun ?? builderOf(last.paragraph);
       const end = open.end();
-      if (continuesInNextFlow(end, block.paragraph, flowRight.get(last.paragraph.flow) ?? end.x1)) {
-        open.addAll(block.paragraph.lines);
+      if (continuesInNextFlow(end, next.paragraph, flowRight.get(last.paragraph.flow) ?? end.x1)) {
+        open.addAll(continuationLines(last, next, end, join, apart));
         paragraphRun = open;
         continue;
       }
@@ -441,13 +474,20 @@ interface PageTops {
 }
 
 /** The body of a page starts at its top margin, or below its running header when that is lower; a page may start higher than the others. */
-function pageTopsOf(body: PageBlock[], header: Paragraph[], headerPages: ReadonlySet<number>): PageTops {
+function pageTopsOf(body: PageBlock[], header: Paragraph[], headerPages: ReadonlySet<number>, bodySize: number): PageTops {
   const margins = new Map<number, number>();
   for (const block of body) {
     const page = pageOfBlock(block);
     margins.set(page, Math.min(margins.get(page) ?? Infinity, Math.max(0, blockBox(block).y0)));
   }
-  const headerFoot = header.length > 0 ? Math.max(...header.map((paragraph) => paragraph.box.y1)) : 0;
+  let headerFoot = 0;
+  if (header.length > 0) {
+    const headerBoxFoot = Math.max(...header.map((paragraph) => paragraph.box.y1));
+    // The office suite sets each running header row at 1.15 * size (`atLeast`) from `headerDistancePt`, which can sit 1-2 pt lower than the PDF's tight glyph box.
+    const headerTop = Math.max(0, Math.min(...header.map((paragraph) => paragraph.box.y0)));
+    const headerHeight = furnitureRowsOf(header).reduce((sum, row) => sum + (row.size > 0 ? row.size : bodySize) * FURNITURE_LINE_HEIGHT_SHARE, 0);
+    headerFoot = Math.max(headerBoxFoot, headerTop + headerHeight);
+  }
   const starts = new Map([...margins].map(([page, top]) => [page, headerPages.has(page) ? Math.max(top, headerFoot) : top]));
   return { margins, starts };
 }
@@ -473,9 +513,10 @@ function pageKeepingOf(
   furniture: PageFurniture,
   measured: DocumentMargins,
   pages: readonly PdfPageContent[],
+  bodySize: number,
   wrap?: PageSetup['wrap']
 ): PageKeeping {
-  const tops = pageTopsOf(blocks, furniture.header, furniture.headerPages);
+  const tops = pageTopsOf(blocks, furniture.header, furniture.headerPages, bodySize);
   const margins = pageMarginsOf(measured, tops);
   const pageSizes = new Map(pages.map((page) => [page.pageNumber, { width: page.width, height: page.height }]));
   const pageWidths = new Map(pages.map((page) => [page.pageNumber, page.width]));
@@ -759,7 +800,9 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
       } else {
         const growth: RowGrowth = { total: 0 };
         const tableBlock = tableBlockOf(table, bodySize, ink, flow, growth);
-        push({ ...tableBlock, ...flow?.table(table, growth.total, block.columns) }, block.columns, table.pageNumber, { pageNumber: table.pageNumber, box: table.box });
+        const framedTable = framed?.has(table.pageNumber) && block.columns > 1;
+        const tablePlacement = framedTable ? flow?.positionedTable(table) : flow?.table(table, growth.total, columnsAt(table.pageNumber, block.columns));
+        push({ ...tableBlock, ...tablePlacement }, columnsAt(table.pageNumber, block.columns), table.pageNumber, { pageNumber: table.pageNumber, box: table.box });
       }
       at++;
       continue;
@@ -788,7 +831,8 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
         const format = formatOf(paragraph, entry.columns);
         // A heading of a kept page that wraps, or that stands in a frame of a page set by frames or in the frame of a turned line (whose length is the page's), is set at its own size, not the mean of its level that the style has: the writer wraps it by that size.
         const framedHere = format?.frame !== undefined && (framed?.has(paragraph.pageNumber) === true || format.frame.direction !== undefined);
-        const ownSize = flow !== undefined && (paragraph.lines.length > 1 || framedHere) && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
+        const wrapsAtStyle = styleSize !== undefined && flow?.headingOverflowsStyle(paragraph, columnsAt(paragraph.pageNumber, entry.columns), styleSize) === true;
+        const ownSize = flow !== undefined && (paragraph.lines.length > 1 || framedHere || wrapsAtStyle) && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
         const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl, ...(ownSize ? { size: paragraph.size } : {}) };
         push(formatted(heading, format), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
       } else {
@@ -881,7 +925,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   // A document that keeps its pages sets each paragraph to wrap where the page's lines did, in the face the writer sets the text in.
   const wrap = options.pages ? { metrics: new WrapMetrics(bodyFont), bodySize } : undefined;
   if (wrap) setFaceWidths(paragraphsIn(blocks), faceWidthPercents(pages, fonts, wrap.metrics));
-  const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, wrap) : undefined;
+  const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, bodySize, wrap) : undefined;
   const margins = keeping?.margins ?? marginsOf(layouts);
   const body = bodyOf(blocks, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
   if (keeping) joinPictureColumns(body);

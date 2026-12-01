@@ -71,6 +71,8 @@ export interface Inline {
   note?: NoteReference;
   /** A named position other parts of the document link to. */
   anchor?: string;
+  /** A column break inside a paragraph (`w:br w:type="column"`), with empty text. */
+  columnBreak?: true;
 }
 
 /**

@@ -160,16 +160,50 @@ describe('a paragraph that goes on in the next column', () => {
     band: 1,
   });
 
-  it('is one paragraph on a page of columns, and two on a page set by frames, where each column is a frame', () => {
-    const blocks = [column(40, 1, ['the first column ends with the first half of a', 'sentence that goes on in the next']), column(320, 2, ['column where the second half of it stands.'])];
-    expect(joinContinuations(blocks, 'page')).toHaveLength(1);
-    expect(joinContinuations(blocks, 'page', new Set([3]))).toHaveLength(2);
-    expect(joinContinuations(blocks, 'page', new Set([4]))).toHaveLength(1);
+  it('is one paragraph on a page of columns with an inline column break, and two on a page set by frames, where each column is a frame', () => {
+    const col1: PageBlock = {
+      kind: 'paragraph',
+      paragraph: paragraphOf([line('the first column ends with the first half of a', 40, 290, 620), line('sentence that goes on in the next', 40, 290, 634)], 1, 3, false),
+      full: false,
+      columns: 2,
+      band: 1,
+    };
+    const col2: PageBlock = {
+      kind: 'paragraph',
+      paragraph: paragraphOf([line('column where the second half of it stands.', 320, 570, 100)], 2, 3, false),
+      full: false,
+      columns: 2,
+      band: 1,
+    };
+    const merged = joinContinuations([col1, col2], 'page');
+    expect(merged).toHaveLength(1);
+    const mergedPara = (merged[0] as ParagraphEntry).paragraph;
+    expect(mergedPara.lines[2].columnBreakBefore).toBe(true);
+    expect(mergedPara.runs.some((run) => run.columnBreak === true)).toBe(true);
+    expect(joinContinuations([col1, col2], 'page', new Set([3]))).toHaveLength(2);
+    expect(joinContinuations([col1, col2], 'page', new Set([4]))).toHaveLength(1);
+
+    // Different multi-column bands on the same page do not merge across the separator between them,
+    // and downward continuation in the same column does not insert a column break.
+    const lowerBand: PageBlock = { ...col2, band: 2, paragraph: { ...col2.paragraph, flow: 3 } };
+    expect(joinContinuations([col1, lowerBand], 'page')).toHaveLength(2);
+    const sameColumnBelow: PageBlock = {
+      kind: 'paragraph',
+      paragraph: paragraphOf([line('continues below in the same column.', 40, 290, 648)], 2, 3, false),
+      full: false,
+      columns: 2,
+      band: 1,
+    };
+    const sameColMerged = joinContinuations([col1, sameColumnBelow], 'page');
+    expect(sameColMerged).toHaveLength(1);
+    expect((sameColMerged[0] as ParagraphEntry).paragraph.runs.some((run) => run.columnBreak === true)).toBe(false);
   });
 
-  it('still goes on in fixed-pitch text on a page set by frames: its columns are those of a table of data', () => {
+  it('still goes on in fixed-pitch text on a page set by frames without an inline column break: its columns are those of a table of data', () => {
     const texts = [['AK ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK', 'ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK'], ['ANCHORAGE AK ANCHORAGE AK ANCHORAGE.']];
     const blocks = [column(40, 1, texts[0], true), column(320, 2, texts[1].map((text) => text.toLowerCase()), true)];
-    expect(joinContinuations(blocks, 'page', new Set([3]))).toHaveLength(1);
+    const merged = joinContinuations(blocks, 'page', new Set([3]));
+    expect(merged).toHaveLength(1);
+    expect((merged[0] as ParagraphEntry).paragraph.runs.some((run) => run.columnBreak === true)).toBe(false);
   });
 });

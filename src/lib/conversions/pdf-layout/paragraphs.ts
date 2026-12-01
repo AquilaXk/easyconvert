@@ -247,10 +247,16 @@ export class ParagraphBuilder {
         }
       }
     }
+    if (this.lines.length > 0 && line.columnBreakBefore) {
+      this.runs.push({ text: '', bold: false, italic: false, monospace: false, columnBreak: true });
+      this.runPieces.push(['']);
+    }
     for (const run of line.runs) {
       const last = this.runs[this.runs.length - 1];
       if (
         last &&
+        !last.columnBreak &&
+        !run.columnBreak &&
         last.bold === run.bold &&
         last.italic === run.italic &&
         last.monospace === run.monospace &&

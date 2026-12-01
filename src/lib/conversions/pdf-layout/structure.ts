@@ -82,7 +82,7 @@ export function headingLevels(paragraphs: Paragraph[], bodySize: number): Map<Pa
 }
 
 export function inlineRuns(runs: StyledRun[]): Inline[] {
-  return runs.filter((run) => run.text !== '').map((run) => ({
+  return runs.filter((run) => run.text !== '' || run.columnBreak === true).map((run) => ({
     text: run.text,
     bold: run.bold,
     italic: run.italic,
@@ -92,6 +92,7 @@ export function inlineRuns(runs: StyledRun[]): Inline[] {
     ...(run.color === undefined ? {} : { color: run.color }),
     ...(run.fill === undefined ? {} : { shading: run.fill }),
     ...(run.widthPercent === undefined ? {} : { widthPercent: run.widthPercent }),
+    ...(run.columnBreak ? { columnBreak: true as const } : {}),
   }));
 }
 
@@ -100,6 +101,10 @@ function dropPrefix(runs: StyledRun[], count: number): Inline[] {
   let left = count;
   const kept: StyledRun[] = [];
   for (const run of runs) {
+    if (run.columnBreak) {
+      if (left === 0) kept.push({ ...run });
+      continue;
+    }
     if (left >= run.text.length) {
       left -= run.text.length;
       continue;

@@ -179,10 +179,31 @@ function findGutters(rows: Row[], budget: LayoutBudget): Gutter[] {
     const reach = Math.max(1, to - from + 1);
     for (let i = Math.max(0, from - reach); i <= Math.min(cells - 1, to + reach); i++) profile[i] = 0;
     budget.tick(rows.length);
-    const supporters = rows.filter((row) => respects(row, gutter));
-    const crossers = rows.filter((row) => crosses(row, gutter));
+    const supporters: Row[] = [];
+    let firstSupporter = -1;
+    let lastSupporter = -1;
+    let totalCrossers = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (respects(rows[i], gutter)) {
+        if (firstSupporter < 0) firstSupporter = i;
+        lastSupporter = i;
+        supporters.push(rows[i]);
+      } else if (crosses(rows[i], gutter)) {
+        totalCrossers++;
+      }
+    }
     if (supporters.length < MIN_SUPPORT_ROWS) continue;
-    if (crossers.length > Math.max(1, MAX_CROSSER_SHARE * supporters.length)) continue;
+    const maxCrossers = Math.max(1, MAX_CROSSER_SHARE * supporters.length);
+    if (totalCrossers > maxCrossers) {
+      // Full-width bands strictly above or below a multi-column region (e.g. a full-width table above two columns and footnotes below)
+      // are horizontal separators, not interleaved crossers inside the column band.
+      if (supporters.length < MIN_SUPPORT_ROWS * 2) continue;
+      let interiorCrossers = 0;
+      for (let i = firstSupporter + 1; i < lastSupporter; i++) {
+        if (crosses(rows[i], gutter)) interiorCrossers++;
+      }
+      if (interiorCrossers > maxCrossers) continue;
+    }
     const em = medianOf(supporters.map((row) => row.segments[0].size));
     if (medianOf(supporters.map((row) => sideWidth(row, gutter, 'left'))) < MIN_COLUMN_EM * em) continue;
     if (medianOf(supporters.map((row) => sideWidth(row, gutter, 'right'))) < MIN_COLUMN_EM * em) continue;

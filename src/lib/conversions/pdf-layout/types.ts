@@ -23,6 +23,8 @@ export interface StyledRun {
   /** Characters smaller than the line's dominant text and raised or lowered from its baseline. */
   superscript?: boolean;
   subscript?: boolean;
+  /** Starts the next column inside a paragraph that continues across columns of its page (empty text). */
+  columnBreak?: true;
 }
 
 /** One line of text, or one cell-wide piece of a row, in logical (reading) order. */
@@ -47,6 +49,8 @@ export interface LayoutLine {
   turn?: PdfContentTurn;
   /** For a list item whose bullet sat apart from its text: where the text starts, which the item's other lines start at. */
   textX0?: number;
+  /** The line opens the next column of its page inside a paragraph that continues across columns. */
+  columnBreakBefore?: true;
 }
 
 /** A cell of a detected table. `continuation` marks a slot covered by the cell above it (a merged row). */

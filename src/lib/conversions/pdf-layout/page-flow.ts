@@ -59,13 +59,32 @@ function median(values: number[]): number {
  */
 function lineHeightOf(lines: readonly LayoutLine[], baselineAbove: number | undefined): number {
   const { size } = lines[0];
-  const pitches = lines.slice(1).map((line, index) => line.baseline - lines[index].baseline).filter((pitch) => pitch > 0);
+  const pitches = lines
+    .slice(1)
+    .map((line, index) => (line.columnBreakBefore ? 0 : line.baseline - lines[index].baseline))
+    .filter((pitch) => pitch > 0);
   const own = size * SINGLE_LINE_HEIGHT_SHARE;
   const above = baselineAbove === undefined ? own : lines[0].baseline - baselineAbove;
   let pitch = own;
   if (pitches.length > 0) pitch = median(pitches);
   else if (above >= size * MIN_LINE_HEIGHT_SHARE) pitch = Math.min(own, above);
   return Math.min(size * MAX_LINE_HEIGHT_SHARE, Math.max(size * MIN_LINE_HEIGHT_SHARE, pitch));
+}
+
+/** Splits a paragraph's lines into column segments at inline column breaks (`columnBreakBefore`). */
+function splitColumnSegments(lines: readonly LayoutLine[]): LayoutLine[][] {
+  const segments: LayoutLine[][] = [];
+  let current: LayoutLine[] = [];
+  for (const line of lines) {
+    if (line.columnBreakBefore && current.length > 0) {
+      segments.push(current);
+      current = [line];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) segments.push(current);
+  return segments;
 }
 
 /** The left and right edges of the area text is set in. */
@@ -132,6 +151,8 @@ export class PageFlow {
   private baseline: number | undefined;
   /** The columns of the last paragraph written on the page, and where the flow stood when its run of columns began: the top the next column starts at. */
   private columnsAbove = 1;
+  /** The 0-based column index the flow currently occupies inside a multi-column run. */
+  private columnIndex = 0;
   private columnTop: number | undefined;
   /** The lowest bottom reached by a column of the run of columns above: a section of one column that follows starts below it. */
   private columnsBottom: number | undefined;
@@ -173,6 +194,7 @@ export class PageFlow {
     this.bottom = this.inCell ? this.cellBox?.y0 : this.topOf(pageNumber);
     this.baseline = undefined;
     this.columnsAbove = 1;
+    this.columnIndex = 0;
     this.columnTop = undefined;
     this.columnsBottom = undefined;
   }
@@ -200,6 +222,13 @@ export class PageFlow {
     return this.bottom;
   }
 
+  /** Formats a table positioned at its exact page coordinates without advancing the flow (used for tables beside text or inside a framed multi-column page). */
+  positionedTable(table: DetectedTable): Pick<TableBlock, 'beforePt' | 'indentPt' | 'rowHeights' | 'position'> {
+    const { rowEdges } = table;
+    const rowHeights = rowEdges?.length === table.rows.length + 1 ? rowEdges.slice(1).map((edge, index) => Math.max(0, edge - rowEdges[index])) : undefined;
+    return { beforePt: 0, indentPt: table.box.x0 - this.margins.left, position: { x: table.box.x0, y: table.box.y0 }, ...(rowHeights ? { rowHeights } : {}) };
+  }
+
   /**
    * How a table is placed: the gap above it, its indent from the left margin and the height of each row, and the flow moved past it.
    * @param grown what the rows grow by because their text sets taller than the page's rows were, so that the flow is past the table as
@@ -209,18 +238,33 @@ export class PageFlow {
     const { rowEdges } = table;
     const rowHeights = rowEdges?.length === table.rows.length + 1 ? rowEdges.slice(1).map((edge, index) => Math.max(0, edge - rowEdges[index])) : undefined;
     this.enter(table.pageNumber);
-    // In one column a table that starts far above the end of what the flow holds stood beside it, and the flow has no place for it there: it is set at its place on the page.
-    if (columns === 1 && this.stoodBesideObject(table.box.y0)) {
-      return { beforePt: 0, indentPt: table.box.x0 - this.margins.left, position: { x: table.box.x0, y: table.box.y0 }, ...(rowHeights ? { rowHeights } : {}) };
+    const colIndex = columns > 1 ? this.columnIndexAt(table.box.x0, columns, table.pageNumber) : 0;
+    // In one column (or inside the same column of a multi-column run), a table that starts far above the end of what the flow holds stood beside it and is set at its place on the page.
+    if ((columns === 1 || (this.columnsAbove === columns && colIndex <= this.columnIndex)) && this.stoodBesideObject(table.box.y0)) {
+      return this.positionedTable(table);
     }
-    const beforePt = this.object({ ...table.box, y1: table.box.y1 + grown }, table.pageNumber);
+    if (columns > 1 && this.columnsAbove !== columns) {
+      this.columnTop = this.bottom;
+      this.columnsBottom = undefined;
+      this.columnIndex = 0;
+    }
+    if (columns === 1 && this.columnsAbove > 1 && this.columnsBottom !== undefined && this.bottom !== undefined) {
+      this.bottom = Math.max(this.bottom, this.columnsBottom);
+      this.columnIndex = 0;
+    }
+    this.columnsAbove = columns;
+    const beforePt = this.object({ ...table.box, y1: table.box.y1 + grown }, table.pageNumber, columns);
+    if (columns > 1 && this.bottom !== undefined) {
+      this.columnIndex = Math.max(this.columnIndex, colIndex);
+      this.columnsBottom = Math.max(this.columnsBottom ?? this.bottom, this.bottom);
+    }
     return { beforePt, indentPt: table.box.x0 - this.margins.left, ...(rowHeights ? { rowHeights } : {}) };
   }
 
-  /** The gap above something whose top is at `top` and whose lines are `line` tall; the flow moves to the top of its column when `top` is far above what it holds. */
-  private gapTo(top: number, line: number): number {
+  /** The gap above something whose top is at `top` and whose lines are `line` tall; in several columns the flow moves to the top of the next column when `top` is far above what it holds. */
+  private gapTo(top: number, line: number, columns = 1): number {
     if (this.bottom === undefined) return 0;
-    if (!this.inCell && top < this.bottom - COLUMN_RISE_LINES * line) {
+    if (!this.inCell && columns > 1 && top < this.bottom - COLUMN_RISE_LINES * line) {
       this.bottom = this.columnTop ?? this.topOf(this.currentPage);
       this.baseline = undefined;
       this.newColumn = true;
@@ -234,13 +278,14 @@ export class PageFlow {
   }
 
   /**
-   * Whether a paragraph whose first line box starts at `top` stood beside what the flow holds, not after it. In one column the text
-   * comes down the page, so what rises is beside (a label of a figure, a mark in the margin); in several columns a rise of more than
-   * a line or two is the top of the next column.
+   * Whether a paragraph whose first line box starts at `top` stood beside what the flow holds, not after it. In one column (or inside
+   * the same column of a multi-column run) the text comes down the page, so what rises is beside (a label of a figure, a mark in the
+   * margin); when advancing to the next column, a rise of more than a line or two is the top of that column.
    */
-  private stoodBeside(top: number, line: number, columns: number): boolean {
+  private stoodBeside(top: number, line: number, columns: number, colIndex = 0): boolean {
     if (this.inCell || this.bottom === undefined || top >= this.bottom - BESIDE_LINES * line) return false;
-    return columns === 1 || top >= this.bottom - COLUMN_RISE_LINES * line;
+    if (columns === 1 || (this.columnsAbove === columns && colIndex <= this.columnIndex)) return true;
+    return top >= this.bottom - COLUMN_RISE_LINES * line;
   }
 
   /**
@@ -319,28 +364,57 @@ export class PageFlow {
       this.baseline = undefined;
       return undefined;
     }
+    const segments = columns > 1 ? splitColumnSegments(lines) : [lines];
     const first = lines[0];
     const last = lines[lines.length - 1];
+    const colIndex = columns > 1 ? this.columnIndexAt(Math.min(...segments[0].map((line) => line.box.x0)), columns, paragraph.pageNumber) : 0;
     let lineHeightPt = lineHeightOf(lines, this.baseline);
     const top = first.baseline - (lineHeightPt - DESCENT_SHARE * first.size);
-    if (this.stoodBeside(top, lineHeightPt, columns) || this.endsInFooterFloor(last)) return this.frameFormat(paragraph);
+    if (this.stoodBeside(top, lineHeightPt, columns, colIndex) || this.endsInFooterFloor(last)) return this.frameFormat(paragraph);
     // A run of columns that starts below other text starts its columns there, not at the top of the page.
     if (columns > 1 && this.columnsAbove !== columns) {
       this.columnTop = this.bottom;
       this.columnsBottom = undefined;
+      this.columnIndex = 0;
     }
     // Text of one column after columns starts below the longest of them, not below the last.
-    if (columns === 1 && this.columnsAbove > 1 && this.columnsBottom !== undefined && this.bottom !== undefined) this.bottom = Math.max(this.bottom, this.columnsBottom);
+    if (columns === 1 && this.columnsAbove > 1 && this.columnsBottom !== undefined && this.bottom !== undefined) {
+      this.bottom = Math.max(this.bottom, this.columnsBottom);
+      this.columnIndex = 0;
+    }
     this.columnsAbove = columns;
-    const beforePt = this.gapTo(top, lineHeightPt);
+    const beforePt = this.gapTo(top, lineHeightPt, columns);
+    // A single line placed tighter than its 1.15 em box below the block above keeps its PDF baseline down to the 0.9 em floor.
+    if (!this.inCell && lines.length === 1 && beforePt === 0 && this.bottom !== undefined && top < this.bottom) {
+      const room = last.baseline + DESCENT_SHARE * last.size - this.bottom;
+      if (room < lineHeightPt) lineHeightPt = Math.max(first.size * MIN_LINE_HEIGHT_SHARE, room);
+    }
     lineHeightPt = this.fitToRow(lineHeightPt, lines, beforePt);
-    const { writerLines, ...indents } = this.indentsOf(paragraph, columns, marker);
-    // The lines the writer sets are what the flow moves past: a line more than the page had pushes what follows down, and the gap above it is what the page had less that.
-    this.bottom = (beforePt > 0 ? top : (this.bottom ?? top)) + Math.max(lines.length, writerLines ?? 0) * lineHeightPt;
-    // The line boxes are as tall as the pitch says; the last baseline is where the text ends, so a tall last line keeps what it had.
-    this.bottom = Math.max(this.bottom, last.baseline + DESCENT_SHARE * last.size);
+    const { writerLines, segmentLines, ...indents } = this.indentsOf(paragraph, columns, marker);
+    if (segments.length > 1) {
+      const colStart = this.columnTop ?? this.topOf(this.currentPage);
+      const firstTop = beforePt > 0 ? top : (this.bottom ?? top);
+      segments.forEach((segment, segIndex) => {
+        const segLast = segment[segment.length - 1];
+        const segCount = Math.max(segment.length, segmentLines?.[segIndex] ?? 0);
+        const segTop = segIndex === 0 ? firstTop : colStart;
+        const segBottom = Math.max(segTop + segCount * lineHeightPt, segLast.baseline + DESCENT_SHARE * segLast.size);
+        this.bottom = segBottom;
+        this.columnsBottom = Math.max(this.columnsBottom ?? segBottom, segBottom);
+        const segCol = this.columnIndexAt(Math.min(...segment.map((line) => line.box.x0)), columns, paragraph.pageNumber);
+        this.columnIndex = Math.max(this.columnIndex, segCol);
+      });
+    } else {
+      // The lines the writer sets are what the flow moves past: a line more than the page had pushes what follows down, and the gap above it is what the page had less that.
+      this.bottom = (beforePt > 0 ? top : (this.bottom ?? top)) + Math.max(lines.length, writerLines ?? 0) * lineHeightPt;
+      // The line boxes are as tall as the pitch says; the last baseline is where the text ends, so a tall last line keeps what it had.
+      this.bottom = Math.max(this.bottom, last.baseline + DESCENT_SHARE * last.size);
+      if (columns > 1) {
+        this.columnIndex = Math.max(this.columnIndex, colIndex);
+        this.columnsBottom = Math.max(this.columnsBottom ?? this.bottom, this.bottom);
+      }
+    }
     this.baseline = last.baseline;
-    if (columns > 1) this.columnsBottom = Math.max(this.columnsBottom ?? this.bottom, this.bottom);
     const columnBreakBefore = this.newColumn && columns > 1;
     this.newColumn = false;
     return { beforePt, lineHeightPt, ...indents, ...(columnBreakBefore ? { columnBreakBefore: true as const } : {}) };
@@ -354,7 +428,7 @@ export class PageFlow {
     return fitted < lineHeight && fitted >= lines[0].size * MIN_LINE_HEIGHT_SHARE ? fitted : lineHeight;
   }
 
-  private indentsOf(paragraph: Paragraph, columns: number, marker: boolean): Pick<ParagraphFormat, 'leftPt' | 'firstLinePt' | 'rightPt' | 'align'> & { writerLines?: number } {
+  private indentsOf(paragraph: Paragraph, columns: number, marker: boolean): Pick<ParagraphFormat, 'leftPt' | 'firstLinePt' | 'rightPt' | 'align'> & { writerLines?: number; segmentLines?: number[] } {
     if (columns > 1) return this.columnIndents(paragraph, columns);
     const area = this.textArea();
     const align = marker || this.inCell ? 'left' : alignmentOf(paragraph.lines, area, this.widthOf(paragraph.pageNumber) / 2);
@@ -369,20 +443,46 @@ export class PageFlow {
     const slack = Math.max(WRAP_SLACK, (area.right - area.left) * WRAP_SLACK_SHARE);
     // A line that fits the page's text area may stand a little past it: the line is as wide as the page set it, in a font that may be wider.
     const rightPt = paragraph.lines.length > 1 ? Math.max(0, area.right - x1 - slack) : -slack;
-    if (marker) return { ...this.markerIndents(paragraph, area), rightPt, align };
+    if (marker) {
+      const { leftPt, firstLinePt } = this.markerIndents(paragraph, area);
+      // Hanging markers place the bullet at `leftPt + firstLinePt` and the item's text at `leftPt`, so line 0 text width uses `Math.max(0, firstLinePt)`.
+      const fit = this.wrapOf(paragraph, area, leftPt, Math.max(0, firstLinePt), align, rightPt);
+      return { leftPt, firstLinePt, rightPt: fit.rightPt, align, writerLines: fit.lines };
+    }
     const leftPt = Math.max(0, paragraph.leftX - area.left);
     const firstLinePt = paragraph.firstLineX - paragraph.leftX;
     const fit = this.wrapOf(paragraph, area, leftPt, firstLinePt, align, rightPt);
-    return { leftPt, firstLinePt, rightPt: fit.rightPt, align, writerLines: fit.lines };
+    return { leftPt, firstLinePt, rightPt: fit.rightPt, align, writerLines: fit.lines, segmentLines: fit.segmentLines };
   }
 
-  /** The area of the column of the page that the paragraph stands in: the columns of a section are equal, from the page's margins and the gap between them. */
-  private columnOf(paragraph: Paragraph, columns: number): TextArea {
+  /**
+   * Whether a one-line heading would wrap onto a second line if set at its level style's larger size instead of its own size
+   * (e.g. a 10 pt bold glossary entry inheriting an 11.5 pt `Heading4` style inside a narrow column).
+   */
+  headingOverflowsStyle(paragraph: Paragraph, columns: number, styleSize: number): boolean {
+    const { wrap } = this.page;
+    if (!wrap || paragraph.lines.length !== 1 || writtenSize(styleSize) <= writtenSize(paragraph.size)) return false;
+    this.enter(paragraph.pageNumber);
+    const area = columns > 1 ? this.columnAreaAt(this.columnIndexAt(paragraph.lines[0].box.x0, columns, paragraph.pageNumber), columns, paragraph.pageNumber) : this.textArea();
+    const leftPt = columns > 1 ? 0 : Math.max(0, paragraph.leftX - area.left);
+    const available = area.right - area.left - leftPt;
+    const words = wrap.metrics.wordsOf(paragraph.runs, writtenSize(styleSize));
+    if (!words || words.length < 2) return false;
+    const width = words.reduce((sum, word, index) => sum + word.width + (index === 0 ? 0 : word.gap), 0);
+    return width > available - WRAP_SLACK;
+  }
+
+  private columnIndexAt(x0: number, columns: number, pageNumber: number): number {
     const page = this.textArea();
-    const gap = this.page.columnGaps?.get(paragraph.pageNumber) ?? DEFAULT_COLUMN_GAP_PT;
+    const gap = this.page.columnGaps?.get(pageNumber) ?? DEFAULT_COLUMN_GAP_PT;
     const width = (page.right - page.left - gap * (columns - 1)) / columns;
-    const left = Math.min(...paragraph.lines.map((line) => line.box.x0));
-    const index = Math.min(columns - 1, Math.max(0, Math.round((left - page.left) / (width + gap))));
+    return Math.min(columns - 1, Math.max(0, Math.round((x0 - page.left) / (width + gap))));
+  }
+
+  private columnAreaAt(index: number, columns: number, pageNumber: number): TextArea {
+    const page = this.textArea();
+    const gap = this.page.columnGaps?.get(pageNumber) ?? DEFAULT_COLUMN_GAP_PT;
+    const width = (page.right - page.left - gap * (columns - 1)) / columns;
     return { left: page.left + index * (width + gap), right: page.left + index * (width + gap) + width };
   }
 
@@ -390,22 +490,30 @@ export class PageFlow {
    * The indents of a paragraph in columns: the section sets its left edge, and the right indent breaks its lines where the page's were
    * as for a paragraph of one column. The paragraph keeps no indent of its first line, and a line may run into the gap between columns, not beyond it.
    */
-  private columnIndents(paragraph: Paragraph, columns: number): Pick<ParagraphFormat, 'leftPt' | 'firstLinePt' | 'rightPt'> & { writerLines?: number } {
+  private columnIndents(paragraph: Paragraph, columns: number): Pick<ParagraphFormat, 'leftPt' | 'firstLinePt' | 'rightPt'> & { writerLines?: number; segmentLines?: number[] } {
     const indents = { leftPt: 0, firstLinePt: 0 };
     if (!this.page.wrap) return { ...indents, rightPt: 0 };
-    const column = this.columnOf(paragraph, columns);
-    const x1 = Math.max(...paragraph.lines.map((line) => line.box.x1));
-    const slack = Math.max(WRAP_SLACK, (column.right - column.left) * WRAP_SLACK_SHARE);
-    const fallback = paragraph.lines.length > 1 ? Math.max(0, column.right - x1 - slack) : 0;
-    const fit = this.wrapOf(paragraph, column, 0, 0, 'left', fallback);
-    return { ...indents, rightPt: fit.rightPt, writerLines: fit.lines };
+    const segments = splitColumnSegments(paragraph.lines);
+    const firstCol = this.columnAreaAt(this.columnIndexAt(Math.min(...segments[0].map((line) => line.box.x0)), columns, paragraph.pageNumber), columns, paragraph.pageNumber);
+    const slack = Math.max(WRAP_SLACK, (firstCol.right - firstCol.left) * WRAP_SLACK_SHARE);
+    // Measure each segment against its own column so a paragraph continuing into the next column does not compare column 2's x1 against column 1's right edge.
+    const minRightMargin = Math.min(
+      ...segments.map((segment) => {
+        const segCol = this.columnAreaAt(this.columnIndexAt(Math.min(...segment.map((line) => line.box.x0)), columns, paragraph.pageNumber), columns, paragraph.pageNumber);
+        const segX1 = Math.max(...segment.map((line) => line.box.x1));
+        return segCol.right - segX1;
+      })
+    );
+    const fallback = paragraph.lines.length > 1 ? Math.max(0, minRightMargin - slack) : 0;
+    const fit = this.wrapOf(paragraph, firstCol, 0, 0, 'left', fallback);
+    return { ...indents, rightPt: fit.rightPt, writerLines: fit.lines, segmentLines: fit.segmentLines };
   }
 
   /**
    * The right indent that makes the writer break the paragraph's lines where the page did, nearest the page's right edge, and the lines
    * the writer sets it in; `fallback` and the page's lines where the face cannot tell.
    */
-  private wrapOf(paragraph: Paragraph, area: TextArea, leftPt: number, firstLinePt: number, align: NonNullable<ParagraphFormat['align']>, fallback: number): { rightPt: number; lines: number } {
+  private wrapOf(paragraph: Paragraph, area: TextArea, leftPt: number, firstLinePt: number, align: NonNullable<ParagraphFormat['align']>, fallback: number): { rightPt: number; lines: number; segmentLines?: number[] } {
     const { wrap } = this.page;
     const kept = { rightPt: fallback, lines: paragraph.lines.length };
     if (!wrap || paragraph.lines.length === 0) return kept;
@@ -416,7 +524,7 @@ export class PageFlow {
     }
     const edge = align === 'justify' ? area.right - Math.max(...paragraph.lines.map((line) => line.box.x1)) : fallback;
     const fit = wrappingFit(paragraph, size, wrap.metrics, (index) => area.right - area.left - leftPt - (index === 0 ? firstLinePt : 0), edge);
-    return fit ? { rightPt: fit.indent, lines: fit.lines } : kept;
+    return fit ? { rightPt: fit.indent, lines: fit.lines, segmentLines: fit.segmentLines } : kept;
   }
 
   /** The area text is set in: between the page's margins, or the cell's edges where they are known. */
@@ -442,9 +550,9 @@ export class PageFlow {
   }
 
   /** The gap above a table or picture with this box, and the flow moved past it. */
-  object(box: Box, pageNumber: number): number {
+  object(box: Box, pageNumber: number, columns = 1): number {
     this.enter(pageNumber);
-    const gap = this.gapTo(box.y0, OBJECT_LINE);
+    const gap = this.gapTo(box.y0, OBJECT_LINE, columns);
     // An object that starts above the end of what the flow holds (a table whose first row shares its line with the last of the table above) is set below it: the flow carries the overlap, and the gap below it is what the page had less that.
     const start = gap > 0 || this.bottom === undefined ? box.y0 : this.bottom;
     this.bottom = start + (box.y1 - box.y0);
@@ -519,6 +627,12 @@ function firstFormatOf(block: Block): ParagraphFormat | undefined {
   return block.type === 'list' ? block.items[0]?.format : undefined;
 }
 
+/** Whether a block carries an inline column break inside one of its paragraphs (`w:br w:type="column"`). */
+function hasInlineColumnBreak(block: Block): boolean {
+  if (block.type === 'paragraph' || block.type === 'heading') return block.runs.some((run) => run.columnBreak === true);
+  return block.type === 'list' ? block.items.some((item) => item.runs.some((run) => run.columnBreak === true)) : false;
+}
+
 /**
  * Moves the gap above the first paragraph of a run of columns that starts below other text of its page into a paragraph of its own
  * before the run. The gap sits above the paragraph; a writer takes it as the start of the section (LibreOffice starts every column
@@ -528,8 +642,8 @@ export function hoistColumnGaps(body: BodyBlocks): void {
   const { model, columnsOf, origins, pageOf } = body;
   /** Whether a column of the run that starts at `index` is started by a break: the columns after the first are measured from the top the first started at. */
   const runBreaks = (index: number): boolean => {
-    for (let next = index + 1; next < model.length && columnsOf[next] === columnsOf[index] && pageOf[next] === pageOf[index]; next++) {
-      if (firstFormatOf(model[next])?.columnBreakBefore) return true;
+    for (let next = index; next < model.length && columnsOf[next] === columnsOf[index] && pageOf[next] === pageOf[index]; next++) {
+      if ((next > index && firstFormatOf(model[next])?.columnBreakBefore) || hasInlineColumnBreak(model[next])) return true;
     }
     return false;
   };

@@ -211,10 +211,11 @@ const JUSTIFICATION: Record<ParagraphBlock['align'], string> = { left: 'left', c
 const FILLER_LINE_TWIPS = 20;
 const FILLER_SPACING = `<w:spacing w:before="0" w:after="0" w:line="${FILLER_LINE_TWIPS}" w:lineRule="exact"/>`;
 
-/** `w:tblpPr` for a table set at a place on the page, with no room taken from the text around it. */
-function tablePositionXml(position: NonNullable<TableBlock['position']>): string {
-  return `<w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="${twips(position.x)}" w:tblpY="${twips(position.y)}"/><w:tblOverlap w:val="overlap"/>`;
-}
+/** Width slack (points) around a positioned table inside its `wp:anchor` textbox so outer borders do not clip. */
+const POSITIONED_TABLE_WIDTH_SLACK_PT = 2;
+/** Height slack (points) for the trailing 1 pt paragraph inside a positioned table textbox (`a:spAutoFit` grows if needed). */
+const POSITIONED_TABLE_HEIGHT_SLACK_PT = 4;
+const DEFAULT_TABLE_ROW_HEIGHT_PT = 14;
 
 /** `w:framePr` for a paragraph set at a place on the page; `w:wrap="none"` disables text wrapping so frames never displace body text or tables. */
 function framePropertiesXml(frame: NonNullable<ParagraphFormat['frame']>): string {
@@ -349,11 +350,13 @@ class PartWriter {
       } else if (run.anchor !== undefined) {
         const mark = this.state.bookmark(run.anchor);
         xml += `<w:bookmarkStart w:id="${mark.id}" w:name="${attr(mark.name)}"/><w:bookmarkEnd w:id="${mark.id}"/>`;
+      } else if (run.columnBreak) {
+        xml += '<w:r><w:br w:type="column"/></w:r>';
       } else if (run.href !== undefined) {
         // Consecutive runs of one link share one w:hyperlink.
         const { href } = run;
         let linkRuns = '';
-        while (index < runs.length && runs[index].href === href && runs[index].image === undefined && runs[index].note === undefined && runs[index].anchor === undefined) {
+        while (index < runs.length && runs[index].href === href && runs[index].image === undefined && runs[index].note === undefined && runs[index].anchor === undefined && !runs[index].columnBreak) {
           linkRuns += this.runXml(runs[index], size, true, skipMonospaceFont);
           index += 1;
         }
@@ -413,11 +416,15 @@ class PartWriter {
     return `<w:tc><w:tcPr>${props}</w:tcPr>${content}</w:tc>`;
   }
 
-  private tableXml(table: TableBlock): string {
-    const columns = table.columnWidths.length;
+  private tableColumnWidths(table: TableBlock): number[] {
     let widths = table.columnWidths.map((width) => Math.max(MIN_TABLE_COLUMN_TWIPS, twips(width)));
     const total = widths.reduce((sum, width) => sum + width, 0);
     if (total > this.availableTwips && this.availableTwips > 0) widths = widths.map((width) => Math.max(MIN_TABLE_COLUMN_TWIPS, Math.floor((width * this.availableTwips) / total)));
+    return widths;
+  }
+
+  private tableXml(table: TableBlock, widths = this.tableColumnWidths(table)): string {
+    const columns = table.columnWidths.length;
     const grid = widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('');
     const rows = table.rows
       .map((row, rowIndex) => {
@@ -440,9 +447,36 @@ class PartWriter {
     // A table that keeps its page has no padding in its cells: the paragraphs are indented to where the page had their text.
     const padding = this.model.pageFlow ? 0 : DEFAULT_CELL_PADDING_TWIPS;
     const indent = table.indentPt && !table.position ? `<w:tblInd w:w="${twips(table.indentPt)}" w:type="dxa"/>` : '';
-    const floating = table.position ? tablePositionXml(table.position) : '';
-    const props = `<w:tblPr>${floating}<w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
+    const props = `<w:tblPr><w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
     return `<w:tbl>${props}<w:tblGrid>${grid}</w:tblGrid>${rows}</w:tbl>`;
+  }
+
+  /**
+   * A table set at a place on the page inside a DrawingML text box (`wp:anchor` with `wp:wrapNone`): unlike `w:tblpPr`, which always
+   * wraps surrounding text in ECMA-376 and LibreOffice Writer, `wp:wrapNone` leaves the body flow untouched.
+   */
+  private tableDrawing(table: TableBlock, drawingId: number): string {
+    const position = table.position!;
+    const widths = this.tableColumnWidths(table);
+    const totalTwips = widths.reduce((sum, value) => sum + value, 0);
+    const widthEmu = Math.max(EMU_PER_POINT, Math.round((totalTwips / TWIPS_PER_POINT + POSITIONED_TABLE_WIDTH_SLACK_PT) * EMU_PER_POINT));
+    const heightPt = table.rowHeights && table.rowHeights.length > 0 ? table.rowHeights.reduce((sum, value) => sum + value, 0) : table.rows.length * DEFAULT_TABLE_ROW_HEIGHT_PT;
+    const heightEmu = Math.max(EMU_PER_POINT, Math.round((heightPt + POSITIONED_TABLE_HEIGHT_SLACK_PT) * EMU_PER_POINT));
+    const chunks = chunkTableRows(table.rows, MAX_DOCX_TABLE_ROWS);
+    const content = chunks.map((rows) => `${this.tableXml(rows === table.rows ? table : { ...table, rows }, widths)}${this.fillerParagraph()}`).join('');
+    return (
+      `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${drawingId}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">` +
+      '<wp:simplePos x="0" y="0"/>' +
+      `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(position.x * EMU_PER_POINT)}</wp:posOffset></wp:positionH>` +
+      `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round(position.y * EMU_PER_POINT)}</wp:posOffset></wp:positionV>` +
+      `<wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>` +
+      `<wp:docPr id="${drawingId}" name="Table ${drawingId}"/><wp:cNvGraphicFramePr/>` +
+      `<a:graphic><a:graphicData uri="${NS_WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/>` +
+      `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>` +
+      `<wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx>` +
+      '<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:spAutoFit/></wps:bodyPr>' +
+      '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>'
+    );
   }
 
   // -------------------------------------------------------------------------------------------
@@ -521,18 +555,24 @@ class PartWriter {
   }
 
   private chunkPieces(chunk: readonly Block[], quoted: boolean, hasNextChunk: boolean): Piece[] {
-    const positioned: ImageBlock[] = [];
+    const positioned: (ImageBlock | TableBlock)[] = [];
     const emitted: Block[] = [];
     for (const block of chunk) {
       if (block.type === 'image' && !this.state.media.has(block.imageId)) continue;
-      if (block.type === 'image' && block.position) positioned.push(block);
+      if ((block.type === 'image' || block.type === 'table') && block.position) positioned.push(block);
       else emitted.push(block);
     }
     if (positioned.length === 0) {
       return emitted.flatMap((block, index) => this.pieces(block, quoted, emitted[index + 1]?.type === 'table', !hasNextChunk && index === emitted.length - 1));
     }
     const drawPositioned = (): string =>
-      positioned.map((img) => this.drawing({ imageId: img.imageId, widthPt: img.widthPt, heightPt: img.heightPt, alt: img.alt ?? '' }, this.state.drawingId(), img.position)).join('');
+      positioned
+        .map((item) =>
+          item.type === 'image'
+            ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position)
+            : this.tableDrawing(item, this.state.drawingId())
+        )
+        .join('');
     const hostIndex = quoted ? -1 : emitted.findIndex((block) => (block.type === 'paragraph' || block.type === 'heading') && !block.format?.frame);
     const pieces = emitted.flatMap((block, index) => {
       const nextIsTable = emitted[index + 1]?.type === 'table';

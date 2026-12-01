@@ -649,14 +649,187 @@ describe('the DOCX the pages are written as', () => {
     expect(xml).toContain('w:top="800"');
   });
 
-  it('sets a table that stood beside the text at its place on the page, with no gap above it and no indent', async () => {
+  it('sets a table that stood beside the text at its place on the page, with no gap above it, no indent and wrapNone', async () => {
     const cell = { paragraphs: [formatted('cell', { leftPt: 4 })], colSpan: 1, rowSpan: 1, continuation: false, header: false };
     const table: Block = { type: 'table', rows: [[cell]], columnWidths: [200], bordered: true, indentPt: 268, beforePt: 40, rowHeights: [30], position: { x: 340, y: 110 } };
     const { xml } = await documentXml([formatted('text'), table, formatted('after')]);
-    expect(/<w:tblPr><w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="(\d+)" w:tblpY="(\d+)"\/><w:tblOverlap w:val="overlap"\/><w:tblW/.exec(xml)?.slice(1)).toEqual(['6800', '2200']);
+    // Positioned tables sit inside a DrawingML wp:anchor textbox with wp:wrapNone (policy 481) so LibreOffice and Word do not wrap body flow around them.
+    expect(xml).toContain('<wp:positionH relativeFrom="page"><wp:posOffset>4318000</wp:posOffset></wp:positionH>');
+    expect(xml).toContain('<wp:positionV relativeFrom="page"><wp:posOffset>1397000</wp:posOffset></wp:positionV>');
+    expect(xml).toContain('<wp:wrapNone/>');
+    expect(xml).toContain('<wps:txbx><w:txbxContent><w:tbl>');
     expect(xml.includes('<w:tblInd')).toBe(false);
-    // A table at its place takes no room, so the 40 points above it are not a paragraph of their own: the paragraph before the table is the first one.
+    // Anchored on the host paragraph so it adds no gap paragraph and no body-level spacer between text and after.
     expect(xml.slice(0, xml.indexOf('<w:tbl>')).match(/<w:p>/g)).toHaveLength(1);
+  });
+
+  it('writes an inline column break inside a continuing multi-column paragraph and keeps column bottoms separate', async () => {
+    const font = [{ name: 'Body', bold: false, italic: false, serif: true, monospace: false }];
+    const item = (text: string, x: number, baseline: number, width: number, size = 10): PdfPageContent['items'][number] => ({
+      text, x, baseline, width, size, font: 0, rtl: false, angled: false, vertical: false,
+    });
+    const page: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items: [
+        // Column 1 (x=48..294) has 3+ shared-baseline rows with column 2 and ends with an open paragraph continuing into column 2 (x=318..564).
+        item('First column starts with a full paragraph here', 48, 80, 246),
+        item('that runs across three full lines before ending', 48, 92, 246),
+        item('its first sentence cleanly right at this spot.', 48, 104, 246),
+        item('Continuing paragraph starts near the foot of col', 48, 620, 246),
+        item('one and carries straight on without ending into', 48, 632, 246),
+        // Column 2 starts at top with the continuation and then another paragraph.
+        item('the second column at the top of the page and', 318, 80, 246),
+        item('keeps running across the second line before it', 318, 92, 246),
+        item('finishes cleanly on the third line right here.', 318, 104, 246),
+        item('Next paragraph in column two sits right below', 318, 126, 246),
+        item('and reaches further down the right hand column.', 318, 138, 246),
+        // Full-width footnote below both columns.
+        item('Footnote spanning both columns at the foot of the page.', 48, 700, 500, 9),
+      ],
+      rules: [],
+      shapes: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const { model } = layoutPdf([page], font, { pages: true });
+    const colSection = model.sections.find((s) => s.columns === 2);
+    expect(colSection).toBeDefined();
+    const continuing = colSection!.blocks.find((b) => b.type === 'paragraph' && b.runs.some((r) => r.columnBreak));
+    expect(continuing).toBeDefined();
+    // Next paragraph in column 2 must not get a spurious columnBreakBefore.
+    const nextInCol2 = colSection!.blocks.find((b) => b.type === 'paragraph' && b.runs.some((r) => r.text.includes('Next paragraph')));
+    expect(nextInCol2?.type === 'paragraph' && nextInCol2.format?.columnBreakBefore).toBeUndefined();
+    // Single-column footnote below must sit below column 1 (~634), never resetting to columnTop with a 600+ pt gap.
+    const footSection = model.sections[model.sections.length - 1];
+    const foot = footSection.blocks[0];
+    expect(foot.type === 'paragraph' && (foot.format?.beforePt ?? 999)).toBeLessThan(80);
+    const docx = await documentToDocx(model);
+    const xml = await (await JSZip.loadAsync(docx)).file('word/document.xml')!.async('string');
+    expect(xml).toContain('<w:r><w:br w:type="column"/></w:r>');
+  });
+
+  it('separates a figure in one column from prose in the other even with a full-width table above and footnotes below', () => {
+    const font = [{ name: 'Body', bold: false, italic: false, serif: false, monospace: false }];
+    const item = (text: string, x: number, baseline: number, width: number, size = 10): PdfPageContent['items'][number] => ({
+      text, x, baseline, width, size, font: 0, rtl: false, angled: false, vertical: false,
+    });
+    const rules = [
+      // Chart lattice box inside the left column (x=100..260, y=380..540)
+      { x0: 100, y0: 380, x1: 260, y1: 380, thickness: 1 },
+      { x0: 100, y0: 460, x1: 260, y1: 460, thickness: 1 },
+      { x0: 100, y0: 540, x1: 260, y1: 540, thickness: 1 },
+      { x0: 100, y0: 380, x1: 100, y1: 540, thickness: 1 },
+      { x0: 180, y0: 380, x1: 180, y1: 540, thickness: 1 },
+      { x0: 260, y0: 380, x1: 260, y1: 540, thickness: 1 },
+    ];
+    const page: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items: [
+        // 5 full-width rows at top
+        item('Table 1. Full width header spanning across the entire page top', 48, 70, 500),
+        item('Notes: Full width description line one across the page width', 48, 90, 500),
+        item('Notes: Full width description line two across the page width', 48, 102, 500),
+        item('Notes: Full width description line three across the page width', 48, 114, 500),
+        item('Source: Full width source line across the whole page width', 48, 126, 500),
+        // Inside chart box so lattice table is non-empty
+        item('A', 120, 420, 10, 8),
+        item('B', 200, 420, 10, 8),
+        // Two-column band below: left has figure title, y-axis ticks beside chart, caption; right has continuous prose at 12 pt leading
+        item('Figure 1. Left column chart title here', 48, 360, 240),
+        item('Right column prose starts a paragraph here and', 318, 360, 240),
+        item('180', 78, 384, 14, 8),
+        item('continues cleanly down the right column while', 318, 372, 240),
+        item('the left column shows the vertical axis ticks', 318, 384, 240),
+        item('160', 78, 408, 14, 8),
+        item('standing next to the ruled chart box without', 318, 396, 240),
+        item('being merged into a fake stream table across', 318, 408, 240),
+        item('140', 78, 432, 14, 8),
+        item('the gutter between the two columns of the page', 318, 420, 240),
+        item('even when the chart sits directly beside text', 318, 432, 240),
+        item('120', 78, 456, 14, 8),
+        item('and carries on smoothly through the remaining', 318, 444, 240),
+        item('lines of body text on the right side until the', 318, 456, 240),
+        item('Source: Left column caption under the chart', 48, 560, 240),
+        item('paragraph resumes cleanly right beside caption', 318, 560, 240),
+        item('Left column body paragraph continues below the', 48, 580, 240),
+        item('and continues down through several more lines', 318, 580, 240),
+        item('figure caption with several wrapping lines that', 48, 592, 240),
+        item('of body text on the right side until the final', 318, 592, 240),
+        item('read cleanly as ordinary prose in column one.', 48, 604, 240),
+        item('paragraph finishes neatly above the footnotes.', 318, 604, 240),
+        // 3 full-width rows at bottom
+        item('1 Full width footnote line one spanning the bottom of the page', 48, 700, 500, 9),
+        item('2 Full width footnote line two spanning the bottom of the page', 48, 712, 500, 9),
+        item('3 Full width footnote line three spanning the bottom of the page', 48, 724, 500, 9),
+      ],
+      rules,
+      shapes: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const { model } = layoutPdf([page], font, { pages: true });
+    // Must not build a fake stream table spanning ticks (78..92) across the lattice chart (100..260) into right-column prose (318..558).
+    const tables = model.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'table');
+    expect(tables).toHaveLength(1);
+    // Right-column prose lines stay separate from left-column tick labels.
+    const texts = model.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'paragraph' || b.type === 'heading').map((b) => b.runs.map((r) => r.text).join(''));
+    expect(texts.some((t) => t.includes('160') && t.includes('vertical axis ticks'))).toBe(false);
+    expect(texts.some((t) => t.includes('Right column prose starts') && t.includes('continues cleanly'))).toBe(true);
+  });
+
+  it('keeps one-line headings that would wrap at the style size at their own size and measures wide arrows/circled operators at full em', () => {
+    const font = [
+      { name: 'BigH', bold: true, italic: false, serif: false, monospace: false },
+      { name: 'Body', bold: false, italic: false, serif: false, monospace: false },
+      { name: 'BoldBody', bold: true, italic: false, serif: false, monospace: false },
+    ];
+    const item = (text: string, x: number, baseline: number, width: number, size: number, fontIdx: number): PdfPageContent['items'][number] => ({
+      text, x, baseline, width, size, font: fontIdx, rtl: false, angled: false, vertical: false,
+    });
+    const page: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items: [
+        // Four larger heading tiers (24, 19, 15, 12) so Heading4 averages above 10 pt when bold body lines share level 4.
+        item('Part One', 48, 30, 100, 24, 0),
+        item('Chapter One', 48, 52, 110, 19, 0),
+        item('Section One', 48, 70, 100, 15, 0),
+        item('Subsection One', 48, 86, 100, 12, 0),
+        // Two columns of 10 pt body with a bold 10 pt glossary lead line that fills the 245 pt column
+        item('Rankine Cycle Technology: A repeated succession of', 48, 110, 245, 10, 2),
+        item('operations or cycling representing the idealization of', 48, 122, 245, 10, 1),
+        item('the processes in certain heat engines in which the', 48, 134, 245, 10, 1),
+        item('working fluid is a liquid and its vapor over cycles.', 48, 146, 245, 10, 1),
+        item('Second column text filling the right side cleanly.', 318, 110, 245, 10, 1),
+        item('More text in the second column matching line count.', 318, 122, 245, 10, 1),
+        item('Third line of the second column keeps gutter clear.', 318, 134, 245, 10, 1),
+        item('Fourth line of the second column finishes column.', 318, 146, 245, 10, 1),
+      ],
+      rules: [],
+      shapes: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const { model } = layoutPdf([page], font, { pages: true });
+    const glossaryHead = model.sections.flatMap((s) => s.blocks).find((b) => b.type === 'heading' && b.runs.some((r) => r.text.includes('Rankine Cycle')));
+    expect(glossaryHead?.type === 'heading' ? glossaryHead.size : undefined).toBe(10);
+    // Wide arrows and circled binary operators are measured at 1 em (1000 units), not the 556-unit digit stand-in.
+    const metrics = new WrapMetrics('sans');
+    const arrowWords = metrics.wordsOf([{ text: '→', bold: false, italic: false, monospace: false }], 20);
+    const tensorWords = metrics.wordsOf([{ text: '⊗', bold: false, italic: false, monospace: false }], 20);
+    expect(arrowWords?.[0].width).toBeCloseTo(20, 2);
+    expect(tensorWords?.[0].width).toBeCloseTo(20, 2);
   });
 
   it('writes a heading style that is bold only in a document that sets its own weights', async () => {

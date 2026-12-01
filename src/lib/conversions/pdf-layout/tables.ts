@@ -6,7 +6,7 @@ import { paragraphsOfFlow } from './paragraphs';
 import { buildRows, lineFromItems, splitSegments } from './lines';
 import { isLowercase, firstChar } from './text-chars';
 import { parseListMarker } from './lists';
-import type { DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
+import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
 
 /**
  * Tables, two ways.
@@ -524,12 +524,24 @@ function isMarkerColumn(grid: { text: string; start: number }[][]): boolean {
   return firsts.length > 0 && firsts.every((text) => parseListMarker(`${text} x`) !== null);
 }
 
+/** Whether a candidate stream table's bounding box straddles an already-detected ruled lattice table (e.g., y-axis tick labels of a figure on one side of a chart and column prose on the other). */
+function overlapsObstacle(box: Box, obstacles: readonly Box[]): boolean {
+  for (const obstacle of obstacles) {
+    if (obstacle.x0 < box.x1 - 1 && obstacle.x1 > box.x0 + 1 && obstacle.y0 < box.y1 - 1 && obstacle.y1 > box.y0 + 1) return true;
+  }
+  return false;
+}
+
 /** The table a run of rows makes, or null when the run is prose in columns or too thin to be a table. */
-function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number, tableNumber: number): DetectedTable | null {
+function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number, tableNumber: number, obstacles: readonly Box[]): DetectedTable | null {
   const tabular = run.filter(isTabular);
   if (tabular.length < MIN_STREAM_ROWS) return null;
   // Most of the rows are list items with their bullets apart: a list (with the header above it, or the text of a column beside it), not a table.
   if (run.filter(isBulletItem).length * 2 >= tabular.length) return null;
+  const left = Math.min(...run.map((row) => row.segments[0].box.x0));
+  const right = Math.max(...run.map((row) => Math.max(...row.segments.map((segment) => segment.box.x1))));
+  const box = { x0: left, y0: Math.min(...run.map((row) => row.top)), x1: right, y1: Math.max(...run.map((row) => row.bottom)) };
+  if (obstacles.length > 0 && overlapsObstacle(box, obstacles)) return null;
   const channels = tableChannels(tabular, budget);
   if (channels.length === 0) return null;
   const bands = channels.length + 1;
@@ -568,8 +580,6 @@ function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pag
   if (medianNumber(cellTexts.map((text) => text.length)) > MEDIAN_CELL_CHARS) return null;
   if (flowsLikeProse(grid, bands) || isMarkerColumn(grid)) return null;
 
-  const left = Math.min(...run.map((row) => row.segments[0].box.x0));
-  const right = Math.max(...run.map((row) => Math.max(...row.segments.map((segment) => segment.box.x1))));
   const edges = [left, ...channels.map((channel) => (channel.x0 + channel.x1) / 2), right];
   const rowsOut: TableCell[][] = grid.map((slots, rowIndex) => {
     const cells: TableCell[] = [];
@@ -587,7 +597,6 @@ function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pag
   if (rowsOut[0].every((cell) => cell.paragraphs.length === 0 || isBoldCell(cell.paragraphs))) {
     for (const cell of rowsOut[0]) cell.header = cell.paragraphs.length > 0;
   }
-  const box = { x0: left, y0: Math.min(...run.map((row) => row.top)), x1: right, y1: Math.max(...run.map((row) => row.bottom)) };
   return {
     rows: rowsOut,
     columnWidths: edges.slice(1).map((edge, index) => edge - edges[index]),
@@ -612,7 +621,7 @@ function cellRow(row: Row, fonts: FontList): Row {
 }
 
 /** Replaces each run of rows that is a stream table with one table row. */
-export function detectStreamTables(pageRows: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number): Row[] {
+export function detectStreamTables(pageRows: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number, obstacles: readonly Box[] = []): Row[] {
   const rows = pageRows.map((row) => cellRow(row, fonts));
   const output: Row[] = [];
   let at = 0;
@@ -639,7 +648,7 @@ export function detectStreamTables(pageRows: Row[], fonts: FontList, budget: Lay
     while (runEnd > at && !isTabular(rows[runEnd - 1])) runEnd--;
     const run = rows.slice(at, runEnd);
     tableNumber++;
-    const table = buildStreamTable(run, fonts, budget, pageNumber, tableNumber);
+    const table = buildStreamTable(run, fonts, budget, pageNumber, tableNumber, obstacles);
     if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });
     } else {
