@@ -151,19 +151,21 @@ function parseCustomGeometrySvg(
   origH: number,
   params: Omit<CustomPathParams, 'sx' | 'sy'>
 ): string {
-  const pathEl = safeExtractFirstXmlElement(custEl.content, 'a:path');
-  if (!pathEl) return '';
-  const pw = pathEl.attrs.w ? Number.parseInt(pathEl.attrs.w, 10) : origW;
-  const ph = pathEl.attrs.h ? Number.parseInt(pathEl.attrs.h, 10) : origH;
-  const sx = origW / (pw || 1);
-  const sy = origH / (ph || 1);
-  const fullParams: CustomPathParams = { ...params, sx, sy };
+  const pathEls = safeExtractXmlElements(custEl.content, 'a:path');
+  if (pathEls.length === 0) return '';
   const cmdTags = ['a:moveTo', 'a:lnTo', 'a:cubicBezTo', 'a:quadBezTo', 'a:arcTo', 'a:close'];
-  const cmdEls = safeExtractXmlElements(pathEl.content, cmdTags);
   const dParts: string[] = [];
-  for (const cmdEl of cmdEls) {
-    const seg = parseCustomPathSegment(cmdEl, fullParams);
-    if (seg) dParts.push(seg);
+  for (const pathEl of pathEls) {
+    const pw = pathEl.attrs.w ? Number.parseInt(pathEl.attrs.w, 10) : origW;
+    const ph = pathEl.attrs.h ? Number.parseInt(pathEl.attrs.h, 10) : origH;
+    const sx = origW / (pw || 1);
+    const sy = origH / (ph || 1);
+    const fullParams: CustomPathParams = { ...params, sx, sy };
+    const cmdEls = safeExtractXmlElements(pathEl.content, cmdTags);
+    for (const cmdEl of cmdEls) {
+      const seg = parseCustomPathSegment(cmdEl, fullParams);
+      if (seg) dParts.push(seg);
+    }
   }
   return dParts.join(' ');
 }

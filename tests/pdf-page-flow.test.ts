@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { documentToDocx } from '../src/lib/conversions/document-model/docx';
 import { blankDocument } from '../src/lib/conversions/document-model/build';
-import type { Block, DocumentModel, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
+import type { Block, DocumentModel, PageShape, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
+import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from '../src/lib/conversions/document-model/word-shape-batch';
+import { LINE_TO, MOVE_TO } from '../src/lib/conversions/pdf-content-shapes';
 import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
 import { WrapMetrics, writtenSize } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
@@ -1079,5 +1081,118 @@ describe('the DOCX the pages are written as', () => {
     expect(safe.xml).not.toContain('w:val="0"');
     const hdr = await (safe.zip.file('word/header1.xml') as JSZip.JSZipObject).async('string');
     expect(hdr).not.toContain('NaN');
+  });
+
+  it('keeps sparse page-relative shapes individual and batches dense runs into compound pathLst and wpg:wgp', async () => {
+    const rect = (x: number, y: number, fill: string): PageShape => ({
+      kind: 'rect',
+      x,
+      y,
+      width: 10,
+      height: 10,
+      fill,
+      pageRelative: true,
+    });
+    const sparseShapes = Array.from({ length: 12 }, (_, i) => rect(i * 15, 20, '0000FF'));
+    const sparse = await documentXml([{ ...formatted('sparse'), shapes: sparseShapes }]);
+    expect(sparse.xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(12);
+    expect(sparse.xml).not.toContain('<wpg:wgp>');
+
+    // Above PAGE_SHAPE_BATCH_THRESHOLD across two pages: both pages batch, including a 4-shape page.
+    const densePage1 = Array.from({ length: PAGE_SHAPE_BATCH_THRESHOLD + 8 }, (_, i) => rect(i * 12, 20, i % 2 === 0 ? '0000FF' : 'FF0000'));
+    const smallPage2 = [rect(10, 10, '0000FF'), rect(30, 10, '0000FF'), rect(50, 10, 'FF0000'), rect(70, 10, 'FF0000')];
+    const dense = await documentXml([{ ...formatted('p1'), shapes: densePage1 }], (model) => {
+      model.sections.push({
+        columns: 1,
+        breakType: 'nextPage',
+        blocks: [{ ...formatted('p2'), shapes: smallPage2 }],
+      });
+    });
+    expect(dense.xml).toContain('xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"');
+    expect(dense.xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(2);
+    expect(dense.xml.match(/<wpg:wgp>/g) ?? []).toHaveLength(2);
+    // Disjoint alternating blue and red rects collapse to 2 <wps:wsp> per page (4 total).
+    expect(dense.xml.match(/<wps:wsp>/g) ?? []).toHaveLength(4);
+  });
+
+  it('preserves painter order across overlapping colours, separates overlapping fills into distinct a:path layers, and normalizes axis-aligned opaque rules', () => {
+    let nextId = 0;
+    const id = () => ++nextId;
+
+    // 1. Overlapping A(red) -> B(blue) -> C(red) must stay 3 separate <wps:wsp> in exact paint order.
+    const layered: PageShape[] = [
+      { kind: 'rect', x: 0, y: 0, width: 40, height: 40, fill: 'FF0000', pageRelative: true },
+      { kind: 'rect', x: 10, y: 10, width: 40, height: 40, fill: '0000FF', pageRelative: true },
+      { kind: 'rect', x: 20, y: 20, width: 40, height: 40, fill: 'FF0000', pageRelative: true },
+    ];
+    const layeredXml = wordParagraphShapesXml(layered, id, true);
+    expect(layeredXml.match(/<wps:wsp>/g) ?? []).toHaveLength(3);
+    const colors = [...layeredXml.matchAll(/<a:srgbClr val="([0-9A-F]{6})"\/>/g)].map((m) => m[1]);
+    expect(colors).toEqual(['FF0000', '0000FF', 'FF0000']);
+
+    // 2. Overlapping same-colour filled rects share 1 <wps:wsp> with 2 separate <a:path> elements (avoiding even-odd XOR holes).
+    const overlappingSameColor: PageShape[] = [
+      { kind: 'rect', x: 0, y: 0, width: 50, height: 50, fill: '0000FF', pageRelative: true },
+      { kind: 'rect', x: 25, y: 25, width: 50, height: 50, fill: '0000FF', pageRelative: true },
+    ];
+    const noXorXml = wordParagraphShapesXml(overlappingSameColor, id, true);
+    expect(noXorXml.match(/<wp:anchor\b/g) ?? []).toHaveLength(1);
+    expect(noXorXml.match(/<wps:wsp>/g) ?? []).toHaveLength(1);
+    expect(noXorXml.match(/<a:path /g) ?? []).toHaveLength(2);
+
+    // 3. Opaque axis-aligned straight rules (>= 0.5 pt) normalize into filled rects and merge with same-colour fills, while hairlines (< 0.5 pt), dashed, gradients, and semi-transparent shapes stay distinct.
+    const mixed: PageShape[] = [
+      { kind: 'rect', x: 0, y: 0, width: 20, height: 20, fill: '000000', pageRelative: true },
+      { kind: 'path', x: 0, y: 10, width: 30, height: 0, stroke: '000000', strokeWidthPt: 1.5, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 15, width: 30, height: 0, stroke: '000000', strokeWidthPt: 0.25, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
+      { kind: 'path', x: 0, y: 20, width: 30, height: 0, stroke: '000000', strokeWidthPt: 1.5, dashed: true, path: [MOVE_TO, 0, 0, LINE_TO, 30, 0], pageRelative: true },
+      { kind: 'rect', x: 50, y: 0, width: 20, height: 20, fill: '000000', alpha: 0.5, pageRelative: true },
+      { kind: 'rect', x: 80, y: 0, width: 20, height: 20, gradient: { kind: 'linear', angleDeg: 90, stops: [{ pos: 0, color: '000000' }, { pos: 1, color: 'FFFFFF' }] }, pageRelative: true },
+      { kind: 'rect', x: 10, y: 10, width: 20, height: 20, fill: 'FFFFFF', stroke: '000000', strokeWidthPt: 1, pageRelative: true },
+      { kind: 'rect', x: 15, y: 15, width: 20, height: 20, fill: 'FFFFFF', stroke: '000000', strokeWidthPt: 1, pageRelative: true },
+    ];
+    const mixedXml = wordParagraphShapesXml(mixed, id, true);
+    // 1 merged black fill (rect + 1.5pt horizontal rule), 1 hairline stroke, 1 dashed stroke, 1 semi-transparent, 1 gradient, 2 overlapping fill+stroke boxes = 7 <wps:wsp>.
+    expect(mixedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(7);
+    expect(mixedXml).toContain('<a:prstDash val="dash"/>');
+    expect(mixedXml).toContain('<a:alpha val="50000"/>');
+    expect(mixedXml).toContain('<a:gradFill ');
+  });
+
+  it('bounds work and stays well-formed on adversarial stacked, alternating, mixed-relative, and non-finite shape inputs', () => {
+    let nextId = 0;
+    const id = () => ++nextId;
+
+    // 5,000 identical overlapping rects at the exact same spot (exercises MAX_SHAPES_PER_BATCH and MAX_PACKED_LAYERS in linear time).
+    const stacked: PageShape[] = Array.from({ length: 5_000 }, () => ({
+      kind: 'rect',
+      x: 10,
+      y: 10,
+      width: 20,
+      height: 20,
+      fill: '0000FF',
+      pageRelative: true,
+    }));
+    const t0 = performance.now();
+    const stackedXml = wordParagraphShapesXml(stacked, id, true);
+    expect(performance.now() - t0).toBeLessThan(2_000);
+    expect(stackedXml.match(/<wp:anchor\b/g) ?? []).toHaveLength(1);
+    expect(stackedXml.match(/<wps:wsp>/g) ?? []).toHaveLength(2); // 4096 + 904
+    expect(stackedXml).not.toContain('NaN');
+
+    // Non-finite, negative, zero-size, and mixed pageRelative runs stay safe and positive-extent.
+    const edgeShapes: PageShape[] = [
+      { kind: 'rect', x: Number.NaN, y: 0, width: 10, height: 10, fill: '111111', pageRelative: true },
+      { kind: 'rect', x: -5, y: -3, width: 0, height: 0, fill: '111111', pageRelative: true },
+      { kind: 'rect', x: 20, y: 20, width: 10, height: 10, fill: '222222', pageRelative: true },
+      { kind: 'rect', x: 5, y: 5, width: 10, height: 10, fill: '333333' },
+    ];
+    const edgeXml = wordParagraphShapesXml(edgeShapes, id, true);
+    expect(edgeXml).not.toContain('NaN');
+    expect(edgeXml).not.toContain('Infinity');
+    expect(edgeXml).toContain('relativeFrom="page"');
+    expect(edgeXml).toContain('relativeFrom="paragraph"');
+    expect(edgeXml).not.toMatch(/<wp:extent[^>]*\b(?:cx|cy)="0"/);
+    expect(edgeXml).not.toMatch(/<a:path[^>]*\b(?:w|h)="0"/);
   });
 });

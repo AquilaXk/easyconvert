@@ -107,18 +107,17 @@ export function shapeProperties(shape: PdfContentShape, scale: SlideScale, tag =
 
 /** The namespace of Word's drawing shapes (`wps:wsp`), which Word 2010 and later and the office suite read. */
 export const NS_WPS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+/** The namespace of Word's grouped drawing shapes (`wpg:wgp`, [MS-ODRAWXML] §2.6.2.1). */
+export const NS_WPG = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
 const EMU_PER_POINT = 12_700;
 
-const inEmu = (points: number): number => Math.round(points * EMU_PER_POINT);
+export const pointsToEmu = (points: number): number => Math.round(points * EMU_PER_POINT);
 /** A shape's own coordinates are relative to its corner, so the place in its `xfrm` is the origin. */
-const OWN_FRAME: SlideScale = { x: () => 0, y: () => 0, length: inEmu };
+const OWN_FRAME: SlideScale = { x: () => 0, y: () => 0, length: pointsToEmu };
 
-/**
- * A shape of a page as a floating drawing that Word lays behind the text (`wp:anchor` with `wrapNone`): its left edge is the page's
- * and its top is the paragraph's it hangs on (or the page's, for a shape that keeps its page position), so it stays against that text. `z` orders the shapes of a document.
- */
-export function wordShapeAnchor(shape: PageShape, drawingId: number): string {
-  const content: PdfContentShape = {
+/** Converts a `PageShape` into the `PdfContentShape` structure `shapeProperties` expects. */
+export function pageShapeContent(shape: PageShape, z: number): PdfContentShape {
+  return {
     kind: shape.kind,
     x0: 0,
     y0: 0,
@@ -143,15 +142,23 @@ export function wordShapeAnchor(shape: PageShape, drawingId: number): string {
     ...(shape.strokeAlpha === undefined ? {} : { strokeAlpha: shape.strokeAlpha }),
     ...(shape.dashed ? { dashed: true } : {}),
     ...(shape.path === undefined ? {} : { path: shape.path }),
-    z: drawingId,
+    z,
   };
-  const cx = Math.max(inEmu(shape.width), 1);
-  const cy = Math.max(inEmu(shape.height), 1);
+}
+
+/**
+ * A shape of a page as a floating drawing that Word lays behind the text (`wp:anchor` with `wrapNone`): its left edge is the page's
+ * and its top is the paragraph's it hangs on (or the page's, for a shape that keeps its page position), so it stays against that text. `z` orders the shapes of a document.
+ */
+export function wordShapeAnchor(shape: PageShape, drawingId: number): string {
+  const content = pageShapeContent(shape, drawingId);
+  const cx = Math.max(pointsToEmu(shape.width), 1);
+  const cy = Math.max(pointsToEmu(shape.height), 1);
   return (
     `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${drawingId}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">` +
     '<wp:simplePos x="0" y="0"/>' +
-    `<wp:positionH relativeFrom="page"><wp:posOffset>${inEmu(shape.x)}</wp:posOffset></wp:positionH>` +
-    `<wp:positionV relativeFrom="${shape.pageRelative ? 'page' : 'paragraph'}"><wp:posOffset>${inEmu(shape.y)}</wp:posOffset></wp:positionV>` +
+    `<wp:positionH relativeFrom="page"><wp:posOffset>${pointsToEmu(shape.x)}</wp:posOffset></wp:positionH>` +
+    `<wp:positionV relativeFrom="${shape.pageRelative ? 'page' : 'paragraph'}"><wp:posOffset>${pointsToEmu(shape.y)}</wp:posOffset></wp:positionV>` +
     `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>` +
     `<wp:docPr id="${drawingId}" name="Shape ${drawingId}"/><wp:cNvGraphicFramePr/>` +
     `<a:graphic><a:graphicData uri="${NS_WPS}"><wps:wsp><wps:cNvSpPr/>${shapeProperties(content, OWN_FRAME, 'wps:spPr')}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>` +

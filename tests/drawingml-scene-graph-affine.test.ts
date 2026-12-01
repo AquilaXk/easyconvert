@@ -224,6 +224,40 @@ describe('DrawingML 2D Scene Graph & Affine Transform Matrix (ISO/IEC 29500-1 §
       expect(s.svgPath).toContain('L 200 200');
       expect(s.svgPath).toContain('Z');
     });
+
+    it('reads every <a:path> inside a multi-path <a:pathLst> custom geometry', () => {
+      const xml = `
+        <wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+                 xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <wpg:cNvGrpSpPr/>
+          <wpg:grpSpPr>
+            <a:xfrm>
+              <a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>
+              <a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="1270000"/>
+            </a:xfrm>
+          </wpg:grpSpPr>
+          <wps:wsp>
+            <wps:cNvSpPr/>
+            <wps:spPr>
+              <a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>
+              <a:custGeom>
+                <a:pathLst>
+                  <a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="40" y="0"/></a:lnTo><a:close/></a:path>
+                  <a:path w="100" h="100"><a:moveTo><a:pt x="50" y="50"/></a:moveTo><a:lnTo><a:pt x="100" y="50"/></a:lnTo><a:close/></a:path>
+                </a:pathLst>
+              </a:custGeom>
+              <a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>
+            </wps:spPr>
+            <wps:bodyPr/>
+          </wps:wsp>
+        </wpg:wgp>
+      `;
+      const shapes = parseDrawingMlShapes(xml);
+      expect(shapes).toHaveLength(1);
+      expect(shapes[0].svgPath).toContain('M 0 0 L 40 0 Z');
+      expect(shapes[0].svgPath).toContain('M 50 50 L 100 50 Z');
+    });
   });
 
   describe('3. SmartArt Diagram (<dgm:relIds>) Layout Reconstruction', () => {

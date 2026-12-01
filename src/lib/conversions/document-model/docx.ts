@@ -4,7 +4,8 @@ import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
 import { uniqueAnchors } from './anchors';
-import { NS_WPS, wordShapeAnchor } from './shape-xml';
+import { NS_WPG, NS_WPS } from './shape-xml';
+import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from './word-shape-batch';
 import { escapeXmlText } from './xml-text';
 import type {
   Block,
@@ -269,7 +270,8 @@ class PartWriter {
     private readonly model: DocumentModel,
     private readonly state: PackageState,
     private availableTwips: number,
-    private readonly emitAnchoredShapes = true
+    private readonly emitAnchoredShapes = true,
+    private readonly batchPageShapes = false
   ) {}
 
   setAvailableTwips(availableTwips: number): void {
@@ -384,7 +386,7 @@ class PartWriter {
   }
 
   private paragraph(runs: readonly Inline[], props: ParagraphProperties, size?: number, shapes?: readonly PageShape[], extraDrawings?: string): string {
-    const hanging = this.emitAnchoredShapes && shapes ? shapes.map((shape) => wordShapeAnchor(shape, this.state.drawingId())).join('') : '';
+    const hanging = this.emitAnchoredShapes && shapes ? wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes) : '';
     // A column of the page starts with a break in a paragraph of its own, as it would not take the space above the paragraph that follows it.
     const columnBreak = props.format?.columnBreakBefore ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr><w:r><w:br w:type="column"/></w:r></w:p>` : '';
     return `${columnBreak}<w:p>${paragraphProperties(props)}${hanging}${extraDrawings ?? ''}${this.runsXml(runs, size, props.style === 'Code')}</w:p>`;
@@ -912,7 +914,7 @@ function furniturePartXml(tag: 'hdr' | 'ftr', lines: Inline[][], part: PartWrite
   return `${XML_HEADER}<w:${tag} xmlns:w="${NS_W}" xmlns:r="${NS_R}">${lines.map(renderLine).join('')}</w:${tag}>`;
 }
 
-const DOCUMENT_NAMESPACES = `xmlns:w="${NS_W}" xmlns:r="${NS_R}" xmlns:wp="${NS_WP}" xmlns:a="${NS_A}" xmlns:pic="${NS_PIC}" xmlns:wps="${NS_WPS}"`;
+const DOCUMENT_NAMESPACES = `xmlns:w="${NS_W}" xmlns:r="${NS_R}" xmlns:wp="${NS_WP}" xmlns:a="${NS_A}" xmlns:pic="${NS_PIC}" xmlns:wps="${NS_WPS}" xmlns:wpg="${NS_WPG}"`;
 
 function relationshipsXml(relationships: readonly Relationship[]): string {
   const items = relationships.map(
@@ -1001,6 +1003,20 @@ function shouldEmitAnchoredShapes(model: DocumentModel, maxAnchoredShapes: numbe
   return maxAnchoredShapes === undefined || countAnchoredShapesInBlocks(bodyBlocks(model), maxAnchoredShapes) <= maxAnchoredShapes;
 }
 
+function shouldBatchPageShapes(model: DocumentModel): boolean {
+  let count = 0;
+  walkBlocks(bodyBlocks(model), (block) => {
+    if (count > PAGE_SHAPE_BATCH_THRESHOLD) return;
+    if ((block.type === 'paragraph' || block.type === 'heading') && block.shapes) {
+      for (const shape of block.shapes) {
+        if (shape.pageRelative) count += 1;
+        if (count > PAGE_SHAPE_BATCH_THRESHOLD) return;
+      }
+    }
+  });
+  return count > PAGE_SHAPE_BATCH_THRESHOLD;
+}
+
 /**
  * Writes the document as a DOCX package.
  * @throws PayloadLimitError when the document carries more pictures than DOCX_WRITER_MAX_IMAGES.
@@ -1043,7 +1059,8 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
 
   const availableTwips = twips(model.pageWidthPt - model.margins.left - model.margins.right);
   const emitAnchoredShapes = shouldEmitAnchoredShapes(model, options.maxAnchoredShapes);
-  const documentPart = new PartWriter(model, state, availableTwips, emitAnchoredShapes);
+  const batchPageShapes = emitAnchoredShapes && shouldBatchPageShapes(model);
+  const documentPart = new PartWriter(model, state, availableTwips, emitAnchoredShapes, batchPageShapes);
   const bodyParts: string[] = [];
   model.sections.forEach((section, sectionIndex) => {
     const sectionWidthPt = section.pageWidthPt !== undefined && Number.isFinite(section.pageWidthPt) && section.pageWidthPt > 0 ? section.pageWidthPt : model.pageWidthPt;
