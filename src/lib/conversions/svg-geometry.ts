@@ -1237,11 +1237,20 @@ function isAxisAlignedRectCovering(subpath: readonly { x: number; y: number }[],
   const open = subpath.length > 3 && subpath[0].x === subpath[subpath.length - 1].x && subpath[0].y === subpath[subpath.length - 1].y ? subpath.slice(0, -1) : subpath;
   if (open.length !== 4) return false;
   const box = subpathsBox([open]);
-  for (const p of open) {
-    const onX = Math.abs(p.x - box.x0) <= 1e-6 || Math.abs(p.x - box.x1) <= 1e-6;
-    const onY = Math.abs(p.y - box.y0) <= 1e-6 || Math.abs(p.y - box.y1) <= 1e-6;
+  const [w, h] = [box.x1 - box.x0, box.y1 - box.y0];
+  if (!(w > 1e-6) || !(h > 1e-6)) return false;
+  let twiceArea = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = open[i];
+    const b = open[(i + 1) % 4];
+    const onX = Math.abs(a.x - box.x0) <= 1e-6 || Math.abs(a.x - box.x1) <= 1e-6;
+    const onY = Math.abs(a.y - box.y0) <= 1e-6 || Math.abs(a.y - box.y1) <= 1e-6;
     if (!onX || !onY) return false;
+    if ((Math.abs(b.x - a.x) <= 1e-6) === (Math.abs(b.y - a.y) <= 1e-6)) return false;
+    twiceArea += a.x * b.y - b.x * a.y;
   }
+  const rectArea = w * h;
+  if (Math.abs(Math.abs(twiceArea) / 2 - rectArea) > 1e-4 * Math.max(1, rectArea)) return false;
   return box.x0 <= target.x0 + 1e-6 && box.y0 <= target.y0 + 1e-6 && box.x1 >= target.x1 - 1e-6 && box.y1 >= target.y1 - 1e-6;
 }
 

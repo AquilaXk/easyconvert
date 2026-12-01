@@ -462,8 +462,7 @@ export class PageFlow {
   headingOverflowsStyle(paragraph: Paragraph, columns: number, styleSize: number): boolean {
     const { wrap } = this.page;
     if (!wrap || paragraph.lines.length !== 1 || writtenSize(styleSize) <= writtenSize(paragraph.size)) return false;
-    this.enter(paragraph.pageNumber);
-    const area = columns > 1 ? this.columnAreaAt(this.columnIndexAt(paragraph.lines[0].box.x0, columns, paragraph.pageNumber), columns, paragraph.pageNumber) : this.textArea();
+    const area = columns > 1 ? this.columnAreaAt(this.columnIndexAt(paragraph.lines[0].box.x0, columns, paragraph.pageNumber), columns, paragraph.pageNumber) : this.textArea(paragraph.pageNumber);
     const leftPt = columns > 1 ? 0 : Math.max(0, paragraph.leftX - area.left);
     const available = area.right - area.left - leftPt;
     const words = wrap.metrics.wordsOf(paragraph.runs, writtenSize(styleSize));
@@ -473,14 +472,14 @@ export class PageFlow {
   }
 
   private columnIndexAt(x0: number, columns: number, pageNumber: number): number {
-    const page = this.textArea();
+    const page = this.textArea(pageNumber);
     const gap = this.page.columnGaps?.get(pageNumber) ?? DEFAULT_COLUMN_GAP_PT;
     const width = (page.right - page.left - gap * (columns - 1)) / columns;
     return Math.min(columns - 1, Math.max(0, Math.round((x0 - page.left) / (width + gap))));
   }
 
   private columnAreaAt(index: number, columns: number, pageNumber: number): TextArea {
-    const page = this.textArea();
+    const page = this.textArea(pageNumber);
     const gap = this.page.columnGaps?.get(pageNumber) ?? DEFAULT_COLUMN_GAP_PT;
     const width = (page.right - page.left - gap * (columns - 1)) / columns;
     return { left: page.left + index * (width + gap), right: page.left + index * (width + gap) + width };
@@ -528,11 +527,11 @@ export class PageFlow {
   }
 
   /** The area text is set in: between the page's margins, or the cell's edges where they are known. */
-  private textArea(): TextArea {
+  private textArea(pageNumber = this.currentPage): TextArea {
     const { x0, x1 } = this.cellBox ?? {};
     return this.inCell && x0 !== undefined && x1 !== undefined
       ? { left: x0, right: x1 }
-      : { left: this.margins.left, right: this.widthOf(this.currentPage) - this.margins.right };
+      : { left: this.margins.left, right: this.widthOf(pageNumber) - this.margins.right };
   }
 
   /**

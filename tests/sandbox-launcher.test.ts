@@ -228,6 +228,25 @@ describe('sandbox launcher', () => {
     expect((notDir as NodeJS.ErrnoException).code).toBe('ENOTDIR');
   });
 
+  it('keeps the helper alive across idle periods when started with idleMs: 0 and evicts it when a finite idleMs expires', async () => {
+    stopSandboxLauncher();
+    expect(await startSandboxLauncher({ idleMs: 0 })).toBe(true);
+    const pinnedPid = sandboxLauncherState().pid;
+    expect(pinnedPid).toBeGreaterThan(0);
+    // Run one job and confirm no idle eviction fires after returning to idle.
+    expect((await launch('/bin/pwd', [], { networkIsolated: false, cwd: '/' })).stdout.toString('utf8').trim()).toBe('/');
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(sandboxLauncherState()).toMatchObject({ ready: true, pid: pinnedPid });
+
+    // Switching to a short finite idleMs evicts the idle helper cleanly.
+    expect(await startSandboxLauncher({ idleMs: 40 })).toBe(true);
+    await vi.waitFor(() => {
+      expect(sandboxLauncherState().ready).toBe(false);
+    }, { timeout: 2_000 });
+    stopSandboxLauncher();
+    expect(await startSandboxLauncher()).toBe(true);
+  });
+
   // The interfaces of the network namespace of the process that reads /proc/net/dev (not /sys/class/net, which shows the namespace sysfs was mounted in).
   // Shell built-ins only: /proc/net is a link into /proc/self, and under the /proc rule of policy 208 a forked child
   // (tail, cut) cannot read its own /proc entries, so the shell that the sandbox started reads the file itself.

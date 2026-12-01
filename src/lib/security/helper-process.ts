@@ -71,6 +71,7 @@ export abstract class HelperHost<Extra extends object = object> {
   protected readonly pending = new Map<number, PendingJob<Extra>>();
   private nextId = 1;
   private idleTimer: NodeJS.Timeout | null = null;
+  private idleMs: number = IDLE_MS;
   private referenced = true;
   ended = false;
   ready = false;
@@ -123,9 +124,17 @@ export abstract class HelperHost<Extra extends object = object> {
     }
   }
 
+  /** Configures idle shutdown in milliseconds (`<= 0` disables idle eviction while still unreffing handles when idle). */
+  setIdleMs(idleMs: number): void {
+    this.idleMs = idleMs;
+    if (this.ready && this.pending.size === 0 && !this.ended) this.armIdle();
+  }
+
   private armIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.stop(), IDLE_MS);
+    this.idleTimer = null;
+    if (this.idleMs <= 0) return;
+    this.idleTimer = setTimeout(() => this.stop(), this.idleMs);
     this.idleTimer.unref();
   }
 
@@ -228,6 +237,7 @@ export class HelperSlot<Host extends HelperHost<object>> {
   private host: Host | null = null;
   private starting: Promise<boolean> | null = null;
   private retryAfter = 0;
+  private idleMs: number | undefined;
 
   /**
    * `enabled` says whether the helper is switched on; `create` starts one, or returns null when it cannot be (nothing to run);
@@ -245,13 +255,18 @@ export class HelperSlot<Host extends HelperHost<object>> {
   }
 
   /** Starts the helper if there is none and resolves true once it is ready; false when it is off, missing or could not start. */
-  start(): Promise<boolean> {
+  start(options?: { idleMs?: number }): Promise<boolean> {
+    if (options?.idleMs !== undefined) {
+      this.idleMs = options.idleMs;
+      this.host?.setIdleMs(options.idleMs);
+    }
     if (!this.enabled()) return Promise.resolve(false);
     if (this.ready) return Promise.resolve(true);
     if (this.starting) return this.starting;
     if (Date.now() < this.retryAfter) return Promise.resolve(false);
     const created = this.create();
     if (!created) return Promise.resolve(false);
+    if (this.idleMs !== undefined) created.setIdleMs(this.idleMs);
     this.host = created;
     this.starting = new Promise<boolean>((resolve) => {
       const boot = setTimeout(() => {
@@ -279,6 +294,7 @@ export class HelperSlot<Host extends HelperHost<object>> {
   /** Ends the helper and the programs it still runs. */
   stop(): void {
     this.retryAfter = 0;
+    this.idleMs = undefined;
     const current = this.host;
     this.host = null;
     current?.stop();

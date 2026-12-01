@@ -1,10 +1,10 @@
 import { UnsupportedOptionError } from '../types';
 import type { AffineMatrix, SvgGeometryElement, SvgLinecap, SvgLinejoin } from './svg-geometry';
-import { cutAreasAtRegion, engineWork, polygonRegion, type PolygonFillRule, type PolygonRegion } from './svg-clip-polygons';
+import { cutAreasAtRegion, engineWork, GRID_UNITS_PER_PIXEL, polygonRegion, type PolygonFillRule, type PolygonRegion } from './svg-clip-polygons';
 import type { Budget } from './svg-gradient';
 import { parseLength } from './svg-length';
 import { resolvePaint, type RgbColor } from './svg-paint';
-import { extractBilevelMaskRects, extractOpaquePngTile, type GridRect, type PatternNode } from './svg-pattern-tile';
+import { extractBilevelMaskRects, extractOpaquePngTile, imagePlacementMatrix, type GridRect, type PatternNode } from './svg-pattern-tile';
 
 /**
  * SVG `<pattern>` paint servers (`patternUnits="userSpaceOnUse"`) expanded into bounded vector fill and stroke records clipped
@@ -58,6 +58,8 @@ const IDENTITY: AffineMatrix = [1, 0, 0, 1, 0, 0];
 const URL_PATTERN = /^url\(\s*#([^)\s"']+)\s*\)$/;
 const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const SHAPE_NAMES = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
+const VALID_LINECAPS = new Set<SvgLinecap>(['butt', 'round', 'square']);
+const VALID_LINEJOINS = new Set<SvgLinejoin>(['miter', 'round', 'bevel']);
 const ALIGN_FACTORS: Readonly<Record<string, number>> = { min: 0, mid: 0.5, max: 1 };
 
 interface TileFill {
@@ -65,8 +67,10 @@ interface TileFill {
   rings: Point[][];
   fill: RgbColor;
   fillRule: PolygonFillRule;
-  /** True when rings are disjoint non-overlapping boxes (safe to batch under even-odd fill rule). */
+  /** True when rings within a tile are mutually disjoint non-overlapping boxes (safe to batch across tiles of this same primitive under even-odd). */
   disjoint: boolean;
+  /** True when every ring is convex so Sutherland-Hodgman against convex targets introduces no bridge slivers. */
+  convexRings: boolean;
 }
 
 interface TileStroke {
@@ -124,12 +128,19 @@ interface ConvexTarget {
   kind: 'convex';
   planes: HalfPlane[];
   box: Box;
+  ring: Point[];
+  region?: PolygonRegion;
+}
+
+interface RingEdges {
+  coords: Float64Array;
+  box: Box;
 }
 
 interface GeneralTarget {
   kind: 'general';
   region: PolygonRegion;
-  edges: Float64Array[];
+  edges: RingEdges[];
   box: Box;
 }
 
@@ -344,38 +355,67 @@ function buildConvexTarget(ring: readonly Point[]): ConvexTarget | null {
     const ny = (sign * dx) / len;
     planes.push({ nx, ny, c: -(nx * a.x + ny * a.y) });
   }
-  return planes.length >= 3 ? { kind: 'convex', planes, box: boxOfPoints([verts]) } : null;
+  return planes.length >= 3 ? { kind: 'convex', planes, box: boxOfPoints([verts]), ring: verts } : null;
 }
 
-function regionEdges(region: PolygonRegion): Float64Array[] {
+function regionEdges(region: PolygonRegion): RingEdges[] {
   return region.paths.map((path) => {
-    const arr = new Float64Array(path.length * 4);
+    const coords = new Float64Array(path.length * 4);
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < path.length; i++) {
       const a = path[i];
       const b = path[(i + 1) % path.length];
-      arr[i * 4] = a.x / 1024;
-      arr[i * 4 + 1] = a.y / 1024;
-      arr[i * 4 + 2] = b.x / 1024;
-      arr[i * 4 + 3] = b.y / 1024;
+      const ax = a.x / GRID_UNITS_PER_PIXEL;
+      const ay = a.y / GRID_UNITS_PER_PIXEL;
+      const bx = b.x / GRID_UNITS_PER_PIXEL;
+      const by = b.y / GRID_UNITS_PER_PIXEL;
+      coords[i * 4] = ax;
+      coords[i * 4 + 1] = ay;
+      coords[i * 4 + 2] = bx;
+      coords[i * 4 + 3] = by;
+      if (ax < x0) x0 = ax;
+      if (ay < y0) y0 = ay;
+      if (ax > x1) x1 = ax;
+      if (ay > y1) y1 = ay;
     }
-    return arr;
+    return { coords, box: { x0, y0, x1, y1 } };
   });
 }
 
-function buildClipTarget(subpaths: readonly Point[][], rule: PolygonFillRule): ClipTarget {
+function safePolygonRegion(subpaths: readonly Point[][], rule: PolygonFillRule, work: Budget, value: string): PolygonRegion {
+  chargeWork(work, engineWork({ paths: [], edgeCount: 0 }, subpaths), value);
+  try {
+    return polygonRegion([{ rule, polygons: subpaths }]);
+  } catch {
+    throw refusal(value, 'the polygon clipper stopped on this shape');
+  }
+}
+
+function safeCutAreas(region: PolygonRegion, rings: readonly Point[][], rule: PolygonFillRule, work: Budget, value: string): Point[][] {
+  chargeWork(work, engineWork(region, rings), value);
+  try {
+    return cutAreasAtRegion(region, rings, rule);
+  } catch {
+    throw refusal(value, 'the polygon clipper stopped while cutting a pattern tile');
+  }
+}
+
+function buildClipTarget(subpaths: readonly Point[][], rule: PolygonFillRule, work: Budget, value: string): ClipTarget {
   if (subpaths.length === 1) {
     const convex = buildConvexTarget(subpaths[0]);
     if (convex) return convex;
   }
-  const region = polygonRegion([{ rule, polygons: subpaths }]);
+  const region = safePolygonRegion(subpaths, rule, work, value);
   return { kind: 'general', region, edges: regionEdges(region), box: boxOfPoints(subpaths) };
 }
 
-function insideGeneralTarget(edges: readonly Float64Array[], x: number, y: number): boolean {
+function insideGeneralTarget(edges: readonly RingEdges[], x: number, y: number): boolean {
   let winding = 0;
   for (const ring of edges) {
-    for (let i = 0; i < ring.length; i += 4) {
-      const [ax, ay, bx, by] = [ring[i], ring[i + 1], ring[i + 2], ring[i + 3]];
+    if (y < ring.box.y0 - COORD_EPS || y > ring.box.y1 + COORD_EPS || x < ring.box.x0 - COORD_EPS) continue;
+    const c = ring.coords;
+    for (let i = 0; i < c.length; i += 4) {
+      const [ax, ay, bx, by] = [c[i], c[i + 1], c[i + 2], c[i + 3]];
       if (ay === by || (ay <= y) === (by <= y)) continue;
       if (ax + ((y - ay) * (bx - ax)) / (by - ay) < x) winding += by > ay ? 1 : -1;
     }
@@ -388,27 +428,42 @@ function chargeWork(work: Budget, cost: number, value: string): void {
   work.charge(cost);
 }
 
+function segmentCutsAgainstTarget(p: Point, q: Point, target: GeneralTarget): number[] {
+  const [rx, ry] = [q.x - p.x, q.y - p.y];
+  const segBox: Box = { x0: Math.min(p.x, q.x), y0: Math.min(p.y, q.y), x1: Math.max(p.x, q.x), y1: Math.max(p.y, q.y) };
+  const cuts = [0, 1];
+  for (const ring of target.edges) {
+    if (boxesDisjoint(segBox, ring.box)) continue;
+    const c = ring.coords;
+    for (let e = 0; e < c.length; e += 4) {
+      const [sx, sy] = [c[e + 2] - c[e], c[e + 3] - c[e + 1]];
+      const denom = rx * sy - ry * sx;
+      if (denom === 0) continue;
+      const [px, py] = [c[e] - p.x, c[e + 1] - p.y];
+      const t = (px * sy - py * sx) / denom;
+      const u = (px * ry - py * rx) / denom;
+      if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(t);
+    }
+  }
+  cuts.sort((a, b) => a - b);
+  return cuts;
+}
+
 function clipLineByGeneralTarget(line: readonly Point[], target: GeneralTarget, work: Budget, value: string): Point[][] {
   const edgeCount = target.region.edgeCount;
   const pieces: Point[][] = [];
   let current: Point[] | null = null;
   for (let i = 1; i < line.length; i++) {
-    chargeWork(work, edgeCount * 2, value);
     const [p, q] = [line[i - 1], line[i]];
-    const [rx, ry] = [q.x - p.x, q.y - p.y];
-    const cuts = [0, 1];
-    for (const ring of target.edges) {
-      for (let e = 0; e < ring.length; e += 4) {
-        const [sx, sy] = [ring[e + 2] - ring[e], ring[e + 3] - ring[e + 1]];
-        const denom = rx * sy - ry * sx;
-        if (denom === 0) continue;
-        const [px, py] = [ring[e] - p.x, ring[e + 1] - p.y];
-        const t = (px * sy - py * sx) / denom;
-        const u = (px * ry - py * rx) / denom;
-        if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(t);
-      }
+    const segBox: Box = { x0: Math.min(p.x, q.x), y0: Math.min(p.y, q.y), x1: Math.max(p.x, q.x), y1: Math.max(p.y, q.y) };
+    if (boxesDisjoint(segBox, target.box)) {
+      current = null;
+      continue;
     }
-    cuts.sort((a, b) => a - b);
+    chargeWork(work, Math.max(1, edgeCount), value);
+    const cuts = segmentCutsAgainstTarget(p, q, target);
+    chargeWork(work, Math.max(1, (cuts.length - 1) * edgeCount), value);
+    const [rx, ry] = [q.x - p.x, q.y - p.y];
     for (let k = 1; k < cuts.length; k++) {
       const [a, b] = [cuts[k - 1], cuts[k]];
       if (b - a <= 1e-9) continue;
@@ -495,26 +550,40 @@ function deriveTileStyle(parent: TileStyle, node: PatternNode, declared: Readonl
   return next;
 }
 
+/** Returns the bounding box of `ring` iff it is a non-degenerate, non-self-intersecting axis-aligned rectangle; otherwise null. */
+function axisAlignedRectBox(ring: readonly Point[]): Box | null {
+  const pts = openRing(ring);
+  if (pts.length !== 4) return null;
+  const box = boxOfPoints([pts]);
+  const [w, h] = [box.x1 - box.x0, box.y1 - box.y0];
+  if (!(w > COORD_EPS) || !(h > COORD_EPS)) return null;
+  let twiceArea = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % 4];
+    const onX = Math.abs(a.x - box.x0) <= COORD_EPS || Math.abs(a.x - box.x1) <= COORD_EPS;
+    const onY = Math.abs(a.y - box.y0) <= COORD_EPS || Math.abs(a.y - box.y1) <= COORD_EPS;
+    if (!onX || !onY) return null;
+    if ((Math.abs(b.x - a.x) <= COORD_EPS) === (Math.abs(b.y - a.y) <= COORD_EPS)) return null;
+    twiceArea += a.x * b.y - b.x * a.y;
+  }
+  const rectArea = w * h;
+  return Math.abs(Math.abs(twiceArea) / 2 - rectArea) <= 1e-4 * Math.max(1, rectArea) ? box : null;
+}
+
 /** Extracts an axis-aligned rectangle clip from a `<clipPath>` inside a pattern tile, or returns null. */
 function rectClipBox(clipRef: string, ctm: AffineMatrix, reader: PatternReader): Box | null {
   const id = URL_PATTERN.exec(clipRef.trim())?.[1];
   const node = id ? reader.ids.get(id) : undefined;
   if (!node || node.name !== 'clipPath' || node.attrs.get('clipPathUnits') === 'objectBoundingBox') return null;
-  if (node.children.length !== 1) return null;
+  if (reader.declaredOf(node).get('display') === 'none' || node.children.length !== 1) return null;
+  const clipCtm = node.attrs.has('transform') ? multiply(ctm, reader.transformOf(node.attrs.get('transform') ?? '')) : ctm;
   const child = node.children[0];
+  if (reader.declaredOf(child).get('display') === 'none') return null;
   const shape = reader.shapeOf(child);
   if (!shape || shape.subpaths.length !== 1) return null;
-  const childCtm = child.attrs.has('transform') ? multiply(ctm, reader.transformOf(child.attrs.get('transform') ?? '')) : ctm;
-  const pts = openRing(shape.subpaths[0].map((p) => apply(childCtm, p.x, p.y)));
-  if (pts.length !== 4) return null;
-  const box = boxOfPoints([pts]);
-  // Every vertex must sit on a corner of the axis-aligned box.
-  for (const p of pts) {
-    const onX = Math.abs(p.x - box.x0) <= COORD_EPS || Math.abs(p.x - box.x1) <= COORD_EPS;
-    const onY = Math.abs(p.y - box.y0) <= COORD_EPS || Math.abs(p.y - box.y1) <= COORD_EPS;
-    if (!onX || !onY) return null;
-  }
-  return box;
+  const childCtm = child.attrs.has('transform') ? multiply(clipCtm, reader.transformOf(child.attrs.get('transform') ?? '')) : clipCtm;
+  return axisAlignedRectBox(shape.subpaths[0].map((p) => apply(childCtm, p.x, p.y)));
 }
 
 function gridRectsToTileRings(rects: readonly GridRect[], toTile: AffineMatrix, clipPlanes: readonly HalfPlane[]): Point[][] {
@@ -539,6 +608,7 @@ function boxCoversTile(box: Box, width: number, height: number): boolean {
 
 interface CompileContext {
   reader: PatternReader;
+  work: Budget;
   value: string;
   tileWidth: number;
   tileHeight: number;
@@ -564,6 +634,11 @@ function addMaskedGroup(node: PatternNode, style: TileStyle, maskRef: string, ct
   const child = node.children[0];
   const declared = ctx.reader.declaredOf(child);
   assertOpaqueDeclared(declared, ctx.value);
+  if (declared.get('display') === 'none') return;
+  const childClip = (declared.get('clip-path') ?? child.attrs.get('clip-path') ?? '').trim().toLowerCase();
+  if (childClip && childClip !== 'none') throw refusal(ctx.value, 'tile masked shape has nested clip-path');
+  const childMask = (declared.get('mask') ?? child.attrs.get('mask') ?? '').trim().toLowerCase();
+  if (childMask && childMask !== 'none') throw refusal(ctx.value, 'tile masked shape has nested mask');
   const childStyle = deriveTileStyle(style, child, declared, ctx.reader);
   if (childStyle.visibility !== 'visible') return;
   const fill = resolvePaint(childStyle.fill, childStyle.color, 'fill');
@@ -571,13 +646,15 @@ function addMaskedGroup(node: PatternNode, style: TileStyle, maskRef: string, ct
   if (!fill || stroke) throw refusal(ctx.value, 'tile masked shape must be a solid fill');
   const shape = ctx.reader.shapeOf(child);
   if (!shape || shape.subpaths.length !== 1) throw refusal(ctx.value, 'tile masked shape is not a single filled polygon');
-  const shapeBox = boxOfPoints([shape.subpaths[0].map((p) => apply(childStyle.ctm, p.x, p.y))]);
-  const clip = intersectBox(style.clip, shapeBox);
-  if (!clip) return;
+  const transformed = shape.subpaths[0].map((p) => apply(childStyle.ctm, p.x, p.y));
+  const convexChild = buildConvexTarget(transformed);
+  if (!convexChild) throw refusal(ctx.value, 'tile masked shape is not a convex polygon');
+  if (boxesDisjoint(style.clip, convexChild.box)) return;
+  const clipPlanes = [...boxToPlanes(style.clip), ...convexChild.planes];
   const toTile = multiply(style.ctm, bilevel.transform);
-  const rings = gridRectsToTileRings(bilevel.rects, toTile, boxToPlanes(clip));
+  const rings = gridRectsToTileRings(bilevel.rects, toTile, clipPlanes);
   if (rings.length > 0) {
-    pushPrimitive(ctx, { kind: 'fill', rings, fill, fillRule: 'evenodd', disjoint: true });
+    pushPrimitive(ctx, { kind: 'fill', rings, fill, fillRule: 'evenodd', disjoint: true, convexRings: true });
   }
 }
 
@@ -590,7 +667,9 @@ function addTileImage(node: PatternNode, style: TileStyle, ctx: CompileContext):
   const w = patternNumber(node, 'width', ctx.value, pngTile.width);
   const h = patternNumber(node, 'height', ctx.value, pngTile.height);
   if (!(w > 0) || !(h > 0)) return;
-  const pixelToTile = multiply(style.ctm, [w / pngTile.width, 0, 0, h / pngTile.height, x, y]);
+  const placement = imagePlacementMatrix(node.attrs.get('preserveAspectRatio'), { x, y, width: w, height: h }, { width: pngTile.width, height: pngTile.height });
+  if (!placement) throw refusal(ctx.value, 'tile image has unsupported preserveAspectRatio');
+  const pixelToTile = multiply(style.ctm, placement);
   const clipPlanes = boxToPlanes(style.clip);
   const fullQuad = [
     apply(pixelToTile, 0, 0),
@@ -599,16 +678,21 @@ function addTileImage(node: PatternNode, style: TileStyle, ctx: CompileContext):
     apply(pixelToTile, 0, pngTile.height),
     apply(pixelToTile, 0, 0),
   ];
-  const fullBox = boxOfPoints([fullQuad]);
-  if (ctx.primitives.length === 0 && boxCoversTile(fullBox, ctx.tileWidth, ctx.tileHeight) && boxCoversTile(style.clip, ctx.tileWidth, ctx.tileHeight)) {
+  const fullConvex = buildConvexTarget(fullQuad);
+  if (
+    ctx.primitives.length === 0 &&
+    fullConvex !== null &&
+    boxCoversTile(style.clip, ctx.tileWidth, ctx.tileHeight) &&
+    allPointsInside(rectRing(style.clip), fullConvex.planes)
+  ) {
     ctx.background = pngTile.dominant;
   } else {
     const bgRing = clipRingByPlanes(fullQuad, clipPlanes);
-    if (bgRing.length >= 4) pushPrimitive(ctx, { kind: 'fill', rings: [bgRing], fill: pngTile.dominant, fillRule: 'evenodd', disjoint: true });
+    if (bgRing.length >= 4) pushPrimitive(ctx, { kind: 'fill', rings: [bgRing], fill: pngTile.dominant, fillRule: 'evenodd', disjoint: true, convexRings: true });
   }
   for (const layer of pngTile.layers) {
     const rings = gridRectsToTileRings(layer.rects, pixelToTile, clipPlanes);
-    if (rings.length > 0) pushPrimitive(ctx, { kind: 'fill', rings, fill: layer.color, fillRule: 'evenodd', disjoint: true });
+    if (rings.length > 0) pushPrimitive(ctx, { kind: 'fill', rings, fill: layer.color, fillRule: 'evenodd', disjoint: true, convexRings: true });
   }
 }
 
@@ -634,18 +718,23 @@ function addTileShape(node: PatternNode, style: TileStyle, ctx: CompileContext):
       allPointsInside(rectRing(style.clip), convexFill.planes)
     ) {
       ctx.background = fill;
-    } else {
-      const clippedRings: Point[][] = [];
-      for (const sub of tileSubpaths) {
-        const ring = clipRingByPlanes(sub, clipPlanes);
-        if (ring.length >= 4) clippedRings.push(ring);
+    } else if (convexFill !== null) {
+      const ring = clipRingByPlanes(tileSubpaths[0], clipPlanes);
+      if (ring.length >= 4) {
+        pushPrimitive(ctx, { kind: 'fill', rings: [ring], fill, fillRule, disjoint: true, convexRings: true });
       }
+    } else {
+      const tileRegion = safePolygonRegion([rectRing(style.clip)], 'nonzero', ctx.work, ctx.value);
+      const clippedRings = safeCutAreas(tileRegion, tileSubpaths, fillRule, ctx.work, ctx.value);
       if (clippedRings.length > 0) {
-        pushPrimitive(ctx, { kind: 'fill', rings: clippedRings, fill, fillRule, disjoint: clippedRings.length === 1 });
+        pushPrimitive(ctx, { kind: 'fill', rings: clippedRings, fill, fillRule: 'nonzero', disjoint: false, convexRings: false });
       }
     }
   }
   if (stroke) {
+    const linecap = style.strokeLinecap.trim() as SvgLinecap;
+    const linejoin = style.strokeLinejoin.trim() as SvgLinejoin;
+    const rawMiter = Number(style.strokeMiterlimit);
     const lines: Point[][] = [];
     for (const sub of tileSubpaths) lines.push(...clipLineByPlanes(sub, clipPlanes));
     if (lines.length > 0) {
@@ -654,9 +743,9 @@ function addTileShape(node: PatternNode, style: TileStyle, ctx: CompileContext):
         lines,
         stroke,
         strokeWidth: sw * lengthScale(style.ctm),
-        linecap: style.strokeLinecap.trim() as SvgLinecap,
-        linejoin: style.strokeLinejoin.trim() as SvgLinejoin,
-        miterlimit: Number(style.strokeMiterlimit) || 4,
+        linecap: VALID_LINECAPS.has(linecap) ? linecap : 'butt',
+        linejoin: VALID_LINEJOINS.has(linejoin) ? linejoin : 'miter',
+        miterlimit: Number.isFinite(rawMiter) && rawMiter >= 1 ? rawMiter : 4,
       });
     }
   }
@@ -713,7 +802,7 @@ function collectTileNode(node: PatternNode, parent: TileStyle, ctx: CompileConte
   throw refusal(ctx.value, `tile contains unsupported <${node.name}>`);
 }
 
-function compilePattern(node: PatternNode, value: string, reader: PatternReader): CompiledPattern {
+function compilePattern(node: PatternNode, value: string, reader: PatternReader, work: Budget): CompiledPattern {
   if (node.attrs.get('patternUnits')?.trim() !== 'userSpaceOnUse') {
     throw refusal(value, 'patternUnits must be userSpaceOnUse');
   }
@@ -724,6 +813,14 @@ function compilePattern(node: PatternNode, value: string, reader: PatternReader)
   if (node.attrs.has('href') || node.attrs.has('xlink:href')) {
     throw refusal(value, 'chained pattern href is not supported');
   }
+  const patDeclared = reader.declaredOf(node);
+  assertOpaqueDeclared(patDeclared, value);
+  const overflow = (patDeclared.get('overflow') ?? node.attrs.get('overflow') ?? '').trim().toLowerCase();
+  if (overflow === 'visible') throw refusal(value, 'overflow="visible" pattern is not supported');
+  const patMask = (patDeclared.get('mask') ?? node.attrs.get('mask') ?? '').trim().toLowerCase();
+  if (patMask && patMask !== 'none') throw refusal(value, 'masked <pattern> is not supported');
+  const patClip = (patDeclared.get('clip-path') ?? node.attrs.get('clip-path') ?? '').trim().toLowerCase();
+  if (patClip && patClip !== 'none') throw refusal(value, 'clipped <pattern> is not supported');
   const x = patternNumber(node, 'x', value, 0);
   const y = patternNumber(node, 'y', value, 0);
   const width = patternNumber(node, 'width', value);
@@ -731,7 +828,7 @@ function compilePattern(node: PatternNode, value: string, reader: PatternReader)
   if (!(width > 0) || !(height > 0)) throw refusal(value, 'pattern width and height must be positive');
   const transform = reader.transformOf(node.attrs.get('patternTransform') ?? '');
   const vbMatrix = viewBoxToTileMatrix(node, width, height, value);
-  const baseStyle: TileStyle = {
+  const initialStyle: TileStyle = {
     ctm: vbMatrix,
     clip: { x0: 0, y0: 0, x1: width, y1: height },
     fill: 'black',
@@ -744,14 +841,22 @@ function compilePattern(node: PatternNode, value: string, reader: PatternReader)
     fillRule: 'nonzero',
     visibility: 'visible',
   };
-  const ctx: CompileContext = { reader, value, tileWidth: width, tileHeight: height, primitives: [], hasStrokes: false, useChain: [] };
+  // Inherit presentation attributes declared on <pattern> itself without applying <pattern transform> (patternTransform is separate).
+  const baseStyle = { ...deriveTileStyle(initialStyle, { name: node.name, attrs: new Map(), children: [] }, patDeclared, reader), ctm: vbMatrix };
+  const ctx: CompileContext = { reader, work, value, tileWidth: width, tileHeight: height, primitives: [], hasStrokes: false, useChain: [] };
   for (const child of node.children) collectTileNode(child, baseStyle, ctx, 0);
   return { x, y, width, height, transform, background: ctx.background, primitives: ctx.primitives, hasStrokes: ctx.hasStrokes };
 }
 
-function clipFillAgainstTarget(rings: readonly Point[][], fillRule: PolygonFillRule, target: ClipTarget, work: Budget, value: string): Point[][] {
+function clipFillAgainstTarget(
+  rings: readonly Point[][],
+  prim: Pick<TileFill, 'fillRule' | 'convexRings'>,
+  target: ClipTarget,
+  work: Budget,
+  value: string
+): Point[][] {
   if (boxesDisjoint(boxOfPoints(rings), target.box)) return [];
-  if (target.kind === 'convex') {
+  if (target.kind === 'convex' && prim.convexRings) {
     const out: Point[][] = [];
     for (const ring of rings) {
       if (allPointsInside(ring, target.planes)) {
@@ -763,8 +868,12 @@ function clipFillAgainstTarget(rings: readonly Point[][], fillRule: PolygonFillR
     }
     return out;
   }
-  chargeWork(work, engineWork(target.region, rings), value);
-  return cutAreasAtRegion(target.region, rings, fillRule);
+  if (target.kind === 'convex') {
+    if (rings.every((ring) => allPointsInside(ring, target.planes))) return rings.map((r) => [...r]);
+    target.region ??= safePolygonRegion([target.ring], 'nonzero', work, value);
+    return safeCutAreas(target.region, rings, prim.fillRule, work, value);
+  }
+  return safeCutAreas(target.region, rings, prim.fillRule, work, value);
 }
 
 function clipStrokeAgainstTarget(lines: readonly Point[][], target: ClipTarget, work: Budget, value: string): Point[][] {
@@ -822,7 +931,7 @@ export class PatternPaints {
       if (!node || node.name !== 'pattern') throw refusal(value, 'pattern not found');
       this.resolving.add(id);
       try {
-        pattern = compilePattern(node, value, this.reader);
+        pattern = compilePattern(node, value, this.reader, this.work);
       } finally {
         this.resolving.delete(id);
       }
@@ -839,13 +948,15 @@ export class PatternPaints {
 
   paint(element: PatternElement, placement: PatternPlacement): PatternElement[] {
     const { pattern, tileToDevice, deviceToTile, strokeScale, value } = placement;
-    const target = buildClipTarget(element.subpaths, element.fillRule);
+    const target = buildClipTarget(element.subpaths, element.fillRule, this.work, value);
     const [ixMin, ixMax, iyMin, iyMax] = this.tileBounds(target.box, deviceToTile, pattern, value);
     const inputVerts = element.subpaths.reduce((n, s) => n + s.length, 0);
     const vertexCap = Math.min(MAX_SHAPE_PATTERN_VERTICES, inputVerts + this.vertices.remaining);
     let emittedVertices = 0;
 
     const out: PatternElement[] = [];
+    let lastBatchKey = -1;
+    let lastBatchVerts = 0;
     const chargeVerts = (count: number): void => {
       emittedVertices += count;
       if (emittedVertices > vertexCap) throw refusal(value, 'the pattern needs more vertices than the page has left');
@@ -853,32 +964,27 @@ export class PatternPaints {
 
     if (pattern.background) {
       chargeVerts(inputVerts);
-      out.push({ ...element, fill: pattern.background, stroke: null });
+      out.push({ ...element, subpaths: element.subpaths.map((s) => [...s]), fill: pattern.background, stroke: null });
+      lastBatchKey = -1;
+      lastBatchVerts = inputVerts;
     }
 
-    const pushFillBatch = (rings: Point[][], fill: RgbColor, fillRule: PolygonFillRule, disjoint: boolean): void => {
+    const pushFillBatch = (rings: Point[][], prim: TileFill, batchKey: number): void => {
       if (rings.length === 0) return;
       const added = rings.reduce((n, r) => n + r.length, 0);
       chargeVerts(added);
       const prev = out[out.length - 1];
-      if (
-        disjoint &&
-        prev &&
-        prev.fill &&
-        !prev.stroke &&
-        prev.fillRule === 'evenodd' &&
-        sameColor(prev.fill, fill) &&
-        prev.subpaths.reduce((n, s) => n + s.length, 0) + added <= MAX_BATCH_VERTICES
-      ) {
+      if (prim.disjoint && lastBatchKey === batchKey && prev && prev.fill && !prev.stroke && prev.fillRule === 'evenodd' && sameColor(prev.fill, prim.fill) && lastBatchVerts + added <= MAX_BATCH_VERTICES) {
         prev.subpaths.push(...rings);
+        lastBatchVerts += added;
         return;
       }
       out.push({
         subpaths: [...rings],
         isClosed: true,
         fillable: true,
-        fill,
-        fillRule: disjoint ? 'evenodd' : fillRule,
+        fill: prim.fill,
+        fillRule: prim.disjoint ? 'evenodd' : prim.fillRule,
         stroke: null,
         strokeWidth: 0,
         strokeLinecap: 'butt',
@@ -886,20 +992,18 @@ export class PatternPaints {
         strokeMiterlimit: 4,
         strokeDash: null,
       });
+      lastBatchKey = prim.disjoint ? batchKey : -1;
+      lastBatchVerts = added;
     };
 
-    const pushStrokeBatch = (lines: Point[][], prim: TileStroke): void => {
+    const pushStrokeBatch = (lines: Point[][], prim: TileStroke, batchKey: number): void => {
       if (lines.length === 0) return;
       const added = lines.reduce((n, l) => n + l.length, 0);
       chargeVerts(added);
       const prev = out[out.length - 1];
-      if (
-        prev &&
-        !prev.fill &&
-        sameStroke(prev, prim, strokeScale) &&
-        prev.subpaths.reduce((n, s) => n + s.length, 0) + added <= MAX_BATCH_VERTICES
-      ) {
+      if (lastBatchKey === batchKey && prev && !prev.fill && sameStroke(prev, prim, strokeScale) && lastBatchVerts + added <= MAX_BATCH_VERTICES) {
         prev.subpaths.push(...lines);
+        lastBatchVerts += added;
         return;
       }
       out.push({
@@ -915,30 +1019,48 @@ export class PatternPaints {
         strokeMiterlimit: prim.miterlimit,
         strokeDash: null,
       });
+      lastBatchKey = batchKey;
+      lastBatchVerts = added;
     };
 
-    for (let iy = iyMin; iy <= iyMax; iy++) {
+    const emitTilePrim = (prim: TilePrimitive, primIndex: number, m: AffineMatrix): void => {
+      if (prim.kind === 'fill') {
+        const mapped = prim.rings.map((r) => r.map((p) => apply(m, p.x, p.y)));
+        const clipped = clipFillAgainstTarget(mapped, prim, target, this.work, value);
+        pushFillBatch(clipped, prim, primIndex);
+      } else {
+        const mapped = prim.lines.map((l) => l.map((p) => apply(m, p.x, p.y)));
+        const clipped = clipStrokeAgainstTarget(mapped, target, this.work, value);
+        pushStrokeBatch(clipped, prim, primIndex);
+      }
+    };
+
+    const tileMatrix = (ix: number, iy: number): AffineMatrix => {
+      const ox = pattern.x + ix * pattern.width;
       const oy = pattern.y + iy * pattern.height;
-      for (let ix = ixMin; ix <= ixMax; ix++) {
-        const ox = pattern.x + ix * pattern.width;
-        const m: AffineMatrix = [
-          tileToDevice[0],
-          tileToDevice[1],
-          tileToDevice[2],
-          tileToDevice[3],
-          tileToDevice[0] * ox + tileToDevice[2] * oy + tileToDevice[4],
-          tileToDevice[1] * ox + tileToDevice[3] * oy + tileToDevice[5],
-        ];
-        for (const prim of pattern.primitives) {
-          if (prim.kind === 'fill') {
-            const mapped = prim.rings.map((r) => r.map((p) => apply(m, p.x, p.y)));
-            const clipped = clipFillAgainstTarget(mapped, prim.fillRule, target, this.work, value);
-            pushFillBatch(clipped, prim.fill, prim.fillRule, prim.disjoint);
-          } else {
-            const mapped = prim.lines.map((l) => l.map((p) => apply(m, p.x, p.y)));
-            const clipped = clipStrokeAgainstTarget(mapped, target, this.work, value);
-            pushStrokeBatch(clipped, prim);
-          }
+      return [
+        tileToDevice[0],
+        tileToDevice[1],
+        tileToDevice[2],
+        tileToDevice[3],
+        tileToDevice[0] * ox + tileToDevice[2] * oy + tileToDevice[4],
+        tileToDevice[1] * ox + tileToDevice[3] * oy + tileToDevice[5],
+      ];
+    };
+
+    if (!pattern.hasStrokes) {
+      // Fill tiles are strictly clipped to disjoint cells, so primitive-major order preserves painter's order per cell while batching each primitive across tiles without ever mixing overlapping primitives.
+      for (let primIndex = 0; primIndex < pattern.primitives.length; primIndex++) {
+        const prim = pattern.primitives[primIndex];
+        for (let iy = iyMin; iy <= iyMax; iy++) {
+          for (let ix = ixMin; ix <= ixMax; ix++) emitTilePrim(prim, primIndex, tileMatrix(ix, iy));
+        }
+      }
+    } else {
+      for (let iy = iyMin; iy <= iyMax; iy++) {
+        for (let ix = ixMin; ix <= ixMax; ix++) {
+          const m = tileMatrix(ix, iy);
+          for (let primIndex = 0; primIndex < pattern.primitives.length; primIndex++) emitTilePrim(pattern.primitives[primIndex], primIndex, m);
         }
       }
     }
@@ -965,9 +1087,12 @@ export class PatternPaints {
     const ixMax = Math.max(ixMin, Math.floor((px1 - pattern.x - COORD_EPS) / pattern.width));
     const iyMin = Math.floor((py0 - pattern.y) / pattern.height);
     const iyMax = Math.max(iyMin, Math.floor((py1 - pattern.y - COORD_EPS) / pattern.height));
+    if (!Number.isSafeInteger(ixMin) || !Number.isSafeInteger(ixMax) || !Number.isSafeInteger(iyMin) || !Number.isSafeInteger(iyMax)) {
+      throw refusal(value, 'pattern tile coordinates exceed safe integer bounds');
+    }
     const cols = ixMax - ixMin + 1;
     const rows = iyMax - iyMin + 1;
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0 || cols * rows > MAX_PATTERN_TILES) {
+    if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols <= 0 || rows <= 0 || cols * rows > MAX_PATTERN_TILES) {
       throw refusal(value, `pattern expands to ${cols * rows} tiles, above the ${MAX_PATTERN_TILES}-tile limit`);
     }
     return [ixMin, ixMax, iyMin, iyMax];

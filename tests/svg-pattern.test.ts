@@ -213,6 +213,66 @@ describe('SVG tiling <pattern> paint servers', () => {
     }
   });
 
+  it('keeps overlapping same-colour primitives and evenodd target backgrounds solid instead of XORing holes', () => {
+    const overlapDefs =
+      '<pattern id="ov" patternUnits="userSpaceOnUse" width="20" height="20">' +
+      '<rect x="0" y="0" width="14" height="14" fill="#ff0000"/>' +
+      '<rect x="6" y="6" width="14" height="14" fill="#ff0000"/>' +
+      '</pattern>';
+    const overlapDoc = parseSvgGeometries(page('<rect x="0" y="0" width="40" height="20" fill="url(#ov)"/>', overlapDefs));
+    // (10, 10) sits inside BOTH overlapping red rects and must stay solid red, not XORed transparent.
+    expect(fillAt(overlapDoc.elements, 10, 10)).toEqual({ r: 255, g: 0, b: 0 });
+    expect(fillAt(overlapDoc.elements, 30, 10)).toEqual({ r: 255, g: 0, b: 0 });
+
+    const bgDefs =
+      '<pattern id="bg" patternUnits="userSpaceOnUse" width="20" height="20">' +
+      '<rect x="0" y="0" width="20" height="20" fill="#ff0000"/>' +
+      '<rect x="5" y="5" width="10" height="10" fill="#ff0000"/>' +
+      '</pattern>';
+    const bgDoc = parseSvgGeometries(page('<path fill-rule="evenodd" d="M 0 0 L 20 0 L 20 20 L 0 20 Z" fill="url(#bg)"/>', bgDefs));
+    expect(fillAt(bgDoc.elements, 10, 10)).toEqual({ r: 255, g: 0, b: 0 });
+  });
+
+  it('honours presentation attributes inherited from <pattern>, remove-color masks, convex masked children, and rotated tile images', () => {
+    // Inherited fill on <pattern> applies to children lacking an explicit fill.
+    const inheritedDefs = '<pattern id="inh" patternUnits="userSpaceOnUse" width="10" height="10" fill="#228833"><rect x="0" y="0" width="5" height="5"/></pattern>';
+    const inheritedDoc = parseSvgGeometries(page('<rect x="0" y="0" width="20" height="10" fill="url(#inh)"/>', inheritedDefs));
+    expect(fillAt(inheritedDoc.elements, 2, 2)).toEqual({ r: 0x22, g: 0x88, b: 0x33 });
+    expect(fillAt(inheritedDoc.elements, 7, 7)).toBeUndefined();
+
+    // remove-color alone maps RGB->white while keeping alpha, so black opaque pixels pass through the mask (opacity 1).
+    const blackAlphaPng = makePngDataUri(4, 4, (x) => (x < 2 ? [0, 0, 0, 255] : [255, 255, 255, 0]));
+    const rcDefs =
+      POPPLER_FILTERS +
+      `<image id="rcImg" width="4" height="4" xlink:href="${blackAlphaPng}"/>` +
+      '<mask id="rcMask"><g filter="url(#filter-remove-color)"><use xlink:href="#rcImg"/></g></mask>' +
+      '<pattern id="rcPat" patternUnits="userSpaceOnUse" width="4" height="4"><g mask="url(#rcMask)"><rect width="4" height="4" fill="#cc0000"/></g></pattern>';
+    const rcDoc = parseSvgGeometries(page('<rect x="0" y="0" width="8" height="4" fill="url(#rcPat)"/>', rcDefs));
+    expect(fillAt(rcDoc.elements, 1, 2)).toEqual({ r: 204, g: 0, b: 0 });
+    expect(fillAt(rcDoc.elements, 3, 2)).toBeUndefined();
+
+    // Masked <circle> clips to the circle itself, leaving bounding-box corners unpainted.
+    const whitePng = makePngDataUri(8, 8, () => [255, 255, 255, 255]);
+    const circleDefs =
+      POPPLER_FILTERS +
+      `<image id="wImg" width="8" height="8" xlink:href="${whitePng}"/>` +
+      '<mask id="wMask"><use xlink:href="#wImg" filter="url(#filter-color-to-alpha)"/></mask>' +
+      '<pattern id="cPat" patternUnits="userSpaceOnUse" width="8" height="8"><g mask="url(#wMask)"><circle cx="4" cy="4" r="3" fill="#0044ff"/></g></pattern>';
+    const circleDoc = parseSvgGeometries(page('<rect x="0" y="0" width="8" height="8" fill="url(#cPat)"/>', circleDefs));
+    expect(fillAt(circleDoc.elements, 4, 4)).toEqual({ r: 0, g: 68, b: 255 });
+    expect(fillAt(circleDoc.elements, 1.2, 1.2)).toBeUndefined();
+
+    // A 45-degree rotated PNG inside a tile does not hoist to a full-tile background covering uncovered corners.
+    const redPng = makePngDataUri(4, 4, () => [255, 0, 0, 255]);
+    const rotDefs =
+      `<pattern id="rot" patternUnits="userSpaceOnUse" width="10" height="10">` +
+      `<image x="0" y="0" width="6" height="6" transform="translate(5, 0.75) rotate(45)" xlink:href="${redPng}"/>` +
+      '</pattern>';
+    const rotDoc = parseSvgGeometries(page('<rect x="0" y="0" width="10" height="10" fill="url(#rot)"/>', rotDefs));
+    expect(fillAt(rotDoc.elements, 5, 5)).toEqual({ r: 255, g: 0, b: 0 });
+    expect(fillAt(rotDoc.elements, 0.5, 0.5)).toBeUndefined();
+  });
+
   it('refuses hostile and unsupported patterns failing closed to RasterRegions', () => {
     const softMaskPng = makePngDataUri(4, 4, () => [128, 128, 128, 255]);
     const alphaPng = makePngDataUri(4, 4, () => [255, 0, 0, 128]);
@@ -221,6 +281,10 @@ describe('SVG tiling <pattern> paint servers', () => {
       ['zero width', '<pattern id="p" patternUnits="userSpaceOnUse" width="0" height="10"><rect width="5" height="5" fill="#000"/></pattern>'],
       ['singular patternTransform', '<pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10" patternTransform="scale(0)"><rect width="5" height="5" fill="#000"/></pattern>'],
       ['tile count above MAX_PATTERN_TILES', '<pattern id="p" patternUnits="userSpaceOnUse" width="0.5" height="0.5"><rect width="0.2" height="0.2" fill="#000"/></pattern>'],
+      ['unsafe integer tile offset (prevents float64 loop hang)', '<pattern id="p" patternUnits="userSpaceOnUse" x="-1e16" y="0" width="1" height="10"><rect width="1" height="10" fill="#000"/></pattern>'],
+      ['pattern opacity < 1', '<pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10" opacity="0.5"><rect width="5" height="5" fill="#000"/></pattern>'],
+      ['overflow="visible" pattern', '<pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10" overflow="visible"><rect width="15" height="15" fill="#000"/></pattern>'],
+      ['bowtie tile clip-path', '<clipPath id="bow"><polygon points="0,0 10,10 0,10 10,0"/></clipPath><pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10"><g clip-path="url(#bow)"><rect width="10" height="10" fill="#000"/></g></pattern>'],
       ['self-referencing pattern fill', '<pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="url(#p)"/></pattern>'],
       ['cyclic <use> inside pattern', '<g id="loop"><use xlink:href="#loop"/></g><pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10"><use xlink:href="#loop"/></pattern>'],
       [

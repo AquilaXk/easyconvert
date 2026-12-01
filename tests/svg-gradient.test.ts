@@ -348,5 +348,20 @@ describe('a page of gradients written by the metafile writers', () => {
     );
     expect(() => parseSvgGeometries(obstructed)).toThrow(UnsupportedOptionError);
     expect(() => parseSvgGeometries(obstructed)).toThrow(/paint server/);
+
+    // A self-intersecting bowtie does not cover the rectangle uniformly and must refuse.
+    const bowtie = page(
+      '<polygon points="0,0 200,100 0,100 200,0" fill="#ffffff"/><rect x="20" y="10" width="160" height="80" fill="url(#fade)"/>',
+      fading
+    );
+    expect(() => parseSvgGeometries(bowtie)).toThrow(/paint server/);
+
+    // Degenerate zero-length semi-transparent gradients (from === to) must refuse without a backdrop, never vanish or render opaque.
+    for (const lastOffset of ['0.5', '1']) {
+      const deg = `<linearGradient id="deg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#f00" stop-opacity="0.5"/><stop offset="${lastOffset}" stop-color="#00f" stop-opacity="0.5"/></linearGradient>`;
+      expect(() => parseSvgGeometries(page('<rect x="0" y="0" width="20" height="20" fill="url(#deg)"/>', deg))).toThrow(/paint server/);
+      const overBg = parseSvgGeometries(page('<rect x="0" y="0" width="20" height="20" fill="#ffffff"/><rect x="0" y="0" width="20" height="20" fill="url(#deg)"/>', deg));
+      expectWithinSteps(paintedAt(overBg.elements, 10, 10), [127.5, 127.5, 255]);
+    }
   });
 });

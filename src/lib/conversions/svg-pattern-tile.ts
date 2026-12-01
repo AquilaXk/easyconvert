@@ -306,14 +306,50 @@ export function extractOpaquePngTile(dataUri: string): OpaquePngTile | null {
   return { width, height, dominant: toRgb(dominantKey), layers };
 }
 
-type FilterMode = 'remove-color' | 'luma-to-alpha';
+type MaskFilterSpec =
+  | { kind: 'remove-color' }
+  | { kind: 'luma-to-alpha'; weights: readonly [number, number, number] };
+
+interface MaskFilterState {
+  removeColor: boolean;
+  lumaWeights: readonly [number, number, number] | null;
+}
+
+const ALIGN_FACTORS: Readonly<Record<string, number>> = { min: 0, mid: 0.5, max: 1 };
+
+/**
+ * Computes the affine matrix mapping `[0..srcW] x [0..srcH]` into `[dstX..dstX+dstW] x [dstY..dstY+dstH]` per SVG 1.1
+ * `preserveAspectRatio` (default `xMidYMid meet`). Returns null on unsupported values or `slice` when aspect ratios differ.
+ */
+export function imagePlacementMatrix(
+  preserveAspectRatio: string | undefined,
+  dst: { x: number; y: number; width: number; height: number },
+  src: { width: number; height: number }
+): AffineMatrix | null {
+  const parts = (preserveAspectRatio ?? 'xMidYMid meet').trim().split(/\s+/);
+  const align = parts[0] ?? 'xMidYMid';
+  if (align === 'none') {
+    return [dst.width / src.width, 0, 0, dst.height / src.height, dst.x, dst.y];
+  }
+  const match = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(align);
+  if (!match) return null;
+  const mode = parts[1] ?? 'meet';
+  if (mode !== 'meet' && mode !== 'slice') return null;
+  const sx = dst.width / src.width;
+  const sy = dst.height / src.height;
+  if (mode === 'slice' && Math.abs(sx - sy) > FILTER_TOLERANCE * Math.max(sx, sy)) return null;
+  const scale = Math.min(sx, sy);
+  const tx = dst.x + (dst.width - src.width * scale) * ALIGN_FACTORS[match[1].toLowerCase()];
+  const ty = dst.y + (dst.height - src.height * scale) * ALIGN_FACTORS[match[2].toLowerCase()];
+  return [scale, 0, 0, scale, tx, ty];
+}
 
 function near(a: number, b: number): boolean {
   return Math.abs(a - b) <= FILTER_TOLERANCE;
 }
 
 /** Classifies a `<filter>` node strictly by its `<feColorMatrix values>` numbers (never by id name). */
-function classifyMaskFilter(filterRef: string | undefined, ids: ReadonlyMap<string, PatternNode>): FilterMode | null {
+function classifyMaskFilter(filterRef: string | undefined, ids: ReadonlyMap<string, PatternNode>): MaskFilterSpec | null {
   if (!filterRef) return null;
   const id = URL_REF.exec(filterRef.trim())?.[1];
   const node = id ? ids.get(id) : undefined;
@@ -327,10 +363,25 @@ function classifyMaskFilter(filterRef: string | undefined, ids: ReadonlyMap<stri
   // First three rows must map RGB -> constant white (1, 1, 1) as Poppler's Cairo SVG masks emit.
   const whiteRgb = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   for (let i = 0; i < 15; i++) if (!near(nums[i], whiteRgb[i])) return null;
-  if (near(nums[15], 0) && near(nums[16], 0) && near(nums[17], 0) && near(nums[18], 1) && near(nums[19], 0)) return 'remove-color';
+  if (near(nums[15], 0) && near(nums[16], 0) && near(nums[17], 0) && near(nums[18], 1) && near(nums[19], 0)) return { kind: 'remove-color' };
   const sum = nums[15] + nums[16] + nums[17];
-  if (nums[15] >= 0 && nums[16] >= 0 && nums[17] >= 0 && near(sum, 1) && near(nums[18], 0) && near(nums[19], 0)) return 'luma-to-alpha';
+  if (nums[15] >= 0 && nums[16] >= 0 && nums[17] >= 0 && near(sum, 1) && near(nums[18], 0) && near(nums[19], 0)) {
+    return { kind: 'luma-to-alpha', weights: [nums[15], nums[16], nums[17]] };
+  }
   return null;
+}
+
+function hasUnsupportedMaskNodeAttrs(node: PatternNode): boolean {
+  if ((node.attrs.get('style') ?? '').trim() !== '') return true;
+  if ((node.attrs.get('display') ?? '').trim() === 'none') return true;
+  const vis = (node.attrs.get('visibility') ?? '').trim();
+  if (vis !== '' && vis !== 'visible' && vis !== 'inherit') return true;
+  const op = (node.attrs.get('opacity') ?? '').trim();
+  if (op !== '' && op !== '1') return true;
+  const clip = (node.attrs.get('clip-path') ?? '').trim();
+  if (clip !== '' && clip !== 'none') return true;
+  const mask = (node.attrs.get('mask') ?? '').trim();
+  return mask !== '' && mask !== 'none';
 }
 
 function multiplyAffine(a: AffineMatrix, b: AffineMatrix): AffineMatrix {
@@ -355,18 +406,25 @@ function resolveMaskImage(
   ids: ReadonlyMap<string, PatternNode>,
   transformOf: (value: string) => AffineMatrix,
   ctm: AffineMatrix,
-  lumaToAlpha: boolean,
+  filters: MaskFilterState,
   depth: number
-): { image: PatternNode; transform: AffineMatrix; lumaToAlpha: boolean } | null {
-  if (depth > 8) return null;
+): { image: PatternNode; transform: AffineMatrix; filters: MaskFilterState } | null {
+  if (depth > 8 || hasUnsupportedMaskNodeAttrs(node)) return null;
   const localCtm = node.attrs.has('transform') ? multiplyAffine(ctm, transformOf(node.attrs.get('transform') ?? '')) : ctm;
-  let nextLuma = lumaToAlpha;
+  let nextFilters = filters;
   if (node.attrs.has('filter')) {
     const mode = classifyMaskFilter(node.attrs.get('filter'), ids);
     if (!mode) return null;
-    if (mode === 'luma-to-alpha') nextLuma = true;
+    if (mode.kind === 'remove-color') {
+      // An inner remove-color would erase RGB before an outer luma-to-alpha could read it.
+      if (filters.lumaWeights !== null) return null;
+      nextFilters = { removeColor: true, lumaWeights: null };
+    } else {
+      if (filters.lumaWeights !== null) return null;
+      nextFilters = { removeColor: true, lumaWeights: mode.weights };
+    }
   }
-  if (node.name === 'image') return { image: node, transform: localCtm, lumaToAlpha: nextLuma };
+  if (node.name === 'image') return { image: node, transform: localCtm, filters: nextFilters };
   if (node.name === 'use') {
     const href = (node.attrs.get('href') ?? node.attrs.get('xlink:href') ?? '').trim();
     if (!href.startsWith('#')) return null;
@@ -376,12 +434,43 @@ function resolveMaskImage(
     const y = Number(node.attrs.get('y') ?? '0');
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     const useCtm = x !== 0 || y !== 0 ? multiplyAffine(localCtm, [1, 0, 0, 1, x, y]) : localCtm;
-    return resolveMaskImage(target, ids, transformOf, useCtm, nextLuma, depth + 1);
+    return resolveMaskImage(target, ids, transformOf, useCtm, nextFilters, depth + 1);
   }
   if (node.name === 'g' && node.children.length === 1) {
-    return resolveMaskImage(node.children[0], ids, transformOf, localCtm, nextLuma, depth + 1);
+    return resolveMaskImage(node.children[0], ids, transformOf, localCtm, nextFilters, depth + 1);
   }
   return null;
+}
+
+function isSupportedMaskContainer(maskNode: PatternNode): boolean {
+  if (maskNode.name !== 'mask' || maskNode.children.length !== 1 || hasUnsupportedMaskNodeAttrs(maskNode)) return false;
+  if (maskNode.attrs.get('maskContentUnits')?.trim() === 'objectBoundingBox') return false;
+  const maskType = maskNode.attrs.get('mask-type')?.trim() ?? '';
+  if (maskType !== '' && maskType !== 'luminance') return false;
+  return !maskNode.attrs.has('x') && !maskNode.attrs.has('y') && !maskNode.attrs.has('width') && !maskNode.attrs.has('height');
+}
+
+function bilevelMaskBits(png: DecodedSmallPng, filters: MaskFilterState): Uint8Array | null {
+  const { lumaWeights, removeColor } = filters;
+  const maskBits = new Uint8Array(png.width * png.height);
+  for (let i = 0; i < maskBits.length; i++) {
+    const r = png.rgba[i * 4] / 255;
+    const g = png.rgba[i * 4 + 1] / 255;
+    const b = png.rgba[i * 4 + 2] / 255;
+    const a = png.rgba[i * 4 + 3] / 255;
+    let opacity: number;
+    if (lumaWeights !== null) {
+      if (png.rgba[i * 4 + 3] !== 255) return null;
+      opacity = lumaWeights[0] * r + lumaWeights[1] * g + lumaWeights[2] * b;
+    } else if (removeColor) {
+      opacity = a;
+    } else {
+      opacity = (0.2126 * r + 0.7152 * g + 0.0722 * b) * a;
+    }
+    if (opacity > BILEVEL_EPSILON && opacity < 1 - BILEVEL_EPSILON) return null;
+    maskBits[i] = opacity >= 0.5 ? 1 : 0;
+  }
+  return maskBits;
 }
 
 /**
@@ -393,8 +482,8 @@ export function extractBilevelMaskRects(
   ids: ReadonlyMap<string, PatternNode>,
   transformOf: (value: string) => AffineMatrix
 ): BilevelMaskResult | null {
-  if (maskNode.name !== 'mask' || maskNode.children.length !== 1) return null;
-  const resolved = resolveMaskImage(maskNode.children[0], ids, transformOf, IDENTITY_MATRIX, false, 0);
+  if (!isSupportedMaskContainer(maskNode)) return null;
+  const resolved = resolveMaskImage(maskNode.children[0], ids, transformOf, IDENTITY_MATRIX, { removeColor: false, lumaWeights: null }, 0);
   if (!resolved) return null;
   const href = resolved.image.attrs.get('href') ?? resolved.image.attrs.get('xlink:href') ?? '';
   const png = decodeSmallPngSync(href);
@@ -404,20 +493,14 @@ export function extractBilevelMaskRects(
   const imgW = Number(resolved.image.attrs.get('width') ?? String(png.width));
   const imgH = Number(resolved.image.attrs.get('height') ?? String(png.height));
   if (!Number.isFinite(imgX) || !Number.isFinite(imgY) || !(imgW > 0) || !(imgH > 0)) return null;
-
-  const maskBits = new Uint8Array(png.width * png.height);
-  for (let i = 0; i < maskBits.length; i++) {
-    const r = png.rgba[i * 4] / 255;
-    const g = png.rgba[i * 4 + 1] / 255;
-    const b = png.rgba[i * 4 + 2] / 255;
-    const a = png.rgba[i * 4 + 3] / 255;
-    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    // With luma-to-alpha (and optional remove-color), RGB becomes (1,1,1) and alpha becomes luma; SVG mask multiplies luma(RGB)*alpha = luma.
-    const opacity = resolved.lumaToAlpha ? luma : luma * a;
-    if (opacity > BILEVEL_EPSILON && opacity < 1 - BILEVEL_EPSILON) return null;
-    maskBits[i] = opacity >= 0.5 ? 1 : 0;
-  }
+  const pixelToImg = imagePlacementMatrix(
+    resolved.image.attrs.get('preserveAspectRatio'),
+    { x: imgX, y: imgY, width: imgW, height: imgH },
+    { width: png.width, height: png.height }
+  );
+  if (!pixelToImg) return null;
+  const maskBits = bilevelMaskBits(png, resolved.filters);
+  if (!maskBits) return null;
   const rects = mergeGridRects(png.width, png.height, (x, y) => maskBits[y * png.width + x] === 1);
-  const pixelToImg: AffineMatrix = [imgW / png.width, 0, 0, imgH / png.height, imgX, imgY];
   return { rects, transform: multiplyAffine(resolved.transform, pixelToImg) };
 }

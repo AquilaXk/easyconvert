@@ -254,9 +254,9 @@ const slot = new HelperSlot<LauncherHost>(
 let launchedCount = 0;
 let directCount = 0;
 
-/** Starts the helper if there is none and resolves true once it is ready; false when it is turned off, missing or could not start. */
-export function startSandboxLauncher(): Promise<boolean> {
-  return slot.start();
+/** Starts the helper if there is none and resolves true once it is ready; false when it is turned off, missing or could not start. Pass `{ idleMs: 0 }` to keep a pre-warmed helper pinned across long non-launcher jobs. */
+export function startSandboxLauncher(options?: { idleMs?: number }): Promise<boolean> {
+  return slot.start(options);
 }
 
 /** Ends the helper and the programs it still runs. */

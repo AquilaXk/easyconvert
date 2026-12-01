@@ -308,7 +308,10 @@ export class GradientPaints {
     if (!isOpaqueOver(ramp, reach.from, reach.to)) {
       const span = zeroOpacityOpaqueSpan(ramp, reach.from, reach.to);
       if (span !== null && this.clipToOpaqueSpan(gradient, working, placement, reach, span)) {
-        if (working.rings.length === 0) return [];
+        if (working.rings.length === 0) {
+          this.work.charge(working.work.points);
+          return [];
+        }
         ramp = span.ramp;
       } else if (backdrop !== undefined) {
         ramp = compositeRampOver(ramp, [backdrop.r, backdrop.g, backdrop.b]);
@@ -318,6 +321,10 @@ export class GradientPaints {
     }
     if (reach.solid) {
       const subpaths = working.rings.map(closedRing);
+      const addedVertices = Math.max(0, subpaths.reduce((total, s) => total + s.length, 0) - inputVertices(element));
+      if (addedVertices > this.vertices.remaining) throw refusal(placement.value, 'the steps hold more vertices than the page has left');
+      if (addedVertices > 0) this.vertices.charge(addedVertices);
+      this.work.charge(working.work.points);
       return [withFill(element, subpaths as T['subpaths'], colourAt(ramp, reach.from))];
     }
     const steps = stepsBetween(ramp, reach.from, reach.to, Math.min(MAX_STEPS, Math.max(1, Math.ceil(reach.pixels))));

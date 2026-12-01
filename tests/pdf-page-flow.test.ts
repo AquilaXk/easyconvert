@@ -656,11 +656,25 @@ describe('the DOCX the pages are written as', () => {
     // Positioned tables sit inside a DrawingML wp:anchor textbox with wp:wrapNone (policy 481) so LibreOffice and Word do not wrap body flow around them.
     expect(xml).toContain('<wp:positionH relativeFrom="page"><wp:posOffset>4318000</wp:posOffset></wp:positionH>');
     expect(xml).toContain('<wp:positionV relativeFrom="page"><wp:posOffset>1397000</wp:posOffset></wp:positionV>');
+    expect(xml).toContain('behindDoc="0"');
     expect(xml).toContain('<wp:wrapNone/>');
     expect(xml).toContain('<wps:txbx><w:txbxContent><w:tbl>');
     expect(xml.includes('<w:tblInd')).toBe(false);
     // Anchored on the host paragraph so it adds no gap paragraph and no body-level spacer between text and after.
     expect(xml.slice(0, xml.indexOf('<w:tbl>')).match(/<w:p>/g)).toHaveLength(1);
+  });
+
+  it('slices rowHeights per chunk when a table exceeds MAX_DOCX_TABLE_ROWS', async () => {
+    const cell = { paragraphs: [formatted('r')], colSpan: 1, rowSpan: 1, continuation: false, header: false };
+    const rows = Array.from({ length: 405 }, () => [cell]);
+    const rowHeights = Array.from({ length: 405 }, (_, i) => (i < 400 ? 12 : 25));
+    const table: Block = { type: 'table', rows, columnWidths: [200], bordered: false, rowHeights };
+    const { xml } = await documentXml([table]);
+    const tables = xml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? [];
+    expect(tables).toHaveLength(2);
+    expect(tables[0]).toContain('<w:trHeight w:val="240" w:hRule="exact"/>');
+    expect(tables[1]).toContain('<w:trHeight w:val="500" w:hRule="exact"/>');
+    expect(tables[1]).not.toContain('<w:trHeight w:val="240" w:hRule="exact"/>');
   });
 
   it('writes an inline column break inside a continuing multi-column paragraph and keeps column bottoms separate', async () => {

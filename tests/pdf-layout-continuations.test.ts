@@ -199,6 +199,30 @@ describe('a paragraph that goes on in the next column', () => {
     expect((sameColMerged[0] as ParagraphEntry).paragraph.runs.some((run) => run.columnBreak === true)).toBe(false);
   });
 
+  it('preserves a trailing hyphen before an inline column break instead of splitting a de-hyphenated word across columns', () => {
+    const col1: PageBlock = {
+      kind: 'paragraph',
+      paragraph: paragraphOf([line('the first column ends with a long line about the', 40, 290, 606), line('possible effect of utili-', 40, 290, 620)], 1, 3, false),
+      full: false,
+      columns: 2,
+      band: 1,
+    };
+    const col2: PageBlock = {
+      kind: 'paragraph',
+      paragraph: paragraphOf([line('ties and their adders on the grid.', 320, 570, 100)], 2, 3, false),
+      full: false,
+      columns: 2,
+      band: 1,
+    };
+    const merged = joinContinuations([col1, col2], 'page');
+    expect(merged).toHaveLength(1);
+    const { runs } = (merged[0] as ParagraphEntry).paragraph;
+    const breakIndex = runs.findIndex((run) => run.columnBreak === true);
+    expect(breakIndex).toBeGreaterThan(0);
+    expect(runs[breakIndex - 1].text.endsWith('utili-')).toBe(true);
+    expect(runs[breakIndex + 1].text.startsWith('ties')).toBe(true);
+  });
+
   it('still goes on in fixed-pitch text on a page set by frames without an inline column break: its columns are those of a table of data', () => {
     const texts = [['AK ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK', 'ANCHORAGE AK ANCHORAGE AK ANCHORAGE AK'], ['ANCHORAGE AK ANCHORAGE AK ANCHORAGE.']];
     const blocks = [column(40, 1, texts[0], true), column(320, 2, texts[1].map((text) => text.toLowerCase()), true)];

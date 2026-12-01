@@ -451,6 +451,16 @@ class PartWriter {
     return `<w:tbl>${props}<w:tblGrid>${grid}</w:tblGrid>${rows}</w:tbl>`;
   }
 
+  /** Slices a table to one chunk of rows, preserving the corresponding slice of `rowHeights`. */
+  private tableChunk(table: TableBlock, rows: TableBlock['rows'], rowOffset: number): TableBlock {
+    if (rows === table.rows) return table;
+    return {
+      ...table,
+      rows,
+      ...(table.rowHeights ? { rowHeights: table.rowHeights.slice(rowOffset, rowOffset + rows.length) } : {}),
+    };
+  }
+
   /**
    * A table set at a place on the page inside a DrawingML text box (`wp:anchor` with `wp:wrapNone`): unlike `w:tblpPr`, which always
    * wraps surrounding text in ECMA-376 and LibreOffice Writer, `wp:wrapNone` leaves the body flow untouched.
@@ -463,9 +473,16 @@ class PartWriter {
     const heightPt = table.rowHeights && table.rowHeights.length > 0 ? table.rowHeights.reduce((sum, value) => sum + value, 0) : table.rows.length * DEFAULT_TABLE_ROW_HEIGHT_PT;
     const heightEmu = Math.max(EMU_PER_POINT, Math.round((heightPt + POSITIONED_TABLE_HEIGHT_SLACK_PT) * EMU_PER_POINT));
     const chunks = chunkTableRows(table.rows, MAX_DOCX_TABLE_ROWS);
-    const content = chunks.map((rows) => `${this.tableXml(rows === table.rows ? table : { ...table, rows }, widths)}${this.fillerParagraph()}`).join('');
+    let rowOffset = 0;
+    const content = chunks
+      .map((rows) => {
+        const xml = `${this.tableXml(this.tableChunk(table, rows, rowOffset), widths)}${this.fillerParagraph()}`;
+        rowOffset += rows.length;
+        return xml;
+      })
+      .join('');
     return (
-      `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${drawingId}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">` +
+      `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${drawingId}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">` +
       '<wp:simplePos x="0" y="0"/>' +
       `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(position.x * EMU_PER_POINT)}</wp:posOffset></wp:positionH>` +
       `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round(position.y * EMU_PER_POINT)}</wp:posOffset></wp:positionV>` +
@@ -512,8 +529,11 @@ class PartWriter {
         const pieces: Piece[] = [];
         // The gap the page had above the table is a paragraph of that height, as a table has no space above it of its own.
         if (block.beforePt && !block.position) pieces.push({ carriesSection: false, render: () => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${twips(block.beforePt ?? 0)}" w:lineRule="exact"/></w:pPr></w:p>` });
+        let rowOffset = 0;
         chunks.forEach((rows, chunkIndex) => {
-          pieces.push({ carriesSection: false, render: () => this.tableXml(rows === block.rows ? block : { ...block, rows }) });
+          const chunk = this.tableChunk(block, rows, rowOffset);
+          rowOffset += rows.length;
+          pieces.push({ carriesSection: false, render: () => this.tableXml(chunk) });
           // Two tables never touch, and a container never ends with a table: Word needs a paragraph between and after.
           if (chunkIndex < chunks.length - 1 || nextIsTable || last) {
             pieces.push({ carriesSection: true, render: (sectPr?: string) => this.fillerParagraph(sectPr) });

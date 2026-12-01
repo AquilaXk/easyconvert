@@ -78,7 +78,8 @@ process.on('message', (job: JobRequest) => {
 process.on('disconnect', () => stopSandboxLauncher());
 process.on('exit', () => stopSandboxLauncher());
 // Boot the small launcher helper while this child is freshly started (~60 MB RSS), before large jobs inflate it.
-void startSandboxLauncher()
+// Disable idle eviction (`idleMs: 0`) so a >60 s non-launcher job (e.g. OCR/PDF/sharp) never kills the helper mid-shard.
+void startSandboxLauncher({ idleMs: 0 })
   .catch(() => false)
   .finally(() => {
     process.send?.({ ready: true });

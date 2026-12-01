@@ -225,10 +225,10 @@ export class ParagraphBuilder {
     if (this.lines.length > 0) {
       const hyphen = trailingHyphen(this.tail);
       const startsLower = isLowercase(firstChar(lineText));
-      if (hyphen !== null && startsLower) {
+      if (hyphen !== null && startsLower && !line.columnBreakBefore) {
         this.dropHyphen(hyphen);
       } else if (hyphen !== null) {
-        // A hyphen before a capital letter or a digit is part of the compound ("Anglo-Saxon"): kept, with no space after it.
+        // A hyphen before a capital letter, a digit, or an inline column break is kept, with no space after it.
       } else if (needsSpaceBetween(this.tail, lineText)) {
         this.append(' ');
         const lastRun = this.runs[this.runs.length - 1];

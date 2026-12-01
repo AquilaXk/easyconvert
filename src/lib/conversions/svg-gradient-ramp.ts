@@ -106,8 +106,22 @@ function offsetOfChange(ramp: Ramp, change: number): number {
   return rise > 0 ? before + ((change - ramp.cumulative[low - 1]) / rise) * span : before;
 }
 
+/** The opacity of `ramp` at offset `t`, using pad spread past the first and last stops. */
+function opacityAt(ramp: Ramp, t: number): number {
+  const last = ramp.offsets.length - 1;
+  if (t <= ramp.offsets[0]) return ramp.opacities[0];
+  if (t >= ramp.offsets[last]) return ramp.opacities[last];
+  const k = stopAtOrBefore(ramp, t);
+  if (k < 0) return ramp.opacities[0];
+  if (k >= last) return ramp.opacities[last];
+  const span = ramp.offsets[k + 1] - ramp.offsets[k];
+  const mix = span > 0 && t > ramp.offsets[k] ? Math.min(1, (t - ramp.offsets[k]) / span) : 0;
+  return ramp.opacities[k] + mix * (ramp.opacities[k + 1] - ramp.opacities[k]);
+}
+
 /** Whether every part of the ramp that the offsets `from` to `to` reach is opaque (a stop that is shadowed by the stop at its own offset is not reached). */
 export function isOpaqueOver(ramp: Ramp, from: number, to: number): boolean {
+  if (to <= from) return opacityAt(ramp, from) >= 1;
   const last = ramp.offsets.length - 1;
   if (from < ramp.offsets[0] && ramp.opacities[0] < 1) return false;
   if (to > ramp.offsets[last] && ramp.opacities[last] < 1) return false;
@@ -125,6 +139,12 @@ export function isOpaqueOver(ramp: Ramp, from: number, to: number): boolean {
  * Returns null if any reached stop has intermediate opacity (`0 < opacity < 1`) or if opaque bands are disconnected.
  */
 export function zeroOpacityOpaqueSpan(ramp: Ramp, from: number, to: number): { from: number; to: number; ramp: Ramp } | null {
+  if (to <= from) {
+    const op = opacityAt(ramp, from);
+    if (op === 0) return { from: 1, to: 0, ramp };
+    if (op >= 1) return { from, to, ramp };
+    return null;
+  }
   const last = ramp.offsets.length - 1;
   let opFrom = Infinity;
   let opTo = -Infinity;
@@ -149,10 +169,11 @@ export function zeroOpacityOpaqueSpan(ramp: Ramp, from: number, to: number): { f
   for (let k = 0; k <= last; k++) {
     if (ramp.opacities[k] !== 1) continue;
     const off = ramp.offsets[k];
-    const inSpan = off >= opFrom && off <= opTo;
-    const bracketsStart = k < last && off < opFrom && ramp.offsets[k + 1] > opFrom;
-    const bracketsEnd = k > 0 && ramp.offsets[k - 1] < opTo && off > opTo;
-    if (inSpan || bracketsStart || bracketsEnd) {
+    const leftPad = k === 0 && opFrom < off;
+    const rightPad = k === last && opTo > off;
+    const startsSeg = k < last && ramp.offsets[k + 1] > off && ramp.offsets[k + 1] > opFrom && off < opTo && ramp.opacities[k + 1] === 1;
+    const endsSeg = k > 0 && off > ramp.offsets[k - 1] && off > opFrom && ramp.offsets[k - 1] < opTo && ramp.opacities[k - 1] === 1;
+    if (leftPad || rightPad || startsSeg || endsSeg) {
       opaqueStops.push({ offset: off, rgb: [ramp.channels[k * CHANNELS], ramp.channels[k * CHANNELS + 1], ramp.channels[k * CHANNELS + 2]], opacity: 1 });
     }
   }
