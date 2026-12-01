@@ -27,8 +27,10 @@
  *
  * Glyph names for `cmex10` resolve through the Adobe Glyph List and pdf.js TeX additions
  * (`pdf-glyph-names.ts`, `pdf-glyph-list-pdfjs.ts`, `symbol-font-map.ts`).
- * `Wingdings`, `Wingdings 2`, `Wingdings 3`, and `Webdings` symbol codes resolve through the
- * Unicode 7.0 pictographic tables already in `symbol-font-map.ts` (UTC L2/11-052, L2/12-368).
+ * `Wingdings` (226 glyphs), `Wingdings 2` (220), `Wingdings 3` (211), and `Webdings` (227) use
+ * factual advance-width fingerprints (`hmtx` in 1/1000 em) and GID-to-symbol-byte runs from their
+ * standard TrueType symbol `cmap (3,0)` layout, paired with the Unicode 7.0 pictographic tables
+ * already in `symbol-font-map.ts` (UTC L2/11-052, L2/12-368).
  */
 
 import { SPECIAL_PRIVATE_USE_SYMBOLS } from './pdf-glyph-list-pdfjs';
@@ -44,7 +46,7 @@ const WIDTH_TOLERANCE = 1;
 /** Longest font name accepted (ISO 32000-1 Annex C, 127 bytes). */
 const MAX_NAME_LENGTH = 127;
 const SUBSET_TAG = /^[A-Z]{6}\+/;
-const FONT_NAME_SUFFIX = /(?:regular|mt)$/;
+const FONT_NAME_SUFFIX = /(?:regular|mt)+$/;
 /** First glyph id past .notdef, .null, and nonmarkingreturn. */
 const FIRST_MAPPED_GID = 3;
 const PRIVATE_USE_START = 0xe000;
@@ -150,8 +152,8 @@ const WEBDINGS_SPEC: SymbolOrderSpec = {
     1000, 843, 517, 1000, 1000, 1000, 1000, 428, 605, 1000, 1000, 1000, 1000, 663, 1000, 1000,
     1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
     1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
-    1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1292, 1000, 1000, 1000,
-    1000, 500,
+    1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1292, 1000, 1000,
+    1000, 1000, 500,
   ],
 };
 

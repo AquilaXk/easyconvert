@@ -117,20 +117,24 @@ export function advpMathSymbolTexts(font: GlyphNumberFont, covered?: (code: numb
   if (!isAdvpMathSymbolFont(font.baseFont)) return [];
   if (font.differences === null || font.differences.length > ADVP_MAX_DIFFERENCES) return [];
   if (font.firstChar === null || font.widths === null) return [];
-  const entries: CodeText[] = [];
+  const byCode = new Map<number, string>();
   let code = 0;
   for (const item of font.differences) {
     if (typeof item === 'number') {
-      code = item;
+      code = Number.isInteger(item) ? item : -1;
       continue;
     }
-    const current = code++;
-    if (typeof item !== 'string' || current < 0 || current >= ADVP_SIMPLE_CODES) continue;
-    const slot = ADVP_SLOT_MAP.get(item);
+    const current = code;
+    if (code >= 0) code++;
+    if (typeof item === 'string' && current >= 0 && current < ADVP_SIMPLE_CODES) byCode.set(current, item);
+  }
+  const entries: CodeText[] = [];
+  for (const current of [...byCode.keys()].sort((first, second) => first - second)) {
+    const slot = ADVP_SLOT_MAP.get(byCode.get(current) as string);
     if (slot === undefined || covered?.(current) === true) continue;
     const width = font.widths[current - font.firstChar];
     if (typeof width !== 'number' || !Number.isFinite(width) || Math.abs(width - slot[1]) > ADVP_WIDTH_TOLERANCE) return [];
     entries.push([current, slot[0]]);
   }
-  return entries.sort((first, second) => first[0] - second[0]);
+  return entries;
 }

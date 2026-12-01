@@ -66,7 +66,10 @@ export function linePitch(lines: LayoutLine[]): number {
   }
   const active = proseSteps.length >= MIN_STEPS_FOR_PITCH ? proseSteps : steps;
   if (active.length === 0) return DEFAULT_PITCH_EM * (lines[0]?.size ?? 0);
-  const smallest = Math.min(...active);
+  let smallest = active[0];
+  for (let i = 1; i < active.length; i++) {
+    if (active[i] < smallest) smallest = active[i];
+  }
   const pitch = median(active.filter((step) => step <= PITCH_SPREAD * smallest));
   if (active.length >= MIN_STEPS_FOR_PITCH) return pitch;
   return Math.min(pitch, TYPICAL_LEADING_CAP_EM * (lines[0]?.size ?? pitch));

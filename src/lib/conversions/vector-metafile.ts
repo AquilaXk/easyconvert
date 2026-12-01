@@ -1117,7 +1117,7 @@ function writeCgm(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]
   // VDC integers are 16-bit, so large drawings use a scaled VDC space.
   const deviceOps = planDocument(doc);
   assertEstimatedSize(deviceOps, 'cgm', name.length * 2 + bitmapBytes(bitmaps, 'cgm'));
-  const space = computeLogicalSpace(deviceOps, width, height);
+  const space = computeLogicalSpace(deviceOps, width, height, { bitmaps });
   const elements = cgmPrologue(name, Math.round(width * space.scale), Math.round(height * space.scale));
 
   const meter = new WorkMeter();

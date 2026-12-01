@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { encodeEmf, encodeWmf, readMetafilePage } from '../src/lib/conversions/vector-metafile';
 import { CadGeometryUnavailableError } from '../src/lib/types';
+import { cgmBinaryCellArray, cgmBinaryElements, cgmBinaryName } from './helpers/cgm-binary-oracle';
 import { wmfOraclePlayback, wmfOracleRecords } from './helpers/metafile-oracle';
 
 function lineDrawing(extent: number, strokeWidth = 2): Buffer {
@@ -80,5 +81,24 @@ describe('metafile logical space resolution floor and WMF refinement', () => {
     // Refinement steps down from 14 to 13 (2341 * 13 = 30433 <= 32767)
     expect(parsed.header.aldusInch).toBe(96 * 13);
     expect(parsed.header.aldusInch).toBeLessThan(1440);
+  });
+
+  it('accounts for bitmap region extents in CGM so cell-array VDC coordinates never overflow int16', () => {
+    // doc.width rounds to 32767 (<= 32767), while the raster region x1 rounds up to 32768 (> 32767)
+    const svg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32767.4" height="100" viewBox="0 0 32767.4 100">' +
+        '<rect x="0" y="0" width="32767.4" height="100" fill="#ff0000" opacity="0.5"/>' +
+        '</svg>',
+      'utf-8'
+    );
+    const page = readMetafilePage(svg, 'cgm');
+    expect(page.regions).toHaveLength(1);
+    const cgm = page.write([{ rect: page.regions[0], width: 2, height: 2, rgb: Buffer.alloc(12, 0x80) }]);
+    const elements = cgmBinaryElements(cgm);
+    const cellEl = elements.find((e) => cgmBinaryName(e) === 'CELLARRAY');
+    expect(cellEl).toBeDefined();
+    const cell = cgmBinaryCellArray(cellEl!.parameters);
+    expect(cell.q.x).toBeGreaterThan(32_000);
+    expect(cell.q.x).toBeLessThanOrEqual(32_767);
   });
 });

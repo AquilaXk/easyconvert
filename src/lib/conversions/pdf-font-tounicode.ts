@@ -355,11 +355,13 @@ function mapCompletingSimple(font: SimpleFontDictionary, known: Known): MapBody 
 function simpleFontBody(font: SimpleFontDictionary, numericEntries: CodeText[], known: Known): MapBody | null {
   if (font.hasToUnicode) return mapCompletingSimple(font, known);
   if (!font.text.startsWith('<<') || !font.text.trimEnd().endsWith('>>')) return null;
+  if (isAdvpMathSymbolFont(font.baseFont)) {
+    const advp = advpMathSymbolTexts(font);
+    return advp.length > 0 ? { entries: advp, gaps: [], own: null } : null;
+  }
   if (numericEntries.length > 0) return { entries: numericEntries, gaps: [], own: null };
   const glyphNumbers = glyphNumberTexts(font);
   if (glyphNumbers.length > 0) return { entries: glyphNumbers, gaps: [], own: null };
-  const advp = advpMathSymbolTexts(font);
-  if (advp.length > 0) return { entries: advp, gaps: [], own: null };
   return simpleEntriesBody(type3GlyphTexts(font));
 }
 
