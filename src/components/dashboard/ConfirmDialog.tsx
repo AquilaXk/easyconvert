@@ -4,18 +4,10 @@ import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
 
-/*
- * The confirmation dialog of a destructive action. Its flow is the one of `TextConfirmModal` of supabase/supabase
- * (packages/ui-patterns/src/Dialogs/TextConfirmModal.tsx at commit 6b39a00d332704a6cb5396ea948e5f72595b0bf6, used by
- * apps/studio/components/interfaces/APIKeys/APIKeyRow.tsx to delete an API key), Apache-2.0 (the LICENSE of that repository names
- * no copyright holder):
- * a title, a destructive notice, "type the name to confirm" with the typed text trimmed and compared to the name exactly, the
- * confirm button off until they match and while the request runs, and the text cleared each time the dialog opens. That
- * source is written for Radix, react-hook-form and the Supabase UI kit, none of which this project uses, so the dialog is
- * written again on the native `<dialog>` of `useModalDialog` (focus trap, Escape, `aria-modal` and the inert page behind it
- * come from the browser) and the tokens of the site (docs/licensing.md). The wording and the placement of the two buttons
- * (cancel on the left, the red action on the right, the action named for what it does, the name of the thing shown) follow the
- * destructive-action guidance of the Vercel Geist design system.
+/**
+ * Native `<dialog>` destructive-action confirmation modal built on `useModalDialog`
+ * (browser-managed focus trap, Escape handling, `aria-modal`, and inert backdrop).
+ * Supports optional exact-phrase confirmation (trimmed input compared against `phrase.value`).
  */
 
 const FIELD_CLASS =

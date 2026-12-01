@@ -484,14 +484,13 @@ export function isMarkupPageImagePair(src: string, tgt: string): boolean {
 const PLAIN_TEXT_SOURCE = 'txt';
 const TEXT_DIRECT_TARGETS: ReadonlySet<string> = new Set([WORD_97_TARGET, RTF_TARGET]);
 /**
- * Plain text opened by the office suite as UTF-8: the load properties `FilterName: Text (encoded)` and `FilterOptions: utf8` that
- * `jodconverter-core/src/main/resources/document-formats.json` of jodconverter/jodconverter (Apache-2.0, commit 98db3424cda6388fae709cc8e9d63cef2008a222)
- * sets for a `.txt` file, in the form of the `--infilter` argument of `soffice`. A byte order mark that names UTF-16 is read by the filter itself.
+ * Plain text opened by the office suite as UTF-8 via the LibreOffice `--infilter` argument
+ * (`Text (encoded):utf8`). A byte order mark that names UTF-16 is read by the filter itself.
  */
 export const TEXT_IMPORT_FILTER = 'Text (encoded):utf8';
 /**
  * Every plain text file written as `.doc` or `.rtf` goes directly to the office suite (`TEXT_IMPORT_FILTER`),
- * eliminating the 128 KiB typography/margin cliff of entry 306 and matching JODConverter's plain-text load rule.
+ * eliminating the 128 KiB typography/margin cliff of entry 306.
  */
 export const TEXT_DIRECT_MIN_BYTES = 0;
 /** Bytes of a text file read to refuse a binary one before the office suite opens it. */

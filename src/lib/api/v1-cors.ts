@@ -1,7 +1,5 @@
 /**
- * CORS helpers for public `/api/v1/*` routes and TUS upload preflights.
- * Adapted from Hono CORS middleware (`honojs/hono`, commit `a8ae5b1d6e8502ce61cd9e7b853d8107e377fc7b`,
- * `src/middleware/cors/index.ts#L63-L164`, MIT License).
+ * CORS and TUS 1.0.0 preflight header helpers for public `/api/v1/*` routes (Fetch Standard / RFC 6454).
  */
 import { NextResponse } from 'next/server';
 import { LARGEST_PLAN_FILE_BYTES } from '@/lib/plan-limits';

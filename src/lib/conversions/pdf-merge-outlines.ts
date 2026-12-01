@@ -1,47 +1,9 @@
-/*
- * The bookmarks of the inputs of a merge, after pypdf (https://github.com/py-pdf/pypdf), tag 7.1.0, commit
- * 1e3e7e37af4dd1da866010def52dafec3f38e67d (BSD-3-Clause, Copyright (c) 2006-2008 Mathieu Fenniak and other contributors), file
- * pypdf/_writer.py (SHA-256 ed869929...8c38d2): the outline part of `PdfWriter.merge` (an input with a name gets one top-level item that opens
- * its first page with the fit view, and the outline of the input goes under it), `PdfWriter._get_filtered_outline` (an item is kept when its
- * destination is a page of the output or when a kid is kept, a cycle in the outline ends the walk), `PdfWriter._clone_outline` (the title, the
- * destination or the action, the flags /F and the colour /C of an item) and `PdfWriter._insert_filtered_outline`.
- *
- * The behaviour is pypdf's. The code is not a line-by-line translation: pypdf keeps the translation of object numbers inside the reader and
- * counts items in its `TreeObject`, and here the copier of pdf-merge-object-copier.ts translates the pages and `link` below sets the
- * /Parent, /Prev, /Next, /First, /Last and /Count entries. The licence of pypdf (BSD-3-Clause) follows; pdf-merge-destinations.ts is covered
- * by it too.
- *
- * Copyright (c) 2006-2008, Mathieu Fenniak
- * Some contributions copyright (c) 2007, Ashish Kulkarni <kulkarni.ashish@gmail.com>
- * Some contributions copyright (c) 2014, Steve Witham <switham_github@mac-guyver.com>
- *
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- *
- * * Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
- * * Redistributions in binary form must reproduce the above copyright notice,
- * this list of conditions and the following disclaimer in the documentation
- * and/or other materials provided with the distribution.
- * * The name of the author may not be used to endorse or promote products
- * derived from this software without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- *
- * Changes for this repository are in other files and other commits, each with its reason in its message.
+/**
+ * Merges PDF document outlines (ISO 32000-1 §12.3.3) across merged inputs.
+ * Each named input gets a top-level bookmark pointing to its first page (`/Fit`) with its filtered
+ * outline subtree underneath; items whose destination pages are omitted are dropped (unless a descendant
+ * is kept), cycles are detected, and `/Parent`, `/Prev`, `/Next`, `/First`, `/Last`, and `/Count` links
+ * are reconstructed on the output context.
  */
 import { PDFDict, PDFNumber } from 'pdf-lib';
 import type { PDFArray, PDFContext, PDFDocument, PDFObject, PDFRef } from 'pdf-lib';

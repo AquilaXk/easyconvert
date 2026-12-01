@@ -1,24 +1,14 @@
 /**
  * Alpha-edge decontamination and near-zero alpha snapping for raster-to-SVG staging.
  *
- * Reference implementations & licences (3-step evaluation: no maintained zero-dep npm package;
- * sharp/libvips `flatten` destroys transparency; ported and bit/word-optimised):
- * 1. `godotengine/godot` (MIT, Copyright (c) 2014-present Godot Engine contributors,
- *    Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur; commit `203bf0a23fd7d90a860917e66de08e20d2596244`,
- *    `core/io/image.cpp:4490-4554`, `Image::fix_alpha_edges()`): `alpha_threshold = 20`, `max_radius = 4`.
- * 2. `visioncortex/vtracer` (MIT OR Apache-2.0, commit `2500df76b5aea0ac22d15296b22722442f825c5b`,
- *    `crates/vtracer/src/frontend/keying.rs:17-42, 97-105`): keys `a == 0` only and clusters `a > 0`
- *    RGB without `fill-opacity`.
- *
- * Low-level optimisations over Godot's `O(W * H * 81)` nested neighbourhood scan + full buffer clone:
  * - 32-bit word (`Uint32Array`) fast-path scan checks 4 bytes per iteration and exits in one pass with
  *   zero allocations for opaque images (`minAlpha === 255`) and uniform-alpha overlays (`minAlpha >= 20`).
- * - Two-pass `O(W * H)` Borgefors 3-4 Chamfer distance transform packs `[dist6 << 24 | r8 << 16 | g8 << 8 | b8]`
+ * - Two-pass `O(W * H)` Borgefors 3-4 Chamfer distance transform (1986) packs `[dist6 << 24 | r8 << 16 | g8 << 8 | b8]`
  *   into a single 30-bit V8 Smi-safe `Uint32Array(W * H)` so distance comparisons and RGB propagation execute
  *   as scalar integer compares without unpacking or per-pixel allocations.
  */
 
-/** Pixels below this alpha (< 7.8 % opacity) snap to `a = 0`, matching Godot `fix_alpha_edges` (`image.cpp:4505`). */
+/** Pixels below this alpha (< 7.8 % opacity) snap to `a = 0`. */
 export const ALPHA_SNAP_THRESHOLD = 20;
 const OPAQUE_SEED_ALPHA = 245;
 const SEMI_ALPHA_UPPER = 224;

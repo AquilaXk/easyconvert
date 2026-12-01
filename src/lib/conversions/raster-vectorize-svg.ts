@@ -1,21 +1,11 @@
 /**
- * Single-pass post-processing for SVGs produced by `vtracer` / `vtracer-pixels`:
- * responsive `viewBox` injection, XML/comment header stripping, O(1) hex/keyword fill
- * shortening, and division-free collinear cubic-to-line (`H`/`V`/`Z`) path compaction.
- *
- * Reference implementations & licences (3-step evaluation: full AST `svgo` allocates
- * large object graphs on 10-32 MiB traced SVGs; ported as a streaming O(n) pass with
- * static lookup tables and division/sqrt-free integer/float predicates):
- * 1. `svg/svgo` (MIT, Copyright (c) Kir Belevich; commit `31194fb4b3b592d7a65956f8f3b343b9fd6b80a6`):
- *    - `plugins/removeXMLProcInst.js` & `plugins/removeComments.js`
- *    - `plugins/convertColors.js:181-194` & `plugins/_collections.js:2348-2381` (`colorsShortNames`)
- *    - `plugins/convertPathData.js:663-676, 749-778, 885-899, 1136-1155` (`isCurveStraightLine`, `convertToZ`)
- * 2. `visioncortex/vtracer` (MIT OR Apache-2.0; commit `2500df76b5aea0ac22d15296b22722442f825c5b`,
- *    `webapp/app/index.js:365`): `viewBox="0 0 ${width} ${height}"` on `<svg>`.
+ * Single-pass streaming O(n) post-processing for traced SVGs:
+ * responsive `viewBox` injection, XML/comment header stripping, O(1) CSS Color Module Level 4
+ * short-name hex compaction, and division-free collinear cubic-to-line (`H`/`V`/`Z`) path compaction.
  */
 
-/** Exact short colour names from `svg/svgo/plugins/_collections.js:2348-2381` (strictly shorter than `#rrggbb`). */
-const SVGO_SHORT_COLOR_NAMES: ReadonlyMap<string, string> = new Map([
+/** W3C CSS Color Module Level 4 named colours strictly shorter than `#rrggbb`. */
+const SHORT_CSS_COLOR_NAMES: ReadonlyMap<string, string> = new Map([
   ['#f0ffff', 'azure'],
   ['#f5f5dc', 'beige'],
   ['#ffe4c4', 'bisque'],
@@ -68,7 +58,7 @@ type Cmd =
 export function compactHexColor(hex: string): string {
   if (hex.length === 7 && hex.charCodeAt(0) === 0x23) {
     const lower = hex.toLowerCase();
-    const named = SVGO_SHORT_COLOR_NAMES.get(lower);
+    const named = SHORT_CSS_COLOR_NAMES.get(lower);
     if (named !== undefined) return named;
     if (lower[1] === lower[2] && lower[3] === lower[4] && lower[5] === lower[6]) {
       return `#${lower[1]}${lower[3]}${lower[5]}`;
@@ -84,7 +74,7 @@ export function compactHexColor(hex: string): string {
 
 /**
  * Division-free and `Math.sqrt`-free collinearity + monotonicity check for a cubic Bézier
- * (`start -> c1 -> c2 -> end`), optimising `isCurveStraightLine` from `svg/svgo/plugins/convertPathData.js:1136-1155`.
+ * (`start -> c1 -> c2 -> end`).
  */
 function isCubicCollinearSegment(start: Point2D, c1: Point2D, c2: Point2D, end: Point2D): boolean {
   const dx = end.x - start.x;

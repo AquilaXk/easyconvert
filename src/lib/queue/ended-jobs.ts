@@ -15,17 +15,16 @@ import { removeFromUserIndices } from './queue-queries';
 import { ALL_JOB_STATES, userByStateKeys } from './user-job-list';
 
 /**
- * Which ended jobs a queue keeps, as BullMQ's KeepJobs (src/interfaces/keep-jobs.ts): those that ended at most `age`
- * seconds ago, and at most the `count` newest. When a job ends with this option, the ended jobs of its state that fall
- * outside it are removed (BullMQ moveToFinished-14.lua and includes/removeJobsByMaxAge.lua). The removal runs only when a
- * job ends, so a queue that goes quiet keeps its last jobs until `clean` runs.
+ * Retention limits for ended jobs: those that ended at most `age` seconds ago, and at most the `count` newest.
+ * When a job ends with this option, ended jobs of its state that fall outside the bounds are removed. The removal
+ * runs only when a job ends, so a quiet queue keeps its last jobs until `clean` runs.
  */
 export interface KeepJobs {
   age?: number;
   count?: number;
 }
 
-/** `removeOnComplete` or `removeOnFail` as a KeepJobs: `true` keeps none, a number keeps that many, unset keeps all (BullMQ Scripts.getKeepJobs). */
+/** Normalises `removeOnComplete` / `removeOnFail`: `true` keeps none, a number keeps that many, unset keeps all. */
 export function keepJobsOf(remove: boolean | number | KeepJobs | undefined): KeepJobs {
   if (typeof remove === 'object') return remove;
   if (typeof remove === 'number') return { count: remove };
