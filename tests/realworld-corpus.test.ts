@@ -657,6 +657,60 @@ describe('healthy worker recycling', () => {
     }
   }, POOL_TEST_TIMEOUT_MS);
 
+  it('replaces a healthy job server immediately when its RSS reaches maxWorkerRssBytes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'realworld-rss-recycle-'));
+    const input = path.join(dir, 'tiny.png');
+    fs.writeFileSync(input, PNG_1X1);
+    const env = { ...process.env, REALWORLD_PDFINFO: '', REALWORLD_IDENTIFY: '' };
+    const pool = await JobPool.start({
+      workers: 1,
+      deadlineMs: JOB_DEADLINE_MS,
+      heapMb: HEAP_MB,
+      env,
+      maxJobsPerWorker: 100,
+      maxWorkerRssBytes: 1,
+    });
+    try {
+      const [initialPid] = pool.workerPids;
+      expect(initialPid).toBeGreaterThan(0);
+      const [outcome] = await pool.runAll([{ path: input, name: 'tiny.png', format: 'png', target: 'bmp' }]);
+      expect(outcome.verdict).toBe('ok');
+      expect(pool.workerPids).toHaveLength(1);
+      expect(pool.workerPids[0]).not.toBe(initialPid);
+    } finally {
+      pool.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, POOL_TEST_TIMEOUT_MS);
+
+  it('replaces a job server immediately after a crash verdict so a poisoned slot does not cascade crashes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'realworld-crash-recycle-'));
+    const input = path.join(dir, 'tiny.png');
+    fs.writeFileSync(input, PNG_1X1);
+    const missingReader = path.join(dir, 'missing-identify');
+    const env = { ...process.env, REALWORLD_PDFINFO: '', REALWORLD_IDENTIFY: missingReader };
+    const pool = await JobPool.start({
+      workers: 1,
+      deadlineMs: JOB_DEADLINE_MS,
+      heapMb: HEAP_MB,
+      env,
+      maxJobsPerWorker: 100,
+      maxWorkerRssBytes: 0,
+    });
+    try {
+      const [initialPid] = pool.workerPids;
+      expect(initialPid).toBeGreaterThan(0);
+      const [outcome] = await pool.runAll([{ path: input, name: 'tiny.png', format: 'png', target: 'png' }]);
+      expect(outcome.verdict).toBe('crash');
+      expect(outcome.detail).toContain('reference reader identify cannot run: ENOENT');
+      expect(pool.workerPids).toHaveLength(1);
+      expect(pool.workerPids[0]).not.toBe(initialPid);
+    } finally {
+      pool.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, POOL_TEST_TIMEOUT_MS);
+
   it('ignores empty or non-positive OCR env overrides in poolChildEnv instead of forwarding invalid values', () => {
     const fallback = poolChildEnv({
       workers: 3,

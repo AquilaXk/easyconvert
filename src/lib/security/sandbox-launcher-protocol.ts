@@ -67,6 +67,10 @@ export interface LauncherErrorDetail {
   message: string;
   exitCode?: number | null;
   signal?: NodeJS.Signals | null;
+  /** The Node error code (ENOENT, EACCES, ENOEXEC) of a process that could not be started. */
+  spawnErrorCode?: string;
+  /** The Node errno code (ENOMEM, EMFILE, ENOTDIR, ENAMETOOLONG) of an untyped Error. */
+  errorCode?: string;
   /** Length of the standard output in the payload; the standard error follows it. */
   stdoutBytes?: number;
   timeoutMs?: number;

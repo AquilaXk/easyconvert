@@ -217,6 +217,17 @@ describe('sandbox launcher', () => {
     expect(result.stdout.toString('utf8').trim()).toBe('/');
   });
 
+  it('preserves spawnErrorCode on SandboxedProcessError and errno code on plain spawn errors across the helper', async () => {
+    const missing = await launch('/nonexistent/launcher-binary-check', [], { networkIsolated: false }).catch((err: unknown) => err);
+    expect(missing).toBeInstanceOf(SandboxedProcessError);
+    expect((missing as SandboxedProcessError).spawnErrorCode).toBe('ENOENT');
+
+    const notDir = await launch('/etc/hosts/identify', [], { networkIsolated: false }).catch((err: unknown) => err);
+    expect(notDir).toBeInstanceOf(Error);
+    expect(notDir).not.toBeInstanceOf(SandboxedProcessError);
+    expect((notDir as NodeJS.ErrnoException).code).toBe('ENOTDIR');
+  });
+
   // The interfaces of the network namespace of the process that reads /proc/net/dev (not /sys/class/net, which shows the namespace sysfs was mounted in).
   // Shell built-ins only: /proc/net is a link into /proc/self, and under the /proc rule of policy 208 a forked child
   // (tail, cut) cannot read its own /proc entries, so the shell that the sandbox started reads the file itself.

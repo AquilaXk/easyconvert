@@ -154,13 +154,15 @@ function toError(detail: LauncherErrorDetail, payload: Buffer): Error {
       return new HelperFilesUnavailableError(detail.message);
     case 'process': {
       const stdoutBytes = detail.stdoutBytes ?? 0;
-      return new SandboxedProcessError(
+      const failure = new SandboxedProcessError(
         detail.message,
         detail.exitCode ?? null,
         payload.toString('utf8', stdoutBytes),
         detail.signal ?? null,
         payload.toString('utf8', 0, stdoutBytes)
       );
+      if (detail.spawnErrorCode !== undefined) failure.spawnErrorCode = detail.spawnErrorCode;
+      return failure;
     }
     case 'timeout':
       return new SandboxedTimeoutError(detail.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
@@ -170,8 +172,11 @@ function toError(detail: LauncherErrorDetail, payload: Buffer): Error {
       return new SandboxedMemoryLimitError(detail.limitMb ?? 0, detail.signal ?? undefined);
     case 'unavailable':
       return sandboxUnavailable(detail.message);
-    default:
-      return new Error(detail.message);
+    default: {
+      const err = new Error(detail.message) as NodeJS.ErrnoException;
+      if (detail.errorCode !== undefined) err.code = detail.errorCode;
+      return err;
+    }
   }
 }
 

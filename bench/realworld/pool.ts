@@ -19,6 +19,11 @@ const CHILD_START_TIMEOUT_MS = 120_000;
  * and allocator caches across multi-hundred-job corpus shards without noticeable spawn overhead.
  */
 export const DEFAULT_MAX_JOBS_PER_WORKER = 25;
+/**
+ * Resident set ceiling above which a healthy child is replaced immediately after its job finishes, keeping 3 concurrent
+ * corpus workers well below runner RAM even after single heavy PDF/OCR spikes.
+ */
+export const DEFAULT_MAX_WORKER_RSS_BYTES = 1536 * 1024 * 1024;
 
 export interface PoolOptions {
   workers: number;
@@ -31,6 +36,8 @@ export interface PoolOptions {
   env: NodeJS.ProcessEnv;
   /** Replace healthy workers after this many jobs (`DEFAULT_MAX_JOBS_PER_WORKER` when unset, `0` disables). */
   maxJobsPerWorker?: number;
+  /** Replace healthy workers whose RSS meets or exceeds this many bytes (`DEFAULT_MAX_WORKER_RSS_BYTES` when unset, `0` disables). */
+  maxWorkerRssBytes?: number;
 }
 
 /** Workers of a nightly shard: the 4-vCPU runner minus one (see `workers` in run.ts). */
@@ -307,9 +314,10 @@ export class JobPool {
     }
     const id = this.nextId++;
     const maxJobs = this.options.maxJobsPerWorker ?? DEFAULT_MAX_JOBS_PER_WORKER;
+    const maxRssBytes = this.options.maxWorkerRssBytes ?? DEFAULT_MAX_WORKER_RSS_BYTES;
     return new Promise((resolve) => {
       let settled = false;
-      const finish = (outcome: JobOutcome, broken: boolean): void => {
+      const finish = (outcome: JobOutcome, broken: boolean, rssBytes?: number): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -317,7 +325,8 @@ export class JobPool {
         slot.child.removeListener('message', onMessage);
         slot.child.removeListener('exit', onExit);
         slot.jobs += 1;
-        const recycle = !this.stopped && (broken || (maxJobs > 0 && slot.jobs >= maxJobs));
+        const overRss = maxRssBytes > 0 && rssBytes !== undefined && rssBytes >= maxRssBytes;
+        const recycle = !this.stopped && (broken || overRss || (maxJobs > 0 && slot.jobs >= maxJobs));
         const done = (): void => {
           slot.busy = false;
           resolve(outcome);
@@ -329,7 +338,10 @@ export class JobPool {
         finish({ verdict: 'crash', ms: performance.now() - started, detail: 'job pool stopped' }, false);
       };
       const onMessage = (reply: JobReply): void => {
-        if (reply.id === id) finish(outcomeOf(reply), false);
+        if (reply.id === id) {
+          const outcome = outcomeOf(reply);
+          finish(outcome, outcome.verdict === 'crash', reply.rssBytes);
+        }
       };
       const onExit = (code: number | null, signal: string | null): void => {
         finish({ verdict: 'crash', ms: performance.now() - started, detail: `job server died (code ${code}, signal ${signal})` }, true);

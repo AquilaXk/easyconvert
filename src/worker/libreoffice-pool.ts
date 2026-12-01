@@ -12,13 +12,13 @@ import { assertRegularFileSync, stagedOutputPath } from '../lib/storage/temp-fil
 import { readSandboxOutputIfPresent } from '../lib/security/sandbox-output';
 import { findOfficeOutput, getMimeType, resolveOfficeInputContext } from './worker-output';
 import {
-  executeSandboxedBinary,
   libreOfficeSandboxPipeScope,
   rethrowSandboxUnavailable,
   SandboxedExecutionOptions,
   SandboxedExecutionResult,
   SandboxedTimeoutError,
 } from '../lib/security/process-sandbox';
+import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { EngineUnavailableError } from '../lib/types';
 import {
   ALLOWED_LIBREOFFICE_FILTERS,
@@ -133,6 +133,20 @@ export type SandboxedProcessRunner = (
   args: string[],
   options?: SandboxedExecutionOptions
 ) => Promise<SandboxedExecutionResult>;
+
+/**
+ * Default office runner: starts `soffice` via the small sandbox-launcher helper when ready (so multi-GB workers
+ * do not pay or hit ENOMEM on a large parent fork()) and falls back to executeSandboxedBinary otherwise.
+ * Office conversions write output files under `--outdir`, not stdout (`expectedOutputBytes: 0`).
+ */
+const defaultLibreOfficeExecutor: SandboxedProcessRunner = (binaryPath, args, options = {}) => {
+  const { stdin, ...rest } = options;
+  return launchSandboxedBinary(binaryPath, args, {
+    ...rest,
+    stdin: Buffer.isBuffer(stdin) ? stdin : undefined,
+    expectedOutputBytes: 0,
+  });
+};
 
 export interface LibreOfficeWorker {
   id: string;
@@ -318,8 +332,12 @@ export class LibreOfficePoolManager {
     this.idleShutdownTimeoutMs = options.idleShutdownTimeoutMs ?? LIBREOFFICE_IDLE_SHUTDOWN_TIMEOUT_MS;
     this.sofficePath = options.sofficePath ?? null;
     this.enabled = options.enabled ?? (this.sofficePath !== null);
-    this.executor = options.executor ?? executeSandboxedBinary;
-    this.readinessProbe = options.readinessProbe ?? this.executor === executeSandboxedBinary;
+    this.executor = options.executor ?? defaultLibreOfficeExecutor;
+    this.readinessProbe = options.readinessProbe ?? this.usesDefaultExecutor();
+  }
+
+  private usesDefaultExecutor(): boolean {
+    return this.executor === defaultLibreOfficeExecutor;
   }
 
   private clearIdleTimer(workerId: string): void {
@@ -433,7 +451,7 @@ export class LibreOfficePoolManager {
     };
 
     // Pre-warm user profile if binary is configured and exists or custom executor is set
-    if (this.sofficePath && (fs.existsSync(this.sofficePath) || this.executor !== executeSandboxedBinary)) {
+    if (this.sofficePath && (fs.existsSync(this.sofficePath) || !this.usesDefaultExecutor())) {
       try {
         const warmArgs = [
           '--headless',
@@ -445,7 +463,7 @@ export class LibreOfficePoolManager {
         ];
 
         const pipeScope = libreOfficeSandboxPipeScope(workDir, {
-          usesDefaultExecutor: this.executor === executeSandboxedBinary,
+          usesDefaultExecutor: this.usesDefaultExecutor(),
         });
         await this.executor(
           this.sofficePath,
@@ -548,7 +566,7 @@ export class LibreOfficePoolManager {
       fs.writeFileSync(inputPath, READINESS_PROBE_TEXT);
       try {
         const pipeScope = libreOfficeSandboxPipeScope(workDir, {
-          usesDefaultExecutor: this.executor === executeSandboxedBinary,
+          usesDefaultExecutor: this.usesDefaultExecutor(),
         });
         await this.executor(sofficePath, args, {
           cwd: workDir,
@@ -869,7 +887,7 @@ export class LibreOfficePoolManager {
       throw options.signal.reason || new Error('The operation was aborted');
     }
 
-    if (!this.sofficePath || (!fs.existsSync(this.sofficePath) && this.executor === executeSandboxedBinary)) {
+    if (!this.sofficePath || (!fs.existsSync(this.sofficePath) && this.usesDefaultExecutor())) {
       return null;
     }
 
@@ -907,7 +925,7 @@ export class LibreOfficePoolManager {
 
       const diskBudgetBytes = libreOfficeDiskBudgetBytes(officeInputBytes(inputPath));
       const pipeScope = libreOfficeSandboxPipeScope(jobSubdir, {
-        usesDefaultExecutor: this.executor === executeSandboxedBinary,
+        usesDefaultExecutor: this.usesDefaultExecutor(),
       });
       await runWithDirectoryGrowthWatch(
         { root: jobSubdir, limits: { maxBytes: diskBudgetBytes, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'LibreOffice', callerSignal: options.signal },

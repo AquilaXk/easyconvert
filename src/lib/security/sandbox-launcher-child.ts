@@ -55,7 +55,14 @@ function describe(error: unknown): Described {
     const stdout = capStream(Buffer.from(error.stdout, 'utf8'), ERROR_STREAM_HEAD_BYTES, ERROR_STREAM_TAIL_BYTES);
     const stderr = capStream(Buffer.from(error.stderr, 'utf8'), ERROR_STREAM_HEAD_BYTES, ERROR_STREAM_TAIL_BYTES);
     return {
-      detail: { kind: 'process', message: shortMessage(error.message), exitCode: error.exitCode, signal: error.signal, stdoutBytes: stdout.length },
+      detail: {
+        kind: 'process',
+        message: shortMessage(error.message),
+        exitCode: error.exitCode,
+        signal: error.signal,
+        ...(error.spawnErrorCode !== undefined ? { spawnErrorCode: error.spawnErrorCode } : {}),
+        stdoutBytes: stdout.length,
+      },
       stdout,
       stderr,
     };
@@ -65,7 +72,15 @@ function describe(error: unknown): Described {
   if (error instanceof SandboxedBufferLimitError) return plain({ kind: 'buffer', message: error.message, limitBytes: error.limitBytes, limitKind: error.kind });
   if (error instanceof SandboxedMemoryLimitError) return plain({ kind: 'memory', message: error.message, limitMb: error.limitMb, signal: error.signal });
   if (error instanceof SandboxUnavailableError) return plain({ kind: 'unavailable', message: shortMessage(error.reason) });
-  return plain({ kind: 'other', message: shortMessage(error instanceof Error ? error.message : String(error)) });
+  const errorCode =
+    error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string'
+      ? (error as NodeJS.ErrnoException).code
+      : undefined;
+  return plain({
+    kind: 'other',
+    message: shortMessage(error instanceof Error ? error.message : String(error)),
+    ...(errorCode !== undefined ? { errorCode } : {}),
+  });
 }
 
 function send(header: LauncherReply, ...payload: Buffer[]): void {

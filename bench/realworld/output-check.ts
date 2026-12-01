@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { isFormatCompatibleWithMagicBytes } from '../../src/lib/registry';
-import { SandboxedBufferLimitError, SandboxedProcessError, SandboxedTimeoutError, executeSandboxedBinary } from '../../src/lib/security/process-sandbox';
+import { SandboxedBufferLimitError, SandboxedProcessError, SandboxedTimeoutError } from '../../src/lib/security/process-sandbox';
+import { launchSandboxedBinary } from '../../src/lib/security/sandbox-launcher';
 import { hasExtension, readMtl, readObj, shown, type ObjScan } from './obj-mtl';
 import { wordsOfMarkup } from '../../tests/helpers/palmdb-reader';
 
@@ -200,11 +201,12 @@ function readerFor(target: string, options: OutputCheckOptions): ReferenceReader
 }
 
 /**
- * Runs a reference reader on `file` through executeSandboxedBinary, the runner every converter uses: the reader leads its own process group, the whole
- * group is killed at `timeoutMs`, and stdout and stderr together are held to the runner's default of 50 MB. The gate reads no stdout, and a many-frame
- * image makes `identify` print a line or two per frame, so the cap takes hundreds of thousands of frames to reach. Returns null when the reader exits 0
- * and otherwise why it refused; see readerProblem. A reader that exits 0 while a descendant still holds its stderr is booked as timed out, after the full
- * timeout, as the runner waits for the pipe to close.
+ * Runs a reference reader on `file` through launchSandboxedBinary (which delegates to the small sandbox-launcher helper when ready,
+ * avoiding ENOMEM on Linux fork() from a multi-GB corpus worker, and runs executeSandboxedBinary directly otherwise): the reader leads
+ * its own process group, the whole group is killed at `timeoutMs`, and stdout and stderr together are held to the runner's default of 50 MB.
+ * The gate reads no stdout (expectedOutputBytes: 0), and a many-frame image makes `identify` print a line or two per frame, so the cap takes
+ * hundreds of thousands of frames to reach. Returns null when the reader exits 0 and otherwise why it refused; see readerProblem. A reader
+ * that exits 0 while a descendant still holds its stderr is booked as timed out, after the full timeout, as the runner waits for the pipe to close.
  * The reader runs without the network wrapper (`networkIsolated: false`): the gate reads a local file that the repository's own writer produced, and the
  * wrapper only adds a failure surface, since an `unshare` error would read as the reader's verdict.
  * A killed ImageMagick cannot remove its pixel cache, so that and TMPDIR point into a directory of its own under `workDir`, which this function removes
@@ -215,11 +217,12 @@ function readerFor(target: string, options: OutputCheckOptions): ReferenceReader
 async function runReader(reader: ReferenceReader, file: string, workDir: string, timeoutMs: number): Promise<string | null> {
   const scratch = path.resolve(fs.mkdtempSync(path.join(workDir, 'reader-')));
   try {
-    await executeSandboxedBinary(path.resolve(reader.path), [path.resolve(file)], {
+    await launchSandboxedBinary(path.resolve(reader.path), [path.resolve(file)], {
       timeoutMs,
       env: { MAGICK_TEMPORARY_PATH: scratch, TMPDIR: scratch },
       cwd: scratch,
       networkIsolated: false,
+      expectedOutputBytes: 0,
     });
     return null;
   } catch (error) {

@@ -19,6 +19,7 @@ import { MAX_TOOL_MESSAGE_CHARS, outputProblem } from '../bench/realworld/output
 import { convertCadWithOcct } from '../src/lib/conversions/cad-occt';
 import { MAX_OUTPUT_NAME_CHARS } from '../src/lib/conversions/cad-output-name';
 import { createDeflatedZipBuffer } from '../src/lib/conversions/zip-writer';
+import { sandboxLauncherState, startSandboxLauncher, stopSandboxLauncher } from '../src/lib/security/sandbox-launcher';
 import { ConversionFailedError } from '../src/lib/types';
 import { haveCadConverter } from './helpers/cad-kernel';
 import { mtlMaterials, objFiles, objMaterialAreas } from './helpers/cad-obj-output';
@@ -104,6 +105,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  stopSandboxLauncher();
   fs.rmSync(WORK_DIR, { recursive: true, force: true });
 });
 
@@ -507,6 +509,22 @@ describe('a reference reader that fails', () => {
       `if [ -n "$HTTP_PROXY$HTTPS_PROXY$ALL_PROXY$http_proxy$https_proxy$all_proxy" ]; then echo proxy set >&2; exit 1; fi\nif [ -n '${own}' ] && [ "$(readlink /proc/self/ns/net)" != '${own}' ]; then echo other namespace >&2; exit 1; fi\nexit 0`
     );
     expect(await problemOf(reader)).toBeNull();
+  });
+
+  it('offloads reference readers through the sandbox-launcher helper once ready and preserves ENOENT/ENOTDIR host errors', async () => {
+    expect(await startSandboxLauncher()).toBe(true);
+    const rssSpy = vi.spyOn(process.memoryUsage, 'rss').mockReturnValue(256 * 1024 * 1024);
+    try {
+      const before = sandboxLauncherState().launched;
+      expect(await problemOf(readerScript('launcher-ok-reader', 'exit 0'))).toBeNull();
+      expect(sandboxLauncherState().launched).toBeGreaterThan(before);
+      const missing = path.join(WORK_DIR, 'launcher-missing-reader');
+      await expectCannotRun(problemOf(missing), 'identify', 'ENOENT', missing);
+      await expectCannotRun(problemOf('/etc/hosts/identify'), 'identify', 'ENOTDIR', '/etc/hosts/identify');
+    } finally {
+      rssSpy.mockRestore();
+      stopSandboxLauncher();
+    }
   });
 });
 
