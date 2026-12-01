@@ -1,4 +1,4 @@
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../xml/sax-parser';
 import { DataParseError } from '../types';
 
 /**
@@ -14,7 +14,7 @@ import { DataParseError } from '../types';
  * predefined ones and character references are errors, so nothing is ever expanded here.
  */
 export function assertWellFormedXml(partName: string, xml: string, packageLabel: string): void {
-  const parser = new SaxesParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   parser.on('error', (err) => {
     throw new DataParseError(`Invalid ${packageLabel} package: ${partName} is not well-formed XML (${err.message}).`, {
       line: parser.line,

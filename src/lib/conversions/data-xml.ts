@@ -1,4 +1,4 @@
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../xml/sax-parser';
 import { DataLimitExceededError, DataParseError, DataRepresentationError } from '../types';
 import { MAX_DATA_NESTING_DEPTH, dataObjectKeys, isDataObject, setOwn, type DataObject, type DataValue } from './data-json';
 
@@ -344,7 +344,7 @@ function appendText(parent: XmlElement, text: string): void {
  * throws DataParseError with the line; entity limits throw DataLimitExceededError.
  */
 export function parseXmlDocument(text: string): XmlElement {
-  const parser = new SaxesParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   const expander = new EntityExpander(entityBudget(text.length));
   parser.ENTITIES = new Proxy(parser.ENTITIES, {
     get(target, name, receiver) {

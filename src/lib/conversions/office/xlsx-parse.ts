@@ -1,5 +1,5 @@
 import type { ZipArchiveLike } from '../../archive/zip-archive';
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../../xml/sax-parser';
 import { newRelationshipAllowance, readPartRelationships, type OpcReadOptions } from './opc-parts';
 import { readZipEntryText } from '../zip-entry-reader';
 import { InflateBudget } from '../bounded-inflate';
@@ -550,7 +550,7 @@ function parseWorksheetXml(
   ctx: WorkbookStyleContext,
   budgets: WorkbookBudgets
 ): ParsedWorksheetResult {
-  const parser = new SaxesParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   const hasSheetData = SHEET_DATA_TAG_RE.test(sheetXml);
   const rows: string[][] = [];
   const structuredRows: OfficeWorksheetCell[][] = [];

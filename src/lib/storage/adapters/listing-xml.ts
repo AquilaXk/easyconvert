@@ -1,4 +1,4 @@
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../../xml/sax-parser';
 import { StorageServiceError } from './adapter-interface';
 import { declaresDtd } from './s3';
 
@@ -25,7 +25,7 @@ function walkBoundedXml(xml: string, provider: string, callbacks: XmlWalkCallbac
   if (declaresDtd(xml)) {
     rejectUnsafeXml(provider, 'DTD declarations are not permitted in storage listing XML.');
   }
-  const parser = new SaxesParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   const stack: string[] = [];
   let elementCount = 0;
   let captureBuffer = '';
