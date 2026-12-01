@@ -310,6 +310,23 @@ describe('TOML input against toml-test and tomllib', () => {
     expect(err.name).toBe('DataParseError');
     expect((err as Error & { line?: number }).line).toBe(2);
   });
+
+  it('rejects reopening an implicit super-table after a dotted key defines it', async () => {
+    const invalidDocs = [
+      '[a.b.c]\nx = 1\n[a]\nb.d = 2\n[a.b]\ne = 3\n',
+      '[a.b.c.d]\nx = 1\n[a]\nb.c.e = 2\n[a.b]\nf = 3\n',
+      '[a.b.c.d]\nx = 1\n[a]\nb.c.e = 2\n[a.b.c]\nf = 3\n',
+    ];
+    for (const doc of invalidDocs) {
+      const err = await rejection(convertFile(Buffer.from(doc, 'utf-8'), 'toml', 'json', {}, 'reopen.toml'));
+      expect(err.name).toBe('DataParseError');
+    }
+    const validDoc = '[a.b.c]\nx = 1\n[a]\nb.d = 2\nb.e = 3\n[a.b.f]\ng = 4\n';
+    const result = await convertFile(Buffer.from(validDoc, 'utf-8'), 'toml', 'json', {}, 'ok.toml');
+    expect(JSON.parse(result.buffer.toString('utf-8'))).toEqual({
+      a: { b: { c: { x: 1 }, d: 2, e: 3, f: { g: 4 } } },
+    });
+  });
 });
 
 describe('TOML output', () => {

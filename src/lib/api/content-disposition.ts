@@ -153,6 +153,11 @@ export function parseContentDispositionFilename(header: string | null): string {
     if (cursor >= header.length) break;
 
     const eq = header.indexOf('=', cursor);
+    const nextSemi = header.indexOf(';', cursor);
+    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
+      cursor = nextSemi + 1;
+      continue;
+    }
     if (eq < 0) break;
     const key = header.slice(cursor, eq).trim().toLowerCase();
     const { value, next } = readParamValue(header, eq + 1);

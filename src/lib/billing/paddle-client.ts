@@ -195,12 +195,14 @@ export interface PaddlePortalSessionEntity {
 class PaddleListCollection<T> implements PaddleCollection<T> {
   hasMore = true;
   private nextUrl: string | null;
+  private readonly allowedOrigin: string;
 
   constructor(
     private readonly requestJson: (url: string, method: string, body?: unknown) => Promise<Record<string, unknown>>,
     initialUrl: string
   ) {
     this.nextUrl = initialUrl;
+    this.allowedOrigin = new URL(initialUrl).origin;
   }
 
   async next(): Promise<T[]> {
@@ -208,8 +210,23 @@ class PaddleListCollection<T> implements PaddleCollection<T> {
     const payload = await this.requestJson(this.nextUrl, 'GET');
     const meta = payload.meta as { pagination?: { has_more?: boolean; next?: string | null } } | undefined;
     const pagination = meta?.pagination;
-    this.hasMore = Boolean(pagination?.has_more && pagination?.next);
-    this.nextUrl = this.hasMore && pagination?.next ? pagination.next : null;
+    const candidateNext = pagination?.has_more && typeof pagination.next === 'string' && pagination.next.length > 0 ? pagination.next : null;
+    if (candidateNext !== null) {
+      let resolved: URL;
+      try {
+        resolved = new URL(candidateNext, this.allowedOrigin);
+      } catch {
+        throw new Error('Paddle API returned a malformed pagination URL');
+      }
+      if (resolved.origin !== this.allowedOrigin) {
+        throw new Error('Paddle API pagination URL points to a different origin');
+      }
+      this.hasMore = true;
+      this.nextUrl = resolved.toString();
+    } else {
+      this.hasMore = false;
+      this.nextUrl = null;
+    }
     const rows = Array.isArray(payload.data) ? payload.data : [];
     return rows.map((row) => convertKeysToCamel(row) as T);
   }
@@ -293,11 +310,17 @@ export class Paddle {
 
     const text = await response.text();
     let parsed: Record<string, unknown> = {};
+    let parseFailed = false;
     if (text.length > 0) {
       try {
-        parsed = JSON.parse(text) as Record<string, unknown>;
+        const raw: unknown = JSON.parse(text);
+        if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+          parsed = raw as Record<string, unknown>;
+        } else {
+          parseFailed = true;
+        }
       } catch {
-        parsed = {};
+        parseFailed = true;
       }
     }
 
@@ -313,6 +336,10 @@ export class Paddle {
         },
         retryAfter
       );
+    }
+
+    if (parseFailed) {
+      throw new Error(`Paddle API responded with HTTP ${response.status} and invalid JSON payload`);
     }
 
     return parsed;

@@ -117,6 +117,19 @@ describe('old-style ICNS pictures', () => {
   it('names what a picture-less file lacks', () => {
     expect(() => decodeIcns(icns([{ type: 'info', data: Buffer.from('bplist00') }]))).toThrow(/no picture element/);
   });
+
+  it('ignores non-ARGB ic04/ic05 elements when decoding legacy colour elements alongside them', () => {
+    const file = icns([
+      { type: 'is32', data: colourElement() },
+      { type: 's8mk', data: maskElement() },
+      { type: 'ic04', data: Buffer.from('NOTARGB_MODERN_PAYLOAD') },
+    ]);
+    const picture = decodeIcns(file);
+    expect(picture.kind).toBe('raster');
+    if (picture.kind !== 'raster') return;
+    expect([picture.width, picture.height]).toEqual([SIDE, SIDE]);
+    expect(picture.rgba).toEqual(rgbaBytes(pixels));
+  });
 });
 
 const needsOpenJpeg = skipUnless('the OpenJPEG tools (opj_compress, opj_decompress)', findOpenJpeg() !== null && getOracleToolPath('opj_compress') !== null);

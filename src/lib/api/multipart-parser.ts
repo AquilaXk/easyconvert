@@ -32,13 +32,15 @@ const DEFAULT_MAX_HEADER_PAIRS = 128;
 const MAX_HEADER_BLOCK_BYTES = 64 * 1024;
 const MAX_PREAMBLE_BYTES = 64 * 1024;
 const MAX_BOUNDARY_BYTES = 70;
+const MAX_BOUNDARY_LWSP_BYTES = 1024;
 
 const CRLF = Buffer.from('\r\n');
 const HEADER_END = Buffer.from('\r\n\r\n');
 
 function extractBoundary(contentType: string): string {
-  const lower = contentType.toLowerCase();
-  if (!lower.includes('multipart/form-data')) {
+  const firstSemi = contentType.indexOf(';');
+  const mediaType = (firstSemi >= 0 ? contentType.slice(0, firstSemi) : contentType).trim().toLowerCase();
+  if (mediaType !== 'multipart/form-data') {
     throw new TypeError('Unsupported content type: expected multipart/form-data.');
   }
   const match = /;\s*boundary\s*=\s*(?:"([^"]*)"|([^\s;]*))/i.exec(contentType);
@@ -50,6 +52,28 @@ function extractBoundary(contentType: string): string {
     throw new TypeError('Multipart: Boundary is empty or exceeds RFC 2046 limit.');
   }
   return raw;
+}
+
+/**
+ * Checks whether bytes immediately following a candidate `--<boundary>` form a valid RFC 2046
+ * delimiter terminator (`--` for close-delimiter, or bounded horizontal LWSP followed by `\r\n`).
+ */
+function inspectBoundarySuffix(buf: Buffer, afterPos: number, eof: boolean): 'match' | 'need-more' | 'false-match' {
+  if (afterPos >= buf.length) return eof ? 'false-match' : 'need-more';
+  const first = buf[afterPos];
+  if (first === 0x2d) {
+    if (afterPos + 1 >= buf.length) return eof ? 'false-match' : 'need-more';
+    return buf[afterPos + 1] === 0x2d ? 'match' : 'false-match';
+  }
+  let pos = afterPos;
+  while (pos < buf.length && (buf[pos] === 0x20 || buf[pos] === 0x09)) {
+    pos += 1;
+    if (pos - afterPos > MAX_BOUNDARY_LWSP_BYTES) return 'false-match';
+  }
+  if (pos >= buf.length) return eof ? 'false-match' : 'need-more';
+  if (buf[pos] !== 0x0d) return 'false-match';
+  if (pos + 1 >= buf.length) return eof ? 'false-match' : 'need-more';
+  return buf[pos + 1] === 0x0a ? 'match' : 'false-match';
 }
 
 function decodeRfc5987Value(raw: string): string | undefined {
@@ -296,18 +320,38 @@ export class MultipartStreamParser extends Writable {
     };
   }
 
-  private stepPreamble(): boolean {
+  private stepPreamble(eof: boolean): boolean {
     if (this.buf.length < this.firstDelim.length) return false;
     if (this.buf.subarray(0, this.firstDelim.length).equals(this.firstDelim)) {
-      this.buf = this.buf.subarray(this.firstDelim.length);
-      this.state = 'after-boundary';
-      return true;
+      const verdict = inspectBoundarySuffix(this.buf, this.firstDelim.length, eof);
+      if (verdict === 'need-more') return false;
+      if (verdict === 'match') {
+        this.buf = this.buf.subarray(this.firstDelim.length);
+        this.state = 'after-boundary';
+        return true;
+      }
     }
-    const idx = this.buf.indexOf(this.nextDelim);
-    if (idx >= 0) {
-      this.buf = this.buf.subarray(idx + this.nextDelim.length);
-      this.state = 'after-boundary';
-      return true;
+    let searchFrom = 0;
+    while (searchFrom < this.buf.length) {
+      const idx = this.buf.indexOf(this.nextDelim, searchFrom);
+      if (idx < 0) break;
+      const verdict = inspectBoundarySuffix(this.buf, idx + this.nextDelim.length, eof);
+      if (verdict === 'need-more') {
+        if (idx > 0) {
+          this.preambleBytes += idx;
+          if (this.preambleBytes > MAX_PREAMBLE_BYTES) {
+            throw new TypeError('Multipart: Initial boundary not found within preamble limit.');
+          }
+          this.buf = Buffer.from(this.buf.subarray(idx));
+        }
+        return false;
+      }
+      if (verdict === 'match') {
+        this.buf = this.buf.subarray(idx + this.nextDelim.length);
+        this.state = 'after-boundary';
+        return true;
+      }
+      searchFrom = idx + 1;
     }
     const keep = this.nextDelim.length - 1;
     if (this.buf.length > keep) {
@@ -315,7 +359,7 @@ export class MultipartStreamParser extends Writable {
       if (this.preambleBytes > MAX_PREAMBLE_BYTES) {
         throw new TypeError('Multipart: Initial boundary not found within preamble limit.');
       }
-      this.buf = this.buf.subarray(this.buf.length - keep);
+      this.buf = Buffer.from(this.buf.subarray(this.buf.length - keep));
     }
     return false;
   }
@@ -328,7 +372,12 @@ export class MultipartStreamParser extends Writable {
       return false;
     }
     let pos = 0;
-    while (pos < this.buf.length && (this.buf[pos] === 0x20 || this.buf[pos] === 0x09)) pos += 1;
+    while (pos < this.buf.length && (this.buf[pos] === 0x20 || this.buf[pos] === 0x09)) {
+      pos += 1;
+      if (pos > MAX_BOUNDARY_LWSP_BYTES) {
+        throw new TypeError('Multipart: Malformed delimiter after boundary.');
+      }
+    }
     if (pos + 2 > this.buf.length) return false;
     if (this.buf[pos] === CRLF[0] && this.buf[pos + 1] === CRLF[1]) {
       this.buf = this.buf.subarray(pos + 2);
@@ -339,6 +388,9 @@ export class MultipartStreamParser extends Writable {
   }
 
   private stepHeaders(): boolean {
+    if (this.buf.length >= 2 && this.buf[0] === CRLF[0] && this.buf[1] === CRLF[1]) {
+      throw new TypeError('Multipart part missing Content-Disposition header.');
+    }
     const endIdx = this.buf.indexOf(HEADER_END);
     if (endIdx < 0) {
       if (this.buf.length > MAX_HEADER_BLOCK_BYTES) {
@@ -353,50 +405,64 @@ export class MultipartStreamParser extends Writable {
     return !this.limitHit;
   }
 
-  private async stepBody(): Promise<boolean> {
-    const idx = this.buf.indexOf(this.nextDelim);
-    if (idx >= 0) {
-      const tail = this.buf.subarray(0, idx);
-      this.buf = this.buf.subarray(idx + this.nextDelim.length);
-      if (this.activePart?.kind === 'file') {
-        const wait = this.writeToFileStream(this.activePart.stream, Buffer.from(tail));
-        if (wait) await wait;
-      } else if (this.activePart?.kind === 'field') {
-        this.appendFieldSlice(this.activePart, tail);
+  private async emitBodySlice(slice: Buffer): Promise<void> {
+    if (slice.length === 0) return;
+    if (this.activePart?.kind === 'file') {
+      const wait = this.writeToFileStream(this.activePart.stream, slice);
+      if (wait) await wait;
+    } else if (this.activePart?.kind === 'field') {
+      this.appendFieldSlice(this.activePart, slice);
+    }
+  }
+
+  private async stepBody(eof: boolean): Promise<boolean> {
+    let searchFrom = 0;
+    while (searchFrom < this.buf.length) {
+      const idx = this.buf.indexOf(this.nextDelim, searchFrom);
+      if (idx < 0) break;
+      const verdict = inspectBoundarySuffix(this.buf, idx + this.nextDelim.length, eof);
+      if (verdict === 'need-more') {
+        if (idx > 0) {
+          const prefix = this.buf.subarray(0, idx);
+          this.buf = Buffer.from(this.buf.subarray(idx));
+          await this.emitBodySlice(prefix);
+        }
+        return false;
       }
-      this.finishActivePart();
-      this.state = 'after-boundary';
-      return true;
+      if (verdict === 'match') {
+        const tail = this.buf.subarray(0, idx);
+        this.buf = this.buf.subarray(idx + this.nextDelim.length);
+        await this.emitBodySlice(tail);
+        this.finishActivePart();
+        this.state = 'after-boundary';
+        return true;
+      }
+      searchFrom = idx + 1;
     }
 
     const safeLen = this.buf.length - (this.nextDelim.length - 1);
     if (safeLen > 0) {
-      const safeSlice = Buffer.from(this.buf.subarray(0, safeLen));
-      this.buf = this.buf.subarray(safeLen);
-      if (this.activePart?.kind === 'file') {
-        const wait = this.writeToFileStream(this.activePart.stream, safeSlice);
-        if (wait) await wait;
-      } else if (this.activePart?.kind === 'field') {
-        this.appendFieldSlice(this.activePart, safeSlice);
-      }
+      const safeSlice = this.buf.subarray(0, safeLen);
+      this.buf = Buffer.from(this.buf.subarray(safeLen));
+      await this.emitBodySlice(safeSlice);
     }
     return false;
   }
 
-  private async drain(): Promise<void> {
+  private async drain(eof: boolean): Promise<void> {
     while (!this.destroyed && !this.limitHit) {
       if (this.state === 'epilogue') {
         this.buf = Buffer.alloc(0);
         return;
       }
       if (this.state === 'preamble') {
-        if (!this.stepPreamble()) return;
+        if (!this.stepPreamble(eof)) return;
       } else if (this.state === 'after-boundary') {
         if (!this.stepAfterBoundary()) return;
       } else if (this.state === 'headers') {
         if (!this.stepHeaders()) return;
       } else if (this.state === 'body') {
-        if (!(await this.stepBody())) return;
+        if (!(await this.stepBody(eof))) return;
       }
     }
   }
@@ -408,7 +474,7 @@ export class MultipartStreamParser extends Writable {
     }
     const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     this.buf = this.buf.length === 0 ? piece : Buffer.concat([this.buf, piece]);
-    this.drain().then(
+    this.drain(false).then(
       () => callback(),
       (err: unknown) => callback(err instanceof Error ? err : new Error(String(err)))
     );
@@ -419,17 +485,26 @@ export class MultipartStreamParser extends Writable {
       callback();
       return;
     }
-    if (this.state === 'after-boundary' && this.buf.length >= 2 && this.buf[0] === 0x2d && this.buf[1] === 0x2d) {
-      this.state = 'epilogue';
-      callback();
-      return;
-    }
-    if (this.activePart?.kind === 'file') {
-      this.activePart.stream.truncated = true;
-      this.activePart.stream.end();
-      this.activePart = null;
-    }
-    callback(new TypeError('Unexpected end of multipart data.'));
+    this.drain(true).then(
+      () => {
+        if (this.limitHit || this.state === 'epilogue') {
+          callback();
+          return;
+        }
+        if (this.state === 'after-boundary' && this.buf.length >= 2 && this.buf[0] === 0x2d && this.buf[1] === 0x2d) {
+          this.state = 'epilogue';
+          callback();
+          return;
+        }
+        if (this.activePart?.kind === 'file') {
+          this.activePart.stream.truncated = true;
+          this.activePart.stream.end();
+          this.activePart = null;
+        }
+        callback(new TypeError('Unexpected end of multipart data.'));
+      },
+      (err: unknown) => callback(err instanceof Error ? err : new Error(String(err)))
+    );
   }
 
   override _destroy(err: Error | null, callback: (error?: Error | null) => void): void {

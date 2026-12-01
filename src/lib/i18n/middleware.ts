@@ -71,6 +71,20 @@ function withLocaleHeaders(request: NextRequest, locale: string): Headers {
   return headers;
 }
 
+function withoutLocaleHeader(request: NextRequest): Headers {
+  const headers = new Headers(request.headers);
+  headers.delete(INTL_LOCALE_HEADER);
+  return headers;
+}
+
+function buildSameOriginUrl(request: NextRequest, pathname: string) {
+  const target = request.nextUrl.clone();
+  // Collapse multiple leading slashes so `/en//evil.com` can never turn into a protocol-relative redirect.
+  const safePath = pathname.replace(/^\/+/, '/');
+  target.pathname = safePath.startsWith('/') ? safePath : `/${safePath}`;
+  return target;
+}
+
 function isMalformedPercentEncoding(pathname: string): boolean {
   try {
     decodeURI(pathname);
@@ -87,10 +101,9 @@ export default function createIntlMiddleware<const Locales extends readonly stri
 
   return function handleIntlRequest(request: NextRequest): NextResponse {
     const pathname = request.nextUrl.pathname;
-    const search = request.nextUrl.search;
 
     if (isMalformedPercentEncoding(pathname)) {
-      return NextResponse.next({ request: { headers: new Headers(request.headers) } });
+      return NextResponse.next({ request: { headers: withoutLocaleHeader(request) } });
     }
 
     const [, firstSegment = '', ...restSegments] = pathname.split('/');
@@ -100,12 +113,12 @@ export default function createIntlMiddleware<const Locales extends readonly stri
       const strippedPath = restSegments.length > 0 ? `/${restSegments.join('/')}` : '/';
 
       if (prefixMode === 'as-needed' && matchedLocale === config.defaultLocale) {
-        return NextResponse.redirect(new URL(`${strippedPath}${search}`, request.url), HTTP_TEMPORARY_REDIRECT);
+        return NextResponse.redirect(buildSameOriginUrl(request, strippedPath), HTTP_TEMPORARY_REDIRECT);
       }
 
       if (firstSegment !== matchedLocale) {
         const canonicalPath = restSegments.length > 0 ? `/${matchedLocale}/${restSegments.join('/')}` : `/${matchedLocale}`;
-        return NextResponse.redirect(new URL(`${canonicalPath}${search}`, request.url), HTTP_TEMPORARY_REDIRECT);
+        return NextResponse.redirect(buildSameOriginUrl(request, canonicalPath), HTTP_TEMPORARY_REDIRECT);
       }
 
       return NextResponse.next({ request: { headers: withLocaleHeaders(request, matchedLocale) } });
@@ -115,10 +128,10 @@ export default function createIntlMiddleware<const Locales extends readonly stri
     const prefixedPath = pathname === '/' ? `/${locale}` : `/${locale}${pathname}`;
 
     if (prefixMode === 'always' || locale !== config.defaultLocale) {
-      return NextResponse.redirect(new URL(`${prefixedPath}${search}`, request.url), HTTP_TEMPORARY_REDIRECT);
+      return NextResponse.redirect(buildSameOriginUrl(request, prefixedPath), HTTP_TEMPORARY_REDIRECT);
     }
 
-    return NextResponse.rewrite(new URL(`${prefixedPath}${search}`, request.url), {
+    return NextResponse.rewrite(buildSameOriginUrl(request, prefixedPath), {
       request: { headers: withLocaleHeaders(request, locale) },
     });
   };

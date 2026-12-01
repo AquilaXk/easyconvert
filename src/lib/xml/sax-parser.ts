@@ -1,8 +1,9 @@
 /**
  * Clean-room W3C XML 1.0 (Fifth Edition) and Namespaces in XML 1.0 (Third Edition)
- * single-pass SAX parser. Enforces XML 1.0 well-formedness, Char/Name validity,
- * line-ending and attribute-value normalization, and namespace prefix resolution without
- * external DTD loading.
+ * incremental streaming SAX parser. Enforces XML 1.0 well-formedness, Char/Name/NCName
+ * validity, line-ending and attribute-value normalization, and namespace prefix resolution
+ * without external DTD loading. Parses chunks incrementally in `write()` while tracking exact
+ * raw input offsets (`position`) so callers can switch to fast-path tail scanners mid-stream.
  */
 
 export interface XmlSaxOptions {
@@ -44,13 +45,15 @@ export interface XmlSaxProcessingInstruction {
 const XML_NS_URI = 'http://www.w3.org/XML/1998/namespace';
 const XMLNS_NS_URI = 'http://www.w3.org/2000/xmlns/';
 
-const DEFAULT_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-};
+const DEFAULT_ENTITIES: Readonly<Record<string, string>> = Object.freeze(
+  Object.assign(Object.create(null) as Record<string, string>, {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+  })
+);
 
 function isXmlWhitespace(code: number): boolean {
   return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -63,10 +66,10 @@ function isValidXmlChar(cp: number): boolean {
   return cp >= 0x10000 && cp <= 0x10ffff;
 }
 
-function isNameStartChar(cp: number): boolean {
+function isNcNameStartChar(cp: number): boolean {
   if (cp >= 0x41 && cp <= 0x5a) return true;
   if (cp >= 0x61 && cp <= 0x7a) return true;
-  if (cp === 0x5f || cp === 0x3a) return true;
+  if (cp === 0x5f) return true;
   if (cp < 0xc0) return false;
   if (cp <= 0xd6 || (cp >= 0xd8 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0x2ff)) return true;
   if ((cp >= 0x370 && cp <= 0x37d) || (cp >= 0x37f && cp <= 0x1fff)) return true;
@@ -76,10 +79,27 @@ function isNameStartChar(cp: number): boolean {
   return cp >= 0x10000 && cp <= 0xeffff;
 }
 
+function isNameStartChar(cp: number): boolean {
+  return cp === 0x3a || isNcNameStartChar(cp);
+}
+
 function isNameChar(cp: number): boolean {
   if (isNameStartChar(cp)) return true;
   if (cp === 0x2d || cp === 0x2e || (cp >= 0x30 && cp <= 0x39) || cp === 0xb7) return true;
   return (cp >= 0x0300 && cp <= 0x036f) || cp === 0x203f || cp === 0x2040;
+}
+
+function isValidEntityName(name: string): boolean {
+  if (name.length === 0) return false;
+  const first = name.codePointAt(0)!;
+  if (!isNameStartChar(first)) return false;
+  let i = first > 0xffff ? 2 : 1;
+  while (i < name.length) {
+    const cp = name.codePointAt(i)!;
+    if (!isNameChar(cp)) return false;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return true;
 }
 
 function validateXmlChars(str: string): number {
@@ -108,12 +128,109 @@ function normalizeLineEndings(str: string): string {
   return str.replace(/\r\n?/g, '\n');
 }
 
+function normalizeAttrWhitespace(str: string): string {
+  const lf = normalizeLineEndings(str);
+  return lf.includes('\t') || lf.includes('\n') ? lf.replace(/[\t\n]/g, ' ') : lf;
+}
+
 function splitQName(name: string): { prefix: string; local: string } | null {
   const firstColon = name.indexOf(':');
-  if (firstColon === -1) return { prefix: '', local: name };
+  if (firstColon === -1) {
+    return isNcNameStartChar(name.codePointAt(0)!) ? { prefix: '', local: name } : null;
+  }
   if (firstColon === 0 || firstColon === name.length - 1) return null;
   if (name.indexOf(':', firstColon + 1) !== -1) return null;
-  return { prefix: name.slice(0, firstColon), local: name.slice(firstColon + 1) };
+  const prefix = name.slice(0, firstColon);
+  const local = name.slice(firstColon + 1);
+  if (!isNcNameStartChar(prefix.codePointAt(0)!) || !isNcNameStartChar(local.codePointAt(0)!)) {
+    return null;
+  }
+  return { prefix, local };
+}
+
+/** Finds the closing `>` of a start tag outside single/double quotes, or -1 if incomplete. */
+function findStartTagEnd(src: string, tagStart: number): number {
+  let quote = 0;
+  for (let i = tagStart + 1; i < src.length; i += 1) {
+    const code = src.charCodeAt(i);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      else if (code === 0x3c) return i; // illegal '<' inside attribute triggers immediate parse error
+    } else if (code === 0x22 || code === 0x27) {
+      quote = code;
+    } else if (code === 0x3e) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Finds the closing `>` of a DOCTYPE declaration outside quotes, comments, and `[...]` subset, or -1 if incomplete. */
+function findDoctypeEnd(src: string, startAfterKeyword: number): number {
+  let inSubset = false;
+  let quote = 0;
+  let i = startAfterKeyword;
+  while (i < src.length) {
+    const code = src.charCodeAt(i);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      i += 1;
+      continue;
+    }
+    if (inSubset && code === 0x3c && src.startsWith('<!--', i)) {
+      const endC = src.indexOf('-->', i + 4);
+      if (endC === -1) return -1;
+      i = endC + 3;
+      continue;
+    }
+    if (inSubset && code === 0x3c && src.startsWith('<?', i)) {
+      const endPi = src.indexOf('?>', i + 2);
+      if (endPi === -1) return -1;
+      i = endPi + 2;
+      continue;
+    }
+    if (code === 0x22 || code === 0x27) {
+      quote = code;
+    } else if (code === 0x5b && !inSubset) {
+      inSubset = true;
+    } else if (code === 0x5d && inSubset) {
+      inSubset = false;
+    } else if (code === 0x3e && !inSubset) {
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/** Computes a safe text slice end before `<` or chunk-boundary splits (`&ref`, `]]>`, `\r`, surrogate). */
+function computeSafeTextEnd(src: string, start: number, eof: boolean): number {
+  const lt = src.indexOf('<', start);
+  if (lt !== -1) return lt;
+  if (eof) return src.length;
+
+  let end = src.length;
+  // Hold back an unterminated entity reference at chunk tail.
+  const lastAmp = src.lastIndexOf('&', end - 1);
+  if (lastAmp >= start && src.indexOf(';', lastAmp + 1) === -1) {
+    end = lastAmp;
+  }
+  // Hold back trailing ']' / ']]' so ']]>' split across chunks is caught.
+  while (end > start && src.charCodeAt(end - 1) === 0x5d) {
+    end -= 1;
+  }
+  // Hold back trailing '\r' so '\r\n' split across chunks normalizes as one LF.
+  if (end > start && src.charCodeAt(end - 1) === 0x0d) {
+    end -= 1;
+  }
+  // Hold back trailing high surrogate so astral pairs split across chunks validate intact.
+  if (end > start) {
+    const tail = src.charCodeAt(end - 1);
+    if (tail >= 0xd800 && tail <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return end;
 }
 
 interface RawAttr {
@@ -139,20 +256,27 @@ type EventHandlerMap = {
   end?: () => void;
 };
 
+const ROOT_NS_SCOPE: Record<string, string> = Object.freeze(
+  Object.assign(Object.create(null) as Record<string, string>, { '': '' })
+);
+
 export class XmlSaxParser<TNs extends boolean = false> {
   line = 1;
   column = 0;
-  ENTITIES: Record<string, string> = { ...DEFAULT_ENTITIES };
+  ENTITIES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, DEFAULT_ENTITIES);
 
   private readonly xmlns: boolean;
   private readonly forceXMLVersion: boolean;
   private readonly handlers: EventHandlerMap = {};
-  private chunks: string[] = [];
 
-  private text = '';
-  private len = 0;
+  private buf = '';
   private pos = 0;
+  private baseOffset = 0;
   private nextNl = -1;
+  private nextCr = -1;
+  private pendingCr = false;
+  private started = false;
+  private hadBom = false;
   private stack: OpenElement[] = [];
   private sawRoot = false;
   private closedRoot = false;
@@ -166,7 +290,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
   }
 
   get position(): number {
-    return this.pos;
+    return this.baseOffset + this.pos;
   }
 
   get tags(): readonly { name: string }[] {
@@ -185,32 +309,87 @@ export class XmlSaxParser<TNs extends boolean = false> {
   }
 
   write(chunk: string): this {
-    if (chunk.length > 0) this.chunks.push(chunk);
+    if (this.hadError || chunk.length === 0) return this;
+    this.buf = this.buf.length === 0 ? chunk : this.buf + chunk;
+    this.refreshLineIndex();
+    this.pump(false);
+    this.compactBuffer();
     return this;
   }
 
   close(): this {
-    const raw = this.chunks.length === 1 ? this.chunks[0] : this.chunks.join('');
-    this.chunks = [];
-    this.parseDocument(raw);
+    if (this.hadError) return this;
+    this.refreshLineIndex();
+    this.pump(true);
+    this.compactBuffer();
+    if (this.hadError) return this;
+    if (this.stack.length > 0) {
+      this.emitError(`unclosed tag <${this.stack[this.stack.length - 1].name}>`);
+      return this;
+    }
+    if (!this.sawRoot) {
+      this.emitError('document must contain a root element');
+      return this;
+    }
+    this.handlers.end?.();
     return this;
   }
 
-  private advancePos(to: number): void {
-    const src = this.text;
-    if (this.nextNl === -1 || this.nextNl >= to) {
+  private refreshLineIndex(): void {
+    this.nextNl = this.buf.indexOf('\n', this.pos);
+    this.nextCr = this.buf.indexOf('\r', this.pos);
+  }
+
+  private compactBuffer(): void {
+    if (this.pos === 0) return;
+    this.baseOffset += this.pos;
+    this.buf = this.pos >= this.buf.length ? '' : this.buf.slice(this.pos);
+    this.pos = 0;
+    this.nextNl = -1;
+    this.nextCr = -1;
+  }
+
+  private advance(to: number): void {
+    if (to <= this.pos) return;
+    const src = this.buf;
+    const fast =
+      !this.pendingCr &&
+      (this.nextNl === -1 || this.nextNl >= to) &&
+      (this.nextCr === -1 || this.nextCr >= to);
+    if (fast) {
       this.column += to - this.pos;
       this.pos = to;
       return;
     }
-    let lastNl = this.nextNl;
-    while (this.nextNl !== -1 && this.nextNl < to) {
-      this.line += 1;
-      lastNl = this.nextNl;
-      this.nextNl = src.indexOf('\n', this.nextNl + 1);
+
+    let i = this.pos;
+    if (this.pendingCr && i < to) {
+      this.pendingCr = false;
+      if (src.charCodeAt(i) === 0x0a) i += 1;
     }
-    this.column = to - lastNl - 1;
+    while (i < to) {
+      const code = src.charCodeAt(i);
+      if (code === 0x0a) {
+        this.line += 1;
+        this.column = 0;
+        i += 1;
+      } else if (code === 0x0d) {
+        this.line += 1;
+        this.column = 0;
+        if (i + 1 < to && src.charCodeAt(i + 1) === 0x0a) {
+          i += 2;
+        } else {
+          if (i + 1 === to) this.pendingCr = true;
+          i += 1;
+        }
+      } else {
+        this.column += 1;
+        i += 1;
+      }
+    }
     this.pos = to;
+    if (this.nextNl !== -1 && this.nextNl < to) this.nextNl = src.indexOf('\n', to);
+    if (this.nextCr !== -1 && this.nextCr < to) this.nextCr = src.indexOf('\r', to);
   }
 
   private emitError(message: string): void {
@@ -223,48 +402,50 @@ export class XmlSaxParser<TNs extends boolean = false> {
     throw err;
   }
 
-  private skipWs(): boolean {
-    const start = this.pos;
-    while (this.pos < this.len && isXmlWhitespace(this.text.charCodeAt(this.pos))) {
-      if (this.text.charCodeAt(this.pos) === 0x0a) {
-        this.line += 1;
-        this.column = 0;
-      } else {
-        this.column += 1;
-      }
-      this.pos += 1;
-    }
-    return this.pos > start;
+  private validateSlice(slice: string, sliceStart: number): boolean {
+    const bad = validateXmlChars(slice);
+    if (bad === -1) return true;
+    this.advance(sliceStart + bad);
+    const cp = slice.codePointAt(bad)!;
+    this.emitError(`disallowed XML 1.0 character U+${cp.toString(16).toUpperCase().padStart(4, '0')}`);
+    return false;
   }
 
-  private readName(): string | null {
-    if (this.pos >= this.len) return null;
+  private skipWs(limit: number): boolean {
     const start = this.pos;
-    const firstCp = this.text.codePointAt(this.pos)!;
+    let i = start;
+    while (i < limit && isXmlWhitespace(this.buf.charCodeAt(i))) i += 1;
+    if (i > start) {
+      this.advance(i);
+      return true;
+    }
+    return false;
+  }
+
+  private readName(limit: number): string | null {
+    if (this.pos >= limit) return null;
+    const start = this.pos;
+    const firstCp = this.buf.codePointAt(this.pos)!;
     if (!isNameStartChar(firstCp)) return null;
-    const firstStep = firstCp > 0xffff ? 2 : 1;
-    this.pos += firstStep;
-    this.column += firstStep;
-    while (this.pos < this.len) {
-      const cp = this.text.codePointAt(this.pos)!;
+    let i = start + (firstCp > 0xffff ? 2 : 1);
+    while (i < limit) {
+      const cp = this.buf.codePointAt(i)!;
       if (!isNameChar(cp)) break;
-      const step = cp > 0xffff ? 2 : 1;
-      this.pos += step;
-      this.column += step;
+      i += cp > 0xffff ? 2 : 1;
     }
-    return this.text.slice(start, this.pos);
+    this.advance(i);
+    return this.buf.slice(start, i);
   }
 
-  private decodeReference(isAttr: boolean): string {
-    // Assumes this.text[this.pos] === '&'
-    const semi = this.text.indexOf(';', this.pos + 1);
-    if (semi === -1) {
+  private decodeReference(boundEnd: number, isAttr: boolean): string {
+    // Assumes this.buf[this.pos] === '&'
+    const semi = this.buf.indexOf(';', this.pos + 1);
+    if (semi === -1 || semi >= boundEnd) {
       this.emitError('unterminated entity reference');
-      this.advancePos(this.len);
       return '';
     }
-    const ref = this.text.slice(this.pos + 1, semi);
-    this.advancePos(semi + 1);
+    const ref = this.buf.slice(this.pos + 1, semi);
+    this.advance(semi + 1);
     if (ref.length === 0) {
       this.emitError('empty entity reference');
       return '';
@@ -284,15 +465,14 @@ export class XmlSaxParser<TNs extends boolean = false> {
       }
       return String.fromCodePoint(cp);
     }
-    const firstCp = ref.codePointAt(0)!;
-    if (!isNameStartChar(firstCp)) {
+    if (!isValidEntityName(ref)) {
       this.emitError(`invalid entity name "${ref}"`);
       return '';
     }
     const resolved = Object.prototype.hasOwnProperty.call(DEFAULT_ENTITIES, ref)
       ? DEFAULT_ENTITIES[ref]
       : this.ENTITIES[ref];
-    if (resolved === undefined) {
+    if (typeof resolved !== 'string') {
       this.emitError(`undefined entity: ${ref}`);
       return '';
     }
@@ -304,39 +484,39 @@ export class XmlSaxParser<TNs extends boolean = false> {
     return isAttr ? normalized.replace(/[\t\n\r]/g, ' ') : normalized;
   }
 
-  private parseAttributeValue(): string {
-    if (this.pos >= this.len) {
+  private parseAttributeValue(limit: number): string {
+    if (this.pos >= limit) {
       this.emitError('unquoted attribute value');
       return '';
     }
-    const quote = this.text.charCodeAt(this.pos);
+    const quote = this.buf.charCodeAt(this.pos);
     if (quote !== 0x22 && quote !== 0x27) {
       this.emitError('attribute value must be quoted');
       return '';
     }
     const quoteChar = quote === 0x22 ? '"' : "'";
-    this.pos += 1;
-    this.column += 1;
+    this.advance(this.pos + 1);
 
-    const qIdx = this.text.indexOf(quoteChar, this.pos);
-    if (qIdx === -1) {
-      this.advancePos(this.len);
+    const qIdx = this.buf.indexOf(quoteChar, this.pos);
+    if (qIdx === -1 || qIdx >= limit) {
+      this.advance(limit);
       this.emitError('unterminated attribute value');
       return '';
     }
 
-    const raw = this.text.slice(this.pos, qIdx);
+    const raw = this.buf.slice(this.pos, qIdx);
     const ltRel = raw.indexOf('<');
     if (ltRel !== -1) {
-      this.advancePos(this.pos + ltRel);
+      this.advance(this.pos + ltRel);
       this.emitError('unexpected "<" inside attribute value');
       return '';
     }
+    if (!this.validateSlice(raw, this.pos)) return '';
 
     const firstAmp = raw.indexOf('&');
     if (firstAmp === -1) {
-      this.advancePos(qIdx + 1);
-      return raw.includes('\t') || raw.includes('\n') ? raw.replace(/[\t\n]/g, ' ') : raw;
+      this.advance(qIdx + 1);
+      return normalizeAttrWhitespace(raw);
     }
 
     let out = '';
@@ -347,18 +527,18 @@ export class XmlSaxParser<TNs extends boolean = false> {
       const stopRel = ampRel === -1 ? raw.length : ampRel;
       if (stopRel > rel) {
         const segment = raw.slice(rel, stopRel);
-        this.advancePos(basePos + stopRel);
-        out += segment.includes('\t') || segment.includes('\n') ? segment.replace(/[\t\n]/g, ' ') : segment;
+        this.advance(basePos + stopRel);
+        out += normalizeAttrWhitespace(segment);
       }
       if (ampRel !== -1) {
-        out += this.decodeReference(true);
+        out += this.decodeReference(qIdx, true);
         rel = this.pos - basePos;
       } else {
         rel = raw.length;
       }
     }
     if (!this.hadError) {
-      this.advancePos(qIdx + 1);
+      this.advance(qIdx + 1);
     }
     return out;
   }
@@ -368,9 +548,10 @@ export class XmlSaxParser<TNs extends boolean = false> {
       this.emitError('XML declaration is only allowed at the start of the document');
       return;
     }
+    const normalized = normalizeLineEndings(body);
     const match =
       /^[ \t\n]+version[ \t\n]*=[ \t\n]*(?:"([^"]*)"|'([^']*)')(?:[ \t\n]+encoding[ \t\n]*=[ \t\n]*(?:"([A-Za-z][A-Za-z0-9._-]*)"|'([A-Za-z][A-Za-z0-9._-]*)'))?(?:[ \t\n]+standalone[ \t\n]*=[ \t\n]*(?:"(yes|no)"|'(yes|no)'))?[ \t\n]*$/.exec(
-        body
+        normalized
       );
     if (!match) {
       this.emitError('malformed XML declaration');
@@ -382,138 +563,125 @@ export class XmlSaxParser<TNs extends boolean = false> {
     }
   }
 
-  private parseProcessingInstruction(): void {
-    const startAt = this.pos;
-    this.pos += 2; // skip '<?'
-    this.column += 2;
-    const target = this.readName();
+  private parseProcessingInstruction(eof: boolean): boolean {
+    const closeIdx = this.buf.indexOf('?>', this.pos + 2);
+    if (closeIdx === -1) {
+      if (!eof) return false;
+      this.advance(this.buf.length);
+      this.emitError('unterminated processing instruction');
+      return true;
+    }
+    const startRawOffset = this.position;
+    this.advance(this.pos + 2); // skip '<?'
+    const target = this.readName(closeIdx);
     if (!target) {
       this.emitError('processing instruction missing target');
-      return;
+      return true;
     }
-    const closeIdx = this.text.indexOf('?>', this.pos);
-    if (closeIdx === -1) {
-      this.advancePos(this.len);
-      this.emitError('unterminated processing instruction');
-      return;
-    }
-    const rawBody = this.text.slice(this.pos, closeIdx);
+    const rawBody = this.buf.slice(this.pos, closeIdx);
+    if (!this.validateSlice(rawBody, this.pos)) return true;
     if (rawBody.length > 0 && !isXmlWhitespace(rawBody.charCodeAt(0))) {
       this.emitError('missing whitespace after processing instruction target');
-      return;
+      return true;
     }
-    this.advancePos(closeIdx + 2);
+    this.advance(closeIdx + 2);
     if (target.toLowerCase() === 'xml') {
-      if (target !== 'xml' || startAt > 0) {
+      const expectedStart = this.hadBom ? 1 : 0;
+      if (target !== 'xml' || startRawOffset !== expectedStart) {
         this.emitError('XML declaration must appear at the start of the document with lowercase "xml"');
-        return;
+        return true;
       }
       this.parseXmlDecl(rawBody);
       this.sawAnyMarkup = true;
-      return;
+      return true;
     }
     if (this.xmlns && target.includes(':')) {
       this.emitError('processing instruction target cannot contain ":" in namespace mode');
-      return;
+      return true;
     }
     this.sawAnyMarkup = true;
-    this.handlers.processinginstruction?.({ target, body: rawBody.trimStart() });
+    this.handlers.processinginstruction?.({ target, body: normalizeLineEndings(rawBody).trimStart() });
+    return true;
   }
 
-  private parseComment(): void {
-    this.pos += 4; // skip '<!--'
-    this.column += 4;
-    const closeIdx = this.text.indexOf('-->', this.pos);
+  private parseComment(eof: boolean): boolean {
+    const closeIdx = this.buf.indexOf('-->', this.pos + 4);
     if (closeIdx === -1) {
-      this.advancePos(this.len);
+      if (!eof) return false;
+      this.advance(this.buf.length);
       this.emitError('unterminated comment');
-      return;
+      return true;
     }
-    const body = this.text.slice(this.pos, closeIdx);
+    this.advance(this.pos + 4); // skip '<!--'
+    const body = this.buf.slice(this.pos, closeIdx);
+    if (!this.validateSlice(body, this.pos)) return true;
     if (body.includes('--') || body.endsWith('-')) {
-      this.advancePos(closeIdx);
+      this.advance(closeIdx);
       this.emitError('double hyphen "--" is not allowed inside XML comments');
-      return;
+      return true;
     }
-    this.advancePos(closeIdx + 3);
+    this.advance(closeIdx + 3);
     this.sawAnyMarkup = true;
-    this.handlers.comment?.(body);
+    this.handlers.comment?.(normalizeLineEndings(body));
+    return true;
   }
 
-  private parseCdata(): void {
+  private parseCdata(eof: boolean): boolean {
     if (this.stack.length === 0) {
       this.emitError('CDATA section outside root element');
-      return;
+      return true;
     }
-    this.pos += 9; // skip '<![CDATA['
-    this.column += 9;
-    const closeIdx = this.text.indexOf(']]>', this.pos);
+    const closeIdx = this.buf.indexOf(']]>', this.pos + 9);
     if (closeIdx === -1) {
-      this.advancePos(this.len);
+      if (!eof) return false;
+      this.advance(this.buf.length);
       this.emitError('unterminated CDATA section');
-      return;
+      return true;
     }
-    const body = this.text.slice(this.pos, closeIdx);
-    this.advancePos(closeIdx + 3);
-    this.handlers.cdata?.(body);
+    this.advance(this.pos + 9); // skip '<![CDATA['
+    const body = this.buf.slice(this.pos, closeIdx);
+    if (!this.validateSlice(body, this.pos)) return true;
+    this.advance(closeIdx + 3);
+    this.handlers.cdata?.(normalizeLineEndings(body));
+    return true;
   }
 
-  private parseDoctype(): void {
+  private parseDoctype(eof: boolean): boolean {
     if (this.sawRoot || this.sawDoctype) {
       this.emitError('unexpected DOCTYPE declaration');
-      return;
+      return true;
+    }
+    const afterKw = this.pos + 9;
+    if (afterKw >= this.buf.length) {
+      if (!eof) return false;
+      this.advance(this.buf.length);
+      this.emitError('unterminated DOCTYPE declaration');
+      return true;
+    }
+    if (!isXmlWhitespace(this.buf.charCodeAt(afterKw))) {
+      this.advance(afterKw);
+      this.emitError('expected whitespace after "<!DOCTYPE"');
+      return true;
+    }
+    const closeIdx = findDoctypeEnd(this.buf, afterKw);
+    if (closeIdx === -1) {
+      if (!eof) return false;
+      this.advance(this.buf.length);
+      this.emitError('unterminated DOCTYPE declaration');
+      return true;
     }
     this.sawDoctype = true;
     this.sawAnyMarkup = true;
-    this.pos += 9; // skip '<!DOCTYPE'
-    this.column += 9;
-    const contentStart = this.pos;
-
-    let inSubset = false;
-    let quote = 0;
-    let angleDepth = 1;
-    while (this.pos < this.len) {
-      const code = this.text.charCodeAt(this.pos);
-      if (quote !== 0) {
-        if (code === quote) quote = 0;
-        this.advancePos(this.pos + 1);
-        continue;
-      }
-      if (inSubset && this.text.startsWith('<!--', this.pos)) {
-        const endC = this.text.indexOf('-->', this.pos + 4);
-        if (endC === -1) {
-          this.advancePos(this.len);
-          this.emitError('unterminated comment in DOCTYPE');
-          return;
-        }
-        this.advancePos(endC + 3);
-        continue;
-      }
-      if (code === 0x22 || code === 0x27) {
-        quote = code;
-      } else if (code === 0x5b && !inSubset) {
-        inSubset = true;
-      } else if (code === 0x5d && inSubset) {
-        inSubset = false;
-      } else if (code === 0x3c && inSubset) {
-        angleDepth += 1;
-      } else if (code === 0x3e) {
-        angleDepth -= 1;
-        if (angleDepth === 0) {
-          const body = this.text.slice(contentStart, this.pos);
-          this.pos += 1;
-          this.column += 1;
-          this.handlers.doctype?.(body);
-          return;
-        }
-      }
-      this.advancePos(this.pos + 1);
-    }
-    this.emitError('unterminated DOCTYPE declaration');
+    this.advance(afterKw);
+    const body = this.buf.slice(this.pos, closeIdx);
+    if (!this.validateSlice(body, this.pos)) return true;
+    this.advance(closeIdx + 1);
+    this.handlers.doctype?.(normalizeLineEndings(body));
+    return true;
   }
 
   private collectNsDeclarations(rawAttrs: readonly RawAttr[]): { nsLocal: Record<string, string>; hasDecls: boolean } | null {
-    const nsLocal: Record<string, string> = {};
+    const nsLocal: Record<string, string> = Object.create(null) as Record<string, string>;
     let hasDecls = false;
     for (const attr of rawAttrs) {
       if (attr.name === 'xmlns') {
@@ -525,7 +693,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
         hasDecls = true;
       } else if (attr.name.startsWith('xmlns:')) {
         const pfx = attr.name.slice(6);
-        if (pfx.length === 0 || pfx.includes(':') || pfx === 'xmlns') {
+        if (pfx.length === 0 || pfx.includes(':') || pfx === 'xmlns' || !isNcNameStartChar(pfx.codePointAt(0)!)) {
           this.emitError(`invalid namespace prefix "${pfx}"`);
           return null;
         }
@@ -548,7 +716,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
     rawAttrs: readonly RawAttr[],
     resolvePrefix: (prefix: string) => string | undefined
   ): Record<string, XmlSaxAttributeNS> | null {
-    const attributes: Record<string, XmlSaxAttributeNS> = {};
+    const attributes: Record<string, XmlSaxAttributeNS> = Object.create(null) as Record<string, XmlSaxAttributeNS>;
     const expandedSeen = new Set<string>();
     for (const attr of rawAttrs) {
       let prefix = '';
@@ -595,11 +763,13 @@ export class XmlSaxParser<TNs extends boolean = false> {
     rawAttrs: readonly RawAttr[],
     isSelfClosing: boolean
   ): { tag: XmlSaxTagNS; nextScope: Record<string, string> } | null {
-    const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : { '': '' };
+    const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : ROOT_NS_SCOPE;
     const decls = this.collectNsDeclarations(rawAttrs);
     if (!decls) return null;
 
-    const scope: Record<string, string> = decls.hasDecls ? { ...parentScope, ...decls.nsLocal } : parentScope;
+    const scope: Record<string, string> = decls.hasDecls
+      ? Object.assign(Object.create(null) as Record<string, string>, parentScope, decls.nsLocal)
+      : parentScope;
     const resolvePrefix = (prefix: string): string | undefined => {
       if (prefix === 'xml') return XML_NS_URI;
       if (prefix === 'xmlns') return XMLNS_NS_URI;
@@ -609,6 +779,10 @@ export class XmlSaxParser<TNs extends boolean = false> {
     const elSplit = splitQName(name);
     if (!elSplit) {
       this.emitError(`invalid QName "${name}"`);
+      return null;
+    }
+    if (elSplit.prefix === 'xmlns') {
+      this.emitError(`element "${name}" cannot use reserved "xmlns" prefix`);
       return null;
     }
     const elUri = elSplit.prefix === '' ? (scope[''] ?? '') : resolvePrefix(elSplit.prefix);
@@ -626,17 +800,20 @@ export class XmlSaxParser<TNs extends boolean = false> {
     };
   }
 
-  private parseStartTag(): void {
+  private parseStartTag(eof: boolean): boolean {
     if (this.closedRoot) {
       this.emitError('extra content after closing root element');
-      return;
+      return true;
     }
-    this.pos += 1; // skip '<'
-    this.column += 1;
-    const name = this.readName();
+    const endIdx = findStartTagEnd(this.buf, this.pos);
+    if (endIdx === -1 && !eof) return false;
+    const limit = endIdx === -1 ? this.buf.length : endIdx + 1;
+
+    this.advance(this.pos + 1); // skip '<'
+    const name = this.readName(limit);
     if (!name) {
       this.emitError('expected element name after "<"');
-      return;
+      return true;
     }
     this.sawRoot = true;
     this.sawAnyMarkup = true;
@@ -644,67 +821,69 @@ export class XmlSaxParser<TNs extends boolean = false> {
     const rawAttrs: RawAttr[] = [];
     const seenAttrNames = new Set<string>();
     let isSelfClosing = false;
+    let tagClosed = false;
 
-    while (this.pos < this.len) {
-      const hadWs = this.skipWs();
-      if (this.pos >= this.len) {
-        this.emitError(`unterminated start tag <${name}>`);
-        return;
-      }
-      const code = this.text.charCodeAt(this.pos);
+    while (this.pos < limit) {
+      const hadWs = this.skipWs(limit);
+      if (this.pos >= limit) break;
+      const code = this.buf.charCodeAt(this.pos);
       if (code === 0x3e) {
-        this.pos += 1;
-        this.column += 1;
+        this.advance(this.pos + 1);
+        tagClosed = true;
         break;
       }
       if (code === 0x2f) {
-        if (this.pos + 1 >= this.len || this.text.charCodeAt(this.pos + 1) !== 0x3e) {
+        if (this.pos + 1 >= limit || this.buf.charCodeAt(this.pos + 1) !== 0x3e) {
           this.emitError(`expected ">" after "/" in <${name}/>`);
-          return;
+          return true;
         }
-        this.pos += 2;
-        this.column += 2;
+        this.advance(this.pos + 2);
         isSelfClosing = true;
+        tagClosed = true;
         break;
       }
       if (!hadWs) {
         this.emitError(`missing whitespace before attribute in <${name}>`);
-        return;
+        return true;
       }
-      const attrName = this.readName();
+      const attrName = this.readName(limit);
       if (!attrName) {
         this.emitError(`expected attribute name in <${name}>`);
-        return;
+        return true;
       }
       if (seenAttrNames.has(attrName)) {
         this.emitError(`duplicate attribute "${attrName}" on <${name}>`);
-        return;
+        return true;
       }
       seenAttrNames.add(attrName);
-      this.skipWs();
-      if (this.pos >= this.len || this.text.charCodeAt(this.pos) !== 0x3d) {
+      this.skipWs(limit);
+      if (this.pos >= limit || this.buf.charCodeAt(this.pos) !== 0x3d) {
         this.emitError(`expected "=" after attribute "${attrName}"`);
-        return;
+        return true;
       }
-      this.pos += 1;
-      this.column += 1;
-      this.skipWs();
-      const attrValue = this.parseAttributeValue();
-      if (this.hadError) return;
+      this.advance(this.pos + 1);
+      this.skipWs(limit);
+      const attrValue = this.parseAttributeValue(limit);
+      if (this.hadError) return true;
       rawAttrs.push({ name: attrName, value: attrValue });
+    }
+
+    if (!tagClosed) {
+      this.emitError(`unterminated start tag <${name}>`);
+      return true;
     }
 
     let emittedTag: XmlSaxTagPlain | XmlSaxTagNS;
     if (this.xmlns) {
       const built = this.buildNsTag(name, rawAttrs, isSelfClosing);
-      if (!built) return;
+      if (!built) return true;
       emittedTag = built.tag;
       this.stack.push({ name, nsScope: built.nextScope, tag: emittedTag });
       this.handlers.opentag?.(emittedTag);
     } else {
-      const attributes: Record<string, string> = {};
+      const attributes: Record<string, string> = Object.create(null) as Record<string, string>;
       for (const attr of rawAttrs) attributes[attr.name] = attr.value;
-      const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : { '': '' };
+      const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : ROOT_NS_SCOPE;
       emittedTag = { name, attributes, isSelfClosing };
       this.stack.push({ name, nsScope: parentScope, tag: emittedTag });
       this.handlers.opentag?.(emittedTag);
@@ -715,141 +894,146 @@ export class XmlSaxParser<TNs extends boolean = false> {
       this.handlers.closetag?.(emittedTag);
       if (this.stack.length === 0) this.closedRoot = true;
     }
+    return true;
   }
 
-  private parseCloseTag(): void {
-    this.pos += 2; // skip '</'
-    this.column += 2;
-    const name = this.readName();
+  private parseCloseTag(eof: boolean): boolean {
+    const gt = this.buf.indexOf('>', this.pos + 2);
+    if (gt === -1) {
+      if (!eof) return false;
+      this.advance(this.buf.length);
+      this.emitError('unterminated closing tag');
+      return true;
+    }
+    this.advance(this.pos + 2); // skip '</'
+    const name = this.readName(gt);
     if (!name) {
       this.emitError('expected tag name after "</"');
-      return;
+      return true;
     }
-    this.skipWs();
-    if (this.pos >= this.len || this.text.charCodeAt(this.pos) !== 0x3e) {
+    this.skipWs(gt);
+    if (this.pos !== gt) {
       this.emitError(`expected ">" in closing tag </${name}>`);
-      return;
+      return true;
     }
-    this.pos += 1;
-    this.column += 1;
+    this.advance(gt + 1);
     const open = this.stack.pop();
     if (!open || open.name !== name) {
       this.emitError(`unexpected close tag </${name}>${open ? ` (expected </${open.name}>)` : ''}`);
-      return;
+      return true;
     }
     this.handlers.closetag?.(open.tag);
     if (this.stack.length === 0) this.closedRoot = true;
+    return true;
   }
 
-  private parseTextSegment(): void {
-    const lt = this.text.indexOf('<', this.pos);
-    const end = lt === -1 ? this.len : lt;
-    if (end === this.pos) return;
+  private parseTextSegment(eof: boolean): boolean {
+    const end = computeSafeTextEnd(this.buf, this.pos, eof);
+    if (end === this.pos) return false;
+
+    const raw = this.buf.slice(this.pos, end);
+    if (!this.validateSlice(raw, this.pos)) return true;
 
     if (this.stack.length === 0) {
-      const raw = this.text.slice(this.pos, end);
       for (let i = 0; i < raw.length; i += 1) {
         if (!isXmlWhitespace(raw.charCodeAt(i))) {
-          this.advancePos(this.pos + i);
+          this.advance(this.pos + i);
           this.emitError('text data outside of root node');
-          return;
+          return true;
         }
       }
-      this.advancePos(end);
-      return;
+      this.advance(end);
+      return true;
     }
 
-    const slice = this.text.slice(this.pos, end);
-    const firstAmp = slice.indexOf('&');
+    const firstAmp = raw.indexOf('&');
     if (firstAmp === -1) {
-      const badClose = slice.indexOf(']]>');
+      const badClose = raw.indexOf(']]>');
       if (badClose !== -1) {
-        this.advancePos(this.pos + badClose);
+        this.advance(this.pos + badClose);
         this.emitError('"]]" followed by ">" is not allowed in character data');
-        return;
+        return true;
       }
-      this.advancePos(end);
-      this.handlers.text?.(slice);
-      return;
+      this.advance(end);
+      this.handlers.text?.(normalizeLineEndings(raw));
+      return true;
     }
 
     let out = '';
     const basePos = this.pos;
     let rel = 0;
-    while (rel < slice.length && !this.hadError) {
-      const ampRel = slice.indexOf('&', rel);
-      const stopRel = ampRel === -1 ? slice.length : ampRel;
+    while (rel < raw.length && !this.hadError) {
+      const ampRel = raw.indexOf('&', rel);
+      const stopRel = ampRel === -1 ? raw.length : ampRel;
       if (stopRel > rel) {
-        const piece = slice.slice(rel, stopRel);
+        const piece = raw.slice(rel, stopRel);
         const badClose = piece.indexOf(']]>');
         if (badClose !== -1) {
-          this.advancePos(basePos + rel + badClose);
+          this.advance(basePos + rel + badClose);
           this.emitError('"]]" followed by ">" is not allowed in character data');
-          return;
+          return true;
         }
-        this.advancePos(basePos + stopRel);
-        out += piece;
+        this.advance(basePos + stopRel);
+        out += normalizeLineEndings(piece);
       }
       if (ampRel !== -1) {
-        out += this.decodeReference(false);
+        out += this.decodeReference(end, false);
         rel = this.pos - basePos;
       } else {
-        rel = slice.length;
+        rel = raw.length;
       }
     }
     if (!this.hadError && out.length > 0) {
       this.handlers.text?.(out);
     }
+    return true;
   }
 
-  private parseDocument(rawInput: string): void {
-    const stripped = rawInput.charCodeAt(0) === 0xfeff ? rawInput.slice(1) : rawInput;
-    const normalized = normalizeLineEndings(stripped);
-    const badIdx = validateXmlChars(normalized);
-    this.text = normalized;
-    this.len = normalized.length;
-    this.pos = 0;
-    this.nextNl = normalized.indexOf('\n');
+  private parseBangMarkup(eof: boolean): boolean {
+    const avail = this.buf.length - this.pos;
+    if (this.buf.startsWith('<!--', this.pos)) return this.parseComment(eof);
+    if (this.buf.startsWith('<![CDATA[', this.pos)) return this.parseCdata(eof);
+    if (this.buf.startsWith('<!DOCTYPE', this.pos)) return this.parseDoctype(eof);
+    if (!eof && avail < 9) {
+      const prefix = this.buf.slice(this.pos);
+      if ('<!--'.startsWith(prefix) || '<![CDATA['.startsWith(prefix) || '<!DOCTYPE'.startsWith(prefix)) {
+        return false;
+      }
+    }
+    this.emitError('unrecognized markup declaration');
+    return true;
+  }
 
-    if (badIdx !== -1) {
-      this.advancePos(badIdx);
-      this.emitError(`disallowed XML 1.0 character U+${normalized.codePointAt(badIdx)!.toString(16).toUpperCase().padStart(4, '0')}`);
-      return;
+  private pump(eof: boolean): void {
+    if (!this.started) {
+      if (this.buf.length === 0) return;
+      this.started = true;
+      if (this.buf.charCodeAt(0) === 0xfeff) {
+        this.hadBom = true;
+        this.pos = 1;
+      }
     }
 
-    while (this.pos < this.len && !this.hadError) {
-      if (this.text.charCodeAt(this.pos) !== 0x3c) {
-        this.parseTextSegment();
+    while (this.pos < this.buf.length && !this.hadError) {
+      if (this.buf.charCodeAt(this.pos) !== 0x3c) {
+        if (!this.parseTextSegment(eof)) return;
         continue;
       }
-      if (this.pos + 1 >= this.len) {
+      if (this.pos + 1 >= this.buf.length) {
+        if (!eof) return;
         this.emitError('unexpected "<" at end of input');
         return;
       }
-      const next = this.text.charCodeAt(this.pos + 1);
+      const next = this.buf.charCodeAt(this.pos + 1);
       if (next === 0x2f) {
-        this.parseCloseTag();
+        if (!this.parseCloseTag(eof)) return;
       } else if (next === 0x3f) {
-        this.parseProcessingInstruction();
+        if (!this.parseProcessingInstruction(eof)) return;
       } else if (next === 0x21) {
-        if (this.text.startsWith('<!--', this.pos)) this.parseComment();
-        else if (this.text.startsWith('<![CDATA[', this.pos)) this.parseCdata();
-        else if (this.text.startsWith('<!DOCTYPE', this.pos)) this.parseDoctype();
-        else this.emitError('unrecognized markup declaration');
+        if (!this.parseBangMarkup(eof)) return;
       } else {
-        this.parseStartTag();
+        if (!this.parseStartTag(eof)) return;
       }
     }
-
-    if (this.hadError) return;
-    if (this.stack.length > 0) {
-      this.emitError(`unclosed tag <${this.stack[this.stack.length - 1].name}>`);
-      return;
-    }
-    if (!this.sawRoot) {
-      this.emitError('document must contain a root element');
-      return;
-    }
-    this.handlers.end?.();
   }
 }

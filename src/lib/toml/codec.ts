@@ -348,7 +348,10 @@ class Toml10Parser {
         this.fail(start, `cannot extend dotted table "${seg}" from another table`);
       }
       if (meta?.origin === 'implicit') {
-        // Dotted key into an implicit super-table is valid unless it was explicitly defined.
+        // Dotted key into an implicit super-table defines it via dotted key;
+        // subsequent [table] headers for this super-table are forbidden in TOML 1.0.
+        meta.origin = 'dotted';
+        meta.dottedScope = target;
       }
       dest = existing;
     }

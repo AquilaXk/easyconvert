@@ -190,7 +190,8 @@ export function decodeLegacyIcns(elements: ReadonlyArray<{ type: string; data: B
 
   for (const [fourCC, dimension] of ARGB_DIMENSION_BY_FOURCC) {
     const data = payloadByType.get(fourCC);
-    if (data !== undefined) {
+    // ic04 and ic05 also hold PNG or JPEG 2000 in newer files; only ARGB-tagged payloads are legacy RLE.
+    if (data !== undefined && data.length >= PREFIX_BYTES && data.readUInt32BE(0) === ARGB_MAGIC) {
       consider(decodeArgbElement(dimension, data));
     }
   }

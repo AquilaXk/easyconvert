@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachmentContentDisposition } from '../src/lib/api/content-disposition';
+import { attachmentContentDisposition, parseContentDispositionFilename } from '../src/lib/api/content-disposition';
 
 /**
  * A download name comes from a file a person uploaded, so it is untrusted: whatever it holds, the header stays one line whose
@@ -50,5 +50,15 @@ describe('attachmentContentDisposition', () => {
 
   it('writes an empty name as two empty values on one line', () => {
     expect(attachmentContentDisposition('')).toBe(`attachment; filename=""; filename*=UTF-8''`);
+  });
+});
+
+describe('parseContentDispositionFilename', () => {
+  it('extracts filenames past valueless parameters and prefers RFC 5987 filename* over filename', () => {
+    expect(parseContentDispositionFilename('attachment; inline; filename="report.pdf"')).toBe('report.pdf');
+    expect(
+      parseContentDispositionFilename(`attachment; flag; filename="fallback.pdf"; filename*=UTF-8''%EB%B3%B4%EA%B3%A0%EC%84%9C.pdf`)
+    ).toBe('보고서.pdf');
+    expect(parseContentDispositionFilename('attachment; note="a;b=c"; filename="ok.csv"')).toBe('ok.csv');
   });
 });

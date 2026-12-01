@@ -40,15 +40,15 @@ function bahttext(value) {
         throw FormulaError.NUM;
     }
     const negative = value < 0;
-    const totalSatang = Math.round(Math.abs(value) * 100);
-    if (totalSatang === 0) {
+    const [rawBaht, rawSatang] = Math.abs(value).toFixed(2).split('.');
+    const baht = rawBaht.replace(/^0+/, '');
+    const satang = Number.parseInt(rawSatang, 10);
+    if (baht.length === 0 && satang === 0) {
         return 'ศูนย์บาทถ้วน';
     }
-    const baht = Math.floor(totalSatang / 100);
-    const satang = totalSatang % 100;
     let text = negative ? 'ลบ' : '';
-    if (baht > 0) {
-        text += spellThaiInteger(String(baht)) + 'บาท';
+    if (baht.length > 0) {
+        text += spellThaiInteger(baht) + 'บาท';
         if (satang === 0) {
             return text + 'ถ้วน';
         }

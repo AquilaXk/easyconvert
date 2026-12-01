@@ -28,7 +28,7 @@ export interface DelimitedParseOptions {
   delimiter?: string;
   newline?: '\n' | '\r\n' | '\r';
   preview?: number;
-  skipEmptyLines?: boolean;
+  skipEmptyLines?: boolean | 'greedy';
 }
 
 export interface DelimitedUnparseOptions {
@@ -158,7 +158,7 @@ function readUnquotedField(text: string, start: number, cfg: ScanConfig): FieldT
 
 /** Parses RFC 4180 delimited text into string rows with quote diagnostics and optional preview truncation. */
 export function parseDelimited(text: string, options: DelimitedParseOptions = {}): DelimitedParseResult {
-  const delimiter = options.delimiter ?? ',';
+  const delimiter = options.delimiter || ',';
   const linebreak = options.newline ?? inferLineBreak(text);
   const preview = options.preview ?? 0;
   const skipEmpty = options.skipEmptyLines ?? false;
@@ -166,8 +166,9 @@ export function parseDelimited(text: string, options: DelimitedParseOptions = {}
   const data: string[][] = [];
   const errors: DelimitedParseError[] = [];
   const len = text.length;
-  if (len === 0) {
-    return { data, errors, meta: { delimiter, linebreak, truncated: false, cursor: 0 } };
+  let cursor = len > 0 && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (cursor >= len) {
+    return { data, errors, meta: { delimiter, linebreak, truncated: false, cursor } };
   }
 
   const cfg: ScanConfig = {
@@ -177,13 +178,15 @@ export function parseDelimited(text: string, options: DelimitedParseOptions = {}
     nlCode1: linebreak.length > 1 ? linebreak.charCodeAt(1) : -1,
   };
 
-  let cursor = 0;
   let rowIndex = 0;
   let truncated = false;
   let row: string[] = [];
 
   const finishRow = (endedByNewline: boolean): boolean => {
-    const isBlank = row.length === 1 && row[0] === '';
+    const isBlank =
+      skipEmpty === 'greedy'
+        ? row.every((cell) => cell.trim() === '')
+        : row.length === 1 && row[0] === '';
     if (!(skipEmpty && isBlank)) data.push(row);
     row = [];
     rowIndex += 1;
@@ -301,7 +304,7 @@ function normalizeUnparseInput(input: DelimitedUnparseInput): { fields: readonly
 /** Serializes arrays, object records, or `{ fields, data }` tables into RFC 4180 delimited text. */
 export function unparseDelimited(input: DelimitedUnparseInput, options: DelimitedUnparseOptions = {}): string {
   const cfg: SerializeConfig = {
-    delimiter: options.delimiter ?? ',',
+    delimiter: options.delimiter || ',',
     formulaPattern: resolveFormulaPattern(options.escapeFormulae),
     quotesOption: options.quotes,
   };

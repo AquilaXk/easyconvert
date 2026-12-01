@@ -369,3 +369,29 @@ describe('createPortalLink', () => {
     expect(await fake.createPortalLink(subscription)).toEqual({ url: 'https://portal.example/overview' });
   });
 });
+
+describe('Paddle clean-room REST client hardening', () => {
+  it('rejects HTTP 200 non-JSON responses and cross-origin pagination URLs instead of truncating or leaking Bearer tokens', async () => {
+    const { Paddle } = await import('../src/lib/billing/paddle-client');
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn(async () => new Response('<html>gateway page</html>', { status: 200 })) as typeof fetch;
+      const client = new Paddle('pdl_test_secret', { environment: 'https://sandbox-api.paddle.com' });
+      await expect(client.transactions.list({}).next()).rejects.toThrow(/invalid JSON/i);
+
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: [],
+              meta: { pagination: { has_more: true, next: 'https://attacker.example/steal-key' } },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      ) as typeof fetch;
+      await expect(client.transactions.list({}).next()).rejects.toThrow(/different origin/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

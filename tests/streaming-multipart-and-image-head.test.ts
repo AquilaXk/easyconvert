@@ -672,4 +672,41 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     expect(fs.existsSync(staleDir)).toBe(false);
     expect(fs.existsSync(freshDir)).toBe(true);
   });
+
+  it('preserves file bytes containing boundary-prefix collisions and enforces strict multipart media type and delimiter bounds', async () => {
+    const { MultipartStreamParser } = await import('../src/lib/api/multipart-parser');
+
+    expect(() => new MultipartStreamParser({ contentType: 'text/plain; x="multipart/form-data"; boundary=abc' })).toThrow(TypeError);
+
+    const payload = 'hello\r\n--abcXYZ\r\nmiddle\r\n--abc123\r\nworld';
+    const raw = Buffer.from(
+      `--abc\r\nContent-Disposition: form-data; name="f"; filename="a.bin"\r\n\r\n${payload}\r\n--abc--\r\n`
+    );
+    const parser = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const received: Buffer[] = [];
+    const done = new Promise<void>((resolve, reject) => {
+      parser.on('error', reject);
+      parser.on('file', (_name, stream) => {
+        stream.on('data', (chunk: Buffer) => received.push(chunk));
+      });
+      parser.on('finish', resolve);
+    });
+    // Feed in small irregular slices to exercise chunk-boundary suffix inspection.
+    for (let i = 0; i < raw.length; i += 5) {
+      parser.write(raw.subarray(i, Math.min(raw.length, i + 5)));
+    }
+    parser.end();
+    await done;
+    expect(Buffer.concat(received).toString('utf8')).toBe(payload);
+
+    const emptyHdr = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const emptyHdrErr = new Promise<Error>((resolve) => emptyHdr.on('error', resolve));
+    emptyHdr.end(Buffer.from('--abc\r\n\r\nbody\r\n--abc--\r\n'));
+    expect((await emptyHdrErr).message).toMatch(/Content-Disposition/i);
+
+    const lwspFlood = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const lwspErr = new Promise<Error>((resolve) => lwspFlood.on('error', resolve));
+    lwspFlood.end(Buffer.from(`--abc${' '.repeat(70 * 1024)}\r\nContent-Disposition: form-data; name="a"\r\n\r\nv\r\n`));
+    expect((await lwspErr).message).toMatch(/preamble|boundary/i);
+  });
 });

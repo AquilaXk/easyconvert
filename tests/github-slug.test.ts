@@ -10,6 +10,7 @@ describe('GitHub-compatible Markdown heading slugs', () => {
     ['strips emoji and symbols', '🚀 Launch Notes ✨ (100%)', '-launch-notes--100'],
     ['strips non-decimal number symbols like fractions and circled digits', '¼ cup ① step 2', '-cup--step-2'],
     ['preserves Unicode decimal digits and letter numbers', 'Chapter 42 Ⅳ', 'chapter-42-ⅳ'],
+    ['preserves Unicode Other_Alphabetic circled and squared letters', 'a Ⓔ Ⓣ ⓘ ⓨ 🄺 🅙 🅨 🅻 b', 'a-ⓔ-ⓣ-ⓘ-ⓨ-🄺-🅙-🅨-🅻-b'],
     ['preserves combining marks', 'e\u0301clair', 'e\u0301clair'],
     ['empty or punctuation-only heading', '!!!', ''],
   ])('%s', (_label, input, expected) => {

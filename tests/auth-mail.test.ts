@@ -225,3 +225,55 @@ describe('isPlainMailbox', () => {
     }
   });
 });
+
+describe('clean-room SMTP transport protocol hardening', () => {
+  it('supports AUTH=PLAIN capability syntax, rejects malformed status lines, and refuses control characters in headers', async () => {
+    const net = await import('node:net');
+    const { createTransport } = await vi.importActual<typeof import('../src/lib/auth/smtp-transport')>('../src/lib/auth/smtp-transport');
+
+    const seen: string[] = [];
+    const srv = net.createServer((sock) => {
+      sock.write('220 test.local ESMTP\r\n');
+      sock.on('data', (chunk) => {
+        const line = chunk.toString('utf8');
+        seen.push(line.trim());
+        if (line.startsWith('EHLO')) sock.write('250-test.local\r\n250 AUTH=PLAIN\r\n');
+        else if (line.startsWith('AUTH PLAIN')) sock.write('235 ok\r\n');
+        else if (line.startsWith('MAIL')) sock.write('250 ok\r\n');
+        else if (line.startsWith('RCPT')) sock.write('250 ok\r\n');
+        else if (line.startsWith('DATA')) sock.write('354 go\r\n');
+        else if (line.includes('\r\n.\r\n')) sock.write('250 queued\r\n');
+        else if (line.startsWith('QUIT')) sock.write('221 bye\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const port = (srv.address() as import('node:net').AddressInfo).port;
+    const tp = createTransport({ host: '127.0.0.1', port, secure: false, requireTLS: false, auth: { user: 'u', pass: 'p' } });
+    try {
+      const res = await tp.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'hello', text: '.dotline' });
+      expect(res.response).toContain('250 queued');
+      expect(seen.some((cmd) => cmd.startsWith('AUTH PLAIN '))).toBe(true);
+      await expect(tp.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'bad\x00subj', text: 'x' })).rejects.toMatchObject({
+        code: 'EENVELOPE',
+      });
+    } finally {
+      tp.close();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+
+    const badSrv = net.createServer((sock) => {
+      sock.write('220BADGREETING\r\n');
+    });
+    await new Promise<void>((resolve) => badSrv.listen(0, '127.0.0.1', resolve));
+    const badPort = (badSrv.address() as import('node:net').AddressInfo).port;
+    const badTp = createTransport({ host: '127.0.0.1', port: badPort, secure: false, requireTLS: false });
+    try {
+      await expect(badTp.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'hi', text: 'body' })).rejects.toMatchObject({
+        code: 'EPROTOCOL',
+      });
+    } finally {
+      badTp.close();
+      await new Promise<void>((resolve) => badSrv.close(() => resolve()));
+    }
+  });
+});

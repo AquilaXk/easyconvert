@@ -1,9 +1,10 @@
-import { describe, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { convertFile } from '../src/lib/conversions';
+import { parseDelimited } from '../src/lib/conversions/delimited-codec';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { oracleTest } from './helpers/oracle-test';
 
@@ -92,5 +93,18 @@ describe('CSV headers named like Object.prototype members keep their values', ()
     const expected = pythonCsvRows(CSV_INPUT, ',');
     const xlsx = await convertFile(Buffer.from(CSV_INPUT, 'utf-8'), 'csv', 'xlsx', {}, 'risky.csv');
     expect(pythonXlsxRows(xlsx.buffer)).toEqual(expected);
+  });
+
+  it('strips a leading UTF-8 BOM before a quoted header and honours greedy empty-line skipping', () => {
+    const bomQuoted = parseDelimited('\ufeff"a,b",c\n1,2\n', { delimiter: ',' });
+    expect(bomQuoted.errors).toEqual([]);
+    expect(bomQuoted.data).toEqual([['a,b', 'c'], ['1', '2'], ['']]);
+
+    const greedy = parseDelimited('a,b\n   \t  \n1,2', { delimiter: ',', skipEmptyLines: 'greedy' });
+    expect(greedy.data).toEqual([['a', 'b'], ['1', '2']]);
+
+    const emptyDelim = parseDelimited('a,b\n1,2', { delimiter: '' });
+    expect(emptyDelim.meta.delimiter).toBe(',');
+    expect(emptyDelim.data).toEqual([['a', 'b'], ['1', '2']]);
   });
 });

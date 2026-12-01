@@ -27,11 +27,15 @@ const astCache = new Map<string, readonly IcuNode[]>();
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 const pluralRulesCache = new Map<string, Intl.PluralRules>();
 
-function getNumberFormat(locale: string): Intl.NumberFormat {
-  let fmt = numberFormatCache.get(locale);
+function getNumberFormat(locale: string, style?: string): Intl.NumberFormat {
+  const key = style ? `${locale}:${style}` : locale;
+  let fmt = numberFormatCache.get(key);
   if (!fmt) {
-    fmt = new Intl.NumberFormat(locale);
-    numberFormatCache.set(locale, fmt);
+    let options: Intl.NumberFormatOptions | undefined;
+    if (style === 'percent') options = { style: 'percent' };
+    else if (style === 'integer') options = { maximumFractionDigits: 0 };
+    fmt = new Intl.NumberFormat(locale, options);
+    numberFormatCache.set(key, fmt);
   }
   return fmt;
 }
@@ -363,16 +367,24 @@ export function extractIcuArgumentNames(message: string): string[] {
   return [...names].sort();
 }
 
+function parseNumericValue(rawValue: unknown): number {
+  if (typeof rawValue === 'number') return rawValue;
+  if (rawValue === null || rawValue === undefined || rawValue === '') return Number.NaN;
+  return Number(rawValue);
+}
+
 function selectPluralBranch(
   node: Extract<IcuNode, { kind: 'plural' }>,
   locale: string,
   rawValue: unknown
 ): { branch: readonly IcuNode[]; adjusted: number } {
-  const numeric = typeof rawValue === 'number' ? rawValue : Number(rawValue);
-  const exactKey = `=${numeric}`;
+  const numeric = parseNumericValue(rawValue);
   const adjusted = numeric - node.offset;
-  if (Object.hasOwn(node.options, exactKey)) {
-    return { branch: node.options[exactKey], adjusted };
+  if (Number.isFinite(numeric)) {
+    const exactKey = `=${numeric}`;
+    if (Object.hasOwn(node.options, exactKey)) {
+      return { branch: node.options[exactKey], adjusted };
+    }
   }
   const category = Number.isFinite(adjusted) ? getPluralRules(locale).select(adjusted) : 'other';
   const branch = Object.hasOwn(node.options, category) ? node.options[category] : node.options.other;
@@ -393,9 +405,9 @@ function formatScalarValue(value: unknown): string {
   return String(value);
 }
 
-function formatNumberValue(locale: string, value: unknown): string {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(numeric) ? getNumberFormat(locale).format(numeric) : formatScalarValue(value);
+function formatNumberValue(locale: string, value: unknown, style?: string): string {
+  const numeric = parseNumericValue(value);
+  return Number.isFinite(numeric) ? getNumberFormat(locale, style).format(numeric) : formatScalarValue(value);
 }
 
 export function formatIcuToString(
@@ -414,7 +426,7 @@ export function formatIcuToString(
         out += values && Object.hasOwn(values, node.name) ? formatScalarValue(values[node.name]) : `{${node.name}}`;
         break;
       case 'number':
-        out += values && Object.hasOwn(values, node.name) ? formatNumberValue(locale, values[node.name]) : `{${node.name}}`;
+        out += values && Object.hasOwn(values, node.name) ? formatNumberValue(locale, values[node.name], node.style) : `{${node.name}}`;
         break;
       case 'pound':
         out += pluralValue !== undefined ? formatNumberValue(locale, pluralValue) : '#';
@@ -467,7 +479,7 @@ function formatRichNodes(
       }
       case 'number': {
         const raw = values && Object.hasOwn(values, node.name) ? values[node.name] : undefined;
-        pushText(parts, raw !== undefined ? formatNumberValue(locale, raw) : `{${node.name}}`);
+        pushText(parts, raw !== undefined ? formatNumberValue(locale, raw, node.style) : `{${node.name}}`);
         break;
       }
       case 'pound':

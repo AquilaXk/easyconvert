@@ -43,12 +43,13 @@ export function getMessagesSync(locale: AppLocale): Messages {
 }
 
 export async function getLocale(): Promise<AppLocale> {
-  const explicit = getRequestState().locale;
-  if (explicit) return explicit;
+  const state = getRequestState();
+  if (state.locale) return state.locale;
   try {
     const reqHeaders = await headers();
     const fromHeader = reqHeaders.get(INTL_LOCALE_HEADER);
     if (hasLocale(routing.locales, fromHeader)) {
+      state.locale = fromHeader;
       return fromHeader;
     }
   } catch {

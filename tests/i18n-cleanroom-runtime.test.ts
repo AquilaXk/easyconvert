@@ -152,6 +152,34 @@ describe('clean-room routing middleware and href localization', () => {
     expect(bareEn.headers.get('location')).toBe('http://localhost:3000/');
   });
 
+  it('prevents open redirects on protocol-relative paths behind locale prefixes and strips untrusted locale headers on malformed escapes', () => {
+    const handle = createIntlMiddleware(routing);
+
+    for (const rawPath of ['/en//evil.com/phish', '/en///evil.com/phish', '/KO//evil.com/phish']) {
+      const res = handle(new NextRequest(`https://example.com${rawPath}`));
+      expect(res.status).toBe(307);
+      const location = res.headers.get('location');
+      expect(location).not.toBeNull();
+      expect(new URL(location!).origin).toBe('https://example.com');
+    }
+
+    const malformed = handle(
+      new NextRequest('https://example.com/%E0%A4%A', {
+        headers: { [INTL_LOCALE_HEADER]: 'ko' },
+      })
+    );
+    expect(malformed.headers.get(`x-middleware-request-${INTL_LOCALE_HEADER.toLowerCase()}`)).toBeNull();
+  });
+
+  it('handles null/empty plural inputs as other and respects percent/integer number styles in ICU messages', () => {
+    const plural = formatIcuToString(parseIcuMessage('{n, plural, =0 {none} one {# item} other {many}}'), 'en', {
+      n: null as unknown as number,
+    });
+    expect(plural).toBe('many');
+    expect(formatIcuToString(parseIcuMessage('{n, number, percent}'), 'en', { n: 0.5 })).toBe('50%');
+    expect(formatIcuToString(parseIcuMessage('{n, number, integer}'), 'en', { n: 12.8 })).toBe('13');
+  });
+
   it('localizes and strips locale prefixes without touching partial segment matches or external URLs', () => {
     expect(localizeHref(routing, '/', 'en')).toBe('/');
     expect(localizeHref(routing, '/', 'ko')).toBe('/ko');

@@ -170,3 +170,89 @@ describe('S3ObjectClient against a server that escapes XML like Go (&#34;, &#39;
     expect(Buffer.from(parts[0].etag, UTF8).includes('&')).toBe(false);
   });
 });
+
+describe('XmlSaxParser streaming and XML 1.0 / Namespaces 1.0 edge cases', () => {
+  it('emits tags incrementally during write() with exact raw positions across BOM and CRLF', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const doc = '\uFEFF<?xml version="1.0"?>\r\n<root><a id="1">hi</a><b/></root>';
+    const parser = new XmlSaxParser({ position: true });
+    const closedAt: Array<[string, number]> = [];
+    parser.on('closetag', (tag) => closedAt.push([tag.name, parser.position]));
+
+    const cut = doc.indexOf('</a>') + 4;
+    parser.write(doc.slice(0, cut));
+    // Must have fired before close() at the exact raw character offset.
+    expect(closedAt).toEqual([['a', cut]]);
+
+    parser.write(doc.slice(cut)).close();
+    expect(closedAt).toEqual([
+      ['a', cut],
+      ['b', doc.indexOf('<b/>') + 4],
+      ['root', doc.length],
+    ]);
+  });
+
+  it('tracks multiline tag line numbers accurately and rejects prototype entities, cross-quote entities, EOF tags, and invalid namespaces', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const { SaxesParser } = await import('saxes');
+
+    const multiline = '<root\n  a="1">\n  <bad>\n</root>';
+    let ourErr = '';
+    const p1 = new XmlSaxParser({ position: true });
+    p1.on('error', (e) => { ourErr = e.message; });
+    p1.write(multiline).close();
+    let saxesErr = '';
+    const s1 = new SaxesParser();
+    s1.on('error', (e) => { saxesErr = e.message; });
+    s1.write(multiline).close();
+    expect(ourErr.split(':')[0]).toBe(saxesErr.split(':')[0]);
+
+    const invalidCases = [
+      '<root>&toString;</root>',
+      '<a x="foo&bar" y="a;b"/>',
+      '<foo',
+      '<foo a="1"',
+      '<xmlns:foo/>',
+      '<a xmlns:1="http://x"/>',
+      '<a xmlns:p="http://x"><p:1/></a>',
+      '<!DOCTYPEfoo><a/>',
+    ];
+    for (const xml of invalidCases) {
+      const p = new XmlSaxParser({ xmlns: true });
+      const opened: string[] = [];
+      const errs: string[] = [];
+      p.on('opentag', (t) => opened.push(t.name));
+      p.on('error', (e) => errs.push(e.message));
+      p.write(xml).close();
+      expect(errs.length, xml).toBeGreaterThan(0);
+      if (xml === '<foo' || xml === '<foo a="1"') expect(opened, xml).toEqual([]);
+    }
+
+    // Prototype attribute names and '>' inside DOCTYPE internal subset stay well-formed.
+    const protoParser = new XmlSaxParser({ xmlns: false });
+    let capturedAttrs: Record<string, string> = {};
+    protoParser.on('opentag', (t) => { capturedAttrs = t.attributes; });
+    protoParser.write('<!DOCTYPE root [ <!ELEMENT root EMPTY> ]><root __proto__="ok"/>').close();
+    expect(Object.prototype.hasOwnProperty.call(capturedAttrs, '__proto__')).toBe(true);
+    expect(capturedAttrs['__proto__']).toBe('ok');
+  });
+
+  it('produces identical events when fed 1 character at a time across surrogate pairs, CRLF, CDATA, and entities', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const xml = '\uFEFF<?xml version="1.0"?>\r\n<r a="x&amp;y&#10;z">hi 😀\r\n<![CDATA[a]]> &lt;end&gt;</r>';
+    const parser = new XmlSaxParser({ xmlns: true });
+    const texts: string[] = [];
+    const attrs: Record<string, string> = {};
+    parser.on('opentag', (t) => {
+      for (const [k, v] of Object.entries(t.attributes)) attrs[k] = v.value;
+    });
+    parser.on('text', (t) => texts.push(t));
+    parser.on('cdata', (t) => texts.push(t));
+    for (let i = 0; i < xml.length; i += 1) {
+      parser.write(xml[i]);
+    }
+    parser.close();
+    expect(attrs.a).toBe('x&y\nz');
+    expect(texts.join('')).toBe('hi 😀\na <end>');
+  });
+});

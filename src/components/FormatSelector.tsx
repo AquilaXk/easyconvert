@@ -97,7 +97,12 @@ interface ViewportFrame {
 
 function readViewportFrame(): ViewportFrame {
   const vv = window.visualViewport;
+  // WebKit reports getBoundingClientRect() in visual-viewport coordinates while `position: fixed`
+  // anchors to the layout viewport; Chromium also supports `-webkit-backdrop-filter` but already
+  // returns layout-viewport coordinates.
+  const isChromium = typeof window !== 'undefined' && 'chrome' in window;
   const addVisualOffset =
+    !isChromium &&
     typeof CSS !== 'undefined' &&
     typeof CSS.supports === 'function' &&
     CSS.supports('-webkit-backdrop-filter', 'none');
@@ -165,7 +170,10 @@ function computePopoverGeometry(trigger: HTMLElement): PopoverGeometry {
   const panelHeight = maxHeight;
   const overflowTop = visTop - y;
   const overflowBottom = y + panelHeight - (frame.top + frame.height);
-  const offscreen = panelHeight > 0 && (overflowTop >= panelHeight || overflowBottom >= panelHeight);
+  const offscreen =
+    panelHeight === 0
+      ? triggerRect.bottom <= visTop || triggerRect.top >= frame.top + frame.height
+      : overflowTop >= panelHeight || overflowBottom >= panelHeight;
 
   return { x, y, width, maxHeight, offscreen };
 }

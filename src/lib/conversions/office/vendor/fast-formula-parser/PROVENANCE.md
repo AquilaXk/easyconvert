@@ -45,7 +45,7 @@ The copy above is the upstream code byte for byte. These edits came after it, ea
 - `formulas/operators.js` be89819bd95b7a1116006231c03481d1730ed07b568bc94fa1647159f5174060
 - `formulas/helpers.js` 3fe0f1f2d7e471a4bdf3bea73cb01ee3e454621404575a63b91d098e55b577ad
 - `formulas/functions/statistical.js` 9a509eaf5029656eca40781b5441f876d2e54fa1264da18a0257cc3af189de8d
-- `formulas/functions/text.js` d9beb662a1e2f0408d2610dc5bc563d7d44c34b24e01f0b9fcc69186b440272f
+- `formulas/functions/text.js` efcfe9365d60729167a2573777c1e9d675bfe3b2e8bc10a9349353f6d1dc6355
 - `formulas/functions/reference.js` 6edc3f2e0f4452981b7606823904975549abb557a8aa4542f806e8221730cfde
 - `formulas/functions/math.js` 3ac07a0b129dd752845c66cf7b491280772d7258740535ce31e72dc280be8213
 

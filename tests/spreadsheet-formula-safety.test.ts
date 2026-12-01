@@ -169,4 +169,12 @@ describe('no code is built from text', () => {
       expect(source, file).not.toMatch(/\beval\s*\(|new\s+Function\s*\(|\bFunction\s*\(\s*['"`]|\bimport\s*\(|child_process|\bprocess\.(?:env|binding)|\bfetch\s*\(|XMLHttpRequest/);
     }
   });
+
+  it('keeps BAHTTEXT satang exact past 2^53/100 without IEEE 754 overflow', async () => {
+    const { default: FormulaParser } = await import('../src/lib/conversions/office/vendor/fast-formula-parser');
+    const parser = new FormulaParser();
+    const pos = { row: 1, col: 1, sheet: 'Sheet1' };
+    expect(parser.parse('BAHTTEXT(999999999999999)', pos)).toMatch(/บาทถ้วน$/);
+    expect(parser.parse('BAHTTEXT(100000000000000.25)', pos)).toBe('หนึ่งร้อยล้านล้านบาทยี่สิบห้าสตางค์');
+  });
 });

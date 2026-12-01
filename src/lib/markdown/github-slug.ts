@@ -1,10 +1,10 @@
 /**
  * GitHub-compatible Markdown heading anchor slugs: lower-case text, strip characters outside
- * Unicode Word (`\p{L}`, `\p{M}`, `\p{Nd}`, `\p{Nl}`, `\p{Pc}`), hyphen (`-`), and space (` `),
+ * Unicode Word (`\p{Alphabetic}`, `\p{M}`, `\p{Nd}`, `\p{Pc}`), hyphen (`-`), and space (` `),
  * replace spaces with `-`, and disambiguate duplicate slugs within a document via `-1`, `-2`, ...
  */
 
-const NON_SLUG_CHARS = /[^\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc} -]/gu;
+const NON_SLUG_CHARS = /[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc} -]/gu;
 const ASCII_SPACE = / /g;
 
 /** Computes the base GitHub-style heading slug for `text` without duplicate numbering. */
