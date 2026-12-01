@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { unparseDelimited } from './delimited-codec';
-import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
+import { parseToml10, stringifyToml10 } from './data-toml-codec';
 import {
   Document as YamlDocument,
   Scalar as YamlScalar,
@@ -441,15 +440,7 @@ function parseYamlText(text: string): DataValue {
 
 function parseTomlText(text: string): DataValue {
   assertToml10Syntax(text);
-  let raw: unknown;
-  try {
-    raw = parseToml(text, { integersAsBigInt: 'asNeeded', maxDepth: MAX_DATA_NESTING_DEPTH });
-  } catch (err) {
-    if (err instanceof TomlError) {
-      throw new DataParseError(`TOML parsing failed: ${err.message.split('\n')[0]}`, { line: err.line, column: err.column });
-    }
-    throw err;
-  }
+  const raw = parseToml10(text, { maxDepth: MAX_DATA_NESTING_DEPTH });
   // TOML has no aliases, so its value count is bounded by the source itself.
   return normalizeDataValue(raw, { maxValues: Number.POSITIVE_INFINITY, label: 'TOML document' });
 }
@@ -655,41 +646,13 @@ function assertTomlRepresentable(value: DataValue, path: string): void {
   }
 }
 
-/** TOML literal for a negative zero: only a float keeps the sign (an integer -0 is 0). */
-const TOML_NEGATIVE_ZERO = '-0.0';
-
-/** A copy of the value with every negative zero replaced by `marker`; counts the replacements. */
-function markNegativeZeros(value: DataValue, marker: string, count: { replaced: number }): DataValue {
-  if (typeof value === 'number' && Object.is(value, -0)) {
-    count.replaced++;
-    return marker;
-  }
-  if (Array.isArray(value)) return value.map((item) => markNegativeZeros(item, marker, count));
-  if (isDataObject(value)) {
-    const copy: DataObject = {};
-    for (const key of dataObjectKeys(value)) setOwn(copy, key, markNegativeZeros(value[key], marker, count));
-    return copy;
-  }
-  return value;
-}
-
 function writeTomlText(value: DataValue): string {
   if (!isDataObject(value)) {
     throw new DataRepresentationError('A TOML document is a table; the input must be a JSON object or YAML mapping.');
   }
   assertTomlRepresentable(value, '');
-  // smol-toml writes -0 as 0, so each negative zero goes through as a unique quoted marker string
-  // that is then replaced by -0.0. The count check proves no user string produced the marker.
-  const marker = `negative-zero-${randomUUID()}`;
-  const count = { replaced: 0 };
-  const marked = withOrderedKeysView(markNegativeZeros(value, marker, count));
-  const toml = stringifyToml(marked, { maxDepth: MAX_DATA_NESTING_DEPTH });
-  if (count.replaced === 0) return toml;
-  const pieces = toml.split(JSON.stringify(marker));
-  if (pieces.length - 1 !== count.replaced) {
-    throw new DataRepresentationError('A negative zero could not be written as the TOML float -0.0.');
-  }
-  return pieces.join(TOML_NEGATIVE_ZERO);
+  const ordered = withOrderedKeysView(value) as Record<string, unknown>;
+  return stringifyToml10(ordered, { maxDepth: MAX_DATA_NESTING_DEPTH });
 }
 
 function textResult(text: string, mimeType: string, baseName: string, extension: string): ConversionResult {

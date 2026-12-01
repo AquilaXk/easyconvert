@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parse } from 'smol-toml';
+import { parseToml10 as parse } from '../src/lib/conversions/data-toml-codec';
 
 /**
  * Writes scripts/vtracer-notices/THIRD-PARTY-NOTICES, the licence texts of the third-party code statically linked into the pinned vtracer
