@@ -51,7 +51,6 @@
     "sdk:check": "tsx scripts/generate-sdk.ts --check"
   },
   "dependencies": {
-    "@fastify/busboy": "3.2.6",
     "@formulajs/formulajs": "^4.6.1",
     "@paddle/paddle-js": "^1.6.6",
     "@pdf-lib/standard-fonts": "^1.0.0",
