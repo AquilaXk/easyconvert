@@ -533,6 +533,7 @@ Security
 482. [SVG tiling patterns expand into clipped vector records, fade-out gradients clip zero-opacity wings or composite over a known opaque backdrop, and `gd-070040` page 39 EMF outer borders are verified accurate](#482-svg-tiling-patterns-expand-into-clipped-vector-records-fade-out-gradients-clip-zero-opacity-wings-or-composite-over-a-known-opaque-backdrop-and-gd-070040-page-39-emf-outer-borders-are-verified-accurate)
 483. [DOCX batches dense page-relative vector shapes into painter-order `<a:pathLst>` custom geometries grouped in `<wpg:wgp>` so LibreOffice renders dense PDFs without quadratic anchor stalls](#483-docx-batches-dense-page-relative-vector-shapes-into-painter-order-apathlst-custom-geometries-grouped-in-wpgwgp-so-libreoffice-renders-dense-pdfs-without-quadratic-anchor-stalls)
 484. [WMF logical space refines up to 1,344 units per inch (below MS-WMF's 1440 cap) while capping scale by 16-bit pen-width and bitmap bounds](#484-wmf-logical-space-refines-up-to-1344-units-per-inch-below-ms-wmfs-1440-cap-while-capping-scale-by-16-bit-pen-width-and-bitmap-bounds)
+485. [Binary CGM writer aligns with MIT-licensed `twenzel/CGM`, fixes invalid `LINE CAP` dash-cap indicator 4 to `MATCH` (3), and records MIT attribution in `NOTICE` and `docs/licensing.md`](#485-binary-cgm-writer-aligns-with-mit-licensed-twenzelcgm-fixes-invalid-line-cap-dash-cap-indicator-4-to-match-3-and-records-mit-attribution-in-notice-and-docslicensingmd)
 
 ---
 
@@ -14341,3 +14342,38 @@ Security
   - **Refining without a `maxPenLogical` cap**: caused valid thick WMF pens (`2,341..32,767 px`) to overflow signed 16-bit `LogPen.Width` and throw.
 - **Verified by**: `tests/metafile-logical-space.test.ts` (6 tests: `0.64 px` vertical fill at `1,344` u/in, pen-width cap at `5,000` / `25,000` / `32,767` / `32,768`, bitmap-extent `int16` boundary at `2,340.4 px`), `tests/cad-emf-wmf-cgm-encoders.test.ts` (refined placeable header physical-size invariant), `tests/clip-cut-real-samples.test.ts` (`14/14` including `gd-070040.pdf` p39 WMF black border bar verification), `tests/svg-metafile-geometry.test.ts` (`205/205`), `tests/gradient-real-samples.test.ts` (`11/11`), `tests/cad-wmf-real-samples.test.ts`, and `tests/metafile-raster-fallback.test.ts` (`37/37`).
 - **Revisit when**: a real drawing combines `> 2,340 px` pens with sub-pixel fills (requiring stroke-to-fill outlining for wide WMF pens).
+
+---
+
+## 485. Binary CGM writer aligns with MIT-licensed `twenzel/CGM`, fixes invalid `LINE CAP` dash-cap indicator 4 to `MATCH` (3), and records MIT attribution in `NOTICE` and `docs/licensing.md`
+
+- **Status**: Implemented, decided 2026-12-01 (QA follow-up to entry 468 and `TODO.md` line 23); nothing is deployed.
+- **Decision**:
+  - **Licence verified and MIT attribution recorded**: `twenzel/CGM` (`https://github.com/twenzel/CGM`, 18 stars, commit `a95e6a05b8fe17bb2a2701516237cc94439a4c5f`) is licensed under the **MIT License** (`Copyright (c) 2019 Toni Wenzel`). Its binary framing, cap/join/edge indicator enumerations, and packed `CellArray` row word-alignment rules are ported with full MIT licence text and SHA-256 provenance in `src/lib/conversions/cgm-binary.ts`, `NOTICE`, and `docs/licensing.md` (`THIRD_PARTY_NOTICES.md` is auto-generated from `package-lock.json` by `scripts/third-party-notices.mjs` and remains unchanged).
+  - **Fixed invalid `LINE CAP` dash-cap indicator (`src/lib/conversions/cgm-binary.ts`, `src/lib/conversions/vector-metafile.ts`)**: comparing element-by-element against `twenzel/CGM` `src/Commands/CapCommand.cs` (lines 40–68) and `src/Enums/DashCapIndicator.cs` exposed a real spec defect in entry 468: `cgmLineAttributes` had emitted `(CGM_CAP[pen.cap], CGM_CAP[pen.cap])`, writing `(4, 4)` for `stroke-linecap="square"`. Per ISO/IEC 8632-1:1999 clause 7.7.37, `DashCapIndicator` only permits `1` (`UNSPECIFIED`), `2` (`BUTT`), or `3` (`MATCH`); `twenzel/CGM`'s `CapCommand.ReadFromBinary` rejects `4` as unsupported. `cgmLineCap` now emits `(CGM_CAP[pen.cap], CGM_DASH_CAP_INDICATOR.match)` (`butt -> (2, 3)`, `round -> (3, 3)`, `square -> (4, 3)`), and both `cgmLineCap` (`1..5`, `1..3`), `cgmLineJoin` (`1..4`), and `cgmElement` (4-bit class `0..15`, 7-bit id `0..127`) fail closed with `CadGeometryUnavailableError` on out-of-range arguments.
+  - **Element-by-element comparison retained safe divergences**:
+    1. **Unpartitioned elements (`CGM_MAX_PARAMETER_BYTES = 0x7ffe`)**: kept over `twenzel/CGM` `DefaultBinaryWriter.WriteHeader` partitioning at `32,032` bytes because LibreOffice `filter/source/graphicfilter/icgm` treats partition bit 15 as length and corrupts partitioned elements (entry 468).
+    2. **String length cap (`<= 254` ASCII octets)**: matches `DefaultBinaryWriter.WriteDataLength` for `< 255` and avoids upstream's bug past `32,767` bytes (writing `ushort.MaxValue` after the length).
+    3. **Direct 8-bit colour (`cgmColour`)**: avoids upstream `ScaleColorValueRGB` non-zero `min` formula `(max + min) * (r + min) / 255`.
+    4. **`CELL ARRAY` `LocalColorPrecision = 24`**: required by LibreOffice `icgm/bitmap.cxx` for 24-bit direct colour and accepted by `twenzel/CGM` `DefaultBinaryReader.ReadColor` (which ignores `localColorPrecision` in `DIRECT` mode).
+- **OSS & reference hierarchy (3-tier check)**:
+  1. Permissive repositories surveyed on GitHub:
+
+     | Candidate | Stars | Licence | Commit | Verdict |
+     | --- | --- | --- | --- | --- |
+     | `twenzel/CGM` (`codessentials.CGM`, C# reader + writer) | 18 | MIT | `a95e6a05b8fe17bb2a2701516237cc94439a4c5f` | **adopted & adapted** (`DefaultBinaryWriter`, `CapCommand`, `LineCapIndicator`, `DashCapIndicator`, `JoinIndicator`, `PolygonSet`, `CellArray`) with attribution and fail-closed bounds |
+     | `SwissAS/jcgm-core` (Java reader) | 21 | BSD-3-Clause (`jcgm-image`; `jcgm-core` has NOASSERTION) | N/A | reader-only, no binary writer |
+     | `jdmac26/opencgm` (parser/SVG) | 1 | Apache-2.0 | N/A | reader-only, no binary writer |
+     | `luocs/libcgm` | 0 | MIT | N/A | minimal unmaintained C repo |
+     | LibreOffice `filter/source/graphicfilter/icgm` | 4,719 | MPL-2.0 | master | behaviour-only reader compatibility reference (no code copied) |
+
+  2. Existing dependency reuse: none (no npm binary CGM writer exists).
+  3. Reference engine behaviour: `twenzel/CGM` (MIT) and LibreOffice `icgm` (MPL-2.0 behaviour-only).
+- **Why**: Entry 468 cited `twenzel/CGM` for behaviour without checking its licence or recording attribution, and hand-coding `LINE CAP` parameters introduced an out-of-spec dash cap indicator (`4`) on square-capped strokes that strict ISO 8632-1 readers (`twenzel/CGM`) reject.
+- **Trade-offs**:
+  - `square`-capped CGM strokes now emit `LINECAP 4 3` instead of `LINECAP 4 4`, and `butt`-capped strokes emit `LINECAP 2 3` instead of `LINECAP 2 2` (matching the comment "the dash cap is the line cap"). LibreOffice ignores `LINECAP` rendering anyway; spec-compliant CGM readers now accept all three caps cleanly.
+- **Alternatives rejected**:
+  - **Porting `DefaultBinaryWriter`'s element partitioning**: breaks LibreOffice `icgm` (entry 468).
+  - **Hand-editing `THIRD_PARTY_NOTICES.md`**: fails `npm run licenses:check`, which enforces 1:1 generation from `package-lock.json`; non-npm ported sources belong in file headers, `NOTICE`, and `docs/licensing.md`.
+- **Verified by**: `tests/helpers/cgm-binary-oracle.ts` (strict ISO 8632-1 `LINECAP` 1..5 / 1..3 and `LINEJOIN` 1..4 validation), `tests/svg-metafile-geometry.test.ts` (`butt -> [0,2,0,3]`, `round -> [0,3,0,3]`, `square -> [0,4,0,3]` + clear-text oracle round-trip), `tests/cgm-cell-array.test.ts` (fail-closed `cgmElement`, `cgmLineCap`, `cgmLineJoin`, `cgmString` boundary tests + LibreOffice cell-array pixel tests), `tests/cad-cgm-real-samples.test.ts`, `tests/cad-emf-wmf-cgm-encoders.test.ts`, `tests/metafile-raster-fallback.test.ts`, and `npm run licenses:check`.
+- **Revisit when**: LibreOffice `icgm` supports partitioned CGM elements or CGM adds dashed strokes needing distinct dash-cap control.

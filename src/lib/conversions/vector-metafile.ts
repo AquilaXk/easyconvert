@@ -1,5 +1,25 @@
 import { CadGeometryUnavailableError, UnsupportedOptionError } from '../types';
-import { CGM_CLASS, CGM_ID, CGM_MAX_PARAMETER_BYTES, CGM_MAX_POINTS, CGM_MAX_POLYGON_SET_VERTICES, POINT_BYTES, POLYGON_SET_VERTEX_BYTES, cgmColour, cgmElement, cgmInt16, cgmIntegers, cgmPoints, cgmPolygonSetPoints, cgmString } from './cgm-binary';
+import {
+  CGM_CLASS,
+  CGM_DASH_CAP_INDICATOR,
+  CGM_ID,
+  CGM_JOIN_INDICATOR,
+  CGM_LINE_CAP_INDICATOR,
+  CGM_MAX_PARAMETER_BYTES,
+  CGM_MAX_POINTS,
+  CGM_MAX_POLYGON_SET_VERTICES,
+  POINT_BYTES,
+  POLYGON_SET_VERTEX_BYTES,
+  cgmColour,
+  cgmElement,
+  cgmInt16,
+  cgmIntegers,
+  cgmLineCap,
+  cgmLineJoin,
+  cgmPoints,
+  cgmPolygonSetPoints,
+  cgmString,
+} from './cgm-binary';
 import { stretchDibRecordBytes, cgmCellArrays, emfStretchDib, wmfStretchDib, type RegionBitmap } from './metafile-bitmap';
 import { coveredByRegion, elementExtent, pageRect, pageSizeFromRoot, RasterRegions, type PixelRect, type RefusalKind } from './svg-raster-regions';
 import { parseSvgGeometries, type ParsedSvgVectorDocument, type RgbColor, type SvgGeometryElement, type SvgLinecap, type SvgLinejoin } from './svg-geometry';
@@ -996,9 +1016,17 @@ function assertCgmPageOp(op: DrawOp, meter: WorkMeter): void {
   }
 }
 
-/** The indicators of the line cap and line join elements (ISO 8632-1 clauses 8.5.37 and 8.5.38; 1 is "unspecified"). */
-const CGM_CAP: Readonly<Record<PlanPen['cap'], number>> = { butt: 2, round: 3, square: 4 };
-const CGM_JOIN: Readonly<Record<PlanPen['join'], number>> = { miter: 2, round: 3, bevel: 4 };
+/** The indicators of the line cap and line join elements (ISO 8632-1 clauses 7.7.37–7.7.38; twenzel/CGM enums). */
+const CGM_CAP: Readonly<Record<PlanPen['cap'], number>> = {
+  butt: CGM_LINE_CAP_INDICATOR.butt,
+  round: CGM_LINE_CAP_INDICATOR.round,
+  square: CGM_LINE_CAP_INDICATOR.projectingSquare,
+};
+const CGM_JOIN: Readonly<Record<PlanPen['join'], number>> = {
+  miter: CGM_JOIN_INDICATOR.mitre,
+  round: CGM_JOIN_INDICATOR.round,
+  bevel: CGM_JOIN_INDICATOR.bevel,
+};
 
 /** The line and fill attributes last written, so that an element repeats an attribute only when it changes. */
 interface CgmAttributes {
@@ -1019,9 +1047,9 @@ function cgmLineAttributes(pen: PlanPen, state: CgmAttributes, out: Buffer[]): v
   const { attribute } = CGM_CLASS;
   if (!sameColour(last?.color, pen.color)) out.push(cgmElement(attribute, CGM_ID.lineColour, cgmColour(pen.color)));
   if (last === undefined || cgmWidth(last) !== cgmWidth(pen)) out.push(cgmElement(attribute, CGM_ID.lineWidth, cgmIntegers(cgmInt16(cgmWidth(pen), 'CGM line width'))));
-  // The dash cap, which no dash uses here, is the line cap.
-  if (last?.cap !== pen.cap) out.push(cgmElement(attribute, CGM_ID.lineCap, cgmIntegers(CGM_CAP[pen.cap], CGM_CAP[pen.cap])));
-  if (last?.join !== pen.join) out.push(cgmElement(attribute, CGM_ID.lineJoin, cgmIntegers(CGM_JOIN[pen.join])));
+  // ISO 8632-1 clause 7.7.37: dash cap indicator takes only 1=unspecified, 2=butt, 3=match (not the line cap value 4).
+  if (last?.cap !== pen.cap) out.push(cgmElement(attribute, CGM_ID.lineCap, cgmLineCap(CGM_CAP[pen.cap], CGM_DASH_CAP_INDICATOR.match)));
+  if (last?.join !== pen.join) out.push(cgmElement(attribute, CGM_ID.lineJoin, cgmLineJoin(CGM_JOIN[pen.join])));
   state.line = pen;
 }
 

@@ -170,6 +170,22 @@ function clearText(element: BinaryCgmElement): string {
     const cellArray = cgmBinaryCellArray(parameters);
     return `${name} ${pointText(cellArray.p)} ${pointText(cellArray.q)} ${pointText(cellArray.r)} ${cellArray.columns} ${cellArray.rows};`;
   }
+  if (name === 'LINECAP') {
+    const [lineCap, dashCap] = integers(parameters);
+    expect(parameters.length, 'LINECAP holds two 16-bit indices').toBe(4);
+    expect(lineCap, 'line cap indicator 1..5 (ISO 8632-1 7.7.37)').toBeGreaterThanOrEqual(1);
+    expect(lineCap, 'line cap indicator 1..5 (ISO 8632-1 7.7.37)').toBeLessThanOrEqual(5);
+    expect(dashCap, 'dash cap indicator 1..3 (ISO 8632-1 7.7.37)').toBeGreaterThanOrEqual(1);
+    expect(dashCap, 'dash cap indicator 1..3 (ISO 8632-1 7.7.37)').toBeLessThanOrEqual(3);
+    return `${name} ${lineCap} ${dashCap};`;
+  }
+  if (name === 'LINEJOIN') {
+    const [join] = integers(parameters);
+    expect(parameters.length, 'LINEJOIN holds one 16-bit index').toBe(2);
+    expect(join, 'line join indicator 1..4 (ISO 8632-1 7.7.38)').toBeGreaterThanOrEqual(1);
+    expect(join, 'line join indicator 1..4 (ISO 8632-1 7.7.38)').toBeLessThanOrEqual(4);
+    return `${name} ${join};`;
+  }
   return parameters.length === 0 ? `${name};` : `${name} ${integers(parameters).join(' ')};`;
 }
 

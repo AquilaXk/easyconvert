@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { CGM_MAX_PARAMETER_BYTES } from '../src/lib/conversions/cgm-binary';
+import { CGM_MAX_PARAMETER_BYTES, cgmElement, cgmLineCap, cgmLineJoin, cgmString } from '../src/lib/conversions/cgm-binary';
 import { cgmCellArrays, stretchDibRecordBytes, type RegionBitmap } from '../src/lib/conversions/metafile-bitmap';
 import { readMetafilePage } from '../src/lib/conversions/vector-metafile';
 import { cgmBinaryCellArray, cgmBinaryElements, cgmBinaryName, type BinaryCellArray } from './helpers/cgm-binary-oracle';
@@ -110,6 +110,24 @@ describe('cell arrays of a CGM', () => {
     expect(names.filter((name) => name === 'CELLARRAY')).toHaveLength(1);
     expect(names.indexOf('POLYGON')).toBeLessThan(names.indexOf('CELLARRAY'));
     expect(() => page.write([])).toThrow(/1 regions/);
+  });
+
+  it('rejects out-of-range CGM element headers, oversized parameter lists, and invalid cap/join indicators fail-closed', () => {
+    expect(() => cgmElement(16, 1)).toThrow(/4-bit class/);
+    expect(() => cgmElement(-1, 1)).toThrow(/4-bit class/);
+    expect(() => cgmElement(0, 128)).toThrow(/7-bit id/);
+    expect(() => cgmElement(4, 1, Buffer.alloc(CGM_MAX_PARAMETER_BYTES + 1))).toThrow(/longer than/);
+    expect(() => cgmLineCap(0, 3)).toThrow(/line cap indicator/);
+    expect(() => cgmLineCap(6, 3)).toThrow(/line cap indicator/);
+    expect(() => cgmLineCap(4, 4)).toThrow(/dash cap indicator/);
+    expect(() => cgmLineCap(2, 0)).toThrow(/dash cap indicator/);
+    expect(() => cgmLineJoin(0)).toThrow(/line join indicator/);
+    expect(() => cgmLineJoin(5)).toThrow(/line join indicator/);
+    // String encoding matches twenzel/CGM for <=254 bytes and caps longer names cleanly without partitioning.
+    expect(Array.from(cgmString(''))).toEqual([0]);
+    const capped = cgmString('a'.repeat(300));
+    expect(capped[0]).toBe(254);
+    expect(capped.length).toBe(255);
   });
 });
 
