@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import { convertFile } from '../src/lib/conversions/index';
+import { documentToDocx } from '../src/lib/conversions/document-model/docx';
+import { PAGE_SHAPE_BATCH_THRESHOLD } from '../src/lib/conversions/document-model/word-shape-batch';
+import type { PageShape } from '../src/lib/conversions/document-model/model';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { oracleTest } from './helpers/oracle-test';
 
@@ -189,4 +193,72 @@ describe('PDF to DOCX keeps colour and shapes', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  oracleTest(
+    'batched dense overlapping same-colour shapes render solid in LibreOffice with no even-odd XOR hole',
+    ['xmllint', 'soffice', 'pdftoppm'],
+    async () => {
+      const shapes: PageShape[] = [
+        { kind: 'rect', x: 80, y: 80, width: 100, height: 100, fill: '0000FF', pageRelative: true },
+        { kind: 'rect', x: 130, y: 130, width: 100, height: 100, fill: '0000FF', pageRelative: true },
+        ...Array.from({ length: PAGE_SHAPE_BATCH_THRESHOLD + 2 }, (_, i) => ({
+          kind: 'rect' as const,
+          x: 20 + i * 8,
+          y: 260,
+          width: 4,
+          height: 4,
+          fill: 'FF0000',
+          pageRelative: true as const,
+        })),
+      ];
+      const docx = await documentToDocx({
+        sections: [
+          {
+            columns: 1,
+            blocks: [{ type: 'paragraph', runs: [{ text: 'overlap-check', bold: false, italic: false, monospace: false }], rtl: false, align: 'left', shapes }],
+          },
+        ],
+        images: [],
+        pageWidthPt: 400,
+        pageHeightPt: 400,
+        margins: { top: 36, right: 36, bottom: 36, left: 36 },
+        bodySize: 11,
+        bodyFont: 'sans',
+        headingSizes: [],
+        pageCount: 1,
+        pageFlow: true,
+      });
+      const xml = await partOf(docx, 'word/document.xml');
+      expect(xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(1);
+      expect(xml).toContain('<wpg:wgp>');
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-shape-batch-lo-'));
+      try {
+        const xmlFile = path.join(dir, 'document.xml');
+        const docxFile = path.join(dir, 'out.docx');
+        fs.writeFileSync(xmlFile, xml);
+        fs.writeFileSync(docxFile, docx);
+        execFileSync(requireOracleTool('xmllint'), ['--noout', xmlFile]);
+        execFileSync(
+          requireOracleTool('soffice'),
+          ['--headless', `-env:UserInstallation=file://${path.join(dir, 'profile')}`, '--convert-to', 'pdf', '--outdir', dir, docxFile],
+          { timeout: 60_000, stdio: 'ignore' }
+        );
+        execFileSync(requireOracleTool('pdftoppm'), ['-png', '-r', '72', path.join(dir, 'out.pdf'), path.join(dir, 'page')]);
+        const { data, info } = await sharp(path.join(dir, 'page-1.png')).raw().toBuffer({ resolveWithObject: true });
+        const pixelAt = (x: number, y: number): [number, number, number] => {
+          const offset = (y * info.width + x) * info.channels;
+          return [data[offset], data[offset + 1], data[offset + 2]];
+        };
+        // Overlap region (130..180, 130..180) center (155, 155) must stay solid blue (no white XOR hole).
+        const [r, g, b] = pixelAt(155, 155);
+        expect(r).toBeLessThan(20);
+        expect(g).toBeLessThan(20);
+        expect(b).toBeGreaterThan(235);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    90_000
+  );
 });

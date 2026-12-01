@@ -125,6 +125,32 @@ const OPEN_SYMBOL_PUA_LUT = (() => {
   return lut;
 })();
 
+/**
+ * StarBats / OpenSymbol bullet glyphs (`aStarBatsTab`, `main/unotools/source/misc/fontcvt.cxx` lines 57 and 59),
+ * verified on rendered slides of `govdocs1-002193.pdf` (pages 4 and 21).
+ */
+const OPEN_SYMBOL_STARBATS_BULLETS: ReadonlyMap<number, string> = new Map([
+  [0xe00a, '\u25aa'], // BLACK SMALL SQUARE bullet
+  [0xe00c, '\u25c6'], // BLACK DIAMOND bullet
+]);
+
+/**
+ * Combining diacritics for StarMath / OpenSymbol standalone positioned accents (`0xE091..0xE098`, `0xE09B`),
+ * adapted from Apache OpenOffice `main/starmath/source/mathtype.cxx` lines 163-164 and 620-629 and
+ * `main/starmath/inc/types.hxx` lines 151-162. Used only when layout geometry confirms an overlapping base letter.
+ */
+const OPEN_SYMBOL_ACCENTS: ReadonlyMap<number, string> = new Map([
+  [0xe091, '\u0302'], // MS_HAT -> COMBINING CIRCUMFLEX ACCENT
+  [0xe092, '\u030c'], // MS_CHECK -> COMBINING CARON
+  [0xe093, '\u0306'], // MS_BREVE -> COMBINING BREVE
+  [0xe094, '\u0301'], // MS_ACUTE -> COMBINING ACUTE ACCENT
+  [0xe095, '\u0300'], // MS_GRAVE -> COMBINING GRAVE ACCENT
+  [0xe096, '\u0303'], // MS_TILDE -> COMBINING TILDE
+  [0xe097, '\u0304'], // MS_BAR -> COMBINING MACRON
+  [0xe098, '\u20d7'], // MS_VEC / widevec -> COMBINING RIGHT ARROW ABOVE
+  [0xe09b, '\u20db'], // MS_DDDOT -> COMBINING THREE DOTS ABOVE
+]);
+
 /** Whether `fontName` (with or without subset tag) is OpenSymbol, StarSymbol, or StarMath. */
 export function isOpenSymbolFontName(fontName: string): boolean {
   const key = fontName
@@ -136,12 +162,23 @@ export function isOpenSymbolFontName(fontName: string): boolean {
 }
 
 /**
- * Standard Unicode character for an OpenSymbol/StarSymbol/StarMath private-use code point in `0xE080..0xE0DD`,
- * or `undefined` when the font is not OpenSymbol or the slot is an unmapped standalone accent.
+ * Standard Unicode character for an OpenSymbol/StarSymbol/StarMath private-use code point in `0xE080..0xE0DD`
+ * (or verified StarBats bullet slots `0xE00A`, `0xE00C`), or `undefined` when the font is not OpenSymbol or
+ * the slot is an unmapped standalone accent.
  */
 export function mapOpenSymbolCharacter(fontName: string, codePoint: number): string | undefined {
   if (!isOpenSymbolFontName(fontName)) return undefined;
+  const bullet = OPEN_SYMBOL_STARBATS_BULLETS.get(codePoint);
+  if (bullet !== undefined) return bullet;
   if (codePoint < OPEN_SYMBOL_PUA_START || codePoint > OPEN_SYMBOL_PUA_END) return undefined;
   const mapped = OPEN_SYMBOL_PUA_LUT[codePoint - OPEN_SYMBOL_PUA_START];
   return mapped === 0 ? undefined : String.fromCodePoint(mapped);
+}
+
+/**
+ * Combining diacritic for a standalone positioned OpenSymbol math accent (`0xE091..0xE098`, `0xE09B`),
+ * or `undefined` when `fontName` is not OpenSymbol or `codePoint` is not a positioned math accent.
+ */
+export function mapOpenSymbolAccent(fontName: string, codePoint: number): string | undefined {
+  return isOpenSymbolFontName(fontName) ? OPEN_SYMBOL_ACCENTS.get(codePoint) : undefined;
 }

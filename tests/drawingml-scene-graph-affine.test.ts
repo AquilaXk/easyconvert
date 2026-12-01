@@ -9,11 +9,13 @@ import {
   multiplyMatrix,
   transformPoint,
   computeGroupTransformMatrix,
+  parseDocxXml,
   parseDrawingMlShapes,
   parsePptxSlideSceneGraph,
   convertOffice,
   type Matrix2D,
 } from '../src/lib/conversions/office';
+import { wordParagraphShapesXml } from '../src/lib/conversions/document-model/word-shape-batch';
 
 describe('DrawingML 2D Scene Graph & Affine Transform Matrix (ISO/IEC 29500-1 §20.1.7.6)', () => {
   describe('1. Homogeneous 2D Affine Matrix Math', () => {
@@ -223,6 +225,63 @@ describe('DrawingML 2D Scene Graph & Affine Transform Matrix (ISO/IEC 29500-1 §
       expect(s.svgPath).toContain('L 200 100');
       expect(s.svgPath).toContain('L 200 200');
       expect(s.svgPath).toContain('Z');
+    });
+
+    it('reads every <a:path> inside a multi-path <a:pathLst> custom geometry', () => {
+      const xml = `
+        <wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+                 xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <wpg:cNvGrpSpPr/>
+          <wpg:grpSpPr>
+            <a:xfrm>
+              <a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/>
+              <a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="1270000"/>
+            </a:xfrm>
+          </wpg:grpSpPr>
+          <wps:wsp>
+            <wps:cNvSpPr/>
+            <wps:spPr>
+              <a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>
+              <a:custGeom>
+                <a:pathLst>
+                  <a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="40" y="0"/></a:lnTo><a:close/></a:path>
+                  <a:path w="100" h="100"><a:moveTo><a:pt x="50" y="50"/></a:moveTo><a:lnTo><a:pt x="100" y="50"/></a:lnTo><a:close/></a:path>
+                </a:pathLst>
+              </a:custGeom>
+              <a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>
+            </wps:spPr>
+            <wps:bodyPr/>
+          </wps:wsp>
+        </wpg:wgp>
+      `;
+      const shapes = parseDrawingMlShapes(xml);
+      expect(shapes).toHaveLength(1);
+      expect(shapes[0].svgPath).toContain('M 0 0 L 40 0 Z');
+      expect(shapes[0].svgPath).toContain('M 50 50 L 100 50 Z');
+    });
+
+    it('parses grouped <w:drawing><wp:anchor>...<wpg:wgp> without duplicate wrapper shapes and preserves solidFill with <a:ln><a:noFill/></a:ln>', () => {
+      let id = 0;
+      const drawingRun = wordParagraphShapesXml(
+        [
+          { kind: 'rect', x: 10, y: 10, width: 40, height: 20, fill: 'FF0000', pageRelative: true },
+          { kind: 'rect', x: 60, y: 10, width: 40, height: 20, fill: '0000FF', pageRelative: true },
+        ],
+        () => ++id,
+        true
+      );
+      const parsed = parseDrawingMlShapes(drawingRun);
+      expect(parsed).toHaveLength(2);
+      expect(parsed.map((s) => s.fillColor)).toEqual(['#FF0000', '#0000FF']);
+      expect(parsed.map((s) => s.strokeColor)).toEqual(['none', 'none']);
+
+      const docXml = `<w:document><w:body><w:p>${drawingRun}<w:r><w:t>body</w:t></w:r></w:p></w:body></w:document>`;
+      const parsedDoc = parseDocxXml(docXml);
+      const drawings = parsedDoc.elements.filter((el) => el.type === 'drawing');
+      expect(drawings).toHaveLength(1);
+      expect(drawings[0].type === 'drawing' ? drawings[0].shapes : []).toHaveLength(2);
+      expect(drawings[0].type === 'drawing' ? drawings[0].shapes?.map((s) => s.fillColor) : []).toEqual(['#FF0000', '#0000FF']);
     });
   });
 

@@ -22,8 +22,8 @@ import { ADOBE_PI_GLYPH_LIST_LINES } from './pdf-adobe-pi-glyph-list';
  * a name of this shape for any glyph.
  */
 
-/** The fonts whose glyphs the catalogue names: the MathematicalPi family and the Universal families. */
-const PI_FONT = /^(?:MathematicalPi|Universal-)/;
+/** The fonts whose glyphs the catalogue names: the MathematicalPi, Universal, and EuropeanPi families. */
+const PI_FONT = /^(?:MathematicalPi|Universal-|EuropeanPi-)/;
 const SUBSET_TAG = /^[A-Z]{6}\+/;
 const BOLD_GREEK_FIRST = 0x1d6a8;
 const MATHEMATICAL_GREEK_LAST = 0x1d7cb;
@@ -33,6 +33,28 @@ const MINUS_NAME = 'H11002';
 const MUCH_LESS_NAME = 'H11270';
 const MUCH_LESS_THAN = '\u226a';
 const DOUBLE_NESTED_LESS_THAN = '\u2aa1';
+/** `H33527` is listed as combining double overline (U+033F) in `MathematicalPi.dat`, but renders as `=` across all 15 equations of `govdocs1-002737.pdf`. */
+const EQUALS_NAME = 'H33527';
+const DOUBLE_OVERLINE = '\u033f';
+const EQUALS_SIGN = '=';
+
+/**
+ * Catalogue names absent from the 503-line `MathematicalPi.dat` copy, each verified against rendered pages of the
+ * public-domain corpus (`govdocs1-000839.pdf`, `govdocs1-002707.pdf`, `govdocs1-002737.pdf`, `govdocs1-003424.pdf`,
+ * `govdocs1-004161.pdf`, and `pdf-pdfjs-issue6127.pdf`).
+ */
+const PI_CATALOGUE_SUPPLEMENTS: ReadonlyArray<readonly [name: string, text: string]> = [
+  ['H11341', '|'],      // MathematicalPi-One: absolute-value bar `|τ_y|` (govdocs1-004161.pdf p9)
+  ['H11509', '\u2202'], // Universal-GreekwithMathPi: partial differential `∂` (govdocs1-002707.pdf p2)
+  ['H14067', '\u2016'], // Universal-NewswithCommPi: double vertical line `‖Δy_i‖` (govdocs1-003424.pdf p11)
+  ['H17015', '\u00a9'], // Universal-NewswithCommPi: copyright sign `© 2005` (govdocs1-003424.pdf p1)
+  ['H17039', '\u25a0'], // MathematicalPi-Six: filled square `■` (govdocs1-002737.pdf p1)
+  ['H18528', '\u22c5'], // Universal-NewswithCommPi: dot operator `E(ξ) ⋅ E(ξ)` (govdocs1-000839.pdf p4)
+  ['H20848', '\u222b'], // Universal-GreekwithMathPi: integral `∫` (govdocs1-000839.pdf p4)
+  ['H20870', '|'],      // MathematicalPi-Three: vertical bar `|D_Pi - D_Pj|` (govdocs1-003424.pdf p3)
+  ['H20879', '|'],      // MathematicalPi-Three: vertical bar `|...|` (govdocs1-000839.pdf p6)
+  ['L50776', '\u25b6'], // EuropeanPi-Three: black right-pointing triangle `▶` (pdf-pdfjs-issue6127.pdf p1-2)
+];
 
 const COMBINING_MARK = /^\p{M}/u;
 
@@ -43,6 +65,7 @@ function adaptedText(name: string, codePoints: number[]): string {
   const text = String.fromCodePoint(...codePoints);
   if (name === MINUS_NAME && text === FIGURE_DASH) return MINUS_SIGN;
   if (name === MUCH_LESS_NAME && text === DOUBLE_NESTED_LESS_THAN) return MUCH_LESS_THAN;
+  if (name === EQUALS_NAME && text === DOUBLE_OVERLINE) return EQUALS_SIGN;
   const only = codePoints.length === 1 ? codePoints[0] : 0;
   return only >= BOLD_GREEK_FIRST && only <= MATHEMATICAL_GREEK_LAST ? text.normalize('NFKC') : text;
 }
@@ -54,6 +77,9 @@ function table(): Map<string, string> {
       const [name, values] = line.split(';');
       const text = adaptedText(name, values.split(' ').map((hex) => Number.parseInt(hex, 16)));
       if (!COMBINING_MARK.test(text)) texts.set(name, text);
+    }
+    for (const [name, text] of PI_CATALOGUE_SUPPLEMENTS) {
+      if (!texts.has(name)) texts.set(name, text);
     }
   }
   return texts;

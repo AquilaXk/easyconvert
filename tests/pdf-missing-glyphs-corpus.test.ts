@@ -52,8 +52,8 @@ const DOCUMENTS: ReadonlyArray<{ id: string; expected: readonly RegExp[]; unmapp
     expected: [/^SECTION 2$/m, /The tables in this section summarize fiscal information of the federal government/, /AGENCY OBLIGATIONS FOR METEOROLOGICAL OPERATIONS/],
     unmappedAtMost: 0,
   },
-  { id: 'govdocs1-000839.pdf', expected: [/time-domain \(FDTD\) program/, /0\.55 and 10\.8 μm/], unmappedAtMost: 20 },
-  { id: 'govdocs1-004161.pdf', expected: [/0\.10 ± 0\.04 m Pa−1 with/, /highly correlated, ρ = 0\.7 in the observations/], unmappedAtMost: 2 },
+  { id: 'govdocs1-000839.pdf', expected: [/time-domain \(FDTD\) program/, /0\.55 and 10\.8 μm/, /∫/, /⋅/], unmappedAtMost: 0 },
+  { id: 'govdocs1-004161.pdf', expected: [/0\.10 ± 0\.04 m Pa−1 with/, /highly correlated, ρ = 0\.7 in the observations/, /\|/], unmappedAtMost: 0 },
   {
     id: 'govdocs1-004647.pdf',
     expected: [
@@ -67,8 +67,28 @@ const DOCUMENTS: ReadonlyArray<{ id: string; expected: readonly RegExp[]; unmapp
   },
   {
     id: 'govdocs1-002166.pdf',
-    expected: [/K's\s+and Σ's/, /\(Σ-,Σ0,Σ\+\)/, /0\s*⩽\s*λ\s*⩽\s*1/, /The result still has poles in\s+ε!/],
-    unmappedAtMost: 7,
+    expected: [/K's\s+and Σ's/, /\(Σ-,Σ0,Σ\+\)/, /0\s*⩽\s*λ\s*⩽\s*1/, /The result still has poles in\s+ε!/, /2\s+s\u0302/, /σ\u0302/],
+    unmappedAtMost: 0,
+  },
+  {
+    id: 'govdocs1-000816.pdf',
+    expected: [/NAICS Subsector 324—Petroleum and Coal Products Manufacturing/, /Jet fuel, naphtha-type/, /blending agents\.{5,}/],
+    unmappedAtMost: 0,
+  },
+  {
+    id: 'govdocs1-001313.pdf',
+    expected: [/−82\.55/, /photons·m/],
+    unmappedAtMost: 0,
+  },
+  {
+    id: 'govdocs1-000826.pdf',
+    expected: [/❑\s+Day\/Night Cycles/],
+    unmappedAtMost: 0,
+  },
+  {
+    id: 'govdocs1-002193.pdf',
+    expected: [/◆\s+Large radius CTC/, /▪\s+Dilepton/],
+    unmappedAtMost: 0,
   },
 ];
 

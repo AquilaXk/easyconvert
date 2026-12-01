@@ -122,21 +122,21 @@ describe.skipIf(toolsMissing)('the real files whose Wingdings bullets print noth
     expect(text).toContain('• A traffic signal management system communicating with traffic signal controllers at intersections;');
   }, REAL_FILE_TIMEOUT_MS);
 
-  it('gd-326174.pdf: the section heading, its sentence and each item of the list that has no bullet to print are lines of their own', async (ctx) => {
+  it('gd-326174.pdf: the section heading, its sentence and each Wingdings bullet item are lines of their own', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'gd-326174.pdf');
     const lines = (await convertFile(bytes, 'pdf', 'txt', {}, 'gd-326174.pdf')).buffer.toString('utf8').split('\n');
     const at = lines.indexOf('The following sections provide the details of the study:');
     expect(at).toBeGreaterThan(0);
     expect(lines[at - 2]).toBe('2.2 ORGANIZATION OF REPORT');
     const items = lines.slice(at + 1, at + 15).filter((line) => line !== '');
-    expect(items.slice(0, 3)).toEqual(['Methane Sources – Overview', 'Markets for Methane – Overview', 'Methane Sources and Markets in Target Countries']);
+    expect(items.slice(0, 3)).toEqual(['▪ Methane Sources – Overview', '▪ Markets for Methane – Overview', '▪ Methane Sources and Markets in Target Countries']);
     expect(lines.slice(at - 2, at + 15).some((line) => line.includes('\t'))).toBe(false);
   }, REAL_FILE_TIMEOUT_MS);
 
-  it('gd-070040.pdf: the names under a state are lines of their own, not cells next to the state names of another column', async (ctx) => {
+  it('gd-070040.pdf: the Wingdings-bulleted names under a state are lines of their own, not cells next to the state names of another column', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'gd-070040.pdf');
     const lines = (await convertFile(bytes, 'pdf', 'txt', {}, 'gd-070040.pdf')).buffer.toString('utf8').split('\n');
-    const at = lines.findIndex((line) => line.startsWith('Kelly Brodie, David Shaw'));
+    const at = lines.findIndex((line) => line.startsWith('▪ Kelly Brodie, David Shaw'));
     expect(at).toBeGreaterThan(0);
     expect(lines[at - 2]).toBe('California');
     expect(lines.slice(at - 2, at + 12).some((line) => line.includes('\t'))).toBe(false);

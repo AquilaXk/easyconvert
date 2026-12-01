@@ -151,21 +151,52 @@ function parseCustomGeometrySvg(
   origH: number,
   params: Omit<CustomPathParams, 'sx' | 'sy'>
 ): string {
-  const pathEl = safeExtractFirstXmlElement(custEl.content, 'a:path');
-  if (!pathEl) return '';
-  const pw = pathEl.attrs.w ? Number.parseInt(pathEl.attrs.w, 10) : origW;
-  const ph = pathEl.attrs.h ? Number.parseInt(pathEl.attrs.h, 10) : origH;
-  const sx = origW / (pw || 1);
-  const sy = origH / (ph || 1);
-  const fullParams: CustomPathParams = { ...params, sx, sy };
+  const pathEls = safeExtractXmlElements(custEl.content, 'a:path');
+  if (pathEls.length === 0) return '';
   const cmdTags = ['a:moveTo', 'a:lnTo', 'a:cubicBezTo', 'a:quadBezTo', 'a:arcTo', 'a:close'];
-  const cmdEls = safeExtractXmlElements(pathEl.content, cmdTags);
   const dParts: string[] = [];
-  for (const cmdEl of cmdEls) {
-    const seg = parseCustomPathSegment(cmdEl, fullParams);
-    if (seg) dParts.push(seg);
+  for (const pathEl of pathEls) {
+    const pw = pathEl.attrs.w ? Number.parseInt(pathEl.attrs.w, 10) : origW;
+    const ph = pathEl.attrs.h ? Number.parseInt(pathEl.attrs.h, 10) : origH;
+    const sx = origW / (pw || 1);
+    const sy = origH / (ph || 1);
+    const fullParams: CustomPathParams = { ...params, sx, sy };
+    const cmdEls = safeExtractXmlElements(pathEl.content, cmdTags);
+    for (const cmdEl of cmdEls) {
+      const seg = parseCustomPathSegment(cmdEl, fullParams);
+      if (seg) dParts.push(seg);
+    }
   }
   return dParts.join(' ');
+}
+
+function parseShapeFillAndStroke(spXml: string): { fillColor: string; strokeColor: string; strokeWidth: number } {
+  let fillColor = '#5C6BC0';
+  let strokeColor = '#1F2340';
+  let strokeWidth = 1;
+
+  const lnEl = safeExtractFirstXmlElement(spXml, 'a:ln');
+  const spXmlWithoutLn = lnEl ? spXml.slice(0, lnEl.startIndex) + spXml.slice(lnEl.endIndex) : spXml;
+
+  if (spXmlWithoutLn.includes('<a:noFill/>') || spXmlWithoutLn.includes('<a:noFill />')) {
+    fillColor = 'none';
+  } else {
+    const solidFillColor = safeFindColor(spXmlWithoutLn, ['a:solidFill']);
+    if (solidFillColor) fillColor = solidFillColor;
+  }
+
+  if (lnEl) {
+    if (lnEl.content.includes('<a:noFill/>') || lnEl.content.includes('<a:noFill />')) {
+      strokeColor = 'none';
+      strokeWidth = 0;
+    } else {
+      if (lnEl.attrs.w) strokeWidth = Math.max(0.5, Math.round(parseInt(lnEl.attrs.w, 10) / 12700));
+      const lnClr = safeFindColor(lnEl.content);
+      if (lnClr) strokeColor = lnClr;
+    }
+  }
+
+  return { fillColor, strokeColor, strokeWidth };
 }
 
 export function parseSingleShapeXml(spXml: string, parentMatrix: Matrix2D): DrawingMlShape | null {
@@ -203,23 +234,7 @@ export function parseSingleShapeXml(spXml: string, parentMatrix: Matrix2D): Draw
     }
   }
 
-  let fillColor = '#5C6BC0';
-  let strokeColor = '#1F2340';
-  let strokeWidth = 1;
-
-  if (spXml.includes('<a:noFill/>') || spXml.includes('<a:noFill />')) {
-    fillColor = 'none';
-  } else {
-    const solidFillColor = safeFindColor(spXml, ['a:solidFill']);
-    if (solidFillColor) fillColor = solidFillColor;
-  }
-
-  const lnEl = safeExtractFirstXmlElement(spXml, 'a:ln');
-  if (lnEl) {
-    if (lnEl.attrs.w) strokeWidth = Math.max(0.5, Math.round(parseInt(lnEl.attrs.w, 10) / 12700));
-    const lnClr = safeFindColor(lnEl.content);
-    if (lnClr) strokeColor = lnClr;
-  }
+  const { fillColor, strokeColor, strokeWidth } = parseShapeFillAndStroke(spXml);
 
   const initialVars: Record<string, number> = {
     w: width,
@@ -310,7 +325,7 @@ export function parseDrawingMlShapes(
   const targetShapeTags = ['p:sp', 'wps:wsp', 'a:graphicData', 'w:drawing'];
   const shapeElements = safeExtractXmlElements(xml, targetShapeTags);
   const topShapes = shapeElements.filter(
-    (e) => !excludedRanges.some(([s, end]) => e.startIndex >= s && e.endIndex <= end)
+    (e) => !excludedRanges.some(([s, end]) => (e.startIndex >= s && e.endIndex <= end) || (e.startIndex <= s && e.endIndex >= end))
   );
 
   type TopLevelItem =

@@ -855,8 +855,14 @@ describe('SVG document model for metafile encoders', () => {
       expect(named('LINECAP')).toEqual([0, 3, 0, 3]);
       expect(named('LINEJOIN')).toEqual([0, 4]);
       const square = cgmBinaryElements(encodeCgm(svgDoc('<polyline points="0,0 20,20 40,0" fill="none" stroke="#000" stroke-linecap="square"/>')));
-      expect(Array.from(square.find((e) => cgmBinaryName(e) === 'LINECAP')?.parameters ?? [])).toEqual([0, 4, 0, 4]);
+      // ISO 8632-1 7.7.37 / twenzel/CGM DashCapIndicator: 3 = MATCH (4 is invalid for dash cap).
+      expect(Array.from(square.find((e) => cgmBinaryName(e) === 'LINECAP')?.parameters ?? [])).toEqual([0, 4, 0, 3]);
       expect(Array.from(square.find((e) => cgmBinaryName(e) === 'LINEJOIN')?.parameters ?? [])).toEqual([0, 2]);
+      const butt = cgmBinaryElements(encodeCgm(svgDoc('<polyline points="0,0 20,20 40,0" fill="none" stroke="#000" stroke-linecap="butt" stroke-linejoin="round"/>')));
+      expect(Array.from(butt.find((e) => cgmBinaryName(e) === 'LINECAP')?.parameters ?? [])).toEqual([0, 2, 0, 3]);
+      expect(Array.from(butt.find((e) => cgmBinaryName(e) === 'LINEJOIN')?.parameters ?? [])).toEqual([0, 3]);
+      // Round-trip square cap through the strict clear-text oracle (validates dash cap indicator 1..3).
+      expect(cgmBinaryAsClearText(encodeCgm(svgDoc('<polyline points="0,0 20,20 40,0" fill="none" stroke="#000" stroke-linecap="square"/>')))).toContain('LINECAP 4 3;');
     });
   });
 

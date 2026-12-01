@@ -3,8 +3,9 @@ import { InflateBudget } from './bounded-inflate';
 import { parseCff } from './font-cff';
 import type { CompositeFontDictionary, PdfDocument, PdfUpdateBase, SimpleFontDictionary } from './pdf-document';
 import { type PdfObjectDefinition, withIncrementalUpdate } from './pdf-incremental-update';
-import { glyphNumberTexts } from './pdf-glyph-number-fonts';
+import { advpMathSymbolTexts, glyphNumberTexts, isAdvpMathSymbolFont } from './pdf-glyph-number-fonts';
 import { type CodeText, numericGlyphNameTexts } from './pdf-numeric-glyph-names';
+import { symbolOrderTexts } from './pdf-text-symbol-order';
 import { PDF_CONTENT_MAX_FONTS } from './pdf-text-types';
 import { readToUnicodeCoverage, type ToUnicodeCoverage } from './pdf-tounicode-coverage';
 import { type SimpleTextEntry, type3GlyphTexts } from './pdf-type3-tounicode';
@@ -187,10 +188,12 @@ function trueTypeFontOf(font: CompositeFontDictionary, known: Known): TrueTypeFo
   return cidToGid === null || program === null ? null : { cidToGid, program, text: programTextOf(program, known) };
 }
 
-/** The CIDs of the font whose text its program gives: from the cmap, or, when the program names no glyph, from the glyph order of Arial or Times New Roman. */
-function programTexts(font: CompositeFontDictionary, { cidToGid, text: { cmap, namesNoGlyph } }: TrueTypeFont, keepIdentity: boolean): CidText[] {
+/** The CIDs of the font whose text its program gives: from the cmap, or, when the program names no glyph, from the width-verified glyph order of Arial, Times New Roman, Wingdings/Webdings, or BaKoMa `cmex10`. */
+function programTexts(font: CompositeFontDictionary, { cidToGid, program, text: { cmap, namesNoGlyph } }: TrueTypeFont, keepIdentity: boolean): CidText[] {
   if (cmap !== null) return cmapTexts(cmap, cidToGid, keepIdentity);
-  return namesNoGlyph && cidToGid === 'identity' ? standardOrderTexts(font.descendantName, font.cidWidths) : [];
+  if (!namesNoGlyph || cidToGid !== 'identity') return [];
+  const standard = standardOrderTexts(font.descendantName, font.cidWidths);
+  return standard.length > 0 ? standard : symbolOrderTexts(font.descendantName, program, font.cidWidths, keepIdentity);
 }
 
 /**
@@ -332,24 +335,30 @@ function simpleEntriesBody(entries: MapEntry[]): MapBody | null {
 }
 
 /**
- * Map completion for a Type 3 bitmap font with a partial /ToUnicode stream (such as T3UV covering only ASCII letters):
- * adds unmapped character-named glyphs and proportional OT1 ligatures ahead of the font's own map so pdf.js does not drop
- * codes 9..13 and 32 as whitespace.
+ * Map completion for a simple font with a partial /ToUnicode stream:
+ *  - Type 3 fonts: unmapped character-named glyphs, proportional OT1 ligatures, and typographic punctuation names (`leaderdot`, `thindash`, `thrqtrEMdash`, `emlowln`);
+ *  - Advent 3B2 `AdvP4C4E74` Type 1 fonts: width-verified `C0` (`−`) and `C1` (`·`) slots.
  */
-function mapCompletingType3(font: SimpleFontDictionary, known: Known): MapBody | null {
-  if (font.subtype !== 'Type3' || !font.text.trimEnd().endsWith('>>')) return null;
+function mapCompletingSimple(font: SimpleFontDictionary, known: Known): MapBody | null {
+  if ((font.subtype !== 'Type3' && !isAdvpMathSymbolFont(font.baseFont)) || !font.text.trimEnd().endsWith('>>')) return null;
+  const entriesFor = (covered?: (code: number) => boolean): MapEntry[] =>
+    font.subtype === 'Type3' ? type3GlyphTexts(font, covered) : advpMathSymbolTexts(font, covered);
   const data = font.toUnicodeData();
   if (data === null) return null;
   const { text, coverage } = ownMapOf(data, known);
   if (coverage === 'inherits') return null;
-  if (!coverage.listsCodes) return simpleEntriesBody(type3GlyphTexts(font));
-  const entries = type3GlyphTexts(font, (code) => coverage.covers(code));
+  if (!coverage.listsCodes) return simpleEntriesBody(entriesFor());
+  const entries = entriesFor((code) => coverage.covers(code));
   return entries.length > 0 ? { entries, gaps: [], own: text } : null;
 }
 
 function simpleFontBody(font: SimpleFontDictionary, numericEntries: CodeText[], known: Known): MapBody | null {
-  if (font.hasToUnicode) return mapCompletingType3(font, known);
+  if (font.hasToUnicode) return mapCompletingSimple(font, known);
   if (!font.text.startsWith('<<') || !font.text.trimEnd().endsWith('>>')) return null;
+  if (isAdvpMathSymbolFont(font.baseFont)) {
+    const advp = advpMathSymbolTexts(font);
+    return advp.length > 0 ? { entries: advp, gaps: [], own: null } : null;
+  }
   if (numericEntries.length > 0) return { entries: numericEntries, gaps: [], own: null };
   const glyphNumbers = glyphNumberTexts(font);
   if (glyphNumbers.length > 0) return { entries: glyphNumbers, gaps: [], own: null };

@@ -144,11 +144,14 @@ describe('WP-46c: Genuine EMF, WMF, and CGM Vector Encoders', () => {
 
       const parsed = wmfOracleRecords(wmfBuf);
 
-      // Aldus Header Integrity
+      // Aldus Header Integrity (refined logical space strictly below MS-WMF's 1440 twips/inch cap)
       expect(parsed.header.aldusKey).toBe(0x9ac6cdd7);
-      expect(parsed.header.aldusRight).toBe(400);
-      expect(parsed.header.aldusBottom).toBe(300);
-      expect(parsed.header.aldusInch).toBe(96);
+      expect(parsed.header.aldusInch).toBe(1344);
+      expect(parsed.header.aldusInch).toBeLessThan(1440);
+      expect(parsed.header.aldusRight).toBe(400 * 14);
+      expect(parsed.header.aldusBottom).toBe(300 * 14);
+      expect(parsed.header.aldusRight / parsed.header.aldusInch).toBeCloseTo(400 / 96, 6);
+      expect(parsed.header.aldusBottom / parsed.header.aldusInch).toBeCloseTo(300 / 96, 6);
       expect(parsed.header.aldusChecksum).toBe(parsed.header.computedChecksum);
 
       // Standard WMF Header Integrity

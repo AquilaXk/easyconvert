@@ -25,6 +25,10 @@ const DEFAULT_PITCH_EM = 1.2;
 /** Steps needed before the measured pitch is trusted; with fewer, the pitch is capped at a typical single-spaced leading. */
 const MIN_STEPS_FOR_PITCH = 3;
 const TYPICAL_LEADING_CAP_EM = 1.25;
+/** Minimum share of the flow's widest line for both sides of a step to count as prose leading (ignores stacked math fractions and big-operator fragments). */
+const PROSE_LINE_WIDTH_SHARE = 0.4;
+/** Minimum baseline-to-baseline leading of two consecutive prose lines as a share of font size. */
+const MIN_PROSE_STEP_EM = 0.8;
 /** Lines shorter than this many characters do not count as a "short line" signal (headings, list items). */
 const MIN_SHORT_LINE_CHARS = 1;
 /** Word widths are estimated from the average character; a word must fit with this much room to spare to count as fitting. */
@@ -41,16 +45,33 @@ function median(values: number[]): number {
 
 /** The line pitch of a flow: the typical step between consecutive lines of one size. */
 export function linePitch(lines: LayoutLine[]): number {
+  let maxWidth = 0;
+  for (const line of lines) {
+    const width = line.box.x1 - line.box.x0;
+    if (width > maxWidth) maxWidth = width;
+  }
+  const minProseWidth = maxWidth * PROSE_LINE_WIDTH_SHARE;
   const steps: number[] = [];
+  const proseSteps: number[] = [];
   for (let i = 1; i < lines.length; i++) {
     const step = lines[i].baseline - lines[i - 1].baseline;
     const sameSize = Math.abs(lines[i].size - lines[i - 1].size) <= SIZE_CHANGE_SHARE * lines[i].size;
-    if (sameSize && step > 0.5 * lines[i].size) steps.push(step);
+    if (!sameSize || step <= 0.5 * lines[i].size) continue;
+    steps.push(step);
+    const prevWidth = lines[i - 1].box.x1 - lines[i - 1].box.x0;
+    const currWidth = lines[i].box.x1 - lines[i].box.x0;
+    if (step >= MIN_PROSE_STEP_EM * lines[i].size && prevWidth >= minProseWidth && currWidth >= minProseWidth) {
+      proseSteps.push(step);
+    }
   }
-  if (steps.length === 0) return DEFAULT_PITCH_EM * (lines[0]?.size ?? 0);
-  const smallest = Math.min(...steps);
-  const pitch = median(steps.filter((step) => step <= PITCH_SPREAD * smallest));
-  if (steps.length >= MIN_STEPS_FOR_PITCH) return pitch;
+  const active = proseSteps.length >= MIN_STEPS_FOR_PITCH ? proseSteps : steps;
+  if (active.length === 0) return DEFAULT_PITCH_EM * (lines[0]?.size ?? 0);
+  let smallest = active[0];
+  for (let i = 1; i < active.length; i++) {
+    if (active[i] < smallest) smallest = active[i];
+  }
+  const pitch = median(active.filter((step) => step <= PITCH_SPREAD * smallest));
+  if (active.length >= MIN_STEPS_FOR_PITCH) return pitch;
   return Math.min(pitch, TYPICAL_LEADING_CAP_EM * (lines[0]?.size ?? pitch));
 }
 

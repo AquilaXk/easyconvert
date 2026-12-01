@@ -47,6 +47,18 @@ const OT1_LIGATURES: ReadonlyMap<number, string> = new Map([
   [0x0f, 'ffl'],
 ]);
 
+/**
+ * Unambiguous multi-character typographic glyph names emitted by publishing Type 3 punctuation fonts
+ * (Xyvision XPP / U.S. Census Bureau / GPO tables: `govdocs1-000816.pdf` and `govdocs1-001677.pdf`,
+ * each verified against its Type 3 `/CharProcs` outline and rendered pages).
+ */
+const TYPE3_TYPOGRAPHIC_NAMES: ReadonlyMap<string, string> = new Map([
+  ['leaderdot', '.'],
+  ['thindash', '-'],
+  ['thrqtrEMdash', '\u2014'],
+  ['emlowln', '_'],
+]);
+
 /** A one-byte character code and its Unicode text for a `/ToUnicode` `bfchar` entry. */
 export type SimpleTextEntry = readonly [code: number, text: string];
 
@@ -92,7 +104,8 @@ function namesByCode(differences: ReadonlyArray<number | string | null>): Map<nu
 
 /**
  * Character mappings to add to `/ToUnicode` for a Type 3 font whose glyph names are single printable characters
- * (and `OT1` `f`-ligatures `U+000B..U+000F` for proportional `OT1` prose fonts), skipping codes already covered.
+ * (and `OT1` `f`-ligatures `U+000B..U+000F` for proportional `OT1` prose fonts) or unambiguous typographic
+ * punctuation names (`leaderdot`, `thindash`, `thrqtrEMdash`, `emlowln`), skipping codes already covered.
  */
 export function type3GlyphTexts(font: Type3FontInput, covered?: (code: number) => boolean): SimpleTextEntry[] {
   if (font.subtype !== TYPE3_SUBTYPE || font.differences === null || font.differences.length > MAX_DIFFERENCES_ITEMS) return [];
@@ -107,14 +120,14 @@ export function type3GlyphTexts(font: Type3FontInput, covered?: (code: number) =
     if (single >= 'a' && single <= 'z') lowercase.add(single);
     if (!hasProseMarkOrDigit && PROSE_MARK_OR_DIGIT.test(single)) hasProseMarkOrDigit = true;
   }
-  if (charNames.size < MIN_CHARACTER_NAMES) return [];
-  const ot1Text = isProportional(font.widths) && lowercase.size >= MIN_OT1_LOWERCASE && hasProseMarkOrDigit;
+  const hasCharText = charNames.size >= MIN_CHARACTER_NAMES;
+  const ot1Text = hasCharText && isProportional(font.widths) && lowercase.size >= MIN_OT1_LOWERCASE && hasProseMarkOrDigit;
   const codes = [...byCode.keys()].sort((first, second) => first - second);
   const entries: SimpleTextEntry[] = [];
   for (const code of codes) {
     if (covered?.(code) === true) continue;
     const name = byCode.get(code) as string;
-    let mapped = characterGlyphName(name);
+    let mapped = TYPE3_TYPOGRAPHIC_NAMES.get(name) ?? (hasCharText ? characterGlyphName(name) : null);
     if (mapped === null && ot1Text && name.length === 1) {
       mapped = OT1_LIGATURES.get(name.charCodeAt(0)) ?? null;
     }
