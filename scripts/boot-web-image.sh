@@ -6,9 +6,10 @@
 #   scripts/boot-web-image.sh <image>
 #
 # The flags are those of the web service in docker-compose.prod.yml: read-only root, no capabilities, uid 10001, no new privileges,
-# the worker seccomp profile, and noexec tmpfs where production mounts its scratch (/tmp and /home/easyconvert) and the build cache.
-# The AppArmor profile is left out: it is loaded on the production host only. The secrets are random values made for this run, the
-# storage is local, and there is no Redis, so the check proves that the server starts and serves a page, not that it converts.
+# Docker's default seccomp profile (no unshare/userns), and noexec tmpfs where production mounts its scratch (/tmp and /home/easyconvert)
+# and the build cache. The AppArmor profile is left out: it is loaded on the production host only. The secrets are random values made
+# for this run, the storage is local, and there is no Redis, so WEB_EXECUTION_MODE=hybrid is passed here (production runs queue-only,
+# which verify-fullstack-stack.sh tests against Redis and a live worker): this check proves that the server starts and serves pages.
 # Once the home page answers 200, scripts/check-built-statuses.mjs asks the same server for pages that exist and paths that do not,
 # and requires 404 with noindex for each of the latter (entry 145). It then runs scripts/check-served-alternates.mjs, which reads the home
 # page, a converter, the API docs, the legal text and pricing in both languages and requires one canonical URL and hreflang alternates,
@@ -22,7 +23,6 @@ NAME="easyconvert-boot-check-$$"
 ATTEMPTS="${BOOT_CHECK_ATTEMPTS:-60}"
 BOOT_ORIGIN='https://boot-check.example.test'
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SECCOMP="$ROOT/docker/seccomp-worker.json"
 
 if ! [[ "$ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
   echo "boot check: BOOT_CHECK_ATTEMPTS must be a whole number of at least 1, not '$ATTEMPTS'" >&2
@@ -39,13 +39,13 @@ docker run --detach --name "$NAME" \
   --cap-drop ALL \
   --user 10001:10001 \
   --security-opt no-new-privileges:true \
-  --security-opt "seccomp=$SECCOMP" \
   --tmpfs /tmp:size=256m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --tmpfs /home/easyconvert:size=512m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --tmpfs /app/.next/cache:size=128m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --tmpfs /shared/storage:size=64m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --publish 127.0.0.1::3000 \
   --env NODE_ENV=production \
+  --env WEB_EXECUTION_MODE=hybrid \
   --env APP_URL=http://127.0.0.1:3000 \
   --env "APP_ORIGIN=$BOOT_ORIGIN" \
   --env STORAGE_DRIVER=local \

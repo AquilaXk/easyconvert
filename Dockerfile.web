@@ -1,19 +1,16 @@
 # EasyConvert OCI Web Server (Next.js), linux/arm64 (OCI Ampere A1) and linux/amd64
 #
-# The web process converts in process when WEB_EXECUTION_MODE is unset (hybrid), and so this image carries every engine the worker has; the
-# production stack runs it queue-only (docker-compose.prod.yml), where the engines serve only the deploy smoke and the archive listing. This
-# image is therefore the worker image plus the Next.js build: it adds one layer (.next, public and next.config.mjs) to the worker image it is
-# built on, shares every other layer with it on disk and in the registry, and starts the server instead of the worker. Build the worker
-# image first (Dockerfile.worker) and pass its digest as WORKER_IMAGE (the package is private: run `docker login ghcr.io` first, as the
-# build job does with the workflow token):
+# Production builds the stateless `webslim` target (`--target webslim`): pure Node.js + Next.js on the pinned
+# Debian slim base with no native conversion engines, running in `WEB_EXECUTION_MODE=queue-only` behind a non-userns
+# AppArmor profile (`easyconvert-web`) and Docker's default seccomp profile. All conversions, archive inspections, and
+# `/api/health/conversion` smoke checks are dispatched over Redis to the sandboxed worker containers.
 #
-#   docker build -f Dockerfile.web --build-arg WORKER_IMAGE=ghcr.io/<owner>/easyconvert-worker@sha256:<digest> \
-#     --build-arg APP_ORIGIN=https://<public host> .
+#   docker build -f Dockerfile.web --target webslim --build-arg APP_ORIGIN=https://<public host> .
 #
-# Next.js standalone output is not used: next.config.mjs turns output file tracing off, and the worker image already carries the
-# production node_modules (with the libvips build the worker pins), which `next start` reads.
+# An optional `web` target layered on `${WORKER_IMAGE}` remains below for single-container hybrid runs when
+# `WEB_EXECUTION_MODE=hybrid` is explicitly desired.
 
-# Same pinned base as Dockerfile.worker (tests/web-image.test.ts fails when the two differ).
+# Same pinned base as Dockerfile.worker (tests/oci-deploy.test.ts fails when the two differ).
 ARG NODE_IMAGE=node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 ARG WORKER_IMAGE=${NODE_IMAGE}
 
@@ -57,26 +54,39 @@ ENV NEXT_PUBLIC_RELEASE_SHA=${RELEASE_SHA}
 RUN ./node_modules/.bin/next build
 
 # ==============================================================================
-# Optional Target: Stateless control-plane Web runtime (`--target webslim`)
-# Pure Node.js + Next.js without native conversion engines for multi-replica
-# clusters running with `WEB_EXECUTION_MODE=queue-only`.
+# Stage 2 (Production): Stateless control-plane Web runtime (`--target webslim`)
+# Pure Node.js + Next.js without native conversion engines for `WEB_EXECUTION_MODE=queue-only`.
 # ==============================================================================
 FROM ${NODE_IMAGE} AS webslim
 
+# The smoke probe the server answers (src/app/api/health/conversion), which deploy/oci/deploy.sh reads from each release it starts.
+LABEL easyconvert.smoke-probe="/api/health/conversion"
+
+ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV WEB_EXECUTION_MODE=queue-only
-ENV EASYCONVERT_STORAGE_DIR=/tmp/easyconvert-storage
+ENV EASYCONVERT_STORAGE_DIR=/shared/storage
 
 WORKDIR /app
 
 COPY package*.json ./
-RUN groupadd -g 10001 -r easyconvert \
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends tini ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 -r easyconvert \
     && useradd -u 10001 -r -g easyconvert -m -d /home/easyconvert -s /sbin/nologin easyconvert \
-    && mkdir -p /tmp/easyconvert-storage /shared/storage \
+    && mkdir -p /tmp /shared/storage /home/easyconvert \
     && npm ci --omit=dev --ignore-scripts \
     && npm cache clean --force \
-    && chown -R easyconvert:easyconvert /app /tmp/easyconvert-storage /shared/storage
+    && rm -rf node_modules/onnxruntime-node/bin \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+        /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && chown -R easyconvert:easyconvert /app /tmp /shared/storage /home/easyconvert \
+    && chmod 0750 /tmp /shared/storage /home/easyconvert
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/.next ./.next
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/public ./public
 COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
@@ -84,9 +94,11 @@ COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
 USER easyconvert:easyconvert
 EXPOSE 3000
 
+# Liveness, not readiness: the container is unhealthy only when the process stops serving.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:3000/api/health/live').then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
 
 # ==============================================================================

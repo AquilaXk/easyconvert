@@ -73,7 +73,9 @@ job_kek="$(secret)"
 redis_url="redis://:$redis_password@redis:6379"
 
 docker network create --internal "$NETWORK" > /dev/null
-docker network create "$EDGE_NETWORK" > /dev/null
+docker network create --opt com.docker.network.bridge.enable_icc=false "$EDGE_NETWORK" > /dev/null
+edge_gw="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$EDGE_NETWORK" 2>/dev/null || true)"
+[ -n "$edge_gw" ] || fail_with_logs "could not determine gateway IP for $EDGE_NETWORK"
 docker volume create "$STORAGE_VOL" > /dev/null
 
 docker run --detach --name "$REDIS_NAME" --network "$NETWORK" --network-alias redis \
@@ -140,7 +142,6 @@ docker create --name "$WEB_NAME" --network "$EDGE_NETWORK" \
   --cap-drop ALL \
   --user 10001:10001 \
   --security-opt no-new-privileges:true \
-  --security-opt "seccomp=$SECCOMP" \
   --tmpfs /tmp:size=256m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --tmpfs /home/easyconvert:size=512m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
   --tmpfs /app/.next/cache:size=128m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750 \
@@ -148,7 +149,7 @@ docker create --name "$WEB_NAME" --network "$EDGE_NETWORK" \
   --publish 127.0.0.1::3000 \
   --env NODE_ENV=production \
   --env WEB_EXECUTION_MODE=queue-only \
-  --env TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12 \
+  --env "TRUSTED_PROXIES=127.0.0.1/32,${edge_gw}/32" \
   --env APP_URL="$ORIGIN" \
   --env APP_ORIGIN="$ORIGIN" \
   --env STORAGE_DRIVER=local \

@@ -4,7 +4,7 @@ name: Deploy to the OCI host
 # deploys a chosen build to the shared OCI A1 host on request (docs/deploy-oci.md). Nothing here runs on a schedule and nothing deploys
 # by itself.
 #
-#   build    push to main: the worker image (Dockerfile.worker), then the web image (Dockerfile.web) on top of that exact worker digest,
+#   build    push to main: the worker image (Dockerfile.worker) and the stateless web image (Dockerfile.web, target webslim),
 #            both for linux/arm64, pushed to GHCR as sha-<commit>, labelled with the commit. The web image gets its tag only after the
 #            worker image started and stopped cleanly (scripts/boot-worker-image.sh) and the web image started with the production
 #            container flags (scripts/boot-web-image.sh). Nothing here names main.
@@ -107,13 +107,15 @@ jobs:
           cache-from: type=registry,ref=${{ env.WORKER_REPO }}:buildcache-arm64
           cache-to: type=registry,ref=${{ env.WORKER_REPO }}:buildcache-arm64,mode=max
 
-      # The web image is loaded into the runner's Docker first and pushed only after it starts as production runs it, so a tag that
-      # deploy can pull always names an image whose server answered (docs/policy-decisions.md, entry 141).
-      - name: Build the web image on that worker image
+      # The stateless web image (`webslim`) carries Node.js + Next.js with no native conversion engines; it is loaded into the
+      # runner's Docker first and pushed only after it starts as production runs it and passes the full-stack worker queue check
+      # (docs/policy-decisions.md, entry 141). Both images share `org.opencontainers.image.revision=${{ github.sha }}` for pairing.
+      - name: Build the stateless web image (webslim)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Dockerfile.web
+          target: webslim
           platforms: linux/arm64
           load: true
           push: false
@@ -122,7 +124,6 @@ jobs:
           # build writes it into robots.txt (pages and sitemap.xml render per request). It is no secret, and the push build has no
           # access to the environment secret that holds APP_URL for the running server.
           build-args: |
-            WORKER_IMAGE=${{ env.WORKER_REPO }}@${{ steps.worker.outputs.digest }}
             APP_ORIGIN=https://convert.aquilaxk.site
             RELEASE_SHA=${{ github.sha }}
           labels: |

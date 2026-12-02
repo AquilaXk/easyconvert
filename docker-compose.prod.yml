@@ -35,14 +35,14 @@ x-logging: &logging
     max-size: "5m"
     max-file: "3"
 
-# Hardening shared by every EasyConvert application container: read-only root, no capabilities, no new privileges, the worker seccomp
-# profile (docker/seccomp-worker.json adds only the namespace calls the per-child sandbox needs), noexec/nosuid/nodev scratch, and
-# the AppArmor profile easyconvert (deploy/oci/apparmor-easyconvert: Docker's default rules plus the user namespace the sandbox needs on
-# Ubuntu 24.04). pids_limit caps each container. nproc is counted per uid across the whole host, and every application container
-# runs as uid 10001, so it is set far above the sum of their pids_limit and is never the limit that trips first.
-# oom_score_adj 500 is added to the kernel's score under host-wide memory pressure: it ranks these containers ahead of Guaranteed pods
-# (-997) and of Burstable pods that request over half the host's memory, and behind BestEffort pods (1000), if the other service runs as pods.
-# The hard limits, not this score, are what protect the other service.
+# Hardening shared by every EasyConvert application container: read-only root, no capabilities, no new privileges,
+# noexec/nosuid/nodev scratch, and pids_limit. The web container runs the stateless `webslim` image under Docker's default
+# seccomp profile (no unshare/userns) and the non-userns AppArmor profile `easyconvert-web` (deploy/oci/apparmor-easyconvert-web);
+# worker containers extend this block in `x-worker` with `seccomp=./docker/seccomp-worker.json` and `apparmor=easyconvert`
+# (deploy/oci/apparmor-easyconvert) for per-job `unshare -r -n` sandboxing. nproc is counted per uid across the whole host,
+# and every application container runs as uid 10001, so it is set far above the sum of their pids_limit and is never the limit
+# that trips first. oom_score_adj 500 ranks these containers ahead of Guaranteed pods (-997) and of Burstable pods that request
+# over half the host's memory, and behind BestEffort pods (1000), if the other service runs as pods.
 x-app: &app
   restart: unless-stopped
   init: true
@@ -59,8 +59,7 @@ x-app: &app
     - ALL
   security_opt:
     - no-new-privileges:true
-    - seccomp=./docker/seccomp-worker.json
-    - apparmor=easyconvert
+    - apparmor=easyconvert-web
   logging: *logging
   networks:
     - backend
@@ -130,6 +129,10 @@ x-app-environment: &app-environment
 x-worker: &worker
   <<: *app
   image: ${EASYCONVERT_WORKER_IMAGE:?set by the deploy job to the digest-pinned worker image}
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./docker/seccomp-worker.json
+    - apparmor=easyconvert
   cpu_shares: 512
   stop_grace_period: 120s
   depends_on:

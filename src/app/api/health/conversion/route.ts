@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { serverFault } from '@/lib/api/problem-details';
 import { SMOKE_DEADLINE_MS, smokeConversion } from '@/lib/health/smoke-conversion';
 import { hasExternalProxyForwardingHeaders } from '@/lib/security/loopback-only-guard';
@@ -24,6 +25,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       headers: { 'Content-Type': result.mimeType, 'Cache-Control': 'no-store' },
     });
   } catch (error: unknown) {
-    return deadlineErrorResponse(error, instanceUri) ?? serverFault('health/conversion', error, 'The smoke conversion failed on the server.');
+    return (
+      deadlineErrorResponse(error, instanceUri) ??
+      queueErrorResponse(error, instanceUri) ??
+      serverFault('health/conversion', error, 'The smoke conversion failed on the server.')
+    );
   }
 }

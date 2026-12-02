@@ -213,7 +213,12 @@ describe('scripts/verify-fullstack-stack.sh against stand-ins for docker and cur
       'docker',
       `echo "docker $*" >> "$STUB_LOG"
 case "$1" in
-  network|volume) exit 0 ;;
+  network)
+    if [ "$2" = "inspect" ]; then
+      printf '172.30.241.1\\n'
+    fi
+    exit 0 ;;
+  volume) exit 0 ;;
   create|run|start) exit 0 ;;
   port) echo "127.0.0.1:${HOST_PORT}" ;;
   exec)
@@ -292,7 +297,7 @@ exec "${process.execPath}" "$@"`
     expect(result.status, result.stderr).toBe(0);
     const all = calls();
     const internalNet = all.find((c) => /^docker network create --internal easyconvert-fullstack-net-\d+$/.test(c));
-    const edgeNet = all.find((c) => /^docker network create easyconvert-fullstack-edge-\d+$/.test(c));
+    const edgeNet = all.find((c) => /^docker network create --opt com\.docker\.network\.bridge\.enable_icc=false easyconvert-fullstack-edge-\d+$/.test(c));
     const redisRun = all.find((c) => c.startsWith('docker run') && c.includes('redis-server'));
     const workerRun = all.find((c) => c.startsWith('docker run') && c.includes('worker:arm64'));
     const webCreate = all.find((c) => c.startsWith('docker create') && c.includes('web:arm64'));
@@ -300,16 +305,18 @@ exec "${process.execPath}" "$@"`
     const startIdx = all.findIndex((c) => /^docker start easyconvert-fullstack-web-\d+$/.test(c));
 
     expect(internalNet).toMatch(/^docker network create --internal /);
-    expect(edgeNet).toMatch(/^docker network create easyconvert-fullstack-edge-\d+$/);
+    expect(edgeNet).toMatch(/^docker network create --opt com\.docker\.network\.bridge\.enable_icc=false easyconvert-fullstack-edge-\d+$/);
     expect(redisRun).toContain('--user 999:1000');
     expect(workerRun).toContain('--read-only');
     expect(workerRun).toContain('--cap-drop ALL');
     expect(workerRun).toContain('--user 10001:10001');
+    expect(workerRun).toContain('seccomp=');
     expect(webCreate).toContain('--network easyconvert-fullstack-edge-');
     expect(webCreate).toContain('--publish 127.0.0.1::3000');
     expect(webCreate).toContain('--read-only');
+    expect(webCreate).not.toContain('seccomp-worker.json');
     expect(webCreate).toContain('WEB_EXECUTION_MODE=queue-only');
-    expect(webCreate).toContain('TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12');
+    expect(webCreate).toContain('TRUSTED_PROXIES=127.0.0.1/32,172.30.241.1/32');
     expect(webCreate).toContain('/app/.next/cache:size=128m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750');
     expect(connectIdx).toBeGreaterThan(-1);
     expect(startIdx).toBeGreaterThan(connectIdx);

@@ -61,7 +61,10 @@ IMAGE_REF_PATTERN='^(main|sha-[0-9a-f]{40})$'
 ENV_KEY_PATTERN='^[A-Z_][A-Z0-9_]*$'
 APPARMOR_PROFILE='easyconvert'
 APPARMOR_INSTALLED="${APPARMOR_INSTALLED:-/etc/apparmor.d/easyconvert}"
+WEB_APPARMOR_PROFILE='easyconvert-web'
+WEB_APPARMOR_INSTALLED="${WEB_APPARMOR_INSTALLED:-/etc/apparmor.d/easyconvert-web}"
 BASE_IMAGE_LABEL='org.opencontainers.image.base.name'
+REVISION_LABEL='org.opencontainers.image.revision'
 SMOKE_PROBE_LABEL='easyconvert.smoke-probe'
 # The options the convert-route check sends: not JSON, so that /api/convert refuses the request with `invalid_options` before it
 # converts, whatever is left of the day's credits (see smoke_convert_route).
@@ -266,20 +269,29 @@ pin() { # pin <repo> <ref>: pull and print repo@digest
   case "$digest" in "$repo@sha256:"*) printf '%s' "$digest" ;; *) die "no digest for $repo:$ref" ;; esac
 }
 
-# The web image names the worker image it was built on (Dockerfile.web). A tag that moved for one image and not yet for the other
-# would pair a new worker with an old web; the pair is refused before anything starts. Both are the pinned digests, so the check reads
-# the images that will run and not whatever the tag names by then.
+# Both images carry the commit they were built from (`org.opencontainers.image.revision`), so a tag that moved for one image
+# and not yet for the other is refused before anything starts. When rolling back or deploying older images without revision
+# labels, falls back to the legacy `org.opencontainers.image.base.name` check (when web layered directly on WORKER_IMAGE).
 check_pair() { # check_pair <web repo@digest> <worker repo@digest>
-  local web="$1" worker="$2" base
+  local web="$1" worker="$2" web_rev worker_rev base
+  web_rev="$(docker image inspect --format "{{ index .Config.Labels \"$REVISION_LABEL\" }}" "$web" 2> /dev/null || true)"
+  worker_rev="$(docker image inspect --format "{{ index .Config.Labels \"$REVISION_LABEL\" }}" "$worker" 2> /dev/null || true)"
+  if [ -n "$web_rev" ] || [ -n "$worker_rev" ]; then
+    [ -n "$web_rev" ] && [ "$web_rev" = "$worker_rev" ] \
+      || die "the web image $web (revision $([ -n "$web_rev" ] && quoted "$web_rev" || printf 'none')) does not match the worker image $worker (revision $([ -n "$worker_rev" ] && quoted "$worker_rev" || printf 'none'))"
+    return 0
+  fi
   base="$(docker image inspect --format "{{ index .Config.Labels \"$BASE_IMAGE_LABEL\" }}" "$web" 2> /dev/null || true)"
   [ "$base" = "$worker" ] || die "the web image $web was built on $([ -n "$base" ] && quoted "$base" || printf 'no recorded image'), not on $worker"
 }
 
-# The profile file installed on the host is the file of this checkout. This compares the installed file only: the policy that the
-# kernel has loaded is the one the operator reloads from it (docs/deploy-oci.md, step 7), and profiles_applied checks the containers.
+# Both AppArmor profile files installed on the host match this checkout: `easyconvert` (userns) for workers and
+# `easyconvert-web` (deny userns) for the stateless web container.
 check_profile() {
   cmp -s "$SCRIPT_DIR/apparmor-easyconvert" "$APPARMOR_INSTALLED" \
     || die "$APPARMOR_INSTALLED is missing or differs from deploy/oci/apparmor-easyconvert: install the profile again (docs/deploy-oci.md, first-time setup, step 7)"
+  cmp -s "$SCRIPT_DIR/apparmor-easyconvert-web" "$WEB_APPARMOR_INSTALLED" \
+    || die "$WEB_APPARMOR_INSTALLED is missing or differs from deploy/oci/apparmor-easyconvert-web: install the profile again (docs/deploy-oci.md, first-time setup, step 7)"
 }
 
 healthy() {
@@ -471,8 +483,13 @@ public_probe_refused() { # public_probe_refused <origin the release runs with>
 
 # Docker names the profile a container was created with; a container created without ours (the compose file edited, the profile
 # option dropped) would run under another profile and pass every other check on a host that happens to allow it.
+# Worker containers must run under `easyconvert` (userns); the web container must run under `easyconvert-web` (non-userns),
+# except when rolling back a legacy release whose compose file still specifies `apparmor=easyconvert` for web.
 profiles_applied() { # profiles_applied <release-dir>: every replica; the web needs one, the all-queue worker may have none
-  local service id ids profile
+  local service id ids profile expected web_expected="$WEB_APPARMOR_PROFILE"
+  if [ -r "$1/docker-compose.prod.yml" ] && ! grep -Fq "apparmor=$WEB_APPARMOR_PROFILE" "$1/docker-compose.prod.yml"; then
+    web_expected="$APPARMOR_PROFILE"
+  fi
   local -a services=(web)
   while IFS= read -r service; do
     [ -n "$service" ] && services+=("$service")
@@ -480,9 +497,11 @@ profiles_applied() { # profiles_applied <release-dir>: every replica; the web ne
   for service in "${services[@]}"; do
     ids="$(compose "$1" ps -q "$service")"
     if [ "$service" = web ] && [ -z "$ids" ]; then log "no web container is running"; return 1; fi
+    expected="$APPARMOR_PROFILE"
+    [ "$service" = web ] && expected="$web_expected"
     for id in $ids; do
       profile="$(docker inspect --format '{{.AppArmorProfile}}' "$id" 2> /dev/null || true)"
-      [ "$profile" = "$APPARMOR_PROFILE" ] || { log "a $service container runs under '${profile:-no profile}', not under '$APPARMOR_PROFILE'"; return 1; }
+      [ "$profile" = "$expected" ] || { log "a $service container runs under '${profile:-no profile}', not under '$expected'"; return 1; }
     done
   done
 }

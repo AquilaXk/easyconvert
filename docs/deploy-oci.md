@@ -8,20 +8,22 @@ One host, one Compose project named `easyconvert`, started only by the deploy wo
 
 | Service | Image | Port | Role |
 | --- | --- | --- | --- |
-| `web` | `ghcr.io/aquilaxk/easyconvert-web@sha256:...` | `127.0.0.1:8090` | Next.js server, API, synchronous conversions up to 100 MiB |
-| `worker` | `ghcr.io/aquilaxk/easyconvert-worker@sha256:...` | none | Queue worker for every queue, 4 jobs at a time |
+| `web` | `ghcr.io/aquilaxk/easyconvert-web@sha256:...` (`webslim`) | `127.0.0.1:8090` | Stateless Next.js server and API (`WEB_EXECUTION_MODE=queue-only`, no native conversion engines, non-userns AppArmor `easyconvert-web` + default seccomp) |
+| `worker` | `ghcr.io/aquilaxk/easyconvert-worker@sha256:...` | none | Queue worker for every queue, 4 jobs at a time (`apparmor=easyconvert` + `seccomp-worker.json` for per-job `unshare -r -n` sandboxing) |
 | `redis` | `redis:7.4-alpine@sha256:...` | none | Queue, users, API keys, quotas. Password (in a 0600 file on the container's tmpfs, not in argv), internal network |
-| `prometheus` | `prom/prometheus:v2.55.1@sha256:...` | none | Optional (`--profile monitoring`, enabled when `ALERTMANAGER_WEBHOOK_URL` is set). Scrapes `web:9464` and `worker:9465` on the internal network and evaluates `deploy/oci/prometheus-alerts.yml` |
-| `alertmanager` | `prom/alertmanager:v0.27.0@sha256:...` | none | Optional (`--profile monitoring`). Routes `severity=page` alerts to `ALERTMANAGER_WEBHOOK_URL` (written to a 0600 file on tmpfs, not in argv) |
+| `prometheus` | `prom/prometheus:v3.16.0@sha256:...` | none | Optional (`--profile monitoring`, enabled when `ALERTMANAGER_WEBHOOK_URL` is set). Scrapes `web:9464` and `worker:9465` on the internal `backend` network and evaluates `deploy/oci/prometheus-alerts.yml` |
+| `alertmanager` | `prom/alertmanager:v0.35.1@sha256:...` | none | Optional (`--profile monitoring`). Listens only on `127.0.0.1:9093` and its internal `backend` IP (never `egress`), and routes `severity=page` alerts to `ALERTMANAGER_WEBHOOK_URL` (written to a 0600 file on tmpfs, not in argv) |
 
 The host nginx terminates TLS for `convert.aquilaxk.site` and proxies to `127.0.0.1:8090`. The CDN in front of the origin is the only client the firewall lets reach port 443.
 
 | File | Purpose |
 | --- | --- |
-| `Dockerfile.web` | The web image: the worker image plus the Next.js build |
-| `docker-compose.prod.yml` | The stack, with hard limits and loopback ports |
+| `Dockerfile.web` | The stateless web image (`--target webslim`: Node.js + Next.js, no native engines) |
+| `docker-compose.prod.yml` | The stack, with hard limits, `egress` `enable_icc: false`, narrowed `TRUSTED_PROXIES`, and loopback ports |
 | `deploy/oci/nginx-easyconvert.conf` | nginx site for the domain |
-| `deploy/oci/apparmor-easyconvert` | AppArmor profile of the web and worker containers |
+| `deploy/oci/apparmor-easyconvert` | AppArmor profile of the worker containers (`userns` allowed for per-job sandboxes) |
+| `deploy/oci/apparmor-easyconvert-web` | AppArmor profile of the web container (`deny userns`, stateless control plane) |
+| `deploy/oci/docker-user-firewall.sh` | Host `DOCKER-USER` iptables rules dropping OCI IMDS (`169.254.169.254/32`) and cross-bridge traffic to sibling services |
 | `deploy/oci/deploy.sh` | Deploy, rollback, reconcile, guard and sweep, run by the workflow (needs bash 4.4 or later; the host has 5.2) |
 | `deploy/oci/env-allowlist.txt` | The keys the env secret may carry |
 | `deploy/oci/prometheus.yml` | Internal Prometheus scrape and alerting config for `web:9464` and `worker:9465` |
@@ -43,8 +45,12 @@ Do these once per host, in this order. No step needs a secret value written in t
    ```
    Membership of the `docker` group is root-equivalent on this host, so who can send a job to this user's runner matters. The runner takes only jobs that ask for its one label, `easyconvert-production` (step 3). In this repository only the deploy job asks for it, and that job runs only when started by hand on `main`, in the environment of step 4, after QA approves it. Any workflow file can name the label, though, including one on another branch or in a pull request from a fork. The fork setting of step 4 holds every workflow run of an outside contributor's pull request until it is approved, so read the workflow files of such a pull request before approving its run.
 
-   **Residual trust and runner least privilege (#761, `easyconvert-deploy.sudoers`).** Until the runner, cron (`guard`, `reconcile`, `sweep`), and `redis-backup.sh` invocations are migrated to explicit `sudo` wrappers, `easyconvert-deploy` keeps `docker` group membership for host compatibility (`deploy/oci/deploy.sh` runs `docker compose` without `sudo`). Whoever can push a workflow file to this repository, and whoever approves the run of a fork's pull request, can therefore exercise host-equivalent `docker` access; today that is the owner alone. `deploy/oci/easyconvert-deploy.sudoers` is the prepared least-privilege template restricting `sudo /opt/easyconvert/bin/deploy.sh deploy *`, `rollback`, and `reconcile` (`NOPASSWD`); install it and update workflow, cron, and backup commands to invoke `sudo` before removing `docker` group membership:
+   **Residual trust and runner least privilege (#761, `easyconvert-deploy.sudoers`).** Until the runner, cron (`guard`, `reconcile`, `sweep`), and `redis-backup.sh` invocations are migrated to explicit `sudo` wrappers, `easyconvert-deploy` keeps `docker` group membership for host compatibility (`deploy/oci/deploy.sh` runs `docker compose` without `sudo`). Whoever can push a workflow file to this repository, and whoever approves the run of a fork's pull request, can therefore exercise host-equivalent `docker` access; today that is the owner alone. `deploy/oci/easyconvert-deploy.sudoers` is the prepared least-privilege template restricting `sudo /opt/easyconvert/bin/deploy.sh deploy *`, `rollback`, and `reconcile` (`NOPASSWD`); before installing it, lock `/opt/easyconvert/bin` and `/opt/easyconvert/bin/deploy.sh` to `root:root` `0755` (`0644` for `env-allowlist.txt` and `nginx-easyconvert.conf`) so `easyconvert-deploy` cannot overwrite the script executed as root:
    ```bash
+   sudo install -d -o root -g root -m 0755 /opt/easyconvert/bin
+   sudo install -o root -g root -m 0755 deploy/oci/deploy.sh /opt/easyconvert/bin/deploy.sh
+   sudo install -o root -g root -m 0644 deploy/oci/env-allowlist.txt /opt/easyconvert/bin/env-allowlist.txt
+   sudo install -o root -g root -m 0644 deploy/oci/nginx-easyconvert.conf /opt/easyconvert/bin/nginx-easyconvert.conf
    sudo install -m 0440 deploy/oci/easyconvert-deploy.sudoers /etc/sudoers.d/easyconvert-deploy
    sudo gpasswd -d easyconvert-deploy docker
    ```
@@ -92,15 +98,24 @@ Do these once per host, in this order. No step needs a secret value written in t
    sudo install -m 0644 origin.pem /etc/ssl/easyconvert/origin.pem
    sudo install -m 0600 origin.key /etc/ssl/easyconvert/origin.key
    ```
-7. **AppArmor profile** (QA). Ubuntu 24.04 sets `kernel.apparmor_restrict_unprivileged_userns=1`, which refuses an unprivileged user namespace to a program under an AppArmor profile that does not grant one. Every native conversion runs in such a namespace (`unshare -r -n`). Docker's default profile (`docker-default`) is written for AppArmor ABI 3.0, which does not mediate the creation of a user namespace, and on this host `unshare -r -n` works in a container under both `docker-default` and `easyconvert` (measured on the host on 2026-10-30). The web and worker containers run under `easyconvert` anyway: Docker's default rules on ABI 4.0 with an explicit `userns` rule. The grant is then stated in a file of ours, and it holds if a later Docker release moves its default profile to ABI 4.0 or the host's setting changes; the setting itself stays as it is for the rest of the host. The profile pins the behaviour and the smoke conversion is the gate: a release that cannot run the sandbox does not go live. Docker refuses to start a container whose profile is not loaded, so do this before the first deploy. On the host, from a checkout of this repository:
+7. **AppArmor profiles and host `DOCKER-USER` firewall** (QA). Ubuntu 24.04 sets `kernel.apparmor_restrict_unprivileged_userns=1`, which refuses an unprivileged user namespace to a program under an AppArmor profile that does not grant one. Docker's default profile (`docker-default`) is written for AppArmor ABI 3.0, which does not mediate user namespaces, and `unshare -r -n` works in a container under both `docker-default` and `easyconvert` (measured on the host on 2026-10-30). Worker containers therefore run under `easyconvert` (ABI 4.0 with explicit `userns` so per-job `unshare -r -n` sandboxes work), while the stateless `web` container (`webslim`, `WEB_EXECUTION_MODE=queue-only`) runs under `easyconvert-web` (ABI 4.0 with explicit `deny userns`) and Docker's default seccomp profile. Docker refuses to start a container whose profile is not loaded, so install both profiles before deploying. On the host, from a checkout of this repository:
    ```
    sudo install -m 0644 deploy/oci/apparmor-easyconvert /etc/apparmor.d/easyconvert
-   sudo apparmor_parser -r -W /etc/apparmor.d/easyconvert
-   sudo aa-status | grep -w easyconvert
+   sudo install -m 0644 deploy/oci/apparmor-easyconvert-web /etc/apparmor.d/easyconvert-web
+   sudo apparmor_parser -r -W /etc/apparmor.d/easyconvert /etc/apparmor.d/easyconvert-web
+   sudo aa-status | grep -E '\beasyconvert(-web)?\b'
    sudo -u easyconvert-deploy docker run --rm --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
      --security-opt seccomp=docker/seccomp-worker.json --security-opt apparmor=easyconvert ubuntu:24.04 unshare -r -n -- echo ok
    ```
-   `aa-status` must list `easyconvert` among the profiles in enforce mode, and the container must print `ok`. AppArmor loads the profiles of `/etc/apparmor.d` again at every boot. Install the file again, with the same commands, whenever `deploy/oci/apparmor-easyconvert` changes: a deploy compares it with `/etc/apparmor.d/easyconvert` (`cmp -s`) and stops, before it pulls anything, when they differ. After `up` the deploy also reads `docker inspect --format '{{.AppArmorProfile}}'` of the web and worker containers, which must print `easyconvert`, and runs `unshare -r -n` in the worker; a failure of either rolls the release back.
+   `aa-status` must list both `easyconvert` and `easyconvert-web` in enforce mode, and the worker check must print `ok`. AppArmor loads the profiles of `/etc/apparmor.d` again at every boot. Install the files again whenever `deploy/oci/apparmor-easyconvert` or `deploy/oci/apparmor-easyconvert-web` changes: a deploy compares both with `/etc/apparmor.d/` (`cmp -s`) and stops, before it pulls anything, when either differs. After `up`, the deploy reads `docker inspect --format '{{.AppArmorProfile}}'` on every container (`easyconvert-web` on `web`, `easyconvert` on all workers) and runs `unshare -r -n` in the worker; a failure rolls the release back.
+
+   **Host `DOCKER-USER` firewall and bridge cutover.** Enforce host-level isolation in `DOCKER-USER` so no container can reach the OCI instance metadata service (`169.254.169.254/32`) or sibling Docker bridges on the shared host:
+   ```
+   sudo bash deploy/oci/docker-user-firewall.sh --apply
+   sudo bash deploy/oci/docker-user-firewall.sh --check
+   sudo netfilter-persistent save
+   ```
+   On an existing host upgrading to `egress` `enable_icc: false` and the pinned `172.30.240.0/24` gateway subnet (matching `TRUSTED_PROXIES=127.0.0.1/32,172.30.240.1/32`), recreate `easyconvert_egress` once during a maintenance window (`docker compose -p easyconvert down` followed by `docker network rm easyconvert_egress` if still present) before deploying.
 
    What ABI 4.0 mediates that ABI 3.0 does not (the difference of `/etc/apparmor.d/abi/3.0` and `abi/4.0` of AppArmor 4.0.1 on Ubuntu 24.04.5, read on 2026-10-30): the creation of user namespaces (`namespaces` with `userns_create`, which the profile grants), POSIX message queues (`ipc` with `posix_mqueue`: create, read, write, open, delete, setattr, getattr), the capability `checkpoint_restore`, the network family `mctp`, and policy-format features (`permstable32`, `v9`, `outofband`). The profile grants every capability and network family except the ones it denies, so only the first two matter: the profile grants no rule for POSIX message queues, so they are denied. No engine of the stack is known to use them, and the smoke conversion exercises ImageMagick only; a conversion that fails with a permission error in a message-queue call is the sign to add a rule.
 8. **nginx** (QA). On the host, from a checkout of this repository (or from `/opt/easyconvert/current/deploy/oci/nginx-easyconvert.conf` on a deployed host):

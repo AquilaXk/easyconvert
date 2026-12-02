@@ -249,6 +249,17 @@ describe('a smoke conversion that does not stop at its deadline', () => {
   });
 });
 
+describe('the deploy smoke conversion in WEB_EXECUTION_MODE=queue-only', () => {
+  it('routes through the worker queue and fails closed with 503 Retry-After when no live worker is online', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await smokeProbe(smokeRequest());
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('5');
+    expect(dispatchConversion).not.toHaveBeenCalled();
+  });
+});
+
 describe('the deploy check of the convert route', () => {
   /** The form deploy.sh posts: the options field is the one the route refuses, before it converts; `declared` adds the length curl declares. */
   const deploySh = readFileSync(path.join(__dirname, '..', 'deploy', 'oci', 'deploy.sh'), 'utf-8');
