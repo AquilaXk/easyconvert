@@ -277,6 +277,23 @@ describe('OEB source packages (ZIP-packaged and single-file XML)', () => {
     const res = await dispatchConversion(inlineXml, 'oeb', 'epub', {}, 'inline.oeb');
     const epubZip = await JSZip.loadAsync(res.buffer);
     expect(await epubZip.file('OEBPS/chapter1.xhtml')!.async('string')).toContain('Inline OEB body');
+
+    const structuredBody = Buffer.from('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Heading</h1><p>Structured OEB paragraph.</p></body></html>');
+    const bodyRes = await dispatchConversion(structuredBody, 'oeb', 'epub', {}, 'body.oeb');
+    const bodyZip = await JSZip.loadAsync(bodyRes.buffer);
+    const bodyChapter = await bodyZip.file('OEBPS/chapter1.xhtml')!.async('string');
+    expect(bodyChapter).toContain('Heading');
+    expect(bodyChapter).toContain('Structured OEB paragraph.');
+
+    const nestedText = Buffer.from('<?xml version="1.0"?><oeb><text><p>First nested line</p><p>Second nested line</p></text></oeb>');
+    const nestedRes = await dispatchConversion(nestedText, 'oeb', 'epub', {}, 'nested.oeb');
+    const nestedZip = await JSZip.loadAsync(nestedRes.buffer);
+    const nestedChapter = await nestedZip.file('OEBPS/chapter1.xhtml')!.async('string');
+    expect(nestedChapter).toContain('First nested line');
+    expect(nestedChapter).toContain('Second nested line');
+
+    const emptyZip = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Array(18).fill(0)]);
+    await expect(dispatchConversion(emptyZip, 'oeb', 'epub', {}, 'empty.oeb')).rejects.toThrow(/no readable content documents/);
   });
 
   it('refuses standalone external-only .opf XML and hostile ZIP path traversal with typed errors', async () => {

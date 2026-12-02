@@ -31,6 +31,7 @@ import { metafileFrameDocument } from '../lib/conversions/office/metafile-frame-
 import { isEmptyMetafile, metafileLeadingBytes, readMetafilePage, type MetafileFormat } from '../lib/conversions/office/metafile-page-frame';
 import { CFBF_MAGIC, PRE_OLE2_WORD_SIGNATURES, isBiffStream, isLotusRelease3Bof } from '../lib/format-signatures';
 import { startsWithBytes } from '../lib/conversions/package-access';
+import { XmlSaxParser, type XmlSaxTagNS } from '../lib/xml/sax-parser';
 import { assertTextSourceHead } from '../lib/conversions/office/text-source';
 import { decodeTextInput, isLegacyText, isLegacyTextFile } from '../lib/conversions/text-input';
 import { pdfFirstPageHasInk } from './pdf-ink';
@@ -263,20 +264,109 @@ export function withEmbeddedWorkbookRetry(run: OfficeSuiteRun): OfficeSuiteRun {
 
 const FLAT_ODF_FORMATS: ReadonlySet<string> = new Set(['fods', 'fodt', 'fodp']);
 const MAX_FLAT_ODF_INSPECT_BYTES = 16 * 1024 * 1024;
-const FLAT_ODF_DRAW_OBJECT_PATTERN = /<draw:object[\s>]/i;
-const FLAT_ODF_UNSAFE_CONTENT_PATTERN =
-  /<draw:object-ole\b|<(?:table|text):dde-(?:connection-decl|link|source)\b|<script:event-listener\b|<ooo:module\b|\bxlink:href\s*=\s*["']\s*(?:https?:|ftp:|file:|javascript:|vnd\.sun\.star\.script:)/i;
+const FLAT_ODF_MAX_DEPTH = 256;
+const FLAT_ODF_MAX_ELEMENTS = 1_000_000;
+const ODF_OFFICE_NS = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
+const ODF_DRAW_NS = 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0';
+const ODF_CHART_NS = 'urn:oasis:names:tc:opendocument:xmlns:chart:1.0';
+const ODF_FORM_NS = 'urn:oasis:names:tc:opendocument:xmlns:form:1.0';
+const XFORMS_NS = 'http://www.w3.org/2002/xforms';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const FLAT_ODF_BANNED_LOCAL_NAMES: ReadonlySet<string> = new Set([
+  'object-ole',
+  'applet',
+  'plugin',
+  'floating-frame',
+  'dde-connection-decl',
+  'dde-connection-decls',
+  'dde-link',
+  'dde-source',
+  'table-source',
+  'cell-range-source',
+  'section-source',
+  'database-source-sql',
+  'database-source-query',
+  'database-source-table',
+  'event-listener',
+  'module',
+  'dialog',
+  'library-linked',
+]);
+
+class UnsafeFlatOdfSentinel extends Error {}
+
+function isAllowedFlatOdfHref(tag: XmlSaxTagNS, rawValue: string): boolean {
+  if (tag.uri === ODF_DRAW_NS && tag.local === 'object') return false;
+  const value = rawValue.trim();
+  if (value === '' || value.startsWith('#')) return true;
+  // OASIS ODF 1.2 section 11.1 uses `xlink:href=".."` on `<chart:chart>` to reference its host spreadsheet.
+  return value === '..' && tag.uri === ODF_CHART_NS && tag.local === 'chart';
+}
+
+function isSafeFlatOdfTag(tag: XmlSaxTagNS, parent: { uri: string; local: string } | undefined): boolean {
+  if (FLAT_ODF_BANNED_LOCAL_NAMES.has(tag.local)) return false;
+  if (tag.uri === ODF_FORM_NS && tag.local === 'form') return false;
+  if (tag.uri === XFORMS_NS && tag.local === 'model') return false;
+  if (parent?.uri === ODF_OFFICE_NS && parent.local === 'event-listeners') return false;
+  if (parent?.uri === ODF_DRAW_NS && parent.local === 'object' && tag.uri === ODF_OFFICE_NS && tag.local === 'binary-data') {
+    return false;
+  }
+  for (const attr of Object.values(tag.attributes)) {
+    if ((attr.uri === XLINK_NS || attr.uri === '') && attr.local === 'href' && !isAllowedFlatOdfHref(tag, attr.value)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
- * True when a Flat ODF XML document contains an inline `<draw:object><office:document>` sub-document
- * (such as an embedded Calc chart) and no OLE binary objects, DDE links, script modules, event listeners,
- * or external/script `xlink:href` targets.
+ * True when a well-formed, namespace-resolved Flat ODF XML document contains an inline
+ * `<draw:object><office:document>` sub-document (such as an embedded Calc chart) and no DOCTYPE,
+ * OLE/applet/plugin/floating-frame objects, DDE or external data sources, script code/modules,
+ * event listeners, forms, linked objects, or external `xlink:href` targets (regardless of namespace prefix
+ * or XML character-entity encoding).
  */
 export function hasSafeFlatOdfEmbeddedObject(xml: string): boolean {
-  if (!FLAT_ODF_DRAW_OBJECT_PATTERN.test(xml)) return false;
-  const firstDoc = xml.indexOf('<office:document');
-  if (firstDoc < 0 || xml.indexOf('<office:document', firstDoc + 16) < 0) return false;
-  return !FLAT_ODF_UNSAFE_CONTENT_PATTERN.test(xml);
+  const parser = new XmlSaxParser({ xmlns: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const stack: Array<{ uri: string; local: string }> = [];
+  let elementCount = 0;
+  let scriptDepth = 0;
+  let hasInlineDocument = false;
+
+  const fail = (): never => {
+    throw new UnsafeFlatOdfSentinel();
+  };
+
+  parser.on('error', fail);
+  parser.on('doctype', fail);
+  parser.on('opentag', (tag) => {
+    elementCount += 1;
+    if (elementCount > FLAT_ODF_MAX_ELEMENTS || stack.length >= FLAT_ODF_MAX_DEPTH) fail();
+    const parent = stack[stack.length - 1];
+    if (stack.length === 0 && (tag.uri !== ODF_OFFICE_NS || tag.local !== 'document')) fail();
+    if (!isSafeFlatOdfTag(tag, parent)) fail();
+    if (parent?.uri === ODF_DRAW_NS && parent.local === 'object' && tag.uri === ODF_OFFICE_NS && tag.local === 'document') {
+      hasInlineDocument = true;
+    }
+    if (tag.uri === ODF_OFFICE_NS && tag.local === 'script') scriptDepth += 1;
+    stack.push({ uri: tag.uri, local: tag.local });
+  });
+  parser.on('closetag', () => {
+    const popped = stack.pop();
+    if (popped?.uri === ODF_OFFICE_NS && popped.local === 'script') scriptDepth -= 1;
+  });
+  const rejectScriptText = (text: string): void => {
+    if (scriptDepth > 0 && text.trim() !== '') fail();
+  };
+  parser.on('text', rejectScriptText);
+  parser.on('cdata', rejectScriptText);
+
+  try {
+    parser.write(xml.charCodeAt(0) === 0xfeff ? xml.slice(1) : xml).close();
+  } catch {
+    return false;
+  }
+  return hasInlineDocument;
 }
 
 function readBoundedFlatOdfXml(input: Buffer | WorkerVfsPayload): string | undefined {

@@ -93,10 +93,16 @@ export function resolveInputContext(
       if (hasMatchingExt) {
         return { inputPath: input.inputPath, isTemporary: false };
       }
+      const targetPath = path.resolve(input.inputPath);
       const linkPath = path.join(tempDir, `input.${safeExt}`);
-      if (!fs.existsSync(linkPath)) {
-        fs.symlinkSync(path.resolve(input.inputPath), linkPath);
+      const existing = fs.lstatSync(linkPath, { throwIfNoEntry: false });
+      if (existing) {
+        if (existing.isSymbolicLink() && fs.readlinkSync(linkPath) === targetPath) {
+          return { inputPath: linkPath, isTemporary: true };
+        }
+        fs.unlinkSync(linkPath);
       }
+      fs.symlinkSync(targetPath, linkPath);
       return { inputPath: linkPath, isTemporary: true };
     }
     if (input.inputBuffer) {

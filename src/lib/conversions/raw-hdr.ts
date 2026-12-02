@@ -1252,7 +1252,7 @@ function appleGainMapPrefixes(xmp: string): string[] {
 function readPrefixedXmpProperty(xmp: string, prefixes: readonly string[], name: string): string | null {
   for (const prefix of prefixes) {
     const qualified = escapeRegExp(`${prefix}:${name}`);
-    const attribute = new RegExp(`${qualified}\\s*=\\s*(["'])(.*?)\\1`).exec(xmp);
+    const attribute = new RegExp(String.raw`(?<![\w.:-])${qualified}\s*=\s*(["'])(.*?)\1`).exec(xmp);
     if (attribute) return attribute[2].trim();
     const element = new RegExp(`<${qualified}>([\\s\\S]*?)</${qualified}>`).exec(xmp);
     if (element) {

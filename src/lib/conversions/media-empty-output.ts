@@ -62,26 +62,36 @@ export async function audioPacketsAtStart(input: MediaInput, ffprobe: FfprobePat
   return (report.packets ?? []).length;
 }
 
-/** Stream count of a small written container output, or undefined when ffprobe cannot inspect it. */
-async function outputContainerStreamCount(outputPath: string, tgt: string, ffprobe: FfprobePath): Promise<number | undefined> {
+type ContainerProbeVerdict = 'ok' | 'no-streams' | 'no-packets' | 'unreadable' | 'unknown';
+
+/** Inspects a small written container output for at least one stream and one packet. */
+async function inspectOutputContainer(
+  outputPath: string,
+  tgt: string,
+  ffprobe: FfprobePath
+): Promise<ContainerProbeVerdict> {
   let outputMedia: MediaInput;
   try {
     outputMedia = openMediaInput(outputPath, tgt);
   } catch {
-    return undefined;
+    return 'unknown';
   }
   const run = await runFfprobeAsync(
     ffprobe,
-    ['-v', 'error', '-show_entries', 'stream=index', '-of', 'json'],
+    ['-v', 'error', '-read_intervals', READ_FIRST_PACKET, '-show_entries', 'stream=index:packet=stream_index', '-of', 'json'],
     outputMedia,
     { timeoutMs: FFPROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BYTES }
   );
-  if (!run.ok) return undefined;
+  if (!run.ok) {
+    // Distinguish a real ffprobe container rejection (non-zero exit / stderr error) from a missing binary or timeout.
+    return run.stderr.trim() !== '' || run.failure.startsWith('exited with status ') ? 'unreadable' : 'unknown';
+  }
   try {
     const report = JSON.parse(run.stdout) as FirstPacketReport;
-    return (report.streams ?? []).length;
+    if ((report.streams ?? []).length === 0) return 'no-streams';
+    return (report.packets ?? []).length === 0 ? 'no-packets' : 'ok';
   } catch {
-    return undefined;
+    return 'unknown';
   }
 }
 
@@ -93,7 +103,8 @@ export async function emptyOutputError(input: MediaInput, ffmpegBin: string, tgt
 
 /**
  * The error for an output of `size` bytes, or undefined when it needs none: an empty output, a small output of a target
- * that holds nothing readable for an input without samples, or a small container output whose stream table is empty.
+ * that holds nothing readable for an input without samples, or a small container output with no streams, no packets,
+ * or an unreadable stub header.
  */
 export async function outputSizeError(
   size: number,
@@ -109,10 +120,20 @@ export async function outputSizeError(
     return new EmptyAudioInputError(tgt);
   }
   if (outputPath !== undefined && CONTAINER_OUTPUT_TARGETS.has(tgt)) {
-    const streams = await outputContainerStreamCount(outputPath, tgt, ffprobe);
-    if (streams === 0) {
+    const verdict = await inspectOutputContainer(outputPath, tgt, ffprobe);
+    if (verdict === 'no-streams') {
       return new ConversionFailedError(
         `FFmpeg produced a ${size}-byte .${tgt} container with no media streams for ${input.format} -> ${tgt}.`
+      );
+    }
+    if (verdict === 'no-packets') {
+      return new ConversionFailedError(
+        `FFmpeg produced a ${size}-byte .${tgt} container with no media packets for ${input.format} -> ${tgt}.`
+      );
+    }
+    if (verdict === 'unreadable') {
+      return new ConversionFailedError(
+        `FFmpeg produced an unreadable ${size}-byte .${tgt} container for ${input.format} -> ${tgt}.`
       );
     }
   }

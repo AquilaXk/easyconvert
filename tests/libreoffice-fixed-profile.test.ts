@@ -134,20 +134,47 @@ describe('the fixed office profile', () => {
     }
   });
 
-  it('hasSafeFlatOdfEmbeddedObject allows inline ODF chart objects and rejects OLE, DDE, scripts, and external links', () => {
-    const safeChart = '<office:document office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><draw:object><office:document office:mimetype="application/vnd.oasis.opendocument.chart"><chart:chart xlink:href=".."/></office:document></draw:object></office:body></office:document>';
+  it('hasSafeFlatOdfEmbeddedObject allows inline ODF chart objects and rejects OLE, DDE, scripts, active elements, namespace-prefix bypasses, entity-encoded hrefs, and DOCTYPE', () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+      'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" ' +
+      'xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" ' +
+      'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
+      'xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" ' +
+      'xmlns:ooo="http://openoffice.org/2004/office" ' +
+      'xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" ' +
+      'xmlns:xforms="http://www.w3.org/2002/xforms" ' +
+      'xmlns:xlink="http://www.w3.org/1999/xlink"';
+    const safeChart =
+      `<office:document ${ns} office:mimetype="application/vnd.oasis.opendocument.spreadsheet">` +
+      '<office:scripts><office:script script:language="ooo:Basic"><ooo:libraries><ooo:library-embedded ooo:name="Standard"/></ooo:libraries></office:script></office:scripts>' +
+      `<office:body><draw:object><office:document ${ns} office:mimetype="application/vnd.oasis.opendocument.chart"><chart:chart xlink:href=".."/></office:document></draw:object></office:body></office:document>`;
     expect(hasSafeFlatOdfEmbeddedObject(safeChart)).toBe(true);
-    expect(hasSafeFlatOdfEmbeddedObject('<office:document><office:body><table:table/></office:body></office:document>')).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(`\uFEFF${safeChart}`)).toBe(true);
+    expect(hasSafeFlatOdfEmbeddedObject(`<office:document ${ns}><office:body><table:table/></office:body></office:document>`)).toBe(false);
     expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<draw:object>', '<draw:object><draw:object-ole/>'))).toBe(false);
     expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><table:dde-link/>'))).toBe(false);
     expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><ooo:module ooo:name="M1"/>'))).toBe(false);
     expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><script:event-listener/>'))).toBe(false);
     expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('xlink:href=".."', 'xlink:href="https://evil.example/x"'))).toBe(false);
+    // Namespace-prefix, entity-encoding, linked-object, active-tag, comment-spoof, and DOCTYPE bypasses must all fail closed.
+    expect(hasSafeFlatOdfEmbeddedObject(`<office:document ${ns} xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><draw:object><office:document ${ns}/></draw:object><d:object-ole/></office:body></office:document>`)).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(`<office:document ${ns} xmlns:x="http://www.w3.org/1999/xlink"><office:body><draw:object><office:document ${ns}/></draw:object><draw:image x:href="http://169.254.169.254/"/></office:body></office:document>`)).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('xlink:href=".."', 'xlink:href="&#x66;ile:///etc/passwd"'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('</office:body>', '<draw:applet/></office:body>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('</office:body>', '<draw:floating-frame/></office:body>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('</office:body>', '<table:table-source/></office:body>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('</office:body>', '<form:form/></office:body>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('</office:body>', '<draw:object xlink:href="../../etc/passwd"/></office:body>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(`<office:document ${ns}><!-- <office:document --><draw:object/></office:document>`)).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(`<!DOCTYPE office:document [<!ENTITY x "y">]>${safeChart}`)).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<ooo:libraries>', 'Sub Main(): End Sub<ooo:libraries>'))).toBe(false);
   });
 
   it('withFlatOdfEmbeddedObjectRetry retries safe embedded-chart Flat ODF load failures once and never retries hostile or non-Flat-ODF inputs', async () => {
-    const safeChart = Buffer.from('<office:document><draw:object><office:document office:mimetype="application/vnd.oasis.opendocument.chart"/></draw:object></office:document>');
-    const hostileOle = Buffer.from('<office:document><draw:object><office:document/><draw:object-ole/></draw:object></office:document>');
+    const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const safeChart = Buffer.from(`<office:document ${ns}><draw:object><office:document ${ns} office:mimetype="application/vnd.oasis.opendocument.chart"/></draw:object></office:document>`);
+    const hostileOle = Buffer.from(`<office:document ${ns} xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><draw:object><office:document ${ns}/><d:object-ole/></draw:object></office:document>`);
     const loadErr = new SandboxedProcessError('Error: source file could not be loaded', 1, 'Error: source file could not be loaded', null, 'soffice');
     const ok = { buffer: Buffer.from('ok'), mimeType: 'application/pdf', filename: 'out.pdf', size: 2, engineUsed: 'native-soffice' as const, executionTimeMs: 1 };
 

@@ -290,5 +290,16 @@ describe.skipIf(skip)('the probe that tells an empty input from another cause of
     const stubErr = await outputSizeError(stub.length, openMediaInput(sourceFile, 'wav'), requireOracleTool('ffmpeg'), 'mp4', zeroTrackMp4);
     expect(stubErr).toBeInstanceOf(ConversionFailedError);
     expect(stubErr?.message).toMatch(/no media streams/);
+
+    // Seek past EOF so FFmpeg writes unreadable MKV/WebM/FLV stubs (ffprobe non-zero exit) and a 0-packet AVI header stub.
+    const pastEofMkv = generate('past-eof.mkv', ['-ss', '60', '-i', validMp4]);
+    const mkvErr = await outputSizeError(fs.statSync(pastEofMkv).size, openMediaInput(validMp4, 'mp4'), requireOracleTool('ffmpeg'), 'mkv', pastEofMkv);
+    expect(mkvErr).toBeInstanceOf(ConversionFailedError);
+    expect(mkvErr?.message).toMatch(/unreadable|no media/);
+
+    const pastEofAvi = generate('past-eof.avi', ['-ss', '60', '-i', validMp4]);
+    const aviErr = await outputSizeError(fs.statSync(pastEofAvi).size, openMediaInput(validMp4, 'mp4'), requireOracleTool('ffmpeg'), 'avi', pastEofAvi);
+    expect(aviErr).toBeInstanceOf(ConversionFailedError);
+    expect(aviErr?.message).toMatch(/no media packets|no media streams|unreadable/);
   });
 });

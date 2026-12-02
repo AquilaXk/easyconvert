@@ -704,7 +704,7 @@ describe('Ultra HDR real-camera MPF bookkeeping (Pixel and Apple iOS)', () => {
       '<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
       '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
       '<rdf:Description xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" ' +
-      'HDRGainMap:HDRGainMapVersion="131072" HDRGainMap:HDRGainMapHeadroom="4.0"/>' +
+      'xHDRGainMap:HDRGainMapHeadroom="99.0" HDRGainMap:HDRGainMapVersion="131072" HDRGainMap:HDRGainMapHeadroom="4.0"/>' +
       '</rdf:RDF></x:xmpmeta>';
     const app1Payload = Buffer.concat([Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'ascii'), Buffer.from(appleXmp, 'utf-8')]);
     const app1 = Buffer.alloc(4 + app1Payload.length);

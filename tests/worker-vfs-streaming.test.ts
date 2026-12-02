@@ -237,6 +237,15 @@ describe('Phase 2: Zero-Heap VFS Streaming Pipeline for 2GB+ Payloads', () => {
       expect(imgResolved.inputPath).toBe(path.join(imgTemp, 'input.img'));
       expect(diskImageMessage(binPath)).toBeNull();
       expect(diskImageMessage(imgResolved.inputPath)).toMatch(/classic HFS volume/);
+
+      // Reusing tempDir with a different inputPath or a dangling symlink must replace the link instead of serving stale bytes or throwing EEXIST.
+      const secondBin = path.join(tempDir, 'cafebabe.bin');
+      fs.writeFileSync(secondBin, Buffer.from('second-payload'));
+      const replaced = resolveInputContext({ inputPath: secondBin }, 'tgz', tgzTemp);
+      expect(fs.readFileSync(replaced.inputPath, 'utf-8')).toBe('second-payload');
+      fs.unlinkSync(secondBin);
+      const afterDangling = resolveInputContext({ inputPath: binPath }, 'tgz', tgzTemp);
+      expect(fs.realpathSync(afterDangling.inputPath)).toBe(fs.realpathSync(binPath));
     });
 
     it('preserves output outside ephemeral sandbox before teardown cleanup', () => {

@@ -6,7 +6,7 @@ import { buildOpenXpsPackage } from '../openxps';
 import { decodeXmlBytes, openPackage, readPackageEntry, resolvePackagePath, startsWithBytes } from '../package-access';
 import { InflateBudget } from '../bounded-inflate';
 import { EPUB_MAX_CHAPTER_BYTES, EPUB_MAX_SPINE_ITEMS, EPUB_MAX_TEXT_CHARS, EPUB_TEXT_MEDIA_TYPES } from '../epub-reader';
-import { childElements, firstChild, ownText, parseXmlTree, type XmlElement } from '../xml-tree';
+import { allText, childElements, firstChild, ownText, parseXmlTree, type XmlElement } from '../xml-tree';
 import { htmlToText } from './html-text';
 import { readPmlText } from './pml-reader';
 import { extractRowsForOffice } from './sheet-extract';
@@ -132,6 +132,7 @@ async function readGenericEbookText(input: Buffer, src: string): Promise<string>
 }
 
 const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const ZIP_EOCD_HEADER = [0x50, 0x4b, 0x05, 0x06];
 const OEB_MAX_MANIFEST_ITEMS = EPUB_MAX_SPINE_ITEMS * 8;
 const OEB_TEXT_MEDIA_TYPES: ReadonlySet<string> = new Set([...EPUB_TEXT_MEDIA_TYPES, 'text/x-oeb1-document', 'text/plain']);
 const OEB_CONTENT_EXTENSION = /\.(x?html?|txt)$/i;
@@ -225,7 +226,7 @@ function findDescendant(root: XmlElement, localName: string): XmlElement | undef
 
 /** Reads text from either a ZIP-packaged OEB archive (such as calibre output) or a single-file XML OEB document. */
 async function readOebText(input: Buffer): Promise<string> {
-  if (startsWithBytes(input, ZIP_LOCAL_HEADER)) {
+  if (startsWithBytes(input, ZIP_LOCAL_HEADER) || startsWithBytes(input, ZIP_EOCD_HEADER)) {
     return readZippedOebText(input);
   }
   if (input.length > EPUB_MAX_CHAPTER_BYTES) {
@@ -237,7 +238,14 @@ async function readOebText(input: Buffer): Promise<string> {
   const root = parseXmlTree(xml, 'input.oeb', 'OEB');
   const inlineTextEl = findDescendant(root, 'text') ?? findDescendant(root, 'body');
   if (inlineTextEl) {
-    const extracted = ownText(inlineTextEl).trim();
+    const extracted =
+      inlineTextEl.local === 'body'
+        ? htmlToText(xml)
+        : ownText(inlineTextEl).trim() ||
+          inlineTextEl.children
+            .map((child) => (typeof child === 'string' ? child.trim() : allText(child).trim()))
+            .filter(Boolean)
+            .join('\n\n');
     if (extracted) return extracted;
   }
   throw new ConversionFailedError(
