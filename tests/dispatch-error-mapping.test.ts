@@ -6,6 +6,7 @@ import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { ConversionFailedError, EngineUnavailableError, UnsupportedOptionError } from '../src/lib/types';
 import { withMissingBinary } from './helpers/native-tools';
+import { createValidatorScripts, withValidator } from './helpers/pdfa-route-harness';
 import { skipWithoutTools } from './helpers/strict-skip';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -56,11 +57,46 @@ describe('engine-missing conditions surface as EngineUnavailableError', () => {
   });
 });
 
-describe('a PDF standard on a source no native engine renders', () => {
-  it('is rejected as an unsupported option instead of an untyped error', async () => {
-    const run = dispatchConversion(Buffer.from('plain text'), 'txt', 'pdf', { pdfStandard: 'pdfa-1b' }, 'in.txt');
-    await expect(run).rejects.toBeInstanceOf(UnsupportedOptionError);
-    await expect(run).rejects.toThrow(/Fallback to pure TypeScript engine is forbidden when pdfStandard \('pdfa-1b'\)/);
+describe('a PDF standard on a source no native engine renders directly', () => {
+  const COMPLIANT_REPORT = '{"report":{"jobs":[{"validationResult":[{"compliant":true}]}]}}';
+
+  it.skipIf(skipWithoutTools('soffice'))(
+    'applies PDF/A post-processing when pdfStandard requests a supported PDF/A level on non-Office sources (txt, png, pdf)',
+    async () => {
+      const scripts = createValidatorScripts();
+      try {
+        const passing = scripts.printing('verapdf-ok', COMPLIANT_REPORT, 0);
+        const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 30, g: 90, b: 180 } } }).png().toBuffer();
+        const plainPdf = (await dispatchConversion(Buffer.from('Hello PDF/A\n'), 'txt', 'pdf', {}, 'in.txt')).buffer;
+
+        for (const [buf, src, name, standard] of [
+          [Buffer.from('plain text'), 'txt', 'in.txt', 'pdfa-1b'],
+          [png, 'png', 'scan.png', 'pdfa-2b'],
+          [plainPdf, 'pdf', 'doc.pdf', 'pdfa-2b'],
+        ] as const) {
+          const out = await withValidator(passing, () =>
+            dispatchConversion(buf, src, 'pdf', { pdfStandard: standard }, name)
+          );
+          expect(out.buffer.subarray(0, PDF_SIGNATURE.length).toString('latin1')).toBe(PDF_SIGNATURE);
+          expect(out.buffer.toString('latin1')).toContain('pdfaid:part');
+          expect(out.metadata?.pdfaValidated).toBe(true);
+          expect(out.metadata?.pdfaProfile).toBe(standard);
+        }
+      } finally {
+        scripts.dispose();
+      }
+    },
+    CONVERT_TIMEOUT_MS
+  );
+
+  it('rejects pdfStandard on a non-PDF target or with a non-PDF/A standard', async () => {
+    const nonPdfTarget = dispatchConversion(Buffer.from('plain text'), 'txt', 'docx', { pdfStandard: 'pdfa-1b' }, 'in.txt');
+    await expect(nonPdfTarget).rejects.toBeInstanceOf(UnsupportedOptionError);
+    await expect(nonPdfTarget).rejects.toThrow(/Fallback to pure TypeScript engine is forbidden when pdfStandard \('pdfa-1b'\)/);
+
+    const nonPdfAStandard = dispatchConversion(Buffer.from('plain text'), 'txt', 'pdf', { pdfStandard: 'pdfx-1a' }, 'in.txt');
+    await expect(nonPdfAStandard).rejects.toBeInstanceOf(UnsupportedOptionError);
+    await expect(nonPdfAStandard).rejects.toThrow(/Fallback to pure TypeScript engine is forbidden when pdfStandard \('pdfx-1a'\)/);
   });
 });
 

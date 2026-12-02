@@ -62,6 +62,7 @@ import { assertOutputWritten } from '../lib/conversions/media-empty-output';
 import { runFfmpegTranscode } from '../lib/conversions/media-ffmpeg-run';
 import { mediaReadDirs, openMediaInput, runFfmpeg } from '../lib/conversions/media-process';
 import { runTwoPass, TWO_PASS_LOG_PREFIX, twoPassBudgetMs } from '../lib/conversions/media-two-pass';
+import { resolvePdfAConformance } from '../lib/conversions/pdf-export-options';
 import {
   libreOfficeSandboxPipeScope, rethrowSandboxUnavailable, SandboxedMemoryLimitError,
   SandboxedProcessError, SandboxedTimeoutError, SandboxedBufferLimitError,
@@ -2287,7 +2288,7 @@ async function convertWithinImageSession(
     // The in-process engine ignores PDF passwords, so it must not run for a request a native engine could not serve.
     throw lastUnavailable;
   }
-  if (options.pdfStandard) {
+  if (options.pdfStandard && (tgt !== 'pdf' || resolvePdfAConformance(options) === null)) {
     throw new UnsupportedOptionError(
       `Fallback to pure TypeScript engine is forbidden when pdfStandard ('${options.pdfStandard}') is specified`
     );

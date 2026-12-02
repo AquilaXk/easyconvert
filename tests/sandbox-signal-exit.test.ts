@@ -176,12 +176,16 @@ describe('PR 0-A: Sandbox Signal Exits & Fail-Closed Guardrails', () => {
       }
     });
 
-    it('forbids fallback to pure TypeScript engine when pdfStandard is requested', async () => {
-      // Direct pure TS fallback path explicitly forbids pdfStandard
+    it('forbids fallback to pure TypeScript engine when pdfStandard targets a non-PDF format or non-PDF/A standard', async () => {
       const dummyText = Buffer.from('Plain text document');
       await expect(
-        executeWorkerConversion(dummyText, 'txt', 'pdf', {
+        executeWorkerConversion(dummyText, 'txt', 'docx', {
           pdfStandard: 'pdfa-1b',
+        })
+      ).rejects.toThrow(/pdfStandard/);
+      await expect(
+        executeWorkerConversion(dummyText, 'txt', 'pdf', {
+          pdfStandard: 'pdfx-1a',
         })
       ).rejects.toThrow(/pdfStandard/);
     });

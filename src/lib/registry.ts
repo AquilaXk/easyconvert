@@ -3207,7 +3207,7 @@ export function isFormatCompatibleWithMagicBytes(
     sniffed === 'application/hwp+zip'
   ) {
     if (Object.hasOwn(ZIP_PACKAGE_MIME_OF_EXTENSION, cleanExt)) return sniffed === ZIP_PACKAGE_MIME_OF_EXTENSION[cleanExt] || sniffed === 'application/zip';
-    return ZIP_EXTENSIONS.has(cleanExt);
+    return ZIP_EXTENSIONS.has(cleanExt) || (cleanExt === 'oeb' && sniffed === 'application/zip');
   }
 
   if (

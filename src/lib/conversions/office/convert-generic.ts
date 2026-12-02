@@ -1,11 +1,12 @@
-import { ConversionFailedError, ConversionOptions, ConversionResult, UnsupportedTargetError } from '../../types';
+import { ConversionFailedError, ConversionOptions, ConversionResult, PayloadLimitError, UnsupportedTargetError } from '../../types';
 import { unparseDelimited } from '../delimited-codec';
 import { writeXlsx } from '../xlsx-writer';
 import { assertReadableAsText } from './text-source-guard';
 import { buildOpenXpsPackage } from '../openxps';
-import { decodeXmlBytes, openPackage, readPackageEntry } from '../package-access';
+import { decodeXmlBytes, openPackage, readPackageEntry, resolvePackagePath, startsWithBytes } from '../package-access';
 import { InflateBudget } from '../bounded-inflate';
-import { EPUB_MAX_CHAPTER_BYTES } from '../epub-reader';
+import { EPUB_MAX_CHAPTER_BYTES, EPUB_MAX_SPINE_ITEMS, EPUB_MAX_TEXT_CHARS, EPUB_TEXT_MEDIA_TYPES } from '../epub-reader';
+import { childElements, firstChild, ownText, parseXmlTree, type XmlElement } from '../xml-tree';
 import { htmlToText } from './html-text';
 import { readPmlText } from './pml-reader';
 import { extractRowsForOffice } from './sheet-extract';
@@ -125,15 +126,123 @@ async function readGenericEbookText(input: Buffer, src: string): Promise<string>
     if (text === '') throw new ConversionFailedError(`The ${src.toUpperCase()} archive holds no text.`);
     return text;
   }
-  if (src === 'oeb') {
-    // An OEB 1.x package names its documents in separate files; the project's single-file package carries its text in <text>.
-    const xml = input.toString('utf-8');
-    const body = oebCdataText(xml);
-    if (!body) throw new ConversionFailedError('The OEB package holds no text: its content documents are separate files that a single file cannot carry.');
-    return body;
-  }
+  if (src === 'oeb') return readOebText(input);
   if (src === 'pml') return readPmlText(input);
   throw new ConversionFailedError(`Reading .${src} files is not supported.`);
+}
+
+const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const OEB_MAX_MANIFEST_ITEMS = EPUB_MAX_SPINE_ITEMS * 8;
+const OEB_TEXT_MEDIA_TYPES: ReadonlySet<string> = new Set([...EPUB_TEXT_MEDIA_TYPES, 'text/x-oeb1-document', 'text/plain']);
+const OEB_CONTENT_EXTENSION = /\.(x?html?|txt)$/i;
+
+function isReadableOebItem(entryPath: string, mediaType: string): boolean {
+  const normalized = mediaType.split(';', 1)[0].trim().toLowerCase();
+  return normalized !== '' ? OEB_TEXT_MEDIA_TYPES.has(normalized) : OEB_CONTENT_EXTENSION.test(entryPath);
+}
+
+function collectOebSpinePaths(opfRoot: XmlElement, opfDir: string): Array<{ path: string; plainText: boolean }> {
+  const manifestEl = firstChild(opfRoot, 'manifest');
+  const manifestItems = manifestEl ? childElements(manifestEl, 'item') : [];
+  if (manifestItems.length > OEB_MAX_MANIFEST_ITEMS) {
+    throw new PayloadLimitError(`The OEB manifest lists more than ${OEB_MAX_MANIFEST_ITEMS} items.`);
+  }
+  const byId = new Map<string, { path: string; mediaType: string }>();
+  for (const item of manifestItems) {
+    const id = item.attrs.get('id');
+    const href = item.attrs.get('href');
+    if (!id || !href) continue;
+    byId.set(id, { path: resolvePackagePath(opfDir, href), mediaType: item.attrs.get('media-type') ?? '' });
+  }
+  const spineEl = firstChild(opfRoot, 'spine');
+  const itemrefs = spineEl ? childElements(spineEl, 'itemref') : [];
+  if (itemrefs.length > EPUB_MAX_SPINE_ITEMS) {
+    throw new PayloadLimitError(`The OEB spine lists more than ${EPUB_MAX_SPINE_ITEMS} content documents.`);
+  }
+  const resolved: Array<{ path: string; plainText: boolean }> = [];
+  for (const ref of itemrefs) {
+    const idref = ref.attrs.get('idref') ?? '';
+    const item = byId.get(idref);
+    if (!item || !isReadableOebItem(item.path, item.mediaType)) continue;
+    const isPlain = item.mediaType.split(';', 1)[0].trim().toLowerCase() === 'text/plain' || /\.txt$/i.test(item.path);
+    resolved.push({ path: item.path, plainText: isPlain });
+  }
+  return resolved;
+}
+
+async function readZippedOebText(input: Buffer): Promise<string> {
+  const zip = await openPackage(input, 'OEB');
+  const budget = new InflateBudget();
+  const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir).sort((a, b) => a.localeCompare(b));
+  const opfPath = names.find((name) => /\.opf$/i.test(name));
+
+  let docs: Array<{ path: string; plainText: boolean }> = [];
+  if (opfPath) {
+    const opfBytes = await readPackageEntry(zip, opfPath, EPUB_MAX_CHAPTER_BYTES, 'OEB package', budget);
+    const opfRoot = parseXmlTree(decodeXmlBytes(opfBytes, 'OEB package document'), opfPath, 'OEB');
+    const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+    docs = collectOebSpinePaths(opfRoot, opfDir);
+  }
+  if (docs.length === 0) {
+    const htmlNames = names.filter((name) => /\.(x?html?)$/i.test(name));
+    if (htmlNames.length > EPUB_MAX_SPINE_ITEMS) {
+      throw new PayloadLimitError(`The OEB archive holds more than ${EPUB_MAX_SPINE_ITEMS} HTML documents.`);
+    }
+    docs = htmlNames.map((entryPath) => ({ path: entryPath, plainText: false }));
+  }
+
+  const sections: string[] = [];
+  let totalChars = 0;
+  for (const doc of docs) {
+    const raw = await readPackageEntry(zip, doc.path, EPUB_MAX_CHAPTER_BYTES, 'OEB content document', budget);
+    const decoded = decodeXmlBytes(raw, 'OEB content document');
+    const chunk = doc.plainText ? decoded.trim() : htmlToText(decoded);
+    if (!chunk) continue;
+    totalChars += chunk.length;
+    if (totalChars > EPUB_MAX_TEXT_CHARS) {
+      throw new PayloadLimitError(`The OEB text exceeds the ${EPUB_MAX_TEXT_CHARS}-character limit.`);
+    }
+    sections.push(chunk);
+  }
+  if (sections.length === 0) {
+    throw new ConversionFailedError('The OEB archive holds no readable content documents.');
+  }
+  return sections.join('\n\n');
+}
+
+function findDescendant(root: XmlElement, localName: string): XmlElement | undefined {
+  const stack: XmlElement[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop() as XmlElement;
+    if (current.local === localName) return current;
+    for (let i = current.children.length - 1; i >= 0; i--) {
+      const child = current.children[i];
+      if (typeof child !== 'string') stack.push(child);
+    }
+  }
+  return undefined;
+}
+
+/** Reads text from either a ZIP-packaged OEB archive (such as calibre output) or a single-file XML OEB document. */
+async function readOebText(input: Buffer): Promise<string> {
+  if (startsWithBytes(input, ZIP_LOCAL_HEADER)) {
+    return readZippedOebText(input);
+  }
+  if (input.length > EPUB_MAX_CHAPTER_BYTES) {
+    throw new PayloadLimitError(`The OEB file exceeds the ${EPUB_MAX_CHAPTER_BYTES}-byte limit.`);
+  }
+  const xml = decodeXmlBytes(input, 'OEB package');
+  const cdata = oebCdataText(xml);
+  if (cdata) return cdata;
+  const root = parseXmlTree(xml, 'input.oeb', 'OEB');
+  const inlineTextEl = findDescendant(root, 'text') ?? findDescendant(root, 'body');
+  if (inlineTextEl) {
+    const extracted = ownText(inlineTextEl).trim();
+    if (extracted) return extracted;
+  }
+  throw new ConversionFailedError(
+    'Standalone OEB .opf package files reference external content documents that are not included; upload a ZIP-packaged .oeb archive containing the .opf and its XHTML/HTML files.'
+  );
 }
 
 /** The text of the first `<text><![CDATA[ ... ]]></text>` of an OEB package, trimmed. One closing search serves every opening: with none after the first, none follows a later one. */

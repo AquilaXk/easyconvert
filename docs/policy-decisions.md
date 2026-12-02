@@ -545,6 +545,7 @@ Security
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
 495. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#495-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
 496. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#496-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
+497. [Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives](#497-allow-optionspdfstandard-pdfa-post-processing-on-non-office-sources-and-support-zip-packaged-oeb-source-archives)
 
 ---
 
@@ -14634,3 +14635,19 @@ Security
   - Flat ODF files with embedded charts run one standalone retry after the pooled attempt fails; normal Flat ODF files keep pooled speed and full `DisableActiveContent=true`.
 - **Verified by**: `tests/media-empty-audio.test.ts`, `tests/media-container-named-otherwise.test.ts`, `tests/dbf-code-pages.test.ts`, `tests/worker-vfs-streaming.test.ts`, `tests/libreoffice-fixed-profile.test.ts`, `tests/libreoffice-no-unpooled-fallback.test.ts`, `tests/office-suite-route.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
 - **Revisit when**: Upstream LibreOffice exempts inline OpenDocument chart sub-documents from `DisableActiveContent` during Flat ODF import.
+
+---
+
+## 497. Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives
+
+- **Status**: Implemented (QA request from production deep-test P2-5 and P2-6), decided 2026-12-02 (extends entries 167, 254, and 397).
+- **Decision**:
+  1. **Non-Office `options.pdfStandard` PDF/A post-processing (`src/worker/engines.ts`)**: Keep the in-process fallback guard for `options.pdfStandard` only when `tgt !== 'pdf'` or `resolvePdfAConformance(options) === null`. When `tgt === 'pdf'` and `pdfStandard` names a supported PDF/A conformance level (`pdfa`, `pdfa-1b`, `pdfa-2b`, `pdfa-3b`), proceed into `convertFile`, whose `applyPdfPostProcessing` runs `convertToPdfA` (LibreOffice Draw + veraPDF validation, failing closed with `EngineUnavailableError` when either binary is absent).
+  2. **ZIP-packaged and XML OEB source support (`src/lib/registry.ts`, `src/lib/conversions/office/convert-generic.ts`)**: Accept plain `application/zip` magic bytes for `.oeb` (matching `packOebFolder` in `src/worker/ebook-calibre.ts:597`) without adding `oeb` to `STRICT_SNIFFED_ONLY_EXTENSIONS`, so inline XML OEB inputs keep passing while renamed OOXML, EPUB, and binary files stay refused. Read ZIP-packaged OEB archives via `openPackage`, `parseXmlTree`, `resolvePackagePath`, `readPackageEntry`, `InflateBudget`, `EPUB_MAX_SPINE_ITEMS`, `EPUB_MAX_CHAPTER_BYTES`, and `EPUB_MAX_TEXT_CHARS` (following `.opf` manifest + spine order, with sorted HTML fallback). For single-file XML OEB inputs, extract `<text><![CDATA[...]]></text>`, `<text>`, or `<body>`, and fail closed on standalone external-only `.opf` manifests with an actionable `ConversionFailedError`.
+- **Why**:
+  - `options.pdfa` already converted `pdf -> pdf`, `png -> pdf`, and `txt -> pdf` into validated PDF/A, whereas the alias `options.pdfStandard` was rejected by a stale pre-PDF/A fallback check in `src/worker/engines.ts:2290`.
+  - EasyConvert emits `.oeb` as a ZIP package via Calibre, yet re-uploading that `.oeb` ZIP failed with `spoofed_file` 400 and the generic OEB reader only parsed `<text><![CDATA[...]]>`.
+- **Trade-offs**:
+  - Allowing plain ZIP for `.oeb` means arbitrary non-OEB plain ZIPs pass the initial magic-byte gate and are rejected inside `readZippedOebText` with `ConversionFailedError` when no `.opf` or HTML content exists.
+- **Verified by**: `tests/dispatch-error-mapping.test.ts`, `tests/sandbox-signal-exit.test.ts`, `tests/pdf-export-options.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: PDF/A post-processing gains a native non-Draw PDF/A writer or standalone `.opf` multi-file uploads are added to the API.
