@@ -56,7 +56,7 @@ fail_with_logs() {
 redis_password="$(secret)"
 docker network create --internal "$NETWORK" > /dev/null
 docker run --detach --name "$REDIS_NAME" --network "$NETWORK" --network-alias redis \
-  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --read-only --user 999:1000 --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700 \
   --env "REDIS_PASSWORD=$redis_password" \
   "$REDIS_IMAGE" sh -c 'umask 077; { printf "requirepass \""; printf "%s" "$REDIS_PASSWORD"; printf "\"\n"; } > /tmp/redis.conf; exec redis-server /tmp/redis.conf --save "" --appendonly no' > /dev/null

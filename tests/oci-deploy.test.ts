@@ -2306,6 +2306,9 @@ esac`
     const result = runVerify();
 
     expect(result.status, result.stderr).toBe(0);
+    const redisRun = calls().find((call) => call.startsWith('docker run') && call.includes('redis-server'));
+    expect(redisRun).toContain('--user 999:1000');
+    expect(redisRun).toContain('--tmpfs /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700');
     const workerRun = calls().find((call) => call.startsWith('docker run') && call.includes('/verify.sh'));
     expect(workerRun).toContain('--read-only');
     expect(workerRun).toContain('--cap-drop ALL');

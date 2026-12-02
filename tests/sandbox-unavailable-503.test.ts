@@ -31,6 +31,11 @@ import {
   resetUnshareCapabilityCache,
   SandboxedProcessError,
 } from '../src/lib/security/process-sandbox';
+import {
+  launchSandboxedBinary,
+  startSandboxLauncher,
+  stopSandboxLauncher,
+} from '../src/lib/security/sandbox-launcher';
 import { convertWithNative7z } from '../src/lib/conversions/archive';
 import { recognizeWithCli } from '../src/lib/conversions/ocr-cli';
 import { classifyJobFailure, isFinalFailure } from '../src/lib/queue/job-failure';
@@ -77,6 +82,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  stopSandboxLauncher();
   rmSync(spyDir, { recursive: true, force: true });
 });
 
@@ -89,6 +95,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopSandboxLauncher();
   host.denyUnshare = false;
   vi.unstubAllEnvs();
   resetUnshareCapabilityCache();
@@ -223,6 +230,22 @@ describe.skipIf(skipUnless('a Linux host (network namespaces)', process.platform
     await expect(run).rejects.toBeInstanceOf(SandboxUnavailableError);
     expect(spawnedTools()).toEqual([]);
   });
+
+  it(
+    'fails closed through a pre-warmed sandbox launcher instead of delegating when namespaces disappear',
+    async () => {
+      expect(await startSandboxLauncher()).toBe(true);
+      forceSandboxUnavailable();
+      await expect(
+        launchSandboxedBinary(process.env.PDFTOPPM_PATH!, ['-v'], { cwd: spyDir, workDir: spyDir })
+      ).rejects.toBeInstanceOf(SandboxUnavailableError);
+      await expect(dispatchConversion(SAMPLE_PDF, 'pdf', 'txt', {}, 'sample.pdf')).rejects.toBeInstanceOf(
+        SandboxUnavailableError
+      );
+      expect(spawnedTools()).toEqual([]);
+    },
+    CONVERT_TIMEOUT_MS
+  );
 
   it('only refuses under STRICT_SANDBOX: a development host without namespaces still runs the tool', async () => {
     host.denyUnshare = true;

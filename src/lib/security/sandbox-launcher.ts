@@ -8,6 +8,7 @@ import {
   executeSandboxedBinary,
   fileConfinementDisabled,
   readStdoutSpool,
+  resolveSandboxedCommand,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
@@ -361,6 +362,23 @@ async function runViaHelper(
  * saves is not nothing; a run that asks for room around its output and cannot spool is started here.
  */
 export async function launchSandboxedBinary(binary: string, args: string[], options: LaunchedExecutionOptions = {}): Promise<SandboxedExecutionResult> {
+  if (options.signal?.aborted) {
+    throw options.signal.reason || new Error('The operation was aborted');
+  }
+  // Fail closed on strict sandbox unavailability in this process before booting or forwarding to the helper.
+  resolveSandboxedCommand(binary, args, {
+    networkIsolated: options.networkIsolated,
+    sandboxOptions: options.sandboxOptions,
+    strictIsolation: options.strictIsolation,
+    memoryLimitMb: options.memoryLimitMb,
+    maxFileSize: options.maxFileSize,
+    rlimits: options.rlimits,
+    workDir: options.workDir,
+    writeDirs: options.writeDirs,
+    readDirs: options.readDirs,
+    socketDirs: options.socketDirs,
+    fileConfinementOff: options.fileConfinementOff,
+  });
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
   const { expectedOutputBytes = maxBuffer / DEFAULT_OUTPUT_SHARE, autoStart = true, preferDirect = false, ...forwarded } = options;
   const current = slot.ready;
