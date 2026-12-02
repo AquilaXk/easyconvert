@@ -542,6 +542,7 @@ Security
 491. [Track cookie-free daily browser and conversion activity with salted Redis HyperLogLog and extend count-accounts](#491-track-cookie-free-daily-browser-and-conversion-activity-with-salted-redis-hyperloglog-and-extend-count-accounts)
 492. [Restore nightly ZIP64 and media conformance gates, expand Redis suite registration scanning, and complete CI shard durations](#492-restore-nightly-zip64-and-media-conformance-gates-expand-redis-suite-registration-scanning-and-complete-ci-shard-durations)
 493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
+494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
 
 ---
 
@@ -14573,3 +14574,20 @@ Security
   - Running the full hardening script adds a few minutes to each `deploy-oci.yml` `build` run on `ubuntu-24.04-arm`.
 - **Verified by**: `bash -n scripts/verify-worker-image-hardening.sh scripts/verify-worker-container.sh`, `tests/oci-deploy.test.ts`, `tests/container-ci-job.test.ts`, `tests/ci-workflows.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: `ci.yml` `container` runs a dual-architecture `amd64`/`arm64` matrix on every pull request or `CONTAINER_PATHS` change.
+
+---
+
+## 494. Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images
+
+- **Status**: Implemented (QA request from the test-suite audit P0-3), decided 2026-12-02 (extends entries 141, 243, and 493).
+- **Decision**:
+  1. **Black-box full-stack HTTP verifier (`scripts/verify-fullstack-http.mjs`)**: Exercise live `GET /api/health`, `GET /api/formats`, middleware CSP nonces on `/`, `noindex` 404 responses, sync `POST /api/convert` PNG to WebP, invalid `options` `400` refusal, unauthenticated `POST /api/v1/convert` `401` refusal, non-multipart `POST /api/v1/convert` `4xx` refusal, authenticated sync `POST /api/v1/convert` PNG to JPEG with quota deduction, async `POST /api/v1/jobs` worker execution plus `/api/storage/file/{key}` output verification, and corrupt-input refusal without quota deduction.
+  2. **Hardened multi-container runner (`scripts/verify-fullstack-stack.sh`)**: Start pinned Redis (`--user 999:1000`) and the built `linux/arm64` worker image on an internal Docker network, create the built `linux/arm64` web image (`WEB_EXECUTION_MODE=queue-only`, `TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12`, `--read-only`, `--cap-drop ALL`, `--user 10001:10001`, `seccomp`, shared `/shared/storage` volume) on an edge bridge network for loopback port publishing, attach the internal backend network before start, register and confirm a throwaway account, mint an API key over session cookie config, run `verify-fullstack-http.mjs`, and remove containers, both networks, and the storage volume on exit.
+  3. **Deploy workflow integration (`.github/workflows/deploy-oci.yml`)**: Run `scripts/verify-fullstack-stack.sh` on `ubuntu-24.04-arm` after `scripts/boot-web-image.sh` and before `docker push`, and append the verification summary to the job summary. Also align `scripts/verify-worker-image-hardening.sh` and `scripts/boot-worker-image.sh` Redis containers with `--user 999:1000` so `uid=999` owns and writes `/tmp/redis.conf` under `--cap-drop ALL`.
+- **Why**:
+  - Handler-level `NextRequest` tests bypass `src/middleware.ts`, Next.js HTTP body parsing, cookie prefix handling, Redis connection readiness, and cross-container storage permissions between `easyconvert-web` (`queue-only`) and `easyconvert-worker`.
+  - Proving one live `linux/arm64` web + worker + Redis stack before image promotion catches cross-container runtime regressions before deploy.
+- **Trade-offs**:
+  - Adds one live multi-container boot and two conversion round-trips to the `deploy-oci.yml` `build` job.
+- **Verified by**: `bash -n scripts/verify-fullstack-stack.sh`, `tests/verify-fullstack-stack.test.ts` (mock `http.Server` pass/fail + stand-in `docker`/`curl`), `tests/oci-deploy.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Pull-request CI runs a multi-container Compose integration job on both `x86_64` and `arm64`.

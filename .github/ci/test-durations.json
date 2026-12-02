@@ -1481,6 +1481,7 @@
   "tests/verdict-memo.test.ts": 0,
   "tests/verified-at-reset-revocation.test.ts": 13.4,
   "tests/verify-email-page-ui.test.ts": 0.4,
+  "tests/verify-fullstack-stack.test.ts": 1.5,
   "tests/viewer-plan-session-read.test.ts": 0.2,
   "tests/vrt-engine-reference.test.ts": 0.6,
   "tests/vtracer-notices.test.ts": 0.2,

@@ -167,6 +167,23 @@ jobs:
       - name: Start the web image as production runs it
         run: bash scripts/boot-web-image.sh "$WEB_REPO:sha-$GITHUB_SHA"
 
+      # Full-stack integration across web (queue-only + middleware) -> Redis -> separate worker -> shared storage.
+      - name: Verify the full-stack web, worker, and Redis HTTP flow
+        shell: bash
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-fullstack-stack.sh "$WEB_REPO:sha-$GITHUB_SHA" "$WORKER_REPO@$WORKER_DIGEST" | tee "$RUNNER_TEMP/verify-fullstack-arm64.log"
+
+      - name: Publish the arm64 full-stack verification output
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/verify-fullstack-arm64.log" ]; then
+            { echo '### Full-stack arm64 HTTP verification'; echo '```'; cat "$RUNNER_TEMP/verify-fullstack-arm64.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Push the web image
         id: web
         run: |

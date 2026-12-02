@@ -590,6 +590,7 @@ describe('deploy workflow', () => {
     const bootWorker = steps.findIndex((step) => step.run?.includes('scripts/boot-worker-image.sh'));
     const hardenWorker = steps.findIndex((step) => step.run?.includes('scripts/verify-worker-image-hardening.sh'));
     const boot = steps.findIndex((step) => step.run?.includes('scripts/boot-web-image.sh'));
+    const fullstack = steps.findIndex((step) => step.run?.includes('scripts/verify-fullstack-stack.sh'));
     const push = steps.findIndex((step) => /docker push --quiet "\$WEB_REPO:sha-\$GITHUB_SHA"/.test(step.run ?? ''));
     expect(String(steps[build].with?.load)).toBe('true');
     expect(String(steps[build].with?.push)).toBe('false');
@@ -599,11 +600,14 @@ describe('deploy workflow', () => {
     expect(steps[boot].run).toBe('bash scripts/boot-web-image.sh "$WEB_REPO:sha-$GITHUB_SHA"');
     expect(steps[bootWorker].run).toBe('bash scripts/boot-worker-image.sh "$WORKER_REPO@$WORKER_DIGEST"');
     expect(steps[hardenWorker].run).toContain('bash scripts/verify-worker-image-hardening.sh "$WORKER_REPO@$WORKER_DIGEST"');
+    expect(steps[fullstack].run).toContain('bash scripts/verify-fullstack-stack.sh "$WEB_REPO:sha-$GITHUB_SHA" "$WORKER_REPO@$WORKER_DIGEST"');
     expect(bootWorker).toBeGreaterThan(steps.findIndex((step) => step.with?.file === 'Dockerfile.worker'));
     expect(hardenWorker).toBeGreaterThan(bootWorker);
     expect(hardenWorker).toBeLessThan(push);
     expect(bootWorker).toBeLessThan(push);
     expect(build).toBeLessThan(boot);
+    expect(fullstack).toBeGreaterThan(boot);
+    expect(fullstack).toBeLessThan(push);
     expect(boot).toBeLessThan(push);
     expect(steps[push].run).not.toContain(':main');
   });
