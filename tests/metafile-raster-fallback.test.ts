@@ -111,6 +111,22 @@ describe('a page with a part the writers cannot draw', () => {
     expect([...record.subarray(firstPixel, firstPixel + 3)]).toEqual([0x30, 0x20, 0x10]);
   });
 
+  it('excludes a page-edge stroke whose on-page extent is wholly covered by a raster region', () => {
+    // Stroke sits on the bottom page boundary y=75pt: its pen reach overflows past the page, while its on-page portion is inside the full-page raster region.
+    const edgeStroke = '<path d="M 0 75 L 150 75" fill="none" stroke="#000000" stroke-width="2"/>';
+    const fullPageImage = `<image x="0" y="0" width="150" height="75" xlink:href="${PIXEL}"/>`;
+    const wmfPage = readMetafilePage(Buffer.from(page(`${edgeStroke}${fullPageImage}`)), 'wmf');
+    expect(wmfPage.regions).toEqual([{ x0: 0, y0: 0, x1: 200, y1: 100 }]);
+    const wmf = wmfPage.write(solidBitmaps(wmfPage.regions));
+    expect(wmfRecordFunctions(wmf)).not.toContain(0x0325); // META_POLYLINE omitted
+    expect(wmfRecordFunctions(wmf)).toContain(META_STRETCHDIB);
+
+    // When the raster region does not reach the bottom edge, the edge stroke stays native.
+    const partial = readMetafilePage(Buffer.from(page(`${edgeStroke}${SHADED}`)), 'wmf');
+    const partialWmf = partial.write(solidBitmaps(partial.regions));
+    expect(wmfRecordFunctions(partialWmf)).toContain(0x0325);
+  });
+
   it('writes META_STRETCHDIB with the rectangle fields in the order of MS-WMF', () => {
     const read = readMetafilePage(svg, 'wmf');
     const written = read.write(solidBitmaps(read.regions));

@@ -139,9 +139,20 @@ export function elementExtent(element: Pick<SvgGeometryElement, 'subpaths' | 'st
   return box.box;
 }
 
-/** Whether `inner` lies wholly inside one of `regions`: what the regions' picture draws, so the element's own records add nothing. */
-export function coveredByRegion(inner: PixelRect, regions: readonly PixelRect[]): boolean {
-  return regions.some((r) => inner.x0 >= r.x0 && inner.y0 >= r.y0 && inner.x1 <= r.x1 && inner.y1 <= r.y1);
+function clipToPage(rect: PixelRect, page: { width: number; height: number }): PixelRect | null {
+  const x0 = Math.max(0, rect.x0);
+  const y0 = Math.max(0, rect.y0);
+  const x1 = Math.min(page.width, rect.x1);
+  const y1 = Math.min(page.height, rect.y1);
+  return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+}
+
+/** Whether `inner` (clipped to `page` when given) lies wholly inside one of `regions`: what the regions' picture draws, so the element's own records add nothing. */
+export function coveredByRegion(inner: PixelRect, regions: readonly PixelRect[], page?: { width: number; height: number }): boolean {
+  if (regions.length === 0) return false;
+  const visible = page ? clipToPage(inner, page) : inner;
+  if (!visible) return false;
+  return regions.some((r) => visible.x0 >= r.x0 && visible.y0 >= r.y0 && visible.x1 <= r.x1 && visible.y1 <= r.y1);
 }
 
 const COMPLEXITY_PATTERNS: readonly RegExp[] = [

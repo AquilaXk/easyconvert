@@ -807,8 +807,8 @@ export function encodeWmf(svgBuffer: Buffer): Buffer {
 }
 
 function writeWmf(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]): Buffer {
-  const width = Math.max(1, Math.round(doc.width));
-  const height = Math.max(1, Math.round(doc.height));
+  const width = Math.max(1, doc.width);
+  const height = Math.max(1, doc.height);
 
   const deviceOps = planDocument(doc);
   assertEstimatedSize(deviceOps, 'wmf', bitmapBytes(bitmaps, 'wmf'));
@@ -818,8 +818,8 @@ function writeWmf(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]
     bitmaps,
   });
   const logicalOps = scaleOps(deviceOps, space.scale);
-  const logicalWidth = Math.round(width * space.scale);
-  const logicalHeight = Math.round(height * space.scale);
+  const logicalWidth = Math.max(1, Math.round(width * space.scale));
+  const logicalHeight = Math.max(1, Math.round(height * space.scale));
 
   const records: Buffer[] = [];
 
@@ -921,7 +921,7 @@ export function readMetafilePage(svgBuffer: Buffer, format: MetafileFormat): Met
   });
   const native = drawable.filter((element) => {
     const extent = elementExtent(element);
-    return extent === undefined || !coveredByRegion(extent, regions.rects);
+    return extent === undefined || !coveredByRegion(extent, regions.rects, doc);
   });
   const written = { ...doc, elements: native };
   return {

@@ -83,6 +83,24 @@ describe('metafile logical space resolution floor and WMF refinement', () => {
     expect(parsed.header.aldusInch).toBeLessThan(1440);
   });
 
+  it('scales WMF logical frame from unrounded page dimensions so full-page StretchDIB matches the frame', () => {
+    // 380pt x 200pt = 506.6667 x 266.6667 CSS px; scaling before rounding gives 7093 x 3733 instead of 507*14=7098 x 267*14=3738.
+    const svg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="380pt" height="200pt" viewBox="0 0 380 200">' +
+        '<rect x="0" y="0" width="380" height="200" fill="#ff0000" opacity="0.5"/>' +
+        '</svg>',
+      'utf-8'
+    );
+    const page = readMetafilePage(svg, 'wmf');
+    const wmf = page.write([{ rect: { x0: 0, y0: 0, x1: page.width, y1: page.height }, width: 2, height: 2, rgb: Buffer.alloc(12, 0x80) }]);
+    const parsed = wmfOracleRecords(wmf);
+    expect(parsed.header.aldusInch).toBe(1344);
+    expect(parsed.header.aldusRight).toBe(Math.round(page.width * 14));
+    expect(parsed.header.aldusBottom).toBe(Math.round(page.height * 14));
+    expect(Math.abs(parsed.header.aldusRight / parsed.header.aldusInch - 380 / 72)).toBeLessThanOrEqual(0.5 / parsed.header.aldusInch);
+    expect(Math.abs(parsed.header.aldusBottom / parsed.header.aldusInch - 200 / 72)).toBeLessThanOrEqual(0.5 / parsed.header.aldusInch);
+  });
+
   it('accounts for bitmap region extents in CGM so cell-array VDC coordinates never overflow int16', () => {
     // doc.width rounds to 32767 (<= 32767), while the raster region x1 rounds up to 32768 (> 32767)
     const svg = Buffer.from(
