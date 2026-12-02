@@ -17,38 +17,36 @@
 import node_fs from 'node:fs';
 import node_path from 'node:path';
 import node_url from 'node:url';
+import {
+  EXCEPTION_KEY_PATTERN,
+  MAX_ALLOWED_LICENSES,
+  MAX_ALLOWLIST_BYTES,
+  MAX_EXCEPTIONS,
+  MAX_LOCKFILE_BYTES,
+  MAX_PACKAGES,
+  NODE_MODULES_SEGMENT,
+  PACKAGE_NAME_PATTERN,
+  SUPPORTED_LOCKFILE_VERSION,
+  SpdxError,
+  compareCodeUnits,
+  evaluateSpdx,
+  readBoundedJson,
+} from './lib/spdx-policy.mjs';
 
 const EXIT_OK = 0;
 const EXIT_POLICY_FAILURE = 1;
 const EXIT_MALFORMED_INPUT = 2;
 
-const SUPPORTED_LOCKFILE_VERSION = 3;
-const MAX_LOCKFILE_BYTES = 64 * 1024 * 1024;
-const MAX_ALLOWLIST_BYTES = 1024 * 1024;
-const MAX_PACKAGES = 20_000;
-const MAX_ALLOWED_LICENSES = 500;
-const MAX_EXCEPTIONS = 1_000;
 const MAX_LICENSE_FILE_BYTES = 1024 * 1024;
 const MAX_LICENSE_FILES_PER_PACKAGE = 16;
 const MAX_PACKAGE_JSON_BYTES = 2 * 1024 * 1024;
-const MAX_SPDX_LENGTH = 1_024;
-const MAX_SPDX_TOKENS = 256;
-const MAX_SPDX_DEPTH = 16;
 const MAX_SUMMARY_ITEMS = 20;
 
-const NODE_MODULES_SEGMENT = 'node_modules/';
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice)([-._].*)?$/i;
-const PACKAGE_NAME_PATTERN = /^(@[^/@\s]+\/)?[^/@\s]+$/;
-const EXCEPTION_KEY_PATTERN = /^((?:@[^/@\s]+\/)?[^/@\s]+)@([^@\s]+)$/;
-const SPDX_TOKEN_PATTERN = /\(|\)|[A-Za-z0-9][A-Za-z0-9.+-]*/y;
 const BOM = '﻿';
 const MIN_FENCE_LENGTH = 3;
 const FENCE_LINE_PATTERN = /^(`{3,})/;
 const HEADING_PATTERN = /^### (.+)$/;
-
-/** LGPL-3.0 is allowed only for the dynamically loaded libvips binaries; see docs/licensing.md. */
-const LGPL3_FAMILY = new Set(['LGPL-3.0', 'LGPL-3.0-only', 'LGPL-3.0-or-later']);
-const SPDX_KEYWORDS = new Set(['AND', 'OR', 'WITH']);
 
 const OPTIONAL_TEXT_NOTE =
   'Licence text: not embedded (optional platform package that is not installed on every host); the full text ships in the package.';
@@ -64,13 +62,6 @@ class UsageError extends NoticesError {}
 class LockfileError extends NoticesError {}
 class AllowlistError extends NoticesError {}
 class InstallError extends NoticesError {}
-class SpdxError extends NoticesError {}
-
-function compareCodeUnits(a, b) {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // CLI
@@ -109,21 +100,6 @@ function parseArgs(argv) {
 
 // ---------------------------------------------------------------------------------------------------------
 // Inputs
-
-function readBoundedJson(file, maxBytes, ErrorType, label) {
-  let size;
-  try {
-    size = node_fs.statSync(file).size;
-  } catch (err) {
-    throw new ErrorType(`cannot read ${label} ${file}: ${err.message}`);
-  }
-  if (size > maxBytes) throw new ErrorType(`${label} is larger than ${maxBytes} bytes`);
-  try {
-    return JSON.parse(node_fs.readFileSync(file, 'utf8'));
-  } catch (err) {
-    throw new ErrorType(`${label} ${file} is not valid JSON: ${err.message}`);
-  }
-}
 
 /** Production packages from the lockfile: every entry except the root and `dev: true`, deduplicated by name@version. */
 function readProductionPackages(lockfilePath) {
@@ -196,86 +172,7 @@ function readAllowlist(allowPath) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// SPDX expression evaluation: `OR` passes when any branch passes, `AND` only when every part passes.
-
-function tokenizeSpdx(expression) {
-  if (expression.length > MAX_SPDX_LENGTH) throw new SpdxError('expression is too long');
-  const tokens = [];
-  let pos = 0;
-  while (pos < expression.length) {
-    if (/\s/.test(expression[pos])) {
-      pos += 1;
-      continue;
-    }
-    SPDX_TOKEN_PATTERN.lastIndex = pos;
-    const match = SPDX_TOKEN_PATTERN.exec(expression);
-    if (match === null) throw new SpdxError(`unexpected character "${expression[pos]}"`);
-    tokens.push(match[0]);
-    if (tokens.length > MAX_SPDX_TOKENS) throw new SpdxError('expression has too many tokens');
-    pos += match[0].length;
-  }
-  return tokens;
-}
-
-function isAtomAllowed(id, allowed) {
-  if (allowed.has(id)) return true;
-  return allowed.has('LGPL-3.0') && LGPL3_FAMILY.has(id);
-}
-
-/** Recursive descent over: or := and ('OR' and)*, and := atom ('AND' atom)*, atom := '(' or ')' | id ['WITH' id]. */
-function evaluateSpdx(expression, allowed) {
-  const tokens = tokenizeSpdx(expression);
-  let index = 0;
-
-  const peek = () => tokens[index];
-  const isId = (token) => token !== undefined && token !== '(' && token !== ')' && !SPDX_KEYWORDS.has(token);
-
-  function parseAtom(depth) {
-    if (depth > MAX_SPDX_DEPTH) throw new SpdxError('expression is nested too deeply');
-    const token = tokens[index];
-    if (token === '(') {
-      index += 1;
-      const value = parseOr(depth + 1);
-      if (tokens[index] !== ')') throw new SpdxError('missing ")"');
-      index += 1;
-      return value;
-    }
-    if (!isId(token)) throw new SpdxError(`expected a licence identifier, found ${token === undefined ? 'end of input' : `"${token}"`}`);
-    index += 1;
-    if (peek() === 'WITH') {
-      index += 1;
-      const exception = tokens[index];
-      if (!isId(exception)) throw new SpdxError('WITH needs an exception identifier');
-      index += 1;
-      return allowed.has(`${token} WITH ${exception}`);
-    }
-    return isAtomAllowed(token, allowed);
-  }
-
-  function parseAnd(depth) {
-    let value = parseAtom(depth);
-    while (peek() === 'AND') {
-      index += 1;
-      const next = parseAtom(depth);
-      value = value && next;
-    }
-    return value;
-  }
-
-  function parseOr(depth) {
-    let value = parseAnd(depth);
-    while (peek() === 'OR') {
-      index += 1;
-      const next = parseAnd(depth);
-      value = value || next;
-    }
-    return value;
-  }
-
-  const result = parseOr(0);
-  if (index !== tokens.length) throw new SpdxError(`unexpected "${tokens[index]}"`);
-  return result;
-}
+// Policy evaluation (SPDX parser lives in scripts/lib/spdx-policy.mjs)
 
 /** Resolves each package's effective licence and collects every policy failure, sorted for stable output. */
 function evaluatePolicy(packages, allowlist) {

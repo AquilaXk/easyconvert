@@ -701,6 +701,7 @@
   "tests/live-test-defects.test.ts": 0.5,
   "tests/local-multipart-boundary.test.ts": 3,
   "tests/local-multipart-owner-erasure.test.ts": 0.1,
+  "tests/lockfile-and-license-guard.test.ts": 0.6,
   "tests/login-empty-hash-timing.test.ts": 0.4,
   "tests/login-global-failed-limit.test.ts": 0.2,
   "tests/login-success-keeps-ip-counter.test.ts": 0,

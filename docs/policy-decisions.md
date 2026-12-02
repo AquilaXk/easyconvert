@@ -548,6 +548,7 @@ Security
 497. [Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults](#497-validate-live-api-responses-against-openapi-31-schemas-gate-security-guards-with-ast-mutation-checks-and-test-mid-flight-chaos-faults)
 498. [Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility](#498-ship-dual-cjs-and-esm-typescript-sdk-entrypoints-align-job-and-webhook-rotation-helpers-across-sdks-and-verify-live-route-compatibility)
 499. [Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants](#499-reject-ipv6-zone-scoped-addresses-and-embedded-url-credentials-on-outbound-fetches-guard-webcodecs-abort-cleanup-and-codify-ui-audit-invariants)
+500. [Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests](#500-enforce-fail-closed-lockfile-supply-chain-integrity-dev-dependency-licence-policy-and-digest-pins-across-npm-python-cargo-dockerfiles-and-sdk-manifests)
 
 ---
 
@@ -14698,3 +14699,30 @@ Security
   - Callers needing authenticated link imports must send explicit `Authorization` custom headers on `POST /api/fetch-url` rather than `https://user:pass@` URLs (which are stripped on cross-origin redirects).
 - **Verified by**: `tests/media-client-ssrf-ui-audit.test.ts`, `tests/public-address.test.ts`, `tests/safe-fetch-ssrf.test.ts`, `tests/ssrf-safe-lookup.test.ts`, `tests/capture-gate-ssrf.test.ts`, `tests/a11y-axe.test.ts`, `tests/web-font-licenses.test.ts`, `tests/queue-row-a11y.test.ts`, `tests/website-capture-web-ui.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Browser-level media client E2E covers additional WebGPU or OPFS streaming edge paths.
+
+---
+
+## 500. Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-4), decided 2026-12-02 (extends `licenses.allow.json` and `scripts/third-party-notices.mjs`).
+- **Decision**:
+  1. **Shared SPDX policy module (`scripts/lib/spdx-policy.mjs`)**: Extract the bounded SPDX recursive-descent parser and bounded JSON reader from `scripts/third-party-notices.mjs` so production notices generation and lockfile/dev-licence auditing share one parser with zero duplicated logic.
+  2. **Fail-closed lockfile and supply-chain guard (`scripts/guard-lockfile-and-licenses.mjs`, `npm run guard:lockfile`)**:
+     - Verify `package-lock.json` (`lockfileVersion: 3`) stays synchronized with root `package.json` `dependencies` and `devDependencies`.
+     - Require every non-root, non-link package in `package-lock.json` to resolve over `https://registry.npmjs.org/` with no embedded credentials and carry a `sha512-` integrity hash.
+     - Audit every `dev: true` package licence against `licenses.allow.json` (`allowed` plus `devAllowed` and exact `name@version` `devExceptions`), blocking network/strong copyleft (`GPL`, `AGPL`, `SSPL`, `BUSL`, `EUPL`, `CPAL`), unparseable SPDX strings, undeclared missing licences, and stale `devExceptions`.
+     - Require exact `==` pins and `--hash=sha256:<64-hex>` digests with zero URLs or editable installs in `sdk/python/generator-requirements.txt` and `docker/sharp-libvips/requirements.txt`.
+     - Require `crates.io` registry sources and 64-hex SHA-256 checksums for every external crate in `scripts/vtracer-pixels/Cargo.lock` and `scripts/quantizr-pixels/Cargo.lock`.
+     - Require `@sha256:<64-hex>` digests on every base image `ARG *_IMAGE` default and literal `FROM` reference in `Dockerfile.web` and `Dockerfile.worker`.
+     - Require `Apache-2.0` licensing and exact lockfile-matched dependency pins in `sdk/typescript/package.json`, plus Apache classifier and `requires-python` pin in `sdk/python/pyproject.toml`.
+  3. **CI enforcement (`.github/workflows/ci.yml`)**: Run `npm run guard:lockfile` in the `checks` job on every code change, and include `scripts/lib/spdx-policy.mjs` in `DEPENDENCY_PATHS` for `npm run licenses:check`.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Candidate packages checked**: `lockfile-lint` (Apache-2.0, ~800 stars, npm-only), `spdx-satisfies` (MIT, extra runtime dep). Neither covers EasyConvert's multi-ecosystem pins (npm + Python `--hash` + Cargo.lock + Dockerfile digests + SDK manifests).
+  2. **Existing dependency reuse**: Reused EasyConvert's zero-dependency SPDX evaluator and `licenses.allow.json` allowlist format via `scripts/lib/spdx-policy.mjs`.
+  3. **Custom bounded implementation**: Added `scripts/guard-lockfile-and-licenses.mjs` with explicit file-size, package-count, and SPDX-depth bounds plus isolated fixture reverse-verification tests in `tests/lockfile-and-license-guard.test.ts`.
+- **Why**:
+  - `scripts/third-party-notices.mjs` skipped `dev: true` entries and did not verify tarball host/scheme, `sha512-` integrity digests, root manifest drift, Python hash pins, Cargo checksums, Dockerfile image digests, or SDK manifest pins.
+- **Trade-offs**:
+  - Adding a new dev dependency whose npm manifest omits `license` (such as legacy `licenses` arrays) or uses a non-listed permissive licence requires an explicit review entry in `licenses.allow.json`, and bumping its version trips the stale-exception check until re-verified.
+- **Verified by**: `tests/lockfile-and-license-guard.test.ts`, `tests/third-party-notices.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:lockfile`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/ci.yml`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Additional ecosystems or workspace lockfiles are added to the repository.

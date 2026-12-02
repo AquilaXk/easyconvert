@@ -33,5 +33,27 @@
       "license": "MIT",
       "reason": "The lockfile entry has no licence field; the package ships an MIT LICENSE file (checked by hand at 1.1.0)"
     }
+  },
+  "devAllowed": [
+    "BlueOak-1.0.0",
+    "Unlicense"
+  ],
+  "devExceptions": {
+    "buildcheck@0.0.7": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    },
+    "cpu-features@0.0.10": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    },
+    "occt-import-js@0.0.23": {
+      "license": "LGPL-2.1",
+      "reason": "Dev-only CAD test oracle; never bundled or shipped in any image (docs/licensing.md section 2.8)"
+    },
+    "ssh2@1.17.0": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    }
   }
 }
