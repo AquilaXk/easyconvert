@@ -75,6 +75,7 @@ PNG_SIGNATURE='89504e470d0a1a0a'
 CHILD=""
 SMOKE_DIR=""
 PAGE_FILE=""
+FILTERED_ENV=""
 PENDING_RELEASE=""
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
@@ -84,10 +85,11 @@ die() { log "ERROR: $*"; exit 1; }
 quoted() { printf '%q' "$1"; }
 
 # Leaves nothing of an attempt behind however the script ends: the smoke test's directory, the home page the canonical check read,
-# and a release directory (with its .env) that never became the current release, also when the rollback after it failed too.
+# the filtered env temp file, and a release directory (with its .env) that never became the current release, also when the rollback after it failed too.
 cleanup_exit() {
   [ -z "$SMOKE_DIR" ] || rm -rf -- "$SMOKE_DIR"
   [ -z "$PAGE_FILE" ] || rm -f -- "$PAGE_FILE"
+  [ -z "$FILTERED_ENV" ] || rm -f -- "$FILTERED_ENV"
   [ -z "$PENDING_RELEASE" ] || rm -rf -- "$PENDING_RELEASE"
 }
 trap cleanup_exit EXIT
@@ -134,6 +136,7 @@ stop_child() {
 # One deploy.sh at a time on the host: a deploy, a rollback, a reconcile and the hourly reconcile of cron would otherwise start two
 # releases against one Compose project.
 acquire_lock() {
+  [ ! -L "$HOME_DIR/deploy.lock" ] || die "$HOME_DIR/deploy.lock must not be a symlink"
   exec 9> "$HOME_DIR/deploy.lock" || die "cannot open $HOME_DIR/deploy.lock"
   flock -n 9 || die "another deploy.sh is running"
 }
@@ -603,44 +606,177 @@ install_bin_scripts() {
   done
 }
 
-# When invoked via sudo, refuse to run if $HOME_DIR/bin or any sudo-read script/config under it is a symlink,
-# non-root-owned, or writable by group/others.
-verify_sudo_bin_ownership() {
-  [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] || return 0
-  local spec target kind owner perm
-  for spec in "$HOME_DIR/bin:exec" "$HOME_DIR/bin/deploy.sh:exec" "$HOME_DIR/bin/env-allowlist.txt:data" "$HOME_DIR/bin/nginx-easyconvert.conf:data"; do
-    target="${spec%%:*}"
-    kind="${spec##*:}"
-    [ -L "$target" ] && die "$target must not be a symlink"
-    [ -e "$target" ] || continue
-    owner="$(stat -c '%u:%g' "$target" 2>/dev/null || stat -f '%u:%g' "$target")"
-    perm="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target")"
+is_sudo_root() {
+  [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]
+}
+
+path_owner() {
+  stat -c '%u:%g' "$1" 2>/dev/null || stat -f '%u:%g' "$1"
+}
+
+path_perm() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
+normalize_abs_path() {
+  local p="$1"
+  case "$p" in /*) ;; *) die "$p must be an absolute path" ;; esac
+  case "/$p/" in */../*|*/./*) die "$p must not contain dot segments" ;; esac
+  while [ "$p" != "/" ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+  printf '%s' "$p"
+}
+
+# Verifies that <path> exists, is not a symlink (unless kind=symlink), is owned by root:root, and is not group/world writable.
+verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|symlink>
+  local target="$1" kind="$2" owner perm
+  if [ "$kind" = "symlink" ]; then
+    [ -L "$target" ] || die "$target must be a symlink"
+    owner="$(path_owner "$target")" || die "cannot inspect $target"
     [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
-    if [ "$kind" = "exec" ]; then
-      case "$perm" in
-        755|750|700|555|550|500) ;;
-        *) die "$target must not be group/world writable (found mode $perm)" ;;
-      esac
-    else
-      case "$perm" in
-        644|640|600|444|440|400) ;;
-        *) die "$target must not be group/world writable (found mode $perm)" ;;
-      esac
-    fi
+    return 0
+  fi
+  if [ -L "$target" ]; then die "$target must not be a symlink"; fi
+  case "$kind" in
+    dir) [ -d "$target" ] || die "$target must be a directory" ;;
+    exec|data) [ -f "$target" ] || die "$target must be a regular file" ;;
+    *) die "unknown ownership check kind: $kind" ;;
+  esac
+  owner="$(path_owner "$target")" || die "cannot inspect $target"
+  perm="$(path_perm "$target")" || die "cannot inspect permissions of $target"
+  [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
+  if [ "$kind" = "data" ]; then
+    case "$perm" in
+      644|640|600|444|440|400) ;;
+      *) die "$target must not be group/world writable (found mode $perm)" ;;
+    esac
+  else
+    case "$perm" in
+      755|750|700|555|550|500) ;;
+      *) die "$target must not be group/world writable (found mode $perm)" ;;
+    esac
+  fi
+}
+
+# Verifies every parent directory of an absolute path up to / is a non-symlink root-owned non-group/world-writable directory.
+verify_root_ancestors() {
+  local cur parent
+  cur="$(normalize_abs_path "$1")"
+  while true; do
+    parent="$(dirname "$cur")"
+    if [ "$parent" = "$cur" ]; then break; fi
+    cur="$parent"
+    verify_root_owned_path "$cur" dir
+  done
+}
+
+verify_sudo_release_link() { # verify_sudo_release_link <link-path> <releases-dir>
+  local link="$1" releases_dir="$2" releases_real target sub rel kind p
+  if [ ! -L "$link" ] && [ ! -e "$link" ]; then return 0; fi
+  verify_root_owned_path "$link" symlink
+  if [ -L "$releases_dir" ] || [ ! -d "$releases_dir" ]; then
+    die "$releases_dir must be a directory when $link is present"
+  fi
+  releases_real="$(readlink -f "$releases_dir")" || die "cannot resolve $releases_dir"
+  target="$(readlink -f "$link" 2>/dev/null || true)"
+  if [ -z "$target" ] || [ ! -d "$target" ]; then
+    die "$link must point to an existing release directory"
+  fi
+  if [ "$(dirname "$target")" != "$releases_real" ]; then
+    die "$link target ($target) must reside directly under $releases_real"
+  fi
+  verify_root_owned_path "$target" dir
+  verify_root_owned_path "$target/docker-compose.prod.yml" data
+  verify_root_owned_path "$target/.env" data
+  for sub in "images.env:data" "docker:dir" "docker/seccomp-worker.json:data" "deploy:dir" "deploy/oci:dir" \
+    "deploy/oci/prometheus.yml:data" "deploy/oci/prometheus-alerts.yml:data" "deploy/oci/alertmanager.yml:data" \
+    "deploy/oci/redis-backup-offhost.mjs:data" "deploy/oci/nginx-easyconvert.conf:data"; do
+    rel="${sub%%:*}"
+    kind="${sub##*:}"
+    p="$target/$rel"
+    if [ -L "$p" ]; then die "$p must not be a symlink"; fi
+    if [ -e "$p" ]; then verify_root_owned_path "$p" "$kind"; fi
+  done
+}
+
+# When invoked via sudo, refuse to run unless $HOME_DIR, its ancestors, bin/, releases/, current/previous (and their
+# release targets), and lock/hold files are all owned by root:root, non-symlinks (except current/previous), and not
+# writable by group or others.
+verify_sudo_bin_ownership() {
+  is_sudo_root || return 0
+  local home_norm bin_dir releases_dir target
+  home_norm="$(normalize_abs_path "$HOME_DIR")"
+  HOME_DIR="$home_norm"
+  HOLD_MARKER="$HOME_DIR/hold"
+  verify_root_ancestors "$HOME_DIR"
+  verify_root_owned_path "$HOME_DIR" dir
+  for target in "$HOME_DIR/deploy.lock" "$HOME_DIR/hold"; do
+    if [ -L "$target" ]; then die "$target must not be a symlink"; fi
+    if [ -e "$target" ]; then verify_root_owned_path "$target" data; fi
+  done
+  bin_dir="$HOME_DIR/bin"
+  verify_root_owned_path "$bin_dir" dir
+  verify_root_owned_path "$bin_dir/deploy.sh" exec
+  verify_root_owned_path "$bin_dir/env-allowlist.txt" data
+  if [ -L "$bin_dir/nginx-easyconvert.conf" ]; then die "$bin_dir/nginx-easyconvert.conf must not be a symlink"; fi
+  if [ -e "$bin_dir/nginx-easyconvert.conf" ]; then verify_root_owned_path "$bin_dir/nginx-easyconvert.conf" data; fi
+  releases_dir="$HOME_DIR/releases"
+  if [ -L "$releases_dir" ]; then die "$releases_dir must not be a symlink"; fi
+  if [ -e "$releases_dir" ]; then verify_root_owned_path "$releases_dir" dir; fi
+  verify_sudo_release_link "$HOME_DIR/current" "$releases_dir"
+  verify_sudo_release_link "$HOME_DIR/previous" "$releases_dir"
+}
+
+# When invoked via sudo, refuse any untrusted SOURCE_DIR: the directory, every ancestor up to /,
+# its docker/ and deploy/oci/ subdirectories, and every copied or compared manifest must exist,
+# must not be symlinks, must be owned by root:root, and must not be group/world writable.
+verify_sudo_source_dir() {
+  is_sudo_root || return 0
+  local src rel
+  src="$(normalize_abs_path "$1")"
+  verify_root_ancestors "$src"
+  verify_root_owned_path "$src" dir
+  verify_root_owned_path "$src/docker" dir
+  verify_root_owned_path "$src/deploy" dir
+  verify_root_owned_path "$src/deploy/oci" dir
+  for rel in \
+    docker-compose.prod.yml \
+    docker/seccomp-worker.json \
+    deploy/oci/apparmor-easyconvert \
+    deploy/oci/apparmor-easyconvert-web \
+    deploy/oci/prometheus.yml \
+    deploy/oci/prometheus-alerts.yml \
+    deploy/oci/alertmanager.yml \
+    deploy/oci/redis-backup-offhost.mjs \
+    deploy/oci/nginx-easyconvert.conf; do
+    verify_root_owned_path "$src/$rel" data
   done
 }
 
 deploy() {
-  local ref="${1:-}" source_dir="${SOURCE_DIR:?SOURCE_DIR (the checkout)}" raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}"
+  local ref="${1:-}" source_dir raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}"
   local release worker web previous budget_env origin
   verify_sudo_bin_ownership
+  if is_sudo_root; then
+    source_dir="$(normalize_abs_path "${SOURCE_DIR:-$HOME_DIR/source}")"
+    verify_sudo_source_dir "$source_dir"
+    ALLOWLIST="$HOME_DIR/bin/env-allowlist.txt"
+  else
+    source_dir="${SOURCE_DIR:?SOURCE_DIR (the checkout)}"
+  fi
   [[ "$ref" =~ $IMAGE_REF_PATTERN ]] || die "the image ref must be main or sha-<40 hex characters>"
   [[ "${ANONYMOUS_DAILY_LIMIT:-}" =~ ^[0-9]*$ ]] || die "ANONYMOUS_DAILY_LIMIT must be digits only (or empty for the default), as it is written into the env file"
-  guard "$raw_env"
+  if [ -L "$raw_env" ]; then die "ENV_FILE must not be a symlink"; fi
+  if [ ! -f "$raw_env" ] || [ ! -r "$raw_env" ]; then die "ENV_FILE must be a readable regular file"; fi
+  if [ -L "$ALLOWLIST" ] || [ ! -f "$ALLOWLIST" ] || [ ! -r "$ALLOWLIST" ]; then
+    die "allowlist $ALLOWLIST must be a readable regular non-symlink file"
+  fi
+  FILTERED_ENV="$(umask 077 && mktemp)"
+  filter_env < "$raw_env" > "$FILTERED_ENV"
+  guard "$FILTERED_ENV"
   check_profile "$source_dir"
-  budget_env="$(budget "$(env_value "$raw_env" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$raw_env" EASYCONVERT_BUDGET_MEMORY_GB)")" \
+  budget_env="$(budget "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_MEMORY_GB)")" \
     || die "the budget in the env secret cannot be used"
-  [ -n "$(env_value "$raw_env" REDIS_URL)" ] || [ -n "$(env_value "$raw_env" REDIS_PASSWORD)" ] \
+  [ -n "$(env_value "$FILTERED_ENV" REDIS_URL)" ] || [ -n "$(env_value "$FILTERED_ENV" REDIS_PASSWORD)" ] \
     || die "the env secret sets neither REDIS_PASSWORD (the Redis of this stack) nor REDIS_URL (another Redis)"
 
   worker="$(pin "$WORKER_REPO" "$ref")"
@@ -652,23 +788,33 @@ deploy() {
   release="$HOME_DIR/releases/$(date -u +%Y%m%dT%H%M%SZ)-$ref"
   PENDING_RELEASE="$release"
   trap 'cancelled "$previous" "$release"' INT TERM
-  mkdir -p "$release/docker" "$release/deploy/oci"
-  cp "$source_dir/docker-compose.prod.yml" "$release/"
-  cp "$source_dir/docker/seccomp-worker.json" "$release/docker/"
-  cp "$source_dir/deploy/oci/prometheus.yml" "$source_dir/deploy/oci/prometheus-alerts.yml" "$source_dir/deploy/oci/alertmanager.yml" \
+  if [ "$(id -u)" -eq 0 ]; then
+    install -d -o root -g root -m 0755 "$HOME_DIR/releases" "$release" "$release/docker" "$release/deploy" "$release/deploy/oci"
+  else
+    mkdir -p "$release/docker" "$release/deploy/oci"
+  fi
+  cp -P "$source_dir/docker-compose.prod.yml" "$release/"
+  cp -P "$source_dir/docker/seccomp-worker.json" "$release/docker/"
+  cp -P "$source_dir/deploy/oci/prometheus.yml" "$source_dir/deploy/oci/prometheus-alerts.yml" "$source_dir/deploy/oci/alertmanager.yml" \
     "$source_dir/deploy/oci/redis-backup-offhost.mjs" "$source_dir/deploy/oci/nginx-easyconvert.conf" "$release/deploy/oci/"
+  if [ "$(id -u)" -eq 0 ]; then
+    chmod 0644 "$release/docker-compose.prod.yml" "$release/docker/seccomp-worker.json" \
+      "$release/deploy/oci/prometheus.yml" "$release/deploy/oci/prometheus-alerts.yml" "$release/deploy/oci/alertmanager.yml" \
+      "$release/deploy/oci/redis-backup-offhost.mjs" "$release/deploy/oci/nginx-easyconvert.conf"
+  fi
   printf 'EASYCONVERT_WORKER_IMAGE=%s\nEASYCONVERT_WEB_IMAGE=%s\n' "$worker" "$web" > "$release/images.env"
+  chmod 0644 "$release/images.env"
 
   (
     umask 077
-    cat "$raw_env" > "$release/.env"
+    cat "$FILTERED_ENV" > "$release/.env"
     local line key
     while IFS= read -r line; do
       key="${line%%=*}"
-      grep -q "^$key=" "$raw_env" || printf '%s\n' "$line" >> "$release/.env"
+      grep -q "^$key=" "$FILTERED_ENV" || printf '%s\n' "$line" >> "$release/.env"
     done <<< "$budget_env"
     cat "$release/images.env" >> "$release/.env"
-    if [ -n "$(env_value "$raw_env" ALERTMANAGER_WEBHOOK_URL)" ] && ! grep -q '^EASYCONVERT_METRICS_HOST=' "$raw_env"; then
+    if [ -n "$(env_value "$FILTERED_ENV" ALERTMANAGER_WEBHOOK_URL)" ] && ! grep -q '^EASYCONVERT_METRICS_HOST=' "$FILTERED_ENV"; then
       printf 'EASYCONVERT_METRICS_HOST=backend\n' >> "$release/.env"
     fi
     printf 'ANONYMOUS_DAILY_LIMIT=%s\n' "${ANONYMOUS_DAILY_LIMIT:-}" >> "$release/.env"
@@ -769,9 +915,9 @@ case "${1:-}" in
   budget) budget "${EASYCONVERT_BUDGET_CPUS:-3.5}" "${EASYCONVERT_BUDGET_MEMORY_GB:-20}" ;;
   guard) guard "${2:-$HOME_DIR/current/.env}" ;;
   sweep) sweep ;;
-  deploy) acquire_lock; deploy "${2:-}" ;;
-  rollback) acquire_lock; rollback ;;
-  reconcile) acquire_lock; reconcile ;;
+  deploy) verify_sudo_bin_ownership; acquire_lock; deploy "${2:-}" ;;
+  rollback) verify_sudo_bin_ownership; acquire_lock; rollback ;;
+  reconcile) verify_sudo_bin_ownership; acquire_lock; reconcile ;;
   hold) hold ;;
   release) release_hold ;;
   *) die "usage: deploy.sh filter-env | budget | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;

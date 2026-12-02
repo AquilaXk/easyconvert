@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { isProcessRunning } from './helpers/process-state';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -273,6 +273,8 @@ describe('docker-compose.prod.yml resource budget', () => {
     expect(amCommand).toContain('umask 077;');
     expect(amCommand).toContain('> /tmp/webhook_url;');
     expect(amCommand).not.toContain('--webhook.url');
+    expect(amCommand).toContain('test -n "$$egress_dev"');
+    expect(amCommand.indexOf('test -n "$$egress_dev"')).toBeLessThan(amCommand.indexOf('backend_ip='));
     expect(amCommand).toContain('--web.listen-address="127.0.0.1:9093"');
     expect(amCommand).toContain('--web.listen-address="$${backend_ip}:9093"');
   });
@@ -2132,6 +2134,313 @@ exit 0`
   it('never leaves the home directory it was given', () => {
     run(['deploy', ref('1')], { env: hostEnv() });
     expect(readdirSync(sandbox).sort()).toEqual(['bin', 'calls.log', 'filtered.env', 'home']);
+  });
+
+  it('refuses symlinked or directory ENV_FILE and filters non-allowlisted keys inside deploy()', () => {
+    const linkEnv = path.join(sandbox, 'env-link');
+    symlinkSync(envFile, linkEnv);
+    const viaLink = run(['deploy', ref('a')], { env: hostEnv({ ENV_FILE: linkEnv }) });
+    expect(viaLink.status).toBe(1);
+    expect(viaLink.stderr).toContain('ENV_FILE must not be a symlink');
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+
+    const viaDir = run(['deploy', ref('a')], { env: hostEnv({ ENV_FILE: home }) });
+    expect(viaDir.status).toBe(1);
+    expect(viaDir.stderr).toContain('ENV_FILE must be a readable regular file');
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+
+    writeFileSync(
+      envFile,
+      [
+        ENV_BODY,
+        'EASYCONVERT_WEB_IMAGE=attacker/evil@sha256:0000000000000000000000000000000000000000000000000000000000000000',
+        'COMPOSE_FILE=/tmp/attacker-compose.yml',
+        'STRICT_SANDBOX=false',
+        'UNLISTED_SECRET=do-not-leak-me',
+      ].join('\n') + '\n'
+    );
+    const filtered = run(['deploy', ref('a')], { env: hostEnv() });
+    expect(filtered.status, filtered.stderr).toBe(0);
+    const releaseEnv = readFileSync(path.join(home, 'releases', currentRelease(), '.env'), 'utf-8');
+    expect(releaseEnv).toContain('REDIS_PASSWORD=redis-password-value');
+    expect(releaseEnv).not.toContain('attacker/evil');
+    expect(releaseEnv).not.toContain('COMPOSE_FILE=');
+    expect(releaseEnv).not.toContain('STRICT_SANDBOX=');
+    expect(releaseEnv).not.toContain('UNLISTED_SECRET=');
+    expect(filtered.stderr).not.toContain('do-not-leak-me');
+    expect(filtered.stderr).not.toContain('UNLISTED_SECRET');
+    expect(filtered.stderr).toContain('not a key of the allowlist');
+  });
+
+  describe('sudo privilege-escalation defenses', () => {
+    let realSandbox: string;
+    let sudoHome: string;
+    let sudoBin: string;
+    let sudoSource: string;
+    let sudoEnvFile: string;
+    let sudoScript: string;
+
+    const stageSourceTree = (dest: string): void => {
+      mkdirSync(path.join(dest, 'docker'), { recursive: true });
+      mkdirSync(path.join(dest, 'deploy', 'oci'), { recursive: true });
+      for (const rel of [
+        'docker-compose.prod.yml',
+        'docker/seccomp-worker.json',
+        'deploy/oci/apparmor-easyconvert',
+        'deploy/oci/apparmor-easyconvert-web',
+        'deploy/oci/prometheus.yml',
+        'deploy/oci/prometheus-alerts.yml',
+        'deploy/oci/alertmanager.yml',
+        'deploy/oci/redis-backup-offhost.mjs',
+        'deploy/oci/nginx-easyconvert.conf',
+      ]) {
+        const target = path.join(dest, rel);
+        copyFileSync(path.join(ROOT, rel), target);
+        chmodSync(target, 0o644);
+      }
+      chmodSync(dest, 0o755);
+      chmodSync(path.join(dest, 'docker'), 0o755);
+      chmodSync(path.join(dest, 'deploy'), 0o755);
+      chmodSync(path.join(dest, 'deploy', 'oci'), 0o755);
+    };
+
+    const runSudo = (args: string[], extra: Record<string, string | undefined> = {}) => {
+      const merged: Record<string, string> = {
+        PATH: `${sudoBin}:${bin}:${process.env.PATH ?? ''}`,
+        HOME: process.env.HOME ?? '',
+        ...hostEnv({
+          EASYCONVERT_HOME: sudoHome,
+          ENV_FILE: sudoEnvFile,
+          SUDO_USER: 'easyconvert-deploy',
+          STUB_SANDBOX_ROOT: realSandbox,
+        }),
+      };
+      delete merged.SOURCE_DIR;
+      for (const [k, v] of Object.entries(extra)) {
+        if (v === undefined) delete merged[k];
+        else merged[k] = v;
+      }
+      merged.PATH = `${sudoBin}:${bin}:${process.env.PATH ?? ''}`;
+      const result = spawnSync('bash', [sudoScript, ...args], {
+        encoding: 'utf-8',
+        env: merged as unknown as NodeJS.ProcessEnv,
+        timeout: 60_000,
+      });
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+    };
+
+    beforeEach(() => {
+      realSandbox = realpathSync(mkdtempSync(path.join(tmpdir(), 'oci-sudo-')));
+      sandboxes.push(realSandbox);
+      sudoBin = path.join(realSandbox, 'stubs');
+      sudoHome = path.join(realSandbox, 'home');
+      sudoSource = path.join(sudoHome, 'source');
+      sudoEnvFile = path.join(realSandbox, 'raw.env');
+      mkdirSync(sudoBin, { recursive: true });
+      mkdirSync(path.join(sudoHome, 'bin'), { recursive: true });
+      chmodSync(realSandbox, 0o755);
+      chmodSync(sudoHome, 0o755);
+      chmodSync(path.join(sudoHome, 'bin'), 0o755);
+      sudoScript = path.join(sudoHome, 'bin', 'deploy.sh');
+      copyFileSync(SCRIPT, sudoScript);
+      chmodSync(sudoScript, 0o755);
+      copyFileSync(path.join(ROOT, 'deploy', 'oci', 'env-allowlist.txt'), path.join(sudoHome, 'bin', 'env-allowlist.txt'));
+      chmodSync(path.join(sudoHome, 'bin', 'env-allowlist.txt'), 0o644);
+      copyFileSync(path.join(ROOT, 'deploy', 'oci', 'nginx-easyconvert.conf'), path.join(sudoHome, 'bin', 'nginx-easyconvert.conf'));
+      chmodSync(path.join(sudoHome, 'bin', 'nginx-easyconvert.conf'), 0o644);
+      stageSourceTree(sudoSource);
+      writeFileSync(sudoEnvFile, `${ENV_BODY}\n`);
+      chmodSync(sudoEnvFile, 0o600);
+
+      const writeStub = (name: string, body: string): void => {
+        const file = path.join(sudoBin, name);
+        writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`);
+        chmodSync(file, 0o755);
+      };
+      writeStub('id', 'if [ "${1:-}" = "-u" ]; then echo 0; exit 0; fi\nexec /usr/bin/id "$@"');
+      writeStub('chown', 'exit 0');
+      writeStub(
+        'install',
+        `args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o|-g) shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+exec /usr/bin/install "\${args[@]}"`
+      );
+      // Delegate permissions to the real filesystem while virtualizing root ownership (0:0)
+      // except for STUB_NONROOT_PATH and normalizing macOS temp ancestors above STUB_SANDBOX_ROOT.
+      writeStub(
+        'stat',
+        `fmt=""
+target=""
+if [ "$1" = "-c" ] || [ "$1" = "-f" ]; then fmt="$2"; target="$3"; else exec /usr/bin/stat "$@"; fi
+real_perm="$(/usr/bin/stat -c '%a' "$target" 2>/dev/null || /usr/bin/stat -f '%Lp' "$target")"
+case "$fmt" in
+  '%u:%g')
+    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$target" = "$STUB_NONROOT_PATH" ]; then
+      echo "1000:1000"
+    else
+      echo "0:0"
+    fi ;;
+  '%a'|'%Lp')
+    case "$target" in
+      "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*) echo "$real_perm" ;;
+      *) echo "755" ;;
+    esac ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac`
+      );
+    });
+
+    it('succeeds when HOME_DIR, bin, releases, and default HOME_DIR/source are root-owned and filters ENV_FILE via root allowlist', () => {
+      writeFileSync(sudoEnvFile, `${ENV_BODY}\nCOMPOSE_FILE=/tmp/pwn.yml\nSTRICT_SANDBOX=false\n`);
+      const attackerAllowlist = path.join(realSandbox, 'evil-allowlist.txt');
+      writeFileSync(attackerAllowlist, 'COMPOSE_FILE\nSTRICT_SANDBOX\nEASYCONVERT_SCRATCH_DIR\nAPP_URL\nREDIS_PASSWORD\n');
+      const result = runSudo(['deploy', ref('1')], { ENV_ALLOWLIST: attackerAllowlist });
+      expect(result.status, result.stderr).toBe(0);
+      const deployed = path.basename(readlinkSync(path.join(sudoHome, 'current')));
+      const releaseEnv = readFileSync(path.join(sudoHome, 'releases', deployed, '.env'), 'utf-8');
+      expect(releaseEnv).not.toContain('COMPOSE_FILE=');
+      expect(releaseEnv).not.toContain('STRICT_SANDBOX=');
+    });
+
+    it('refuses sudo deploy, rollback, and reconcile when HOME_DIR, bin, releases, deploy.lock, or current/previous links are untrusted', () => {
+      expect(runSudo(['deploy', ref('1')]).status).toBe(0);
+      expect(runSudo(['deploy', ref('2')]).status).toBe(0);
+      writeFileSync(log, '');
+
+      // 1. Non-root or group-writable $HOME_DIR
+      const nonRootHome = runSudo(['reconcile'], { STUB_NONROOT_PATH: sudoHome });
+      expect(nonRootHome.status).toBe(1);
+      expect(nonRootHome.stderr).toContain(`${sudoHome} must be owned by root:root`);
+
+      chmodSync(sudoHome, 0o775);
+      const writableHome = runSudo(['rollback']);
+      chmodSync(sudoHome, 0o755);
+      expect(writableHome.status).toBe(1);
+      expect(writableHome.stderr).toContain(`${sudoHome} must not be group/world writable`);
+
+      // 2. Symlinked deploy.lock must be refused BEFORE acquire_lock opens/truncates the target
+      const lockTarget = path.join(realSandbox, 'do-not-touch');
+      const lockPath = path.join(sudoHome, 'deploy.lock');
+      rmSync(lockPath, { force: true });
+      symlinkSync(lockTarget, lockPath);
+      const symlinkLock = runSudo(['reconcile']);
+      rmSync(lockPath, { force: true });
+      expect(symlinkLock.status).toBe(1);
+      expect(symlinkLock.stderr).toContain('deploy.lock must not be a symlink');
+      expect(existsSync(lockTarget)).toBe(false);
+
+      // 3. Group-writable $HOME_DIR/releases
+      const releasesDir = path.join(sudoHome, 'releases');
+      chmodSync(releasesDir, 0o775);
+      const writableReleases = runSudo(['reconcile']);
+      chmodSync(releasesDir, 0o755);
+      expect(writableReleases.status).toBe(1);
+      expect(writableReleases.stderr).toContain(`${releasesDir} must not be group/world writable`);
+
+      // 4. Non-root owned current symlink and non-symlink current directory
+      const currentLink = path.join(sudoHome, 'current');
+      const savedCurrentTarget = readlinkSync(currentLink);
+      const nonRootCurrent = runSudo(['reconcile'], { STUB_NONROOT_PATH: currentLink });
+      expect(nonRootCurrent.status).toBe(1);
+      expect(nonRootCurrent.stderr).toContain(`${currentLink} must be owned by root:root`);
+
+      rmSync(currentLink);
+      mkdirSync(currentLink, { recursive: true });
+      const dirCurrent = runSudo(['reconcile']);
+      rmSync(currentLink, { recursive: true });
+      symlinkSync(savedCurrentTarget, currentLink);
+      expect(dirCurrent.status).toBe(1);
+      expect(dirCurrent.stderr).toContain(`${currentLink} must be a symlink`);
+
+      // 4b. Group-writable bin/env-allowlist.txt
+      const allowlistPath = path.join(sudoHome, 'bin', 'env-allowlist.txt');
+      chmodSync(allowlistPath, 0o664);
+      const writableAllowlist = runSudo(['reconcile']);
+      chmodSync(allowlistPath, 0o644);
+      expect(writableAllowlist.status).toBe(1);
+      expect(writableAllowlist.stderr).toContain('env-allowlist.txt must not be group/world writable');
+
+      // 5. Repointed previous symlink outside $HOME_DIR/releases
+      const previousLink = path.join(sudoHome, 'previous');
+      const savedPreviousTarget = readlinkSync(previousLink);
+      const evilRelease = path.join(realSandbox, 'evil-release');
+      mkdirSync(evilRelease, { recursive: true });
+      writeFileSync(path.join(evilRelease, 'docker-compose.prod.yml'), 'services: {}\n');
+      writeFileSync(path.join(evilRelease, '.env'), `${ENV_BODY}\n`);
+      rmSync(previousLink);
+      symlinkSync(evilRelease, previousLink);
+      const repointedPrevious = runSudo(['rollback']);
+      rmSync(previousLink);
+      symlinkSync(savedPreviousTarget, previousLink);
+      expect(repointedPrevious.status).toBe(1);
+      expect(repointedPrevious.stderr).toContain('must reside directly under');
+
+      // 6. Group-writable docker-compose.prod.yml inside previous release
+      const prevCompose = path.join(savedPreviousTarget, 'docker-compose.prod.yml');
+      chmodSync(prevCompose, 0o664);
+      const tamperedCompose = runSudo(['rollback']);
+      chmodSync(prevCompose, 0o644);
+      expect(tamperedCompose.status).toBe(1);
+      expect(tamperedCompose.stderr).toContain('must not be group/world writable');
+
+      expect(calls()).toEqual([]);
+    });
+
+    it('refuses untrusted, non-root, symlinked, group-writable, or non-normalized SOURCE_DIR under sudo before pulling images', () => {
+      const evilSource = path.join(realSandbox, 'attacker-checkout');
+      stageSourceTree(evilSource);
+
+      const nonRootSource = runSudo(['deploy', ref('a')], { SOURCE_DIR: evilSource, STUB_NONROOT_PATH: evilSource });
+      expect(nonRootSource.status).toBe(1);
+      expect(nonRootSource.stderr).toContain(`${evilSource} must be owned by root:root`);
+
+      const nonRootAncestor = runSudo(['deploy', ref('a')], { SOURCE_DIR: evilSource, STUB_NONROOT_PATH: realSandbox });
+      expect(nonRootAncestor.status).toBe(1);
+      expect(nonRootAncestor.stderr).toContain(`${realSandbox} must be owned by root:root`);
+
+      const composeFile = path.join(evilSource, 'docker-compose.prod.yml');
+      chmodSync(composeFile, 0o664);
+      const writableCompose = runSudo(['deploy', ref('a')], { SOURCE_DIR: evilSource });
+      chmodSync(composeFile, 0o644);
+      expect(writableCompose.status).toBe(1);
+      expect(writableCompose.stderr).toContain('must not be group/world writable');
+
+      const symlinkTarget = path.join(realSandbox, 'other-compose.yml');
+      copyFileSync(composeFile, symlinkTarget);
+      rmSync(composeFile);
+      symlinkSync(symlinkTarget, composeFile);
+      const symlinkCompose = runSudo(['deploy', ref('a')], { SOURCE_DIR: evilSource });
+      expect(symlinkCompose.status).toBe(1);
+      expect(symlinkCompose.stderr).toContain('must not be a symlink');
+
+      const dotSegmentSource = runSudo(['deploy', ref('a')], { SOURCE_DIR: `${sudoHome}/bin/../source` });
+      expect(dotSegmentSource.status).toBe(1);
+      expect(dotSegmentSource.stderr).toContain('must not contain dot segments');
+
+      // Symlinked ENV_FILE must also be refused under sudo before pulling images.
+      const sudoEnvLink = path.join(realSandbox, 'sudo-env-link');
+      symlinkSync(sudoEnvFile, sudoEnvLink);
+      const viaSudoEnvLink = runSudo(['deploy', ref('a')], { ENV_FILE: sudoEnvLink });
+      expect(viaSudoEnvLink.status).toBe(1);
+      expect(viaSudoEnvLink.stderr).toContain('ENV_FILE must not be a symlink');
+
+      expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+    });
+
+    it('omits SOURCE_DIR from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
+      const sudoers = read('deploy/oci/easyconvert-deploy.sudoers');
+      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT"');
+      expect(sudoers).not.toMatch(/env_keep=.*SOURCE_DIR/);
+      const doc = read('docs/deploy-oci.md');
+      expect(doc).toContain('sudo chown -hR root:root /opt/easyconvert');
+      expect(doc).toContain('/opt/easyconvert/releases');
+      expect(doc).toContain('/opt/easyconvert/source');
+    });
   });
 });
 
