@@ -2436,9 +2436,7 @@ async function createNative7zArchive(plan: SevenZipPlan, p7z: string, signal: Ab
         cwd, workDir,
         timeoutMs: CPU_POOL_TASK_TIMEOUT_MS,
         maxBuffer: MAX_ENCRYPTION_LISTING_BYTES,
-        networkIsolated: true,
-        signal,
-        expectedOutputBytes: 0,
+        networkIsolated: true, signal, expectedOutputBytes: 0,
       });
     try {
       // Timestamps would record when the staging files were written.
@@ -3096,15 +3094,11 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
     let stdoutStr = '';
     try {
       const out = await launchSandboxedBinary(p7z, ['l', '-slt', '-ba', archivePath], {
-        cwd: workDir,
-        workDir,
-        networkIsolated: true,
+        cwd: workDir, workDir, networkIsolated: true,
         timeoutMs: SEVEN_ZIP_LISTING_TIMEOUT_MS,
         stdin: sevenZipReadPasswordInput(password),
         maxBuffer: listingBufferLimit(ARCHIVE_SECURITY_LIMITS),
-        signal,
-        expectedOutputBytes: 4096,
-        autoStart: false,
+        signal, expectedOutputBytes: 4096, autoStart: false,
       });
       stdoutStr = out.stdout.toString('utf-8');
     } catch (err: any) {

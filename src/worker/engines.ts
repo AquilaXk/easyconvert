@@ -608,20 +608,12 @@ async function package7zArchive(params: Package7zArchiveParams): Promise<string 
   if (tarPlan) {
     const tarPath = path.join(tempDir, 'archive.tar');
     await launchSandboxedBinary(p7zBin, ['a', '-y', '-ttar', tarPath, '.'], {
-      cwd: extractDir, workDir: tempDir,
-      timeoutMs: timeout,
-      maxBuffer,
-      networkIsolated: true,
-      signal: options?.signal,
-      expectedOutputBytes: 0,
+      cwd: extractDir, workDir: tempDir, timeoutMs: timeout, maxBuffer, networkIsolated: true,
+      signal: options?.signal, expectedOutputBytes: 0,
     });
     await launchSandboxedBinary(p7zBin, ['a', '-y', tarPlan.codecSwitch, ...levelArgs, tempOutputPath, tarPath], {
-      cwd: tempDir, workDir: tempDir,
-      timeoutMs: timeout,
-      maxBuffer,
-      networkIsolated: true,
-      signal: options?.signal,
-      expectedOutputBytes: 0,
+      cwd: tempDir, workDir: tempDir, timeoutMs: timeout, maxBuffer, networkIsolated: true,
+      signal: options?.signal, expectedOutputBytes: 0,
     });
     return tarPlan.outputFormat;
   }
@@ -1023,14 +1015,9 @@ async function convertPdfToTextWithPoppler(
             const diskLimit = officeInputBytes(readablePath) * 2 + POPPLER_MAX_FILE_SIZE + 64 * 1024 * 1024;
             await runWithDirectoryGrowthWatch({ root: tempDir, limits: { maxBytes: diskLimit, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'pdftotext', callerSignal: options.signal }, (watchSignal) =>
               launchSandboxedBinary(pdftotextBin, [...pdftotextArgs, ...pages.args, readablePath, tempOutputPath], {
-                cwd: tempDir, workDir: tempDir, readDirs: [readablePath],
-                timeoutMs: timeout,
-                maxBuffer,
-                memoryLimitMb: POPPLER_MEMORY_LIMIT_MB,
-                maxFileSize: POPPLER_MAX_FILE_SIZE,
-                networkIsolated: true,
-                signal: watchSignal,
-                expectedOutputBytes: 0,
+                cwd: tempDir, workDir: tempDir, readDirs: [readablePath], timeoutMs: timeout, maxBuffer,
+                memoryLimitMb: POPPLER_MEMORY_LIMIT_MB, maxFileSize: POPPLER_MAX_FILE_SIZE,
+                networkIsolated: true, signal: watchSignal, expectedOutputBytes: 0,
               })
             );
           } catch (err) {
@@ -1662,10 +1649,10 @@ export async function convertWithNativeRaw(
     const decoder = rawDecoderFor(src, inputPath, dcrawBin, snapshotDecoder);
     const decodedPath = path.join(tempDir, 'decoded.tiff');
     let decoderStderr = '';
-    const decode = (program: string) => executeSandboxedBinary(program, [...RAW_DECODE_FLAGS, '-Z', decodedPath, inputPath], {
+    const decode = (program: string) => launchSandboxedBinary(program, [...RAW_DECODE_FLAGS, '-Z', decodedPath, inputPath], {
       cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout,
       maxBuffer: options.maxBufferBytes || 100 * 1024 * 1024, maxFileSize: RAW_DECODE_MAX_OUTPUT_BYTES,
-      memoryLimitMb: RAW_DECODE_MEMORY_LIMIT_MB, networkIsolated: true, signal: options.signal,
+      memoryLimitMb: RAW_DECODE_MEMORY_LIMIT_MB, networkIsolated: true, signal: options.signal, expectedOutputBytes: 0,
       ...(src === 'raf' ? { env: { OMP_NUM_THREADS: '1' } } : {}),
     });
     try {
