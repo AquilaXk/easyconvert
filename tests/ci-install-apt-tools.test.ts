@@ -163,8 +163,12 @@ describe('the committed package list and scripts', () => {
   });
 
   it.skipIf(skipUnless('bash', available))('parses with bash -n', () => {
-    for (const script of ['install-apt-tools.sh', 'install-tools.sh']) {
-      const result = spawnSync('bash', ['-n', path.join(ACTION_DIR, script)], { encoding: 'utf-8' });
+    for (const script of [
+      path.join(ACTION_DIR, 'install-apt-tools.sh'),
+      path.join(ACTION_DIR, 'install-tools.sh'),
+      path.join(ROOT, 'scripts', 'install-verapdf.sh'),
+    ]) {
+      const result = spawnSync('bash', ['-n', script], { encoding: 'utf-8' });
       expect(result.stderr, script).toBe('');
       expect(result.status, script).toBe(0);
     }
@@ -204,6 +208,20 @@ describe('the committed package list and scripts', () => {
     const action = readFileSync(path.join(ACTION_DIR, 'action.yml'), 'utf-8');
     expect(action).toMatch(/key: libredwg-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ hashFiles\('scripts\/install-libredwg\.sh'\) \}\}/);
     expect(action).toContain('LIBREDWG_CACHE_HIT: ${{ steps.libredwg-cache.outputs.cache-hit }}');
+  });
+
+  it('installs veraPDF from a pinned HTTPS archive with bounded timeouts, byte limits, and pre-unpack digest verification', () => {
+    const install = readFileSync(path.join(ROOT, 'scripts', 'install-verapdf.sh'), 'utf-8');
+    expect(install).toMatch(/^VERAPDF_VERSION="\d+\.\d+\.\d+"$/m);
+    expect(install).toMatch(/^VERAPDF_SHA256="[0-9a-f]{64}"$/m);
+    expect(install).toContain("--proto '=https' --proto-redir '=https' --tlsv1.2");
+    expect(install).toContain('--max-filesize "$MAX_DOWNLOAD_BYTES"');
+    expect(install).toContain('--connect-timeout ');
+    expect(install).toContain('--max-time ');
+    expect(install).toContain('--speed-time ');
+    const check = install.indexOf('sha256sum --check --strict');
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(install.indexOf('unzip -q'));
   });
 
   it('builds cad-convert from native/cad-convert after the Open CASCADE development packages are installed, and fails the apt task when it does not start', () => {

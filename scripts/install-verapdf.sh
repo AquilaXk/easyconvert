@@ -8,13 +8,45 @@ set -euo pipefail
 VERAPDF_VERSION="1.30.4"
 VERAPDF_URL="https://software.verapdf.org/rel/1.30/verapdf-greenfield-${VERAPDF_VERSION}-installer.zip"
 VERAPDF_SHA256="04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23"
+# The release archive is about 33 MB. curl refuses a download announced as larger, and the read stops one byte past the bound.
+MAX_DOWNLOAD_BYTES=$((64 * 1024 * 1024))
 INSTALL_DIR="${1:-/opt/verapdf}"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "${work:?}"' EXIT
 
-curl -fsSL --retry 3 -o "$work/verapdf.zip" "$VERAPDF_URL"
-echo "${VERAPDF_SHA256}  $work/verapdf.zip" | sha256sum -c -
+# Bound each attempt so a stalled mirror connection retries inside the 240 s CI setup budget instead of hanging silently.
+fetch_verapdf() {
+  local attempt status
+  for attempt in 1 2 3 4; do
+    status=0
+    rm -f "$work/verapdf.zip"
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --max-filesize "$MAX_DOWNLOAD_BYTES" \
+      --connect-timeout 15 --max-time 45 --speed-limit 10240 --speed-time 15 \
+      --fail --silent --show-error --location \
+      -o - "$VERAPDF_URL" | head -c "$((MAX_DOWNLOAD_BYTES + 1))" > "$work/verapdf.zip" || status=$?
+    if [ "$(wc -c < "$work/verapdf.zip")" -gt "$MAX_DOWNLOAD_BYTES" ]; then
+      echo "install-verapdf.sh: $VERAPDF_URL is larger than $MAX_DOWNLOAD_BYTES bytes" >&2
+      return 1
+    fi
+    if [ "$status" -eq 0 ]; then
+      return 0
+    fi
+    if [ "$status" -eq 63 ]; then
+      echo "install-verapdf.sh: $VERAPDF_URL exceeds $MAX_DOWNLOAD_BYTES bytes (curl status 63)" >&2
+      return 1
+    fi
+    if [ "$attempt" -lt 4 ]; then
+      sleep 5
+    fi
+  done
+  echo "install-verapdf.sh: failed to download $VERAPDF_URL after 4 attempts (status $status)" >&2
+  return 1
+}
+
+fetch_verapdf
+echo "${VERAPDF_SHA256}  $work/verapdf.zip" | sha256sum --check --strict -
 unzip -q "$work/verapdf.zip" -d "$work"
 
 # Unattended installer answers: command-line tools only (the GUI pack is required by the installer).
