@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, reserveConversionUnit, validateApiAccess, withReservedUnit } from '@/lib/api-keys/guard';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
-import { validateOrProblem } from '@/lib/api/contracts';
+import { PROTOTYPE_KEY_REASON, validateOrProblem } from '@/lib/api/contracts';
 import { CaptureOptionsSchema } from '@/lib/api/contracts/task-option-schemas';
 import { withinSingleRequest } from '@/lib/api/file-size-limit';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
@@ -137,7 +137,7 @@ function validateCaptureOptions(
     return { refusal: createProblemDetailsResponse(400, 'The "options" field must be a JSON object.', instanceUri) };
   }
   const schemaCheck = validateOrProblem(CAPTURE_REQUEST_OPTIONS_SCHEMA, { options: rawOptions }, instanceUri);
-  if (!schemaCheck.ok) {
+  if (!schemaCheck.ok && schemaCheck.problem.invalidParams?.some((p) => p.reason === PROTOTYPE_KEY_REASON)) {
     return { refusal: schemaCheck.response };
   }
   const unknownKey = findUnknownCaptureOption(rawOptions);
@@ -154,6 +154,9 @@ function validateCaptureOptions(
         { code: 'option_not_supported' }
       ),
     };
+  }
+  if (!schemaCheck.ok) {
+    return { refusal: schemaCheck.response };
   }
   if (typeof rawOptions.userAgent === 'string' && hasControlChar(rawOptions.userAgent)) {
     return {

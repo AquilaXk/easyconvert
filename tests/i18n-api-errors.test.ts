@@ -235,7 +235,9 @@ describe('typed problems carry their numbers as fields, worded per locale', () =
 
   it('words a refusal that names no known type as "check what you entered", and a failure by the action that failed', () => {
     const conflict = { type: `${PROBLEM}conflict`, status: 409, detail: 'The file is still being written and cannot be deleted yet.' };
-    expect(worded(useProblemWording, 'ko', conflict, 409, '파일을 지우지 못했습니다.')).toBe(CHECK_VALUES);
+    expect(worded(useProblemWording, 'ko', conflict, 409, '파일을 지우지 못했습니다.')).toBe('현재 상태에서는 이 요청을 처리할 수 없습니다.');
+    const unknownRefusal = { type: `${PROBLEM}unregistered-refusal`, status: 409, detail: 'The request cannot proceed yet.' };
+    expect(worded(useProblemWording, 'ko', unknownRefusal, 409, '파일을 지우지 못했습니다.')).toBe(CHECK_VALUES);
     const broken = { type: `${PROBLEM}bad-gateway`, status: 502, detail: 'upstream /srv/engine died' };
     expect(worded(useProblemWording, 'ko', broken, 502, '파일을 지우지 못했습니다.')).toBe('파일을 지우지 못했습니다.');
   });

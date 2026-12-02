@@ -1146,18 +1146,15 @@ const DEFAULT_CONTAINER_ITEM_PREFIX = 'Item';
 const GAIN_MAP_ITEM_SEMANTIC = 'GainMap';
 const CONTAINER_LIST_ITEM = /<(?:[\w.-]+:)?li\b[\s\S]*?<\/(?:[\w.-]+:)?li>/g;
 const NON_NEGATIVE_INTEGER = /^\d+$/;
+const XMLNS_BINDING = /xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g;
 
-/** Raw text of a container item property, written as an attribute or a simple element. */
-function readContainerItemProperty(item: string, prefixes: readonly string[], name: string): string | null {
-  for (const prefix of prefixes) {
-    const qualified = escapeRegExp(`${prefix}:${name}`);
-    // The left boundary keeps `xItem:Length` from being read as `Item:Length`.
-    const attribute = new RegExp(String.raw`(?<![\w.:-])${qualified}\s*=\s*(["'])(.*?)\1`).exec(item);
-    if (attribute) return attribute[2].trim();
-    const element = new RegExp(String.raw`<${qualified}>([\s\S]*?)</${qualified}>`).exec(item);
-    if (element) return element[1].trim();
+/** Prefixes bound to any namespace URI in `namespaces`, plus `defaultPrefix`. */
+function xmpNamespacePrefixes(xmp: string, namespaces: ReadonlySet<string>, defaultPrefix: string): string[] {
+  const prefixes = new Set([defaultPrefix]);
+  for (const match of xmp.matchAll(XMLNS_BINDING)) {
+    if (namespaces.has(match[3].replace(URI_SCHEME, ''))) prefixes.add(match[1]);
   }
-  return null;
+  return [...prefixes];
 }
 
 /**
@@ -1165,13 +1162,10 @@ function readContainerItemProperty(item: string, prefixes: readonly string[], na
  * Item:Length counted back from the end of the file. Returns null when the directory lists no GainMap item.
  */
 function locateGainMapFromXmpDirectory(buf: Buffer, primaryXmp: string): GainMapLocation | null {
-  const prefixes = new Set([DEFAULT_CONTAINER_ITEM_PREFIX]);
-  for (const match of primaryXmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
-    if (CONTAINER_ITEM_NAMESPACES.has(match[3].replace(URI_SCHEME, ''))) prefixes.add(match[1]);
-  }
+  const prefixes = xmpNamespacePrefixes(primaryXmp, CONTAINER_ITEM_NAMESPACES, DEFAULT_CONTAINER_ITEM_PREFIX);
   for (const [chunk] of primaryXmp.matchAll(CONTAINER_LIST_ITEM)) {
-    if (readContainerItemProperty(chunk, [...prefixes], 'Semantic') !== GAIN_MAP_ITEM_SEMANTIC) continue;
-    const rawLength = readContainerItemProperty(chunk, [...prefixes], 'Length');
+    if (readPrefixedXmpProperty(chunk, prefixes, 'Semantic') !== GAIN_MAP_ITEM_SEMANTIC) continue;
+    const rawLength = readPrefixedXmpProperty(chunk, prefixes, 'Length');
     if (rawLength === null || !NON_NEGATIVE_INTEGER.test(rawLength)) {
       throw invalidUltraHdr('the XMP container directory lists a GainMap item without a valid Item:Length');
     }
@@ -1204,6 +1198,7 @@ function locateGainMapByScan(buf: Buffer): GainMapLocation {
  * the earlier Adobe one, and Apple's HDRGainMap namespace. XMP namespace names are identifiers, never fetched.
  */
 const APPLE_GAIN_MAP_NAMESPACE = 'ns.apple.com/HDRGainMap/1.0/';
+const APPLE_GAIN_MAP_NAMESPACES: ReadonlySet<string> = new Set([APPLE_GAIN_MAP_NAMESPACE]);
 const APPLE_GAIN_MAP_AUX_TYPE = 'urn:com:apple:photo:2020:aux:hdrgainmap';
 const DEFAULT_APPLE_GAIN_MAP_PREFIX = 'HDRGainMap';
 const GAIN_MAP_NAMESPACES: ReadonlySet<string> = new Set([ISO_21496_NAMESPACE_NAME, 'ns.adobe.com/hdr-gain-map/1.0/']);
@@ -1223,40 +1218,22 @@ function escapeRegExp(text: string): string {
 
 /** True when an image's XMP binds a gain map namespace or declares a gain map `Version`. */
 function carriesGainMapXmp(xmp: string): boolean {
-  for (const match of xmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
+  for (const match of xmp.matchAll(XMLNS_BINDING)) {
     const uri = match[3].replace(URI_SCHEME, '');
     if (GAIN_MAP_NAMESPACES.has(uri) || uri === APPLE_GAIN_MAP_NAMESPACE) return true;
   }
   return xmp.includes(APPLE_GAIN_MAP_AUX_TYPE) || readGainMapProperty(xmp, 'Version') !== null;
 }
 
-/** Prefixes bound to a gain map namespace in `xmp`, plus the conventional `hdrgm`. */
-function gainMapPrefixes(xmp: string): string[] {
-  const prefixes = new Set([DEFAULT_GAIN_MAP_PREFIX]);
-  for (const match of xmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
-    if (GAIN_MAP_NAMESPACES.has(match[3].replace(URI_SCHEME, ''))) prefixes.add(match[1]);
-  }
-  return [...prefixes];
-}
-
-/** Prefixes bound to Apple's HDRGainMap namespace in `xmp`, plus the conventional `HDRGainMap`. */
-function appleGainMapPrefixes(xmp: string): string[] {
-  const prefixes = new Set([DEFAULT_APPLE_GAIN_MAP_PREFIX]);
-  for (const match of xmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
-    if (match[3].replace(URI_SCHEME, '') === APPLE_GAIN_MAP_NAMESPACE) prefixes.add(match[1]);
-  }
-  return [...prefixes];
-}
-
 /** Raw text of an XMP property under any of `prefixes`, written as an attribute or a simple element. */
-function readPrefixedXmpProperty(xmp: string, prefixes: readonly string[], name: string): string | null {
+function readPrefixedXmpProperty(xmp: string, prefixes: readonly string[], name: string, rejectNested = false): string | null {
   for (const prefix of prefixes) {
     const qualified = escapeRegExp(`${prefix}:${name}`);
     const attribute = new RegExp(String.raw`(?<![\w.:-])${qualified}\s*=\s*(["'])(.*?)\1`).exec(xmp);
     if (attribute) return attribute[2].trim();
     const element = new RegExp(`<${qualified}>([\\s\\S]*?)</${qualified}>`).exec(xmp);
     if (element) {
-      if (element[1].includes('<')) {
+      if (rejectNested && element[1].includes('<')) {
         throw new ConversionFailedError(`Unsupported Ultra HDR JPEG: per-channel ${prefix}:${name} values are not supported.`);
       }
       return element[1].trim();
@@ -1267,12 +1244,12 @@ function readPrefixedXmpProperty(xmp: string, prefixes: readonly string[], name:
 
 /** Raw text of a gain map property, written as an attribute (either quote) or a simple element. */
 function readGainMapProperty(xmp: string, name: string): string | null {
-  return readPrefixedXmpProperty(xmp, gainMapPrefixes(xmp), name);
+  return readPrefixedXmpProperty(xmp, xmpNamespacePrefixes(xmp, GAIN_MAP_NAMESPACES, DEFAULT_GAIN_MAP_PREFIX), name, true);
 }
 
 /** Linear Apple `HDRGainMapHeadroom` converted to log2 GainMapMax, or null when absent. */
 function readAppleGainMapMax(xmp: string): number | null {
-  const raw = readPrefixedXmpProperty(xmp, appleGainMapPrefixes(xmp), 'HDRGainMapHeadroom');
+  const raw = readPrefixedXmpProperty(xmp, xmpNamespacePrefixes(xmp, APPLE_GAIN_MAP_NAMESPACES, DEFAULT_APPLE_GAIN_MAP_PREFIX), 'HDRGainMapHeadroom', true);
   if (raw === null) return null;
   const headroom = Number(raw);
   if (!XMP_NUMBER.test(raw) || !Number.isFinite(headroom) || headroom <= 0) {
@@ -1428,28 +1405,10 @@ export async function reconstructUltraHdr(buf: Buffer): Promise<{
  */
 export function createMinimalRgbIcc(
   name: string,
-  primaries: {
-    r: [number, number, number];
-    g: [number, number, number];
-    b: [number, number, number];
-  },
+  primaries: { r: [number, number, number]; g: [number, number, number]; b: [number, number, number] },
   gamma: number = 2.2
 ): Buffer {
   const toS15Fixed16 = (val: number) => Math.round(val * 65536);
-
-  const descStr = name;
-  const descLen = descStr.length;
-  const descTag = Buffer.alloc(12 + descLen + 1 + 11);
-  descTag.write('desc', 0);
-  descTag.writeUInt32BE(descLen + 1, 8);
-  descTag.write(descStr, 12, 'ascii');
-
-  const wtptTag = Buffer.alloc(20);
-  wtptTag.write('XYZ ', 0);
-  wtptTag.writeInt32BE(toS15Fixed16(0.9642), 8);
-  wtptTag.writeInt32BE(toS15Fixed16(1.0), 12);
-  wtptTag.writeInt32BE(toS15Fixed16(0.8249), 16);
-
   const makeXyzTag = (x: number, y: number, z: number) => {
     const t = Buffer.alloc(20);
     t.write('XYZ ', 0);
@@ -1458,40 +1417,36 @@ export function createMinimalRgbIcc(
     t.writeInt32BE(toS15Fixed16(z), 16);
     return t;
   };
-
+  const descTag = Buffer.alloc(12 + name.length + 12);
+  descTag.write('desc', 0);
+  descTag.writeUInt32BE(name.length + 1, 8);
+  descTag.write(name, 12, 'ascii');
   const curvTag = Buffer.alloc(14);
   curvTag.write('curv', 0);
   curvTag.writeUInt32BE(1, 8);
   curvTag.writeUInt16BE(Math.round(gamma * 256), 12);
-
-  const cprtTag = Buffer.alloc(12 + 16);
+  const cprtTag = Buffer.alloc(28);
   cprtTag.write('text', 0);
   cprtTag.write('EasyConvert ICC', 8, 'ascii');
 
-  const rXYZTag = makeXyzTag(primaries.r[0], primaries.r[1], primaries.r[2]);
-  const gXYZTag = makeXyzTag(primaries.g[0], primaries.g[1], primaries.g[2]);
-  const bXYZTag = makeXyzTag(primaries.b[0], primaries.b[1], primaries.b[2]);
-
-  const tags = [
+  const tags: Array<{ sig: string; buf: Buffer }> = [
     { sig: 'desc', buf: descTag },
     { sig: 'cprt', buf: cprtTag },
-    { sig: 'wtpt', buf: wtptTag },
-    { sig: 'rXYZ', buf: rXYZTag },
-    { sig: 'gXYZ', buf: gXYZTag },
-    { sig: 'bXYZ', buf: bXYZTag },
+    { sig: 'wtpt', buf: makeXyzTag(0.9642, 1.0, 0.8249) },
+    { sig: 'rXYZ', buf: makeXyzTag(...primaries.r) },
+    { sig: 'gXYZ', buf: makeXyzTag(...primaries.g) },
+    { sig: 'bXYZ', buf: makeXyzTag(...primaries.b) },
     { sig: 'rTRC', buf: curvTag },
     { sig: 'gTRC', buf: curvTag },
     { sig: 'bTRC', buf: curvTag },
   ];
 
-  const headerSize = 128;
-  const tagTableSize = 4 + tags.length * 12;
-  let currentOffset = headerSize + tagTableSize;
-  const tagEntries: { sig: string; offset: number; length: number }[] = [];
-  for (const t of tags) {
-    tagEntries.push({ sig: t.sig, offset: currentOffset, length: t.buf.length });
+  let currentOffset = 128 + 4 + tags.length * 12;
+  const tagEntries = tags.map((t) => {
+    const entry = { sig: t.sig, offset: currentOffset, length: t.buf.length };
     currentOffset += (t.buf.length + 3) & ~3;
-  }
+    return entry;
+  });
 
   const profile = Buffer.alloc(currentOffset);
   profile.writeUInt32BE(currentOffset, 0);
@@ -1510,108 +1465,62 @@ export function createMinimalRgbIcc(
   profile.writeInt32BE(toS15Fixed16(0.8249), 76);
 
   profile.writeUInt32BE(tags.length, 128);
-  let tablePos = 132;
-  for (const e of tagEntries) {
+  tagEntries.forEach((e, i) => {
+    const tablePos = 132 + i * 12;
     profile.write(e.sig, tablePos, 'ascii');
     profile.writeUInt32BE(e.offset, tablePos + 4);
     profile.writeUInt32BE(e.length, tablePos + 8);
-    tablePos += 12;
-  }
-
-  for (let i = 0; i < tags.length; i++) {
-    tags[i].buf.copy(profile, tagEntries[i].offset);
-  }
-
+    tags[i].buf.copy(profile, e.offset);
+  });
   return profile;
 }
 
-export const DISPLAY_P3_ICC = createMinimalRgbIcc('Display P3', {
-  r: [0.5151, 0.2412, -0.0011],
-  g: [0.2919, 0.6922, 0.045],
-  b: [0.1571, 0.0666, 0.781],
-});
-
-export const REC2020_ICC = createMinimalRgbIcc('Rec.2020', {
-  r: [0.637, 0.2627, 0.0],
-  g: [0.1446, 0.678, 0.0281],
-  b: [0.1689, 0.0593, 0.7968],
-});
+export const DISPLAY_P3_ICC = createMinimalRgbIcc('Display P3', { r: [0.5151, 0.2412, -0.0011], g: [0.2919, 0.6922, 0.045], b: [0.1571, 0.0666, 0.781] });
+export const REC2020_ICC = createMinimalRgbIcc('Rec.2020', { r: [0.637, 0.2627, 0.0], g: [0.1446, 0.678, 0.0281], b: [0.1689, 0.0593, 0.7968] });
 
 /**
  * Encodes 16-bit RGB Uint16Array samples into an authentic Tagged Image File Format (TIFF) container.
  */
-export function encode16BitTiff(
-  width: number,
-  height: number,
-  rgb16: Uint16Array,
-  iccProfile?: Buffer
-): Buffer {
+export function encode16BitTiff(width: number, height: number, rgb16: Uint16Array, iccProfile?: Buffer): Buffer {
   const hasIcc = Boolean(iccProfile && iccProfile.length > 0);
   const ifdCount = hasIcc ? 13 : 12;
-  const ifdSize = 2 + ifdCount * 12 + 4;
-  const headerSize = 8;
-  const ifdOffset = headerSize;
-  const extraOffset = headerSize + ifdSize;
-
-  const extraSize = 6 + 8 + 8 + (hasIcc ? iccProfile!.length : 0);
-  const pixelDataOffset = extraOffset + extraSize;
+  const ifdOffset = 8;
+  const extraOffset = ifdOffset + 2 + ifdCount * 12 + 4;
+  const pixelDataOffset = extraOffset + 22 + (hasIcc ? iccProfile!.length : 0);
   const pixelDataSize = width * height * 3 * 2;
-  const totalSize = pixelDataOffset + pixelDataSize;
-
-  const buf = Buffer.alloc(totalSize);
-  buf.write('II', 0); // Little-endian
+  const buf = Buffer.alloc(pixelDataOffset + pixelDataSize);
+  buf.write('II', 0);
   buf.writeUInt16LE(42, 2);
   buf.writeUInt32LE(ifdOffset, 4);
 
-  let pos = ifdOffset;
-  buf.writeUInt16LE(ifdCount, pos);
-  pos += 2;
-
-  const bpsOffset = extraOffset;
-  const xresOffset = extraOffset + 6;
-  const yresOffset = extraOffset + 14;
-  const iccOffset = extraOffset + 22;
-
+  const [bpsOffset, xresOffset, yresOffset, iccOffset] = [extraOffset, extraOffset + 6, extraOffset + 14, extraOffset + 22];
   buf.writeUInt16LE(16, bpsOffset);
   buf.writeUInt16LE(16, bpsOffset + 2);
   buf.writeUInt16LE(16, bpsOffset + 4);
-
   buf.writeUInt32LE(72, xresOffset);
   buf.writeUInt32LE(1, xresOffset + 4);
   buf.writeUInt32LE(72, yresOffset);
   buf.writeUInt32LE(1, yresOffset + 4);
+  if (hasIcc) iccProfile!.copy(buf, iccOffset);
 
-  if (hasIcc) {
-    iccProfile!.copy(buf, iccOffset);
-  }
+  const ifdEntries: Array<[number, number, number, number]> = [
+    [256, 4, 1, width], [257, 4, 1, height], [258, 3, 3, bpsOffset], [259, 3, 1, 1],
+    [262, 3, 1, 2], [273, 4, 1, pixelDataOffset], [277, 3, 1, 3], [278, 4, 1, height],
+    [279, 4, 1, pixelDataSize], [282, 5, 1, xresOffset], [283, 5, 1, yresOffset], [296, 3, 1, 2],
+  ];
+  if (hasIcc) ifdEntries.push([34675, 7, iccProfile!.length, iccOffset]);
 
-  const writeTag = (tag: number, type: number, count: number, val: number) => {
+  let pos = ifdOffset;
+  buf.writeUInt16LE(ifdCount, pos);
+  pos += 2;
+  for (const [tag, type, count, val] of ifdEntries) {
     buf.writeUInt16LE(tag, pos);
     buf.writeUInt16LE(type, pos + 2);
     buf.writeUInt32LE(count, pos + 4);
     buf.writeUInt32LE(val, pos + 8);
     pos += 12;
-  };
-
-  writeTag(256, 4, 1, width); // ImageWidth
-  writeTag(257, 4, 1, height); // ImageLength
-  writeTag(258, 3, 3, bpsOffset); // BitsPerSample [16, 16, 16]
-  writeTag(259, 3, 1, 1); // Compression (1 = uncompressed)
-  writeTag(262, 3, 1, 2); // PhotometricInterpretation (2 = RGB)
-  writeTag(273, 4, 1, pixelDataOffset); // StripOffsets
-  writeTag(277, 3, 1, 3); // SamplesPerPixel
-  writeTag(278, 4, 1, height); // RowsPerStrip
-  writeTag(279, 4, 1, pixelDataSize); // StripByteCounts
-  writeTag(282, 5, 1, xresOffset); // XResolution
-  writeTag(283, 5, 1, yresOffset); // YResolution
-  writeTag(296, 3, 1, 2); // ResolutionUnit (2 = inch)
-
-  if (hasIcc) {
-    writeTag(34675, 7, iccProfile!.length, iccOffset); // ICC Profile
   }
-
-  buf.writeUInt32LE(0, pos); // End of IFDs
-
+  buf.writeUInt32LE(0, pos);
   Buffer.from(rgb16.buffer, rgb16.byteOffset, rgb16.byteLength).copy(buf, pixelDataOffset);
   return buf;
 }

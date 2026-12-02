@@ -2133,12 +2133,7 @@ async function convertWithinImageSession(
   if (plan.svg) {
     try {
       const svgRes = await convertWithNativeSvg(input, src, tgt, nativeOptions, originalFilename);
-      if (svgRes) {
-        return attachFallbackChain(
-          svgRes,
-          fallbackChain.length > 0 ? fallbackChain : undefined
-        );
-      }
+      if (svgRes) return attachFallbackChain(svgRes, fallbackChain.length > 0 ? fallbackChain : undefined);
     } catch (err) {
       rethrowSandboxUnavailable(err);
       if (err instanceof EngineUnavailableError) {
@@ -2173,12 +2168,7 @@ async function convertWithinImageSession(
   if (plan.raw) {
     try {
       const rawRes = await convertWithNativeRaw(input, src, tgt, nativeOptions, originalFilename);
-      if (rawRes) {
-        return attachFallbackChain(
-          rawRes,
-          fallbackChain.length > 0 ? fallbackChain : undefined
-        );
-      }
+      if (rawRes) return attachFallbackChain(rawRes, fallbackChain.length > 0 ? fallbackChain : undefined);
     } catch (err) {
       rethrowSandboxUnavailable(err);
       if (err instanceof EngineUnavailableError) {
@@ -2198,12 +2188,7 @@ async function convertWithinImageSession(
   if (plan.ffmpeg) {
     try {
       const ffmpegRes = await convertWithNativeFfmpeg(input, src, tgt, nativeOptions, originalFilename);
-      if (ffmpegRes) {
-        return attachFallbackChain(
-          ffmpegRes,
-          fallbackChain.length > 0 ? fallbackChain : undefined
-        );
-      }
+      if (ffmpegRes) return attachFallbackChain(ffmpegRes, fallbackChain.length > 0 ? fallbackChain : undefined);
     } catch (err) {
       rethrowSandboxUnavailable(err);
       if (err instanceof EngineUnavailableError) {
@@ -2231,10 +2216,7 @@ async function convertWithinImageSession(
         }
         fallbackChain.push('native-poppler: pdftotext found no text layer');
       } else if (popplerRes) {
-        return attachFallbackChain(
-          popplerRes,
-          fallbackChain.length > 0 ? fallbackChain : undefined
-        );
+        return attachFallbackChain(popplerRes, fallbackChain.length > 0 ? fallbackChain : undefined);
       }
     } catch (err) {
       rethrowSandboxUnavailable(err);
@@ -2256,12 +2238,7 @@ async function convertWithinImageSession(
   if (plan.sevenZip) {
     try {
       const p7zRes = await convertWithNative7z(input, src, tgt, nativeOptions, originalFilename);
-      if (p7zRes) {
-        return attachFallbackChain(
-          p7zRes,
-          fallbackChain.length > 0 ? fallbackChain : undefined
-        );
-      }
+      if (p7zRes) return attachFallbackChain(p7zRes, fallbackChain.length > 0 ? fallbackChain : undefined);
     } catch (err) {
       rethrowSandboxUnavailable(err);
       if (err instanceof EngineUnavailableError) {
@@ -2275,42 +2252,34 @@ async function convertWithinImageSession(
   }
 
   // 5. In-Repo Pure TS Fallback
-  // The media converter is FFmpeg's own route for the pairs the native step above does not take, so it serves a request that chose FFmpeg.
-  const ffmpegMediaRoute = options.engine === 'ffmpeg' && isMediaRoutePair(FORMAT_REGISTRY[src]?.category, tgt);
-  if (!inProcessAllowed(options) && !ffmpegMediaRoute) {
-    if (lastUnavailable) {
-      throw lastUnavailable;
-    }
-    const chosen = options.engine === undefined ? 'native engine' : `engine '${options.engine}'`;
-    throw new UnsupportedTargetError(`No ${chosen} route converts ${src} to ${tgt}`);
-  }
-  if (isPdfSourceFormat(src) && options.password && isUnservedPasswordRequest(lastUnavailable)) {
-    // The in-process engine ignores PDF passwords, so it must not run for a request a native engine could not serve.
-    throw lastUnavailable;
-  }
-  if (options.pdfStandard && (tgt !== 'pdf' || resolvePdfAConformance(options) === null)) {
-    throw new UnsupportedOptionError(
-      `Fallback to pure TypeScript engine is forbidden when pdfStandard ('${options.pdfStandard}') is specified`
-    );
-  }
-
+  assertInProcessFallbackAllowed(src, tgt, options, lastUnavailable);
   const inputBuffer = readRawInputBuffer(input);
   let internalRes: ConversionResult;
   try {
-    // The in-process engine cannot be interrupted once it runs: it must not start for an aborted job.
     options.signal?.throwIfAborted();
     internalRes = await convertFile(inputBuffer, src, tgt, options, originalFilename);
   } catch (err) {
-    // The in-process engine cannot decode this camera data, yet the native RAW engine could have.
-    const nativeCouldDecode =
-      err instanceof UnsupportedRawCompressionError ||
-      err instanceof InvalidRawSensorError ||
-      err instanceof RawEngineRequiredError;
-    if (lastUnavailable && RAW_CAMERA_FORMATS.has(src) && nativeCouldDecode) {
+    if (lastUnavailable && RAW_CAMERA_FORMATS.has(src) && isRawFallbackDecodeError(err)) {
       throw new EngineUnavailableError(lastUnavailable.engineName, `${lastUnavailable.reason} (${err.message})`);
     }
     throw err;
   }
   const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
   return internalFallbackResult(internalRes, inProcessOutputPath(tgt, options, vfsPayload), startTime, { reason: fallbackReason, chain: fallbackChain });
+}
+
+function isRawFallbackDecodeError(err: unknown): err is Error {
+  return err instanceof UnsupportedRawCompressionError || err instanceof InvalidRawSensorError || err instanceof RawEngineRequiredError;
+}
+
+function assertInProcessFallbackAllowed(src: string, tgt: string, options: ConversionOptions, lastUnavailable?: EngineUnavailableError): void {
+  const ffmpegMediaRoute = options.engine === 'ffmpeg' && isMediaRoutePair(FORMAT_REGISTRY[src]?.category, tgt);
+  if (!inProcessAllowed(options) && !ffmpegMediaRoute) {
+    if (lastUnavailable) throw lastUnavailable;
+    throw new UnsupportedTargetError(`No ${options.engine === undefined ? 'native engine' : `engine '${options.engine}'`} route converts ${src} to ${tgt}`);
+  }
+  if (isPdfSourceFormat(src) && options.password && isUnservedPasswordRequest(lastUnavailable)) throw lastUnavailable;
+  if (options.pdfStandard && (tgt !== 'pdf' || resolvePdfAConformance(options) === null)) {
+    throw new UnsupportedOptionError(`Fallback to pure TypeScript engine is forbidden when pdfStandard ('${options.pdfStandard}') is specified`);
+  }
 }
