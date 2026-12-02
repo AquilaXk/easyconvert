@@ -694,7 +694,7 @@ describe('the jobs that convert pictures', () => {
   /** Every job whose results depend on the image library: the test suites, the conformance gate and the benchmarks. */
   const CONSUMERS: Array<[string, Workflow, string]> = [
     ...['tests', 'conformance', 'parity-quality'].map((job): [string, Workflow, string] => ['ci.yml', ci, job]),
-    ...['perf', 'bench', 'bench-parity-quality', 'bench-parity-speed', 'bench-ab-speed', 'realworld'].map((job): [string, Workflow, string] => ['nightly.yml', nightly, job]),
+    ...['perf', 'nightly-suites', 'bench', 'bench-parity-quality', 'bench-parity-speed', 'bench-ab-speed', 'realworld'].map((job): [string, Workflow, string] => ['nightly.yml', nightly, job]),
     ['regression-corpus.yml', regressionCorpus, 'shard'],
   ];
   const converts = (step: Step): boolean => /vitest run|bench:quality|bench:realworld|bench:regression/.test(step.run ?? '');
@@ -737,7 +737,7 @@ describe('the jobs that convert pictures', () => {
     expect(regressionCorpus.jobs['sharp-libvips'].uses).toBe('./.github/workflows/sharp-libvips.yml');
     expect(ci.jobs.verify.needs).toContain('sharp-libvips');
     // The nightly has no report job any more: a failed sharp-libvips job fails the run itself, and every picture job waits on it.
-    for (const job of ['perf', 'bench', 'bench-parity-quality', 'bench-parity-speed', 'realworld']) expect(nightly.jobs[job].needs).toContain('sharp-libvips');
+    for (const job of ['perf', 'nightly-suites', 'bench', 'bench-parity-quality', 'bench-parity-speed', 'realworld']) expect(nightly.jobs[job].needs).toContain('sharp-libvips');
     expect(regressionCorpus.jobs.shard.needs).toContain('sharp-libvips');
     expect(Object.keys(reusable.on)).toEqual(['workflow_call']);
   });

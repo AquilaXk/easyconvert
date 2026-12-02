@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -53,9 +53,19 @@ function pythonReport(archive: string, names: string[] = []): PythonReport {
   return JSON.parse(execFileSync(python, ['-I', '-c', PYTHON_ARCHIVE_CHECK, archive, ...names], { encoding: 'utf8', maxBuffer: 1 << 26 })) as PythonReport;
 }
 
+const scratchDirs: string[] = [];
+
 function scratchDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'zip-writer-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip-writer-'));
+  scratchDirs.push(dir);
+  return dir;
 }
+
+afterAll(() => {
+  for (const dir of scratchDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function tinyEntries(count: number): ZipEntryInput[] {
   return Array.from({ length: count }, (_, i) => ({ name: `d${i % 100}/f${i}.txt`, data: Buffer.from(`entry ${i}\n`) }));

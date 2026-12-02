@@ -1250,11 +1250,13 @@ describe('every advertised registry pair has an engine path', () => {
 
   // The media transcoder hands every non-archive target to FFmpeg without a routing table, so
   // these pairs carry no routing signal and cost one FFmpeg spawn each. Opt in explicitly.
-  // skip-ok: opt-in selection: the transcoder pairs run only with RUN_MEDIA_TRANSCODER_PAIRS; the strict-mode test that follows covers the audio pairs.
-  it.skipIf(!HAS_FFMPEG || !RUN_MEDIA_TRANSCODER_PAIRS)(
+  // skip-ok: opt-in selection: the transcoder pairs run in nightly.yml with REGISTRY_CONFORMANCE_MEDIA=1; strict mode fails if ffmpeg is missing when opted in.
+  it.skipIf(!RUN_MEDIA_TRANSCODER_PAIRS || (!HAS_FFMPEG && !STRICT_MODE))(
     'audio and video sources routed through the media transcoder (REGISTRY_CONFORMANCE_MEDIA=1, needs ffmpeg)',
     async () => {
+      if (!HAS_FFMPEG) throw new Error('ORACLE_STRICT_MODE=1 requires ffmpeg for the media transcoder conformance pairs');
       const transcoderPairs = pairsFor(isTranscoderPair);
+      expect(transcoderPairs.length).toBeGreaterThan(0);
       expect(await findUnroutedPairs(transcoderPairs)).toEqual([]);
     },
     CATEGORY_TIMEOUT_MS

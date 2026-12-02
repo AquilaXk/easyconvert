@@ -214,6 +214,20 @@ describe('the nightly workflow', () => {
     expect(step?.env?.ORACLE_STRICT_MODE).toBe('1');
   });
 
+  it('runs the nightly ZIP64 threshold and media transcoder conformance suites in strict oracle mode', () => {
+    const job = nightly.jobs['nightly-suites'];
+    expect(job.if).toBe("inputs.ab_base_ref == ''");
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(45);
+    const zip64 = job.steps.find((candidate) => candidate.name === 'Run ZIP64 multi-gigabyte threshold suites');
+    expect(zip64?.env).toEqual({ ORACLE_STRICT_MODE: '1', ZIP64_NIGHTLY: '1' });
+    expect(zip64?.run).toBe('npx --no-install vitest run tests/zip64-writer.test.ts -t "ZIP64 at its real thresholds"');
+    const media = job.steps.find((candidate) => candidate.name === 'Run media transcoder conformance pairs');
+    expect(media?.env).toEqual({ ORACLE_STRICT_MODE: '1', REGISTRY_CONFORMANCE_MEDIA: '1' });
+    expect(media?.run).toBe(
+      'npx --no-install vitest run tests/registry-engine-conformance.test.ts -t "audio and video sources routed through the media transcoder"'
+    );
+  });
+
   it('runs the benchmark and the licence gate only when their scripts exist, and says so when they do not', () => {
     const guarded = (script: string, skipped: string): string =>
       `if node -e "process.exit(require('./package.json').scripts?.['${script}'] ? 0 : 1)"; then\n  npm run ${script}\nelse\n  echo "skipped: ${skipped}"\nfi\n`;
@@ -395,9 +409,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 30 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(33);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(30);
+  it('reads every job of every workflow file: 31 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(34);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(31);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
