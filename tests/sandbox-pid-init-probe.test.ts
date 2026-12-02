@@ -376,4 +376,46 @@ describe('the launcher that makes the namespaces and sets the limits itself', ()
     vi.setSystemTime(Date.now() + PID_INIT_REPROBE_MS);
     expect(getUnshareCapability()).toMatchObject({ pidInitPath: PID_INIT, pidInitFolds: true });
   });
+
+  it('refuses networkIsolated=false under STRICT_SANDBOX unless keepNetwork and file confinement are explicitly configured', () => {
+    probe.pidInitWorks = true;
+    vi.stubEnv('STRICT_SANDBOX', 'true');
+    expect(() =>
+      resolveSandboxedCommand('/usr/bin/node', ['/app/dist/html-image-fetch-child.js'], {
+        networkIsolated: false,
+      })
+    ).toThrow(SandboxUnavailableError);
+
+    expect(() =>
+      resolveSandboxedCommand('/usr/bin/node', ['/app/dist/html-image-fetch-child.js'], {
+        networkIsolated: false,
+        sandboxOptions: { keepNetwork: true },
+      })
+    ).toThrow(SandboxUnavailableError);
+
+    const confined = resolveSandboxedCommand('/usr/bin/node', ['/app/dist/html-image-fetch-child.js'], {
+      networkIsolated: false,
+      sandboxOptions: { keepNetwork: true },
+      workDir: null,
+      readDirs: ['/app/dist/html-image-fetch-child.js', '/app/package.json'],
+    });
+    expect(confined.wrapped).toBe(true);
+    expect(confined.binary).toBe('/usr/bin/unshare');
+    expect(confined.args).toContain('-r');
+    expect(confined.args).not.toContain('-n');
+    expect(confined.args).toContain('--confine');
+    expect(confined.args).toContain('--require');
+    expect(confined.args).toContain('/app/dist/html-image-fetch-child.js');
+    expect(confined.args).not.toContain('--write');
+
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    expect(() =>
+      resolveSandboxedCommand('/usr/bin/node', ['/app/dist/html-image-fetch-child.js'], {
+        networkIsolated: false,
+        sandboxOptions: { keepNetwork: true },
+        workDir: null,
+        readDirs: ['/app/dist/html-image-fetch-child.js'],
+      })
+    ).toThrow(SandboxUnavailableError);
+  });
 });

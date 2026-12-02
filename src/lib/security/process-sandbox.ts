@@ -959,6 +959,11 @@ export function resolveSandboxedCommand(
 
   const effectiveRlimits = effectiveRlimitsOf(rlimits, memoryLimitMb, maxFileSize);
   const keepsNetwork = !networkIsolated && sandboxOptions.keepNetwork === true;
+  if (strictIsolation && !networkIsolated && !keepsNetwork) {
+    throw sandboxUnavailable(
+      'Strict sandbox: a run with networkIsolated=false must opt into namespace and file confinement (sandboxOptions.keepNetwork: true); the program is not started.'
+    );
+  }
   const unshare = process.platform === 'linux' && (networkIsolated || keepsNetwork) ? getUnshareCapability() : undefined;
   const isolationArgs = unshare?.available ? buildUnshareIsolationArgs(unshare, sandboxOptions) : undefined;
   const confinement = confinementOf(scope, strictIsolation, unshare, isolationArgs, sandboxOptions, binaryPath);
@@ -992,6 +997,10 @@ export function resolveSandboxedCommand(
   } else if (strictIsolation && networkIsolated && process.platform !== 'linux') {
     throw sandboxUnavailable(
       `Strict network isolation failed: OS platform "${process.platform}" does not support Linux network namespaces`
+    );
+  } else if (strictIsolation && keepsNetwork && process.platform !== 'linux') {
+    throw sandboxUnavailable(
+      `Strict sandbox failed: OS platform "${process.platform}" does not support Linux namespace confinement`
     );
   }
 

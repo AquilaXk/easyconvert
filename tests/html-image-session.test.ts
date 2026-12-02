@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   currentImageFetchSession,
   HTML_IMAGE_FETCH_ENV,
@@ -10,8 +10,10 @@ import {
   ImageFetchRefusal,
   ImageFetchSession,
   overrideImageFetchRules,
+  resolveImageFetchChildEntry,
   runWithImageFetchSession,
 } from '../src/lib/conversions/html-image-fetch';
+import { SandboxUnavailableError } from '../src/lib/types';
 import { solidPng, startImageServer, type ImageServer } from './helpers/image-server';
 import { isProcessRunning as isRunning } from './helpers/process-state';
 
@@ -376,5 +378,43 @@ describe(HTML_IMAGE_FETCH_ENV, () => {
   it.each(['on', 'ON', ''])('%j leaves fetching on', async (value) => {
     process.env[HTML_IMAGE_FETCH_ENV] = value;
     expect((await new ImageFetchSession().fetch(at('/a.png'))).mime).toBe('image/png');
+  });
+});
+
+describe('fetcher child confinement and fail-closed strict sandbox handling', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('scopes readable paths narrowly without exposing process.cwd(), filesystem root, or os.tmpdir()', () => {
+    const entry = resolveImageFetchChildEntry();
+    const cwd = fs.realpathSync(process.cwd());
+    const tmp = fs.realpathSync(os.tmpdir());
+    expect(entry.readDirs.length).toBeGreaterThan(0);
+    for (const dir of entry.readDirs) {
+      expect(path.isAbsolute(dir)).toBe(true);
+      expect(dir).not.toBe(cwd);
+      expect(dir).not.toBe(tmp);
+      expect(dir).not.toBe(path.parse(dir).root);
+    }
+  });
+
+  it('propagates SandboxUnavailableError instead of ImageFetchRefusal when STRICT_SANDBOX confinement fails', async () => {
+    vi.stubEnv('STRICT_SANDBOX', 'true');
+    if (process.platform === 'linux') {
+      // Force pid-init confinement refusal via missing PID_INIT_PATH on Linux
+      vi.stubEnv('PID_INIT_PATH', '/nonexistent/pid-init-missing');
+      const { resetUnshareCapabilityCache } = await import('../src/lib/security/process-sandbox');
+      resetUnshareCapabilityCache();
+      try {
+        await expect(new ImageFetchSession().fetch(at('/a.png'))).rejects.toBeInstanceOf(SandboxUnavailableError);
+      } finally {
+        vi.unstubAllEnvs();
+        resetUnshareCapabilityCache();
+      }
+    } else {
+      await expect(new ImageFetchSession().fetch(at('/a.png'))).rejects.toBeInstanceOf(SandboxUnavailableError);
+    }
   });
 });

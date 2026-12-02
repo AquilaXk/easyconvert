@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { getSanitizedEnvironment, killProcessGroup, resolveSandboxedCommand } from '../security/process-sandbox';
+import {
+  confinementRefusal,
+  getSanitizedEnvironment,
+  killProcessGroup,
+  resolveSandboxedCommand,
+  rethrowSandboxUnavailable,
+  sandboxUnavailable,
+  withoutProcHideNotice,
+} from '../security/process-sandbox';
 import { EngineUnavailableError } from '../types';
 import { olderThanSource } from '../workers/compiled-worker';
 import {
@@ -60,13 +68,46 @@ const CHILD_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 const IDLE_MS = 5000;
 /** Times a child that died on its own is started again within one session. */
 const MAX_CRASH_RESTARTS = 1;
+/** Bytes kept from child stderr to detect pid-init confinement refusals without unbounded buffering. */
+const MAX_STDERR_BYTES = 2048;
 
-type ChildEntry = { binary: string; args: string[] };
+export type ImageFetchChildEntry = {
+  binary: string;
+  args: string[];
+  readDirs: string[];
+  env: Record<string, string>;
+};
 
-let childEntry: ChildEntry | undefined;
+let childEntry: ImageFetchChildEntry | undefined;
+
+function realPathOrResolved(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+function nearestWorkspaceEntry(startDir: string, name: string, kind: 'file' | 'dir'): string | null {
+  const tmpRoot = path.resolve(os.tmpdir());
+  let dir = path.resolve(startDir);
+  for (;;) {
+    if (dir === path.parse(dir).root || dir === tmpRoot) return null;
+    const candidate = path.join(dir, name);
+    try {
+      const stat = fs.statSync(candidate);
+      if (kind === 'file' ? stat.isFile() : stat.isDirectory()) return realPathOrResolved(candidate);
+    } catch {
+      // keep walking upward
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
 
 /** How to start the child: the bundled file next to this module or under `dist/`, otherwise the source through tsx. */
-function resolveChildEntry(): ChildEntry {
+export function resolveImageFetchChildEntry(): ImageFetchChildEntry {
   if (childEntry) return childEntry;
   const heap = `--max-old-space-size=${CHILD_HEAP_MB}`;
   const compiled = [path.join(__dirname, `${CHILD_FILE}.js`), path.join(process.cwd(), 'dist', `${CHILD_FILE}.js`)].find((candidate) =>
@@ -82,12 +123,36 @@ function resolveChildEntry(): ChildEntry {
     tsxApi = null;
   }
   if (compiled && !(tsxApi && olderThanSource(compiled, source))) {
-    childEntry = { binary: process.execPath, args: [heap, compiled] };
+    const realCompiled = realPathOrResolved(compiled);
+    const packageJson = nearestWorkspaceEntry(path.dirname(realCompiled), 'package.json', 'file');
+    childEntry = {
+      binary: process.execPath,
+      args: [heap, compiled],
+      readDirs: packageJson ? [realCompiled, packageJson] : [realCompiled],
+      env: {},
+    };
     return childEntry;
   }
   if (source && tsxApi) {
+    const realSource = realPathOrResolved(source);
+    const realTsxApi = realPathOrResolved(tsxApi);
+    const sourceDir = path.dirname(realSource);
+    const packageJson = nearestWorkspaceEntry(sourceDir, 'package.json', 'file');
+    const tsconfigJson = nearestWorkspaceEntry(sourceDir, 'tsconfig.json', 'file');
+    const nodeModules = nearestWorkspaceEntry(sourceDir, 'node_modules', 'dir');
+    const readSet = new Set<string>([sourceDir]);
+    if (tsconfigJson) readSet.add(tsconfigJson);
+    if (nodeModules) readSet.add(nodeModules);
+    const relTsx = nodeModules ? path.relative(nodeModules, realTsxApi) : '..';
+    if (relTsx.startsWith('..') || path.isAbsolute(relTsx)) readSet.add(realTsxApi);
+    if (packageJson) readSet.add(packageJson);
     const bootstrap = `require(${JSON.stringify(tsxApi)}).register(); require(${JSON.stringify(source)});`;
-    childEntry = { binary: process.execPath, args: [heap, '-e', bootstrap] };
+    childEntry = {
+      binary: process.execPath,
+      args: [heap, '-e', bootstrap],
+      readDirs: [...readSet],
+      env: { TSX_DISABLE_CACHE: '1', ...(nodeModules ? { NODE_PATH: nodeModules } : {}) },
+    };
     return childEntry;
   }
   throw new EngineUnavailableError(ENGINE_NAME, `build ${CHILD_FILE}.js with "npm run build:image-fetcher" or install the development dependencies`);
@@ -127,28 +192,43 @@ interface ChildReply {
 class FetcherChild {
   readonly process: ChildProcess;
   private received = Buffer.alloc(0);
+  private stderr = Buffer.alloc(0);
   private waiting: { allowed: number; resolve(reply: ChildReply): void; reject(error: Error): void } | null = null;
   private ended = false;
+  private endError: Error | null = null;
 
-  constructor(entry: ChildEntry) {
+  constructor(entry: ImageFetchChildEntry) {
     const command = resolveSandboxedCommand(entry.binary, entry.args, {
       networkIsolated: false,
-      rlimits: { cpuSeconds: CHILD_CPU_SECONDS, fsizeBytes: CHILD_FILE_SIZE_BYTES },
+      sandboxOptions: { keepNetwork: true },
+      workDir: null,
+      readDirs: entry.readDirs,
+      rlimits: { cpuSeconds: CHILD_CPU_SECONDS, fsizeBytes: CHILD_FILE_SIZE_BYTES, coreBytes: 0 },
     });
     // Directly, without a shell, in its own process group, with only the standard streams and the sanitized environment.
     this.process = spawn(command.binary, command.args, {
       cwd: os.tmpdir(),
-      env: getSanitizedEnvironment({}, false),
-      stdio: ['pipe', 'pipe', 'ignore'],
+      env: getSanitizedEnvironment(entry.env, false),
+      stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
       detached: true,
     });
     this.process.unref();
     (this.process.stdout as unknown as { unref?: () => void }).unref?.();
     (this.process.stdin as unknown as { unref?: () => void }).unref?.();
+    (this.process.stderr as unknown as { unref?: () => void }).unref?.();
     this.process.stdin?.on('error', () => undefined);
     this.process.stdout?.on('data', (chunk: Buffer) => this.onData(chunk));
-    this.process.once('exit', () => this.end(new ChildCrashed('the fetcher ended')));
+    this.process.stderr?.on('data', (chunk: Buffer) => {
+      if (this.stderr.length < MAX_STDERR_BYTES) {
+        this.stderr = Buffer.concat([this.stderr, chunk]).subarray(0, MAX_STDERR_BYTES);
+      }
+    });
+    this.process.once('close', (code) => {
+      const stderr = withoutProcHideNotice(this.stderr);
+      const refusal = confinementRefusal(code, stderr);
+      this.end(refusal !== null ? sandboxUnavailable(refusal) : new ChildCrashed('the fetcher ended'));
+    });
     this.process.once('error', () => this.end(new ChildCrashed('the fetcher could not be started')));
   }
 
@@ -163,7 +243,7 @@ class FetcherChild {
   request(request: ImageFetchRequest, allowed: number, waitMs: number): Promise<ChildReply> {
     return new Promise<ChildReply>((resolve, reject) => {
       if (this.ended) {
-        reject(new ChildCrashed('the fetcher ended'));
+        reject(this.endError ?? new ChildCrashed('the fetcher ended'));
         return;
       }
       const timer = setTimeout(() => {
@@ -201,6 +281,7 @@ class FetcherChild {
 
   private end(error: Error): void {
     if (this.ended && !this.waiting) return;
+    if (!this.endError) this.endError = error;
     this.ended = true;
     const waiting = this.waiting;
     this.waiting = null;
@@ -373,7 +454,7 @@ export class ImageFetchSession {
 
   private ensureChild(): FetcherChild {
     if (this.child?.alive) return this.child;
-    this.child = new FetcherChild(resolveChildEntry());
+    this.child = new FetcherChild(resolveImageFetchChildEntry());
     this.started++;
     return this.child;
   }
@@ -403,6 +484,7 @@ export class ImageFetchSession {
         if (error instanceof ImageFetchRefusal) throw error;
         this.child = null;
         child.kill();
+        rethrowSandboxUnavailable(error);
         if (error instanceof ChildTimedOut) throw timedOut();
         if (error instanceof ChildCrashed && this.crashRestarts < MAX_CRASH_RESTARTS) {
           this.crashRestarts++;
