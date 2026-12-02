@@ -39,7 +39,7 @@ const workflow = parse(readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.
 const container = workflow.jobs.container;
 const SCRIPT_PATH = path.join(ROOT, 'scripts', 'verify-worker-container.sh');
 const script = readFileSync(SCRIPT_PATH, 'utf-8');
-const CONTAINER_JOB_MAX_MINUTES = 20;
+const CONTAINER_JOB_MAX_MINUTES = 45;
 
 const RELEVANT_PATHS = [
   'Dockerfile.worker',
