@@ -321,6 +321,11 @@ describe('scripts/verify-worker-container.sh', () => {
     expect(script).toContain('capsh --print');
     expect(script).toContain('unshare -r -n');
     expect(script).toContain('pdftotext');
+    expect(script).toContain("require(\"sharp\")");
+    expect(script).toContain('ffmpeg -nostdin');
+    expect(script).toContain('ffprobe -v error');
+    expect(script).toContain('dcraw_emu');
+    expect(script).toContain('dcraw_emu_he');
     expect(script).toContain('/usr/local/lib/easyconvert/capture-website.py');
     expect(script).toContain('proxySocket');
     expect(script).toMatch(/failures=\$\(\(failures \+ 1\)\)/);

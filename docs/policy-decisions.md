@@ -541,6 +541,7 @@ Security
 490. [Apply target extension to unchanged alias image downloads and keep alias pair pages canonical](#490-apply-target-extension-to-unchanged-alias-image-downloads-and-keep-alias-pair-pages-canonical)
 491. [Track cookie-free daily browser and conversion activity with salted Redis HyperLogLog and extend count-accounts](#491-track-cookie-free-daily-browser-and-conversion-activity-with-salted-redis-hyperloglog-and-extend-count-accounts)
 492. [Restore nightly ZIP64 and media conformance gates, expand Redis suite registration scanning, and complete CI shard durations](#492-restore-nightly-zip64-and-media-conformance-gates-expand-redis-suite-registration-scanning-and-complete-ci-shard-durations)
+493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
 
 ---
 
@@ -14555,3 +14556,20 @@ Security
   - Keeping `services.redis` on the six `tests` shards keeps Redis container startup overhead until the five direct-6379 suites move to `test:redis`.
 - **Verified by**: `tests/redis-suites-registered.test.ts` (including reverse-verification before adding the `package.json` entry), `tests/wait-for-job-failure-fidelity.test.ts` against local `redis-server`, `ZIP64_NIGHTLY=1 ORACLE_STRICT_MODE=1 tests/zip64-writer.test.ts`, `REGISTRY_CONFORMANCE_MEDIA=1 tests/registry-engine-conformance.test.ts`, `tests/ci-workflows.test.ts`, `tests/sharp-libvips-build.test.ts`, `tests/ci-test-shards.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/regression-corpus-workflow.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: The five direct-6379 suites move out of the sharded `tests` job into `test:redis` or a dedicated Redis matrix, allowing `services.redis` removal from `ci.yml` `tests`.
+
+---
+
+## 493. Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images
+
+- **Status**: Implemented (QA request from the test-suite audit P0-2), decided 2026-12-02 (extends entries 243 and 386).
+- **Decision**:
+  1. **Arm64 hardening verification wrapper (`scripts/verify-worker-image-hardening.sh`)**: Start the pinned Redis image from `docker-compose.prod.yml` on an isolated internal Docker network, inspect its container IP, and run `scripts/verify-worker-container.sh` inside the built worker image under production container flags (`--read-only`, `--cap-drop ALL`, `--user 10001:10001`, `no-new-privileges`, `docker/seccomp-worker.json`, and `noexec` tmpfs mounts).
+  2. **Smoke check 15 in `scripts/verify-worker-container.sh`**: Add sandbox verification for custom worker `sharp` (`libvips` PNG to WebP conversion), pinned `ffmpeg` + `ffprobe` (synthetic WAV to MP3 encode and container readback), and both LibRaw binaries (`dcraw_emu` and `dcraw_emu_he`).
+  3. **Deploy workflow gate (`.github/workflows/deploy-oci.yml`)**: On the `ubuntu-24.04-arm` `build` job, lift `kernel.apparmor_restrict_unprivileged_userns` when present, run `scripts/verify-worker-image-hardening.sh "$WORKER_REPO@$WORKER_DIGEST"` after `scripts/boot-worker-image.sh` and before `docker push`, and publish its log to the job summary.
+- **Why**:
+  - Production deploys exclusively `linux/arm64` images, whereas `ci.yml` ran `scripts/verify-worker-container.sh` only on `ubuntu-24.04` x86_64 runners and `boot-worker-image.sh` verified worker startup and drain without running sandboxed conversions.
+  - Verifying `sharp`, `ffmpeg`, `dcraw_emu`, `dcraw_emu_he`, Landlock, and `seccomp` inside the `linux/arm64` image before `docker push` stops arm64 ABI or sandbox regressions before tag promotion.
+- **Trade-offs**:
+  - Running the full hardening script adds a few minutes to each `deploy-oci.yml` `build` run on `ubuntu-24.04-arm`.
+- **Verified by**: `bash -n scripts/verify-worker-image-hardening.sh scripts/verify-worker-container.sh`, `tests/oci-deploy.test.ts`, `tests/container-ci-job.test.ts`, `tests/ci-workflows.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: `ci.yml` `container` runs a dual-architecture `amd64`/`arm64` matrix on every pull request or `CONTAINER_PATHS` change.

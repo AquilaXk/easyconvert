@@ -586,14 +586,22 @@ describe('deploy workflow', () => {
   it('pushes the web image only after the worker image and then the web image started with the production container flags', () => {
     const steps = workflow.jobs.build.steps;
     const build = steps.findIndex((step) => step.with?.file === 'Dockerfile.web');
+    const allowUserns = steps.findIndex((step) => step.name === 'Allow unprivileged user namespaces');
     const bootWorker = steps.findIndex((step) => step.run?.includes('scripts/boot-worker-image.sh'));
+    const hardenWorker = steps.findIndex((step) => step.run?.includes('scripts/verify-worker-image-hardening.sh'));
     const boot = steps.findIndex((step) => step.run?.includes('scripts/boot-web-image.sh'));
     const push = steps.findIndex((step) => /docker push --quiet "\$WEB_REPO:sha-\$GITHUB_SHA"/.test(step.run ?? ''));
     expect(String(steps[build].with?.load)).toBe('true');
     expect(String(steps[build].with?.push)).toBe('false');
+    expect(allowUserns).toBeGreaterThan(-1);
+    expect(steps[allowUserns].run).toContain('apparmor_restrict_unprivileged_userns');
+    expect(allowUserns).toBeLessThan(hardenWorker);
     expect(steps[boot].run).toBe('bash scripts/boot-web-image.sh "$WEB_REPO:sha-$GITHUB_SHA"');
     expect(steps[bootWorker].run).toBe('bash scripts/boot-worker-image.sh "$WORKER_REPO@$WORKER_DIGEST"');
+    expect(steps[hardenWorker].run).toContain('bash scripts/verify-worker-image-hardening.sh "$WORKER_REPO@$WORKER_DIGEST"');
     expect(bootWorker).toBeGreaterThan(steps.findIndex((step) => step.with?.file === 'Dockerfile.worker'));
+    expect(hardenWorker).toBeGreaterThan(bootWorker);
+    expect(hardenWorker).toBeLessThan(push);
     expect(bootWorker).toBeLessThan(push);
     expect(build).toBeLessThan(boot);
     expect(boot).toBeLessThan(push);
@@ -2237,5 +2245,101 @@ esac`
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('BOOT_CHECK_ATTEMPTS must be a whole number of at least 1');
     expect(calls().some((call) => call.startsWith('docker run'))).toBe(false);
+  });
+});
+
+describe('verify-worker-image-hardening.sh against stand-ins for docker', { timeout: 30_000 }, () => {
+  const sandboxes: string[] = [];
+  let bin: string;
+  let log: string;
+
+  beforeEach(() => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), 'verify-worker-hardening-'));
+    sandboxes.push(sandbox);
+    bin = path.join(sandbox, 'bin');
+    log = path.join(sandbox, 'calls.log');
+    mkdirSync(bin);
+    writeFileSync(log, '');
+    const stub = (name: string, body: string): void => {
+      writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(path.join(bin, name), 0o755);
+    };
+    stub(
+      'docker',
+      `echo "docker $*" >> "$STUB_LOG"
+case "$1" in
+  network) exit 0 ;;
+  run)
+    case "$*" in
+      *redis-server*) exit 0 ;;
+      */verify.sh*) [ -n "\${STUB_VERIFY_FAIL:-}" ] && exit 1; exit 0 ;;
+    esac ;;
+  exec) printf 'PONG\\n' ;;
+  inspect)
+    case "$*" in
+      *State.Running*) [ -n "\${STUB_REDIS_DEAD:-}" ] && echo false || echo true ;;
+      *ExitCode*) echo 1 ;;
+      *IPAddress*) echo '172.30.0.2' ;;
+    esac ;;
+  logs) echo 'redis log' ;;
+  rm) exit 0 ;;
+esac`
+    );
+    stub('sleep', 'exit 0');
+  });
+
+  afterAll(() => {
+    for (const dir of sandboxes) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const runVerify = (env: Record<string, string> = {}) =>
+    spawnSync('bash', [path.join(ROOT, 'scripts', 'verify-worker-image-hardening.sh'), 'img:arm64'], {
+      encoding: 'utf-8',
+      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, STUB_LOG: log, VERIFY_ATTEMPTS: '3', ...env } as unknown as NodeJS.ProcessEnv,
+    });
+  const calls = (): string[] => readFileSync(log, 'utf-8').split('\n').filter(Boolean);
+  const cleanedUp = () =>
+    calls().some((call) => /^docker rm -f easyconvert-worker-verify-redis-\d+$/.test(call)) &&
+    calls().some((call) => /^docker network rm easyconvert-worker-verify-\d+$/.test(call));
+
+  it('passes with production hardening flags and cleans up Redis and network', () => {
+    const result = runVerify();
+
+    expect(result.status, result.stderr).toBe(0);
+    const workerRun = calls().find((call) => call.startsWith('docker run') && call.includes('/verify.sh'));
+    expect(workerRun).toContain('--read-only');
+    expect(workerRun).toContain('--cap-drop ALL');
+    expect(workerRun).toContain('--user 10001:10001');
+    expect(workerRun).toContain('--security-opt no-new-privileges:true');
+    expect(workerRun).toContain('seccomp=');
+    expect(workerRun).toContain('/tmp:rw,noexec,nosuid,nodev,size=1g,uid=10001,gid=10001,mode=0750');
+    expect(workerRun).toContain('VERIFY_REDIS_HOST=172.30.0.2');
+    expect(workerRun).toContain('VERIFY_LIBREOFFICE=1');
+    expect(cleanedUp()).toBe(true);
+  });
+
+  it('fails and cleans up Redis and network when the in-container check or Redis fails', () => {
+    expect(runVerify({ STUB_VERIFY_FAIL: '1' }).status).not.toBe(0);
+    expect(cleanedUp()).toBe(true);
+
+    writeFileSync(log, '');
+    const deadRedis = runVerify({ STUB_REDIS_DEAD: '1' });
+    expect(deadRedis.status).not.toBe(0);
+    expect(deadRedis.stderr).toContain('redis log');
+    expect(cleanedUp()).toBe(true);
+  });
+
+  it.each(['0', 'many'])('refuses invalid VERIFY_ATTEMPTS %j before calling docker', (attempts) => {
+    const result = runVerify({ VERIFY_ATTEMPTS: attempts });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('VERIFY_ATTEMPTS must be a whole number');
+    expect(calls()).toEqual([]);
+  });
+
+  it('refuses invalid VERIFY_LIBREOFFICE values before calling docker', () => {
+    const result = runVerify({ VERIFY_LIBREOFFICE: 'yes' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('VERIFY_LIBREOFFICE must be 0 or 1');
+    expect(calls()).toEqual([]);
   });
 });

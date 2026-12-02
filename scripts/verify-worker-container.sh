@@ -28,6 +28,7 @@
 #  14. website capture (`/usr/local/lib/easyconvert/capture-website.py`) runs inside a relay-only network namespace (`unshare -r -n`) and Landlock
 #      confinement (`pid-init --confine --require`): direct host-loopback and link-local TCP sockets fail in the netns while an `http://` page (with
 #      a refused `169.254.169.254` subresource) renders to PDF, PNG and JPEG over the `AF_UNIX` gate relay on Debian Qt WebEngine
+#  15. sharp (worker custom libvips PNG->WebP), FFmpeg + ffprobe (WAV->MP3), and LibRaw (dcraw_emu and dcraw_emu_he) execute inside the sandbox
 #
 # The sandbox is entered with the same `unshare -r -n` and `prlimit --as` the worker uses
 # (src/lib/security/process-sandbox.ts); this script does not load the worker's own code.
@@ -840,6 +841,75 @@ print(host_res, meta_res, dir_res, unlink_res, unix_res)
   wait "$capture_gate_pid" 2>/dev/null
   capture_gate_pid=""
 fi
+
+# --- 15. sharp (worker libvips), FFmpeg, and LibRaw inside the sandbox --------------------------------
+if [ ! -d "$APP_DIR/node_modules/sharp" ]; then
+  fail "sharp is not installed under $APP_DIR/node_modules/sharp"
+else
+  sharp_out="$(env HOME="$work_dir" TMPDIR="$work_dir" NODE_PATH="$APP_DIR/node_modules" MALLOC_ARENA_MAX=2 VIPS_CONCURRENCY=1 sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" \
+    node -e '
+      const fs = require("node:fs");
+      const sharp = require("sharp");
+      (async () => {
+        const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 24, g: 112, b: 200 } } }).png().toBuffer();
+        const webp = await sharp(png).webp({ quality: 80 }).toBuffer();
+        if (webp.subarray(0, 4).toString("ascii") !== "RIFF" || webp.subarray(8, 12).toString("ascii") !== "WEBP") {
+          throw new Error("unexpected WebP header");
+        }
+        fs.writeFileSync(process.argv[1], webp);
+        process.stdout.write(String((sharp.versions && sharp.versions.vips) || "unknown"));
+      })().catch((err) => { console.error(err); process.exit(1); });
+    ' "$work_dir/sharp-check.webp" 2>"$work_dir/sharp.err")"
+  sharp_rc=$?
+  if [ "$sharp_rc" -eq 0 ] && [ -s "$work_dir/sharp-check.webp" ]; then
+    pass "sharp (libvips $sharp_out) converted PNG to WebP inside the sandbox"
+  else
+    fail "sharp did not convert PNG to WebP inside the sandbox: $(head -c 300 "$work_dir/sharp.err" 2>/dev/null)"
+  fi
+fi
+
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  fail "ffmpeg or ffprobe is not installed"
+else
+  node -e '
+    const fs = require("node:fs");
+    const samples = 800;
+    const pcmBytes = samples * 2;
+    const wav = Buffer.alloc(44 + pcmBytes);
+    wav.write("RIFF", 0, "ascii");
+    wav.writeUInt32LE(36 + pcmBytes, 4);
+    wav.write("WAVEfmt ", 8, "ascii");
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24);
+    wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36, "ascii");
+    wav.writeUInt32LE(pcmBytes, 40);
+    fs.writeFileSync(process.argv[1], wav);
+  ' "$work_dir/ffmpeg-in.wav"
+  if sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" ffmpeg -nostdin -hide_banner -loglevel error -y -threads 1 -f wav -i "$work_dir/ffmpeg-in.wav" -codec:a libmp3lame -b:a 128k "$work_dir/ffmpeg-out.mp3" 2>"$work_dir/ffmpeg.err" \
+    && sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" ffprobe -v error -show_entries format=format_name -of default=nw=1:nk=1 "$work_dir/ffmpeg-out.mp3" 2>>"$work_dir/ffmpeg.err" | grep -q 'mp3'; then
+    pass "ffmpeg encoded WAV to MP3 and ffprobe verified it inside the sandbox"
+  else
+    fail "ffmpeg did not encode WAV to MP3 inside the sandbox: $(head -c 300 "$work_dir/ffmpeg.err" 2>/dev/null)"
+  fi
+fi
+
+for raw_tool in dcraw_emu dcraw_emu_he; do
+  if ! command -v "$raw_tool" >/dev/null 2>&1; then
+    fail "$raw_tool is not installed"
+  else
+    raw_out="$(sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" "$raw_tool" 2>&1 || true)"
+    if printf '%s' "$raw_out" | grep -q 'almost complete dcraw emulator'; then
+      pass "$raw_tool started and linked cleanly inside the sandbox"
+    else
+      fail "$raw_tool failed inside the sandbox: $(printf '%s' "$raw_out" | tr '\n' ' ' | head -c 300)"
+    fi
+  fi
+done
 
 if [ "$failures" -eq 0 ]; then
   printf 'All worker container checks passed.\n'

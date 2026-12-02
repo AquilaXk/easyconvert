@@ -130,6 +130,13 @@ jobs:
           tags: |
             ${{ env.WEB_REPO }}:sha-${{ github.sha }}
 
+      # Lift Ubuntu's unprivileged user-namespace AppArmor gate so the container hardening script can spawn `unshare -r -n` on arm64.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       # The worker image as production runs it, next to a Redis: it must pass its healthcheck, report that it listens for jobs and end
       # with status 0 on SIGTERM. Until a worker was started here, only the web image was, and a worker that could not start was
       # promoted all the same (policy entry 243).
@@ -137,6 +144,23 @@ jobs:
         env:
           WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
         run: bash scripts/boot-worker-image.sh "$WORKER_REPO@$WORKER_DIGEST"
+
+      # Verify Linux arm64 worker hardening (seccomp, Landlock, unprivileged net/pid isolation, sharp-libvips, FFmpeg, LibRaw, OCR, capture).
+      - name: Verify the hardened arm64 worker image
+        shell: bash
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-worker-image-hardening.sh "$WORKER_REPO@$WORKER_DIGEST" | tee "$RUNNER_TEMP/verify-worker-arm64.log"
+
+      - name: Publish the arm64 worker verification output
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/verify-worker-arm64.log" ]; then
+            { echo '### Worker arm64 hardening verification'; echo '```'; cat "$RUNNER_TEMP/verify-worker-arm64.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # The production container flags of docker-compose.prod.yml: read-only root, no capabilities, uid 10001, no new privileges,
       # the seccomp profile and noexec scratch. v0.7.0 passed a plain start and failed only under these flags (entry 141).
