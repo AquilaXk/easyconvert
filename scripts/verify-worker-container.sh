@@ -846,7 +846,8 @@ fi
 if [ ! -d "$APP_DIR/node_modules/sharp" ]; then
   fail "sharp is not installed under $APP_DIR/node_modules/sharp"
 else
-  sharp_out="$(env HOME="$work_dir" TMPDIR="$work_dir" NODE_PATH="$APP_DIR/node_modules" MALLOC_ARENA_MAX=2 VIPS_CONCURRENCY=1 sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" \
+  sharp_out="$(sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" \
+    env HOME="$work_dir" TMPDIR="$work_dir" NODE_PATH="$APP_DIR/node_modules" MALLOC_ARENA_MAX=2 VIPS_CONCURRENCY=1 \
     node -e '
       const fs = require("node:fs");
       const sharp = require("sharp");

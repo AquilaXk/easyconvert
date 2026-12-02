@@ -331,4 +331,9 @@ describe('scripts/verify-worker-container.sh', () => {
     expect(script).toMatch(/failures=\$\(\(failures \+ 1\)\)/);
     expect(script).toMatch(/exit 1\s*$/);
   });
+
+  it('invokes env inside the sandboxed helper rather than passing the bash function name to external env', () => {
+    expect(script).not.toMatch(/\benv\b[^\n]*\bsandboxed(?:_as)?\b/);
+    expect(script).toMatch(/sandboxed timeout "\$CONVERSION_TIMEOUT_SECONDS" \\\n\s+env HOME="\$work_dir"/);
+  });
 });
