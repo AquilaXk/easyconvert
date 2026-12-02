@@ -7,11 +7,21 @@ import {
   SecretEncryptionKeyMissingError,
   decryptSecret,
   encryptSecret,
+  getDecryptionCandidateKeys,
   needsSecretReencryption,
   reencryptSecretIfNeeded,
 } from '../src/lib/api-keys/secret-encryption';
+import {
+  decryptWebhookSecret,
+  encryptWebhookSecret,
+  getWebhookKek,
+} from '../src/lib/api-keys/webhook-secret-store';
 import { KeyStore } from '../src/lib/api-keys/key-store';
-import { CredentialsVault, VaultKeyMissingError } from '../src/lib/storage/credentials-vault';
+import {
+  CredentialsVault,
+  VaultKeyMissingError,
+  getVaultDecryptionCandidateKeys,
+} from '../src/lib/storage/credentials-vault';
 import { signJwt, verifyJwt } from '../src/lib/auth/jwt';
 import { userStore } from '../src/lib/auth/user-store';
 
@@ -276,5 +286,124 @@ describe('JWT_SECRET and JWT_SECRET_PREVIOUS treat surrounding whitespace the sa
     vi.stubEnv('JWT_SECRET', newSecret);
     vi.stubEnv('JWT_SECRET_PREVIOUS', paddedOld);
     expect(verifyJwt(token)?.sub).toBe('u_pad');
+  });
+});
+
+describe('AES-256-GCM IV and authentication tag length pinning', () => {
+  beforeEach(() => {
+    clearKeyEnv();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('KEY_ENCRYPTION_KEY', NEW_KEK);
+    vi.stubEnv('WEBHOOK_SECRET_KEK', NEW_KEK);
+    vi.stubEnv('STORAGE_VAULT_KEY', NEW_VAULT_KEY);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  function sealWithRawParams(
+    key: Buffer,
+    ivBytes: number,
+    tagBytes: number,
+    plainText: string,
+    aad?: string
+  ): { ivB64: string; tagB64: string; encB64: string } {
+    const iv = crypto.randomBytes(ivBytes);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: tagBytes });
+    if (aad !== undefined) {
+      cipher.setAAD(Buffer.from(aad, 'utf8'));
+    }
+    const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+    return {
+      ivB64: iv.toString('base64'),
+      tagB64: cipher.getAuthTag().toString('base64'),
+      encB64: encrypted.toString('base64'),
+    };
+  }
+
+  it('rejects cryptographically valid truncated tags and non-12-byte IVs in secret-encryption', () => {
+    const key = getDecryptionCandidateKeys()[0];
+    const truncated4 = sealWithRawParams(key, 12, 4, PLAIN, 'aad-1');
+    const truncated12 = sealWithRawParams(key, 12, 12, PLAIN);
+    const shortIv = sealWithRawParams(key, 8, 16, PLAIN);
+    const longIv = sealWithRawParams(key, 16, 16, PLAIN, 'aad-1');
+
+    expect(() =>
+      decryptSecret(`enc:v2:${truncated4.ivB64}:${truncated4.tagB64}:${truncated4.encB64}`, 'aad-1')
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptSecret(`enc:v1:${truncated12.ivB64}:${truncated12.tagB64}:${truncated12.encB64}`)
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptSecret(`enc:v1:${shortIv.ivB64}:${shortIv.tagB64}:${shortIv.encB64}`)
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptSecret(`enc:v2:${longIv.ivB64}:${longIv.tagB64}:${longIv.encB64}`, 'aad-1')
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+
+    const valid = encryptSecret(PLAIN, 'aad-1');
+    expect(decryptSecret(valid, 'aad-1')).toBe(PLAIN);
+  });
+
+  it('rejects cryptographically valid truncated tags and non-12-byte IVs in webhook-secret-store', () => {
+    const key = getWebhookKek();
+    const truncated4 = sealWithRawParams(key, 12, 4, PLAIN, 'wh-aad');
+    const truncated8 = sealWithRawParams(key, 12, 8, PLAIN);
+    const shortIv = sealWithRawParams(key, 8, 16, PLAIN);
+    const longIv = sealWithRawParams(key, 16, 16, PLAIN, 'wh-aad');
+
+    expect(() =>
+      decryptWebhookSecret(`enc:wh:v2:${truncated4.ivB64}:${truncated4.tagB64}:${truncated4.encB64}`, 'wh-aad')
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptWebhookSecret(`enc:wh:v1:${truncated8.ivB64}:${truncated8.tagB64}:${truncated8.encB64}`)
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptWebhookSecret(`enc:wh:v1:${shortIv.ivB64}:${shortIv.tagB64}:${shortIv.encB64}`)
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+    expect(() =>
+      decryptWebhookSecret(`enc:wh:v2:${longIv.ivB64}:${longIv.tagB64}:${longIv.encB64}`, 'wh-aad')
+    ).toThrow(/Invalid AES-GCM IV or authentication tag length/);
+
+    const valid = encryptWebhookSecret(PLAIN, 'wh-aad');
+    expect(decryptWebhookSecret(valid, 'wh-aad')).toBe(PLAIN);
+  });
+
+  it('rejects cryptographically valid truncated tags and non-12-byte IVs in credentials-vault', async () => {
+    const creds = {
+      type: 's3' as const,
+      bucket: 'b',
+      accessKeyId: 'AKIA1234567890123456',
+      secretAccessKey: 'secret-access-key-0123456789abcdef',
+    };
+    const vault = new CredentialsVault();
+    const ref = await vault.store('user_gcm', creds);
+    const store = (vault as unknown as { inMemoryStore: Map<string, Record<string, string>> }).inMemoryStore;
+    const envelope = store.get(ref)!;
+    const key = getVaultDecryptionCandidateKeys()[0];
+    const payload = JSON.stringify(creds);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    for (const [ivBytes, tagBytes] of [
+      [12, 4],
+      [12, 12],
+      [8, 16],
+      [16, 16],
+    ] as const) {
+      const forged = sealWithRawParams(key, ivBytes, tagBytes, payload, envelope.id);
+      store.set(ref, {
+        ...envelope,
+        iv: forged.ivB64,
+        tag: forged.tagB64,
+        encryptedData: forged.encB64,
+      });
+      await expect(vault.get(ref, 'user_gcm')).rejects.toThrow(/Decryption failed or authentication tag mismatch/);
+    }
+    expect(consoleError).toHaveBeenCalled();
+
+    store.set(ref, envelope);
+    expect(await vault.get(ref, 'user_gcm')).toEqual(creds);
   });
 });

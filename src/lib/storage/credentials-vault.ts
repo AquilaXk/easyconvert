@@ -284,6 +284,9 @@ export function getVaultDecryptionCandidateKeys(): Buffer[] {
   return buildVaultDecryptionCandidates().keys;
 }
 
+const GCM_IV_BYTES = 12;
+const GCM_AUTH_TAG_BYTES = 16;
+
 function decryptEnvelopeWithCandidateKeys(envelope: StoredCredentialEnvelope): {
   credentials: CustomerStorageCredentials;
   sealedWithCurrentKey: boolean;
@@ -291,12 +294,17 @@ function decryptEnvelopeWithCandidateKeys(envelope: StoredCredentialEnvelope): {
   const iv = Buffer.from(envelope.iv, 'base64');
   const tag = Buffer.from(envelope.tag, 'base64');
   const encryptedData = Buffer.from(envelope.encryptedData, 'base64');
+  if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_AUTH_TAG_BYTES) {
+    throw new Error('[CredentialsVault] Invalid AES-GCM IV or authentication tag length.');
+  }
   const { keys: candidateKeys, hasSealingKey } = buildVaultDecryptionCandidates();
   let lastError: unknown;
 
   for (let i = 0; i < candidateKeys.length; i++) {
     try {
-      const decipher = crypto.createDecipheriv('aes-256-gcm', candidateKeys[i], iv);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', candidateKeys[i], iv, {
+        authTagLength: GCM_AUTH_TAG_BYTES,
+      });
       decipher.setAAD(Buffer.from(envelope.id, 'utf-8'));
       decipher.setAuthTag(tag);
 
@@ -354,9 +362,11 @@ export class CredentialsVault {
     const id = `cred_${crypto.randomBytes(16).toString('hex')}`;
     const plainText = JSON.stringify(credentials);
     const masterKey = getVaultMasterKey();
-    const iv = crypto.randomBytes(12);
+    const iv = crypto.randomBytes(GCM_IV_BYTES);
 
-    const cipher = crypto.createCipheriv('aes-256-gcm', masterKey, iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', masterKey, iv, {
+      authTagLength: GCM_AUTH_TAG_BYTES,
+    });
     cipher.setAAD(Buffer.from(id, 'utf-8'));
 
     const encrypted = Buffer.concat([cipher.update(plainText, 'utf-8'), cipher.final()]);
@@ -527,8 +537,10 @@ export class CredentialsVault {
     const { credentials, sealedWithCurrentKey } = decryptEnvelopeWithCandidateKeys(envelope);
     if (sealedWithCurrentKey) return false;
 
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', masterKey, iv);
+    const iv = crypto.randomBytes(GCM_IV_BYTES);
+    const cipher = crypto.createCipheriv('aes-256-gcm', masterKey, iv, {
+      authTagLength: GCM_AUTH_TAG_BYTES,
+    });
     cipher.setAAD(Buffer.from(envelope.id, 'utf-8'));
     const encrypted = Buffer.concat([cipher.update(JSON.stringify(credentials), 'utf-8'), cipher.final()]);
     const tag = cipher.getAuthTag();

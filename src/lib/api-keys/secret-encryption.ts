@@ -4,6 +4,8 @@ import { MIN_PRODUCTION_SEALING_KEY_LENGTH, secretForms } from '../security/secr
 const ENCRYPTION_PREFIX = 'enc:v1:';
 const ENCRYPTION_PREFIX_V2 = 'enc:v2:';
 const DEV_SECRET_KEY_SALT = 'easyconvert-dev-secret-key-salt';
+const GCM_IV_BYTES = 12;
+const GCM_AUTH_TAG_BYTES = 16;
 
 function deriveKey(secret: string): Buffer {
   return crypto.createHash('sha256').update(secret).digest();
@@ -127,12 +129,17 @@ function decryptWithCandidateKeys(cipherText: string, aad?: string): {
   const iv = Buffer.from(ivB64, 'base64');
   const tag = Buffer.from(tagB64, 'base64');
   const enc = Buffer.from(encB64, 'base64');
+  if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_AUTH_TAG_BYTES) {
+    throw new Error('[SecretEncryption] Invalid AES-GCM IV or authentication tag length.');
+  }
 
   const { candidateKeys, hasSealingKey } = getKeyMaterial();
   let lastError: unknown;
   for (let i = 0; i < candidateKeys.length; i++) {
     try {
-      const decipher = crypto.createDecipheriv('aes-256-gcm', candidateKeys[i], iv);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', candidateKeys[i], iv, {
+        authTagLength: GCM_AUTH_TAG_BYTES,
+      });
       if (isV2 && aad !== undefined) {
         decipher.setAAD(Buffer.from(aad, 'utf8'));
       }
@@ -156,8 +163,10 @@ export function encryptSecret(plainText: string | undefined, aad?: string): stri
   }
 
   const key = getEncryptionKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const iv = crypto.randomBytes(GCM_IV_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, {
+    authTagLength: GCM_AUTH_TAG_BYTES,
+  });
   if (aad !== undefined) {
     cipher.setAAD(Buffer.from(aad, 'utf8'));
   }

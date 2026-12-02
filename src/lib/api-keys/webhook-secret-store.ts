@@ -91,6 +91,8 @@ export interface WebhookSecretStore {
 
 const ENCRYPTION_PREFIX = 'enc:wh:v1:';
 const ENCRYPTION_PREFIX_V2 = 'enc:wh:v2:';
+const GCM_IV_BYTES = 12;
+const GCM_AUTH_TAG_BYTES = 16;
 let kekWarningEmitted = false;
 
 function hasWebhookEncryptedPrefix(value: string): boolean {
@@ -125,8 +127,10 @@ export function encryptWebhookSecret(plainSecret: string, aad?: string): string 
     return plainSecret;
   }
   const key = getWebhookKek();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const iv = crypto.randomBytes(GCM_IV_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, {
+    authTagLength: GCM_AUTH_TAG_BYTES,
+  });
   if (aad !== undefined) {
     cipher.setAAD(Buffer.from(aad, 'utf8'));
   }
@@ -160,8 +164,13 @@ export function decryptWebhookSecret(cipherText: string, aad?: string): string {
   const iv = Buffer.from(ivB64, 'base64');
   const tag = Buffer.from(tagB64, 'base64');
   const enc = Buffer.from(encB64, 'base64');
+  if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_AUTH_TAG_BYTES) {
+    throw new Error('[WebhookSecretStore] Invalid AES-GCM IV or authentication tag length.');
+  }
 
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, {
+    authTagLength: GCM_AUTH_TAG_BYTES,
+  });
   if (isV2 && aad !== undefined) {
     decipher.setAAD(Buffer.from(aad, 'utf8'));
   }
