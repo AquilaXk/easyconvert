@@ -49,7 +49,7 @@ const { default: QueueItemRow } = await import('../src/components/workbench/Queu
 const { default: ConversionQueue } = await import('../src/components/ConversionQueue');
 const { buildQueuedFileItem, buildUniqueArchiveName, useClientQueue } = await import('../src/hooks/useClientQueue');
 const { streamZipReadable } = await import('../src/lib/archive/streaming-zip');
-const { sanitizeDownloadLeafFilename } = await import('../src/lib/download-filename');
+const { sanitizeDownloadLeafFilename, resolveCompletedDownloadFilename } = await import('../src/lib/download-filename');
 
 let container: HTMLDivElement | undefined;
 let root: Root | null = null;
@@ -944,5 +944,50 @@ describe('4. UI/UX defects: RecentCharges translations, English plurals, ?tab=us
     const zipText = new TextDecoder().decode(Buffer.concat(chunks));
     expect(zipText).toContain('a.tar.gz');
     expect(zipText).toContain('c.tar.zst');
+  });
+
+  it('applies target .jpg extension on unchanged .jpeg and .jfif downloads in QueueItemRow and ZIP bundles while keeping PHOTO.JPG intact', () => {
+    const cases: Array<{ id: string; name: string; sourceFormat: string; expectedDownload: string }> = [
+      { id: 'u-jpeg', name: 'photo.jpeg', sourceFormat: 'jpeg', expectedDownload: 'photo.jpg' },
+      { id: 'u-jfif', name: 'photo.jfif', sourceFormat: 'jfif', expectedDownload: 'photo.jpg' },
+      { id: 'u-jpg', name: 'PHOTO.JPG', sourceFormat: 'jpg', expectedDownload: 'PHOTO.JPG' },
+    ];
+
+    for (const c of cases) {
+      const completed: ConversionQueueItem = {
+        id: c.id,
+        file: new File(['x'], c.name, { type: 'image/jpeg' }),
+        name: c.name,
+        size: 1000,
+        sourceFormat: c.sourceFormat,
+        targetFormat: 'jpg',
+        status: 'completed',
+        progress: 100,
+        resultUrl: `blob:orig-${c.id}`,
+        resultSize: 1000,
+        unchanged: true,
+        options: {},
+      };
+      const host = mountDom(
+        createElement(QueueItemRow, {
+          item: completed,
+          onSelectTargetFormat: vi.fn(),
+          onOpenOptions: vi.fn(),
+          onRemove: vi.fn(),
+        }),
+        'ko'
+      );
+      const link = host.querySelector('a[download]');
+      expect(link?.getAttribute('download'), c.id).toBe(c.expectedDownload);
+    }
+
+    const used = new Set<string>();
+    const archiveEntries = [
+      { name: 'photo.jpg', sourceFormat: 'jpg', targetFormat: 'jpg', unchanged: true },
+      { name: 'photo.jpeg', sourceFormat: 'jpeg', targetFormat: 'jpg', unchanged: true },
+      { name: 'photo.jfif', sourceFormat: 'jfif', targetFormat: 'jpg', unchanged: true },
+    ].map((entry) => buildUniqueArchiveName(entry.name, entry.targetFormat, used, resolveCompletedDownloadFilename(entry)));
+
+    expect(archiveEntries).toEqual(['photo.jpg', 'photo_(1).jpg', 'photo_(2).jpg']);
   });
 });

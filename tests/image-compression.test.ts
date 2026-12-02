@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FULL_PALETTE_QUALITY, isImageCompression, paletteColorsForQuality, serverOptionsFor } from '../src/lib/image-compression';
+import { resolveCompletedDownloadFilename } from '../src/lib/download-filename';
 import { ImageOptionsSection } from '../src/components/workbench/options/ImageAndMediaOptions';
 import { renderComponent, visibleText } from './helpers/rendered-dom';
 import { resolveConversionTier } from '../src/lib/edge/tier-router';
@@ -60,25 +61,52 @@ describe('a compression that does not make the file smaller', () => {
     id: '1', file: new File([new Uint8Array(bytes)], name), name, size: bytes, sourceFormat: format, targetFormat: format, status: 'ready' as const, options: {},
   });
 
-  async function answerFor(queued: ReturnType<typeof item>, resultBytes: number) {
+  async function answerWithFilenameFor(queued: ReturnType<typeof item>, resultBytes: number) {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(resultBytes), { status: 200 })));
     const onSuccess = vi.fn();
-    await executeItemConversion(queued, { onProgress: () => undefined, onSuccess, onError: (failure) => { throw new Error(JSON.stringify(failure)); } });
-    vi.unstubAllGlobals();
-    return onSuccess.mock.calls[0];
+    const onOutputFilename = vi.fn();
+    try {
+      await executeItemConversion(queued, {
+        onProgress: () => undefined,
+        onOutputFilename,
+        onSuccess,
+        onError: (failure) => { throw new Error(JSON.stringify(failure)); },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    return {
+      success: onSuccess.mock.calls[0],
+      outputFilename: onOutputFilename.mock.calls.at(-1)?.[0] as string | undefined,
+    };
   }
 
-  it('gives the input back as it is, marked unchanged', async () => {
-    const [, size, , , , unchanged] = await answerFor(item('photo.png', 'png', 1000), 1200);
-    expect(size).toBe(1000);
-    expect(unchanged).toBe(true);
+  async function answerFor(queued: ReturnType<typeof item>, resultBytes: number) {
+    return (await answerWithFilenameFor(queued, resultBytes)).success;
+  }
+
+  it('gives the input back as it is, marked unchanged, and preserves same-format leaf names', async () => {
+    const pngRes = await answerWithFilenameFor(item('photo.png', 'png', 1000), 1200);
+    expect(pngRes.success[1]).toBe(1000);
+    expect(pngRes.success[5]).toBe(true);
+    expect(pngRes.outputFilename).toBe('photo.png');
+
+    const jpgRes = await answerWithFilenameFor(item('PHOTO.JPG', 'jpg', 1000), 1200);
+    expect(jpgRes.success[1]).toBe(1000);
+    expect(jpgRes.success[5]).toBe(true);
+    expect(jpgRes.outputFilename).toBe('PHOTO.JPG');
   });
 
-  it('gives a .jpeg input back as it is too, as the compress page of JPG names its target jpg', async () => {
-    const queued = { ...item('photo.jpeg', 'jpeg', 1000), targetFormat: 'jpg' };
-    const [, size, , , , unchanged] = await answerFor(queued, 1200);
-    expect(size).toBe(1000);
-    expect(unchanged).toBe(true);
+  it('gives a .jpeg or .jfif input back unchanged while switching the download filename to .jpg', async () => {
+    const jpegRes = await answerWithFilenameFor({ ...item('photo.jpeg', 'jpeg', 1000), targetFormat: 'jpg' }, 1200);
+    expect(jpegRes.success[1]).toBe(1000);
+    expect(jpegRes.success[5]).toBe(true);
+    expect(jpegRes.outputFilename).toBe('photo.jpg');
+
+    const jfifRes = await answerWithFilenameFor({ ...item('photo.jfif', 'jfif', 1000), targetFormat: 'jpg' }, 1200);
+    expect(jfifRes.success[1]).toBe(1000);
+    expect(jfifRes.success[5]).toBe(true);
+    expect(jfifRes.outputFilename).toBe('photo.jpg');
   });
 
   it('gives the server result when it is smaller', async () => {
@@ -106,5 +134,27 @@ describe('a compression that does not make the file smaller', () => {
     const [, size, , , , unchanged] = await answerFor(queued, 5000);
     expect(size).toBe(5000);
     expect(unchanged).toBeUndefined();
+  });
+});
+
+describe('resolveCompletedDownloadFilename', () => {
+  it('rewrites unchanged alias extensions to the target extension while keeping same-spelling filenames intact', () => {
+    expect(resolveCompletedDownloadFilename({ name: 'photo.jpeg', sourceFormat: 'jpeg', targetFormat: 'jpg', unchanged: true })).toBe('photo.jpg');
+    expect(resolveCompletedDownloadFilename({ name: 'photo.jfif', sourceFormat: 'jfif', targetFormat: 'jpg', unchanged: true })).toBe('photo.jpg');
+    expect(resolveCompletedDownloadFilename({ name: 'vacation.2026.JPEG', sourceFormat: 'jpeg', targetFormat: 'jpg', unchanged: true })).toBe('vacation.2026.jpg');
+    expect(resolveCompletedDownloadFilename({ name: 'PHOTO.JPG', sourceFormat: 'jpg', targetFormat: 'jpg', unchanged: true })).toBe('PHOTO.JPG');
+    expect(resolveCompletedDownloadFilename({ name: 'compact.pdf', sourceFormat: 'pdf', targetFormat: 'pdf', unchanged: true })).toBe('compact.pdf');
+  });
+
+  it('preserves compound archive base names and sanitized server filenames when output changed', () => {
+    expect(resolveCompletedDownloadFilename({ name: 'archive.tar.gz', sourceFormat: 'tar.gz', targetFormat: 'zip', unchanged: false })).toBe('archive.zip');
+    expect(resolveCompletedDownloadFilename({ name: 'deck.pdf', sourceFormat: 'pdf', targetFormat: 'jpg', resultFilename: 'deck.zip', unchanged: false })).toBe('deck.zip');
+  });
+
+  it('sanitizes traversal, control bytes, dot segments, and dotfiles', () => {
+    expect(resolveCompletedDownloadFilename({ name: '../../etc\0/photo.jpeg', sourceFormat: 'jpeg', targetFormat: 'jpg', unchanged: true })).toBe('photo.jpg');
+    expect(resolveCompletedDownloadFilename({ name: 'photo.png', sourceFormat: 'png', targetFormat: 'jpg', resultFilename: '../evil\n.zip', unchanged: false })).toBe('evil.zip');
+    expect(resolveCompletedDownloadFilename({ name: 'doc.pdf', sourceFormat: 'pdf', targetFormat: 'jpg', resultFilename: '..', unchanged: false })).toBe('doc.jpg');
+    expect(resolveCompletedDownloadFilename({ name: '.jpeg', sourceFormat: 'jpeg', targetFormat: 'jpg', unchanged: true })).toBe('.jpeg.jpg');
   });
 });

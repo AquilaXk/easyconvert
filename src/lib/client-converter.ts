@@ -28,6 +28,7 @@ import { executeServerlessCloudFallback } from './edge/pipelines/fallback-pipeli
 import { executeResumableCloudConversion, type ResumableStage } from './edge/pipelines/resumable-cloud-pipeline';
 import { needsUploadInParts } from './plan-limits';
 import { isPlainCompression, serverOptionsFor } from './image-compression';
+import { resolveCompletedDownloadFilename } from './download-filename';
 import {
   executeWebGpuCompute,
   isWebGpuComputeSupported,
@@ -647,7 +648,13 @@ function answerOfCompression(
 ): { url: string; size: number; unchanged?: true; filename?: string } {
   if (!isPlainCompression(item.sourceFormat, item.targetFormat, item.options) || cloudRes.size < item.file.size) return cloudRes;
   if (cloudRes.url.startsWith('blob:')) URL.revokeObjectURL(cloudRes.url);
-  return { url: URL.createObjectURL(item.file), size: item.file.size, unchanged: true };
+  const filename = resolveCompletedDownloadFilename({
+    name: item.name,
+    sourceFormat: item.sourceFormat,
+    targetFormat: item.targetFormat,
+    unchanged: true,
+  });
+  return { url: URL.createObjectURL(item.file), size: item.file.size, unchanged: true, filename };
 }
 
 /**

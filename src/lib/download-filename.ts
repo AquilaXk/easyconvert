@@ -25,3 +25,35 @@ export function extractDownloadExtension(filename: string): string | undefined {
   const single = /\.([^/.]+)$/.exec(filename);
   return single ? single[1].toLowerCase() : undefined;
 }
+
+export interface CompletedDownloadItem {
+  name: string;
+  sourceFormat: string;
+  targetFormat: string;
+  resultFilename?: string;
+  unchanged?: boolean;
+}
+
+/**
+ * Resolves the completed download filename for a queue item.
+ * Unchanged outputs keep the original leaf filename only when source and target share the same format spelling,
+ * and otherwise apply the target extension (docs/policy-decisions.md, entry 490).
+ */
+export function resolveCompletedDownloadFilename(item: CompletedDownloadItem): string {
+  const safeName = sanitizeDownloadLeafFilename(item.name) ?? 'file';
+  if (item.unchanged) {
+    if (item.sourceFormat.toLowerCase() === item.targetFormat.toLowerCase()) {
+      return safeName;
+    }
+  } else {
+    const safeResult = sanitizeDownloadLeafFilename(item.resultFilename);
+    if (safeResult) return safeResult;
+  }
+  const ext = extractDownloadExtension(safeName);
+  const baseName =
+    ext && safeName.length > ext.length + 1
+      ? safeName.slice(0, safeName.length - ext.length - 1)
+      : safeName;
+  const cleanTarget = item.targetFormat.toLowerCase().replace(/^\./, '').trim();
+  return cleanTarget ? `${baseName}.${cleanTarget}` : safeName;
+}

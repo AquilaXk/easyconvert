@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
 import { materializeZipStreamUrl, triggerAnchorDownload } from '@/lib/download-blob';
-import { extractDownloadExtension, sanitizeDownloadLeafFilename } from '@/lib/download-filename';
+import { extractDownloadExtension, resolveCompletedDownloadFilename, sanitizeDownloadLeafFilename } from '@/lib/download-filename';
 import { ConversionQueueItem, ConversionOptions } from '@/lib/types';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
@@ -202,7 +202,7 @@ async function prepareServerBundleDownload(
       archiveName,
       files: readyItems.map((item, idx) => ({
         key: serverKeys[idx]!,
-        name: buildUniqueArchiveName(item.name, item.targetFormat, used, item.unchanged ? item.name : item.resultFilename),
+        name: buildUniqueArchiveName(item.name, item.targetFormat, used, resolveCompletedDownloadFilename(item)),
       })),
     }),
   });
@@ -265,7 +265,7 @@ async function downloadCompletedBundle(items: ConversionQueueItem[], prefix: str
     try {
       for (; nextYieldIndex < fetched.length; nextYieldIndex++) {
         const { item, res } = fetched[nextYieldIndex];
-        const name = buildUniqueArchiveName(item.name, item.targetFormat, used, item.unchanged ? item.name : item.resultFilename);
+        const name = buildUniqueArchiveName(item.name, item.targetFormat, used, resolveCompletedDownloadFilename(item));
         if (res.body) {
           yield { name, data: res.body };
         } else {

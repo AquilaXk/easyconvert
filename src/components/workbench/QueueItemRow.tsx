@@ -6,6 +6,7 @@ import { ArrowRight, ChevronDown, Download, Sliders, X } from 'lucide-react';
 import type { ConversionFailure } from '@/lib/conversion-failure';
 import { ConversionQueueItem } from '@/lib/types';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
+import { resolveCompletedDownloadFilename } from '@/lib/download-filename';
 import { maxFileBytes } from '@/lib/plan-limits';
 import { useViewerPlan } from '@/hooks/useViewerPlan';
 import { useFileTooLargeMessage, useFormatBytes } from '../i18n/format';
@@ -96,7 +97,6 @@ function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem
   const formatBytes = useFormatBytes();
   if (isBusy) return <RowProgress item={item} />;
   if (item.status === 'completed') {
-    const baseName = item.name.replace(/\.[^/.]+$/, '') || item.name;
     return (
       <div className="flex items-center gap-2.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success"><span aria-hidden="true" className="size-1.5 rounded-full bg-success" />{t('done')}</span>
@@ -105,7 +105,7 @@ function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem
         {item.resultUrl && (
           <a
             href={item.resultUrl}
-            download={item.unchanged ? item.name : (item.resultFilename ?? `${baseName}.${item.targetFormat}`)}
+            download={resolveCompletedDownloadFilename(item)}
             className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-9 px-4 rounded-xs text-sm font-medium"
           >
             <Download aria-hidden="true" className="size-4" /><span>{t('download')}</span>
