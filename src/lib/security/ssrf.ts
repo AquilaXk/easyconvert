@@ -140,8 +140,12 @@ export function isPrivateOrRestrictedHost(hostname: string): boolean {
     return true;
   }
 
+  if (clean.includes('%')) {
+    return true;
+  }
+
   const ipType = net.isIP(clean);
-  if (ipType !== 0) {
+  if (ipType !== 0 || clean.includes(':')) {
     return isBlockedIp(clean);
   }
   // A host made only of numbers (decimal, octal or hex, with up to three dots) is an IPv4 address in the forms inet_aton

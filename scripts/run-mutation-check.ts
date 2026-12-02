@@ -6,7 +6,7 @@
  * files are never modified on disk. Fails closed (exit code 1) if baseline tests fail or if the
  * kill rate falls below a target's configured floor.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -185,7 +185,8 @@ function writeOverlayConfig(
         `    name: 'easyconvert-mutant-overlay',`,
         `    enforce: 'pre',`,
         `    load(id) {`,
-        `      const clean = id.split('?')[0];`,
+        `      let clean = id.split('?')[0];`,
+        `      try { clean = fs.realpathSync(clean); } catch {}`,
         `      if (clean === ${JSON.stringify(overlay.targetAbs)}) return fs.readFileSync(${JSON.stringify(overlay.mutantPath)}, 'utf8');`,
         `      return null;`,
         `    },`,
@@ -228,34 +229,70 @@ function writeOverlayConfig(
   return configPath;
 }
 
+function killProcessGroup(child: ChildProcess): void {
+  if (child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // Fall back to direct child kill if the process group already exited.
+    }
+  }
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    // Already exited.
+  }
+}
+
 function runVitestSubprocess(
   rootDir: string,
   testFiles: readonly string[],
   timeoutMs: number,
   configPath?: string
-): { status: number | null; timedOut: boolean; durationMs: number } {
+): Promise<{ status: number | null; timedOut: boolean; durationMs: number }> {
   const vitestBin = path.join(rootDir, VITEST_BIN_REL);
   const args = ['run', '--maxWorkers=1', '--bail', '1', '--no-file-parallelism'];
   if (configPath) args.push('--config', configPath);
   args.push(...testFiles);
 
   const startedAt = Date.now();
-  const res = spawnSync(vitestBin, args, {
-    cwd: rootDir,
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-    env: { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' },
+  return new Promise((resolve) => {
+    let timedOut = false;
+    let settled = false;
+    const child = spawn(vitestBin, args, {
+      cwd: rootDir,
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' },
+    });
+
+    const finish = (status: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status, timedOut, durationMs: Date.now() - startedAt });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child);
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.once('error', () => finish(null));
+    child.once('close', (code) => {
+      if (timedOut) killProcessGroup(child);
+      finish(code);
+    });
   });
-  const timedOut = Boolean(res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
-  return { status: res.status, timedOut, durationMs: Date.now() - startedAt };
 }
 
 /** Runs baseline verification and every collected mutant for one target without modifying tracked files. */
-export function runMutationTarget(
+export async function runMutationTarget(
   target: MutationTarget,
   options: { rootDir?: string; timeoutMs?: number; maxMutants?: number } = {}
-): MutationTargetReport {
+): Promise<MutationTargetReport> {
   const rootDir = resolveRealPath(options.rootDir ?? path.resolve(__dirname, '..'));
   const timeoutMs = options.timeoutMs ?? DEFAULT_MUTANT_TIMEOUT_MS;
   const maxMutants = options.maxMutants ?? target.maxMutants ?? DEFAULT_MAX_MUTANTS_PER_TARGET;
@@ -269,7 +306,7 @@ export function runMutationTarget(
 
   try {
     const baselineConfig = writeOverlayConfig(rootDir, overlayDir, target.testFiles);
-    const baseline = runVitestSubprocess(rootDir, resolvedTestArgs, timeoutMs * 2, baselineConfig);
+    const baseline = await runVitestSubprocess(rootDir, resolvedTestArgs, timeoutMs * 2, baselineConfig);
     if (baseline.timedOut || baseline.status !== 0) {
       return {
         target,
@@ -288,7 +325,7 @@ export function runMutationTarget(
     const configPath = writeOverlayConfig(rootDir, overlayDir, target.testFiles, { targetAbs: sourceAbs, mutantPath });
     for (const mutant of mutants) {
       fs.writeFileSync(mutantPath, applyMutant(sourceText, mutant), 'utf8');
-      const run = runVitestSubprocess(rootDir, resolvedTestArgs, timeoutMs, configPath);
+      const run = await runVitestSubprocess(rootDir, resolvedTestArgs, timeoutMs, configPath);
       const outcomeStatus: MutantOutcome['status'] = run.timedOut
         ? 'timeout'
         : run.status === 0
@@ -318,23 +355,35 @@ export function runMutationTarget(
   };
 }
 
-function parseCliTargets(argv: readonly string[]): MutationTarget[] {
-  const onlyIdx = argv.indexOf('--target');
-  if (onlyIdx < 0) return [...DEFAULT_MUTATION_TARGETS];
-  const requested = argv[onlyIdx + 1];
-  const matched = DEFAULT_MUTATION_TARGETS.filter((t) => t.sourceFile === requested);
-  if (matched.length === 0) {
-    throw new Error(`Unknown mutation target "${requested ?? ''}"`);
+export function parseCliTargets(argv: readonly string[]): MutationTarget[] {
+  if (argv.length === 0) return [...DEFAULT_MUTATION_TARGETS];
+  const requested: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg !== '--target') {
+      throw new Error(`Unknown CLI argument "${arg}"`);
+    }
+    const value = argv[i + 1];
+    if (!value || value.startsWith('--')) {
+      throw new Error('--target requires a repository-relative source path');
+    }
+    requested.push(value);
+    i += 1;
   }
+  const matched = requested.flatMap((file) => {
+    const found = DEFAULT_MUTATION_TARGETS.filter((t) => t.sourceFile === file);
+    if (found.length === 0) throw new Error(`Unknown mutation target "${file}"`);
+    return found;
+  });
   return matched;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const targets = parseCliTargets(process.argv.slice(2));
   let allPassed = true;
 
   for (const target of targets) {
-    const report = runMutationTarget(target);
+    const report = await runMutationTarget(target);
     const pct = (report.killRate * 100).toFixed(1);
     const reqPct = (target.minKillRate * 100).toFixed(1);
     const statusLabel = report.passed ? 'PASS' : 'FAIL';
@@ -358,5 +407,8 @@ function main(): void {
 }
 
 if (require.main === module) {
-  main();
+  void main().catch((err) => {
+    console.error(`[mutation] ERROR ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+  });
 }

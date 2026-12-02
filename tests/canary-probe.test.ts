@@ -319,7 +319,7 @@ describe('P2-1 automated synthetic canary probes', () => {
     expect(failRes.stderr).not.toContain(secret);
   });
 
-  it('exits 2 when public mode receives http:// without --allow-http or embedded URL credentials', async () => {
+  it('exits 2 when public mode receives http:// without --allow-http, embedded URL credentials, or an unset --api-key-env', async () => {
     const httpRes = await runCli(['--base-url', 'http://127.0.0.1:9999', '--mode', 'public']);
     expect(httpRes.code).toBe(2);
     expect(httpRes.stderr).toContain('public mode requires https:// unless --allow-http is set');
@@ -327,5 +327,64 @@ describe('P2-1 automated synthetic canary probes', () => {
     const credRes = await runCli(['--base-url', 'https://user:pass@convert.aquilaxk.site', '--mode', 'public']);
     expect(credRes.code).toBe(2);
     expect(credRes.stderr).toContain('--base-url must not include embedded credentials');
+
+    const { baseUrl } = await startCanaryServer({ internalConversionStatus: 404 });
+    const missingEnvRes = await runCli(
+      ['--base-url', baseUrl, '--mode', 'public', '--allow-http', '--retries', '1', '--api-key-env', 'MISSING_CANARY_KEY_VAR'],
+      { MISSING_CANARY_KEY_VAR: '   ' }
+    );
+    expect(missingEnvRes.code).toBe(2);
+    expect(missingEnvRes.stderr).toContain('CanaryUsageError: --api-key-env MISSING_CANARY_KEY_VAR is unset or empty');
+  });
+
+  it('wraps mid-body timeouts with the failing probe name and refuses redirects fail-closed', async () => {
+    const stallServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"status":');
+      // Leave stream open so AbortSignal.timeout fires inside readBoundedBytes.
+    });
+    servers.push(stallServer);
+    await new Promise<void>((resolve) => stallServer.listen(0, '127.0.0.1', () => resolve()));
+    const stallAddr = stallServer.address();
+    if (!stallAddr || typeof stallAddr === 'string') throw new Error('failed to bind stall server');
+
+    try {
+      const stallRes = await runCli([
+        '--base-url',
+        `http://127.0.0.1:${stallAddr.port}`,
+        '--mode',
+        'public',
+        '--allow-http',
+        '--retries',
+        '1',
+        '--timeout-ms',
+        '120',
+      ]);
+      expect(stallRes.code).toBe(1);
+      expect(stallRes.stderr).toContain('[canary] FAIL health: network/timeout error:');
+    } finally {
+      stallServer.closeAllConnections();
+    }
+
+    const redirectServer = http.createServer((_req, res) => {
+      res.writeHead(302, { location: 'https://evil.example.test/api/health' });
+      res.end();
+    });
+    servers.push(redirectServer);
+    await new Promise<void>((resolve) => redirectServer.listen(0, '127.0.0.1', () => resolve()));
+    const redirAddr = redirectServer.address();
+    if (!redirAddr || typeof redirAddr === 'string') throw new Error('failed to bind redirect server');
+
+    const redirRes = await runCli([
+      '--base-url',
+      `http://127.0.0.1:${redirAddr.port}`,
+      '--mode',
+      'public',
+      '--allow-http',
+      '--retries',
+      '1',
+    ]);
+    expect(redirRes.code).toBe(1);
+    expect(redirRes.stderr).toContain('health: expected HTTP 200, got 302');
   });
 });

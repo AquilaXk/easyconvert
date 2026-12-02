@@ -40,8 +40,15 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const IMAGE_DIGEST_PATTERN = /@sha256:[0-9a-f]{64}$/;
 const EXACT_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const FORBIDDEN_ALLOWLIST_PATTERN = /(?:^|[-/])(?:A?GPL|SSPL|BUSL|EUPL|CPAL|Commons-Clause)/i;
-const PYTHON_REQ_PIN_PATTERN = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==([^\s;\\]+)/;
-const PYTHON_HASH_PATTERN = /--hash=sha256:([0-9a-f]{64})/g;
+const PERMITTED_ALLOWLIST_LGPL = new Set(['LGPL-3.0', 'LGPL-3.0-only', 'LGPL-3.0-or-later']);
+const PERMITTED_DEV_EXCEPTION_LGPL = new Set([
+  'LGPL-2.1',
+  'LGPL-2.1-only',
+  'LGPL-2.1-or-later',
+  ...PERMITTED_ALLOWLIST_LGPL,
+]);
+const PYTHON_REQ_SPEC_PATTERN = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==([^\s;\\*]+)(?:\s*;\s*[^\\]+?)?$/;
+const PYTHON_SHA256_HASH_TOKEN = /^--hash=sha256:([0-9a-f]{64})$/;
 const PYTHON_FORBIDDEN_DIRECTIVE = /(?:^|\s)(?:-e\s|--editable\b|--index-url\b|--extra-index-url\b|--find-links\b|https?:\/\/|git\+|file:|@\s*https?:)/i;
 
 const PYTHON_REQUIREMENT_FILES = [
@@ -108,6 +115,17 @@ function parseExceptionMap(rawMap, label) {
   return parsed;
 }
 
+function findForbiddenCopyleftToken(spdxText, permittedLgpl) {
+  const tokens = spdxText.split(/[\s()]+/).filter(Boolean);
+  for (const token of tokens) {
+    if (token === 'AND' || token === 'OR' || token === 'WITH') continue;
+    if (FORBIDDEN_ALLOWLIST_PATTERN.test(token) && !permittedLgpl.has(token)) {
+      return token;
+    }
+  }
+  return null;
+}
+
 function readAllowlistPolicy(root, failures) {
   const allowPath = node_path.join(root, 'licenses.allow.json');
   const raw = readBoundedJson(allowPath, MAX_ALLOWLIST_BYTES, GuardInputError, 'allowlist');
@@ -123,12 +141,27 @@ function readAllowlistPolicy(root, failures) {
   const devAllowed = new Set();
   for (const lic of [...raw.allowed, ...devAllowedList]) {
     if (typeof lic !== 'string' || lic.trim() === '') throw new GuardInputError('allowlist licences must be non-empty strings');
-    if (FORBIDDEN_ALLOWLIST_PATTERN.test(lic) && !lic.startsWith('LGPL')) {
-      failures.push(`licenses.allow.json permits forbidden copyleft licence "${lic}"`);
+    const trimmed = lic.trim();
+    const forbidden = findForbiddenCopyleftToken(trimmed, PERMITTED_ALLOWLIST_LGPL);
+    if (forbidden !== null) {
+      failures.push(`licenses.allow.json permits forbidden copyleft licence "${trimmed}" (${forbidden})`);
     }
-    devAllowed.add(lic.trim());
+    devAllowed.add(trimmed);
+  }
+  const prodExceptions = parseExceptionMap(raw.exceptions, 'exceptions');
+  for (const [id, entry] of prodExceptions) {
+    const forbidden = findForbiddenCopyleftToken(entry.license, PERMITTED_ALLOWLIST_LGPL);
+    if (forbidden !== null) {
+      failures.push(`licenses.allow.json exception "${id}" permits forbidden copyleft licence "${entry.license}" (${forbidden})`);
+    }
   }
   const devExceptions = parseExceptionMap(raw.devExceptions, 'devExceptions');
+  for (const [id, entry] of devExceptions) {
+    const forbidden = findForbiddenCopyleftToken(entry.license, PERMITTED_DEV_EXCEPTION_LGPL);
+    if (forbidden !== null) {
+      failures.push(`licenses.allow.json devException "${id}" permits forbidden copyleft licence "${entry.license}" (${forbidden})`);
+    }
+  }
   return { devAllowed, devExceptions };
 }
 
@@ -159,8 +192,17 @@ function checkResolvedUrl(key, resolved, failures) {
     failures.push(`package-lock.json "${key}": invalid resolved URL "${resolved}"`);
     return;
   }
-  if (parsed.protocol !== 'https:' || parsed.hostname !== ALLOWED_NPM_HOST || parsed.username !== '' || parsed.password !== '') {
-    failures.push(`package-lock.json "${key}": resolved URL must use https://${ALLOWED_NPM_HOST}/ without credentials`);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== ALLOWED_NPM_HOST ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    !parsed.pathname.endsWith('.tgz')
+  ) {
+    failures.push(`package-lock.json "${key}": resolved URL must use https://${ALLOWED_NPM_HOST}/*.tgz without port, query, or credentials`);
   }
 }
 
@@ -205,6 +247,7 @@ function checkNpmLockfile(root, allowlist, failures) {
   }
   compareDependencyMaps('dependencies', rootPkg.dependencies, lockRoot.dependencies, failures);
   compareDependencyMaps('devDependencies', rootPkg.devDependencies, lockRoot.devDependencies, failures);
+  compareDependencyMaps('optionalDependencies', rootPkg.optionalDependencies, lockRoot.optionalDependencies, failures);
 
   const devPackages = new Map();
   let auditedCount = 0;
@@ -212,7 +255,10 @@ function checkNpmLockfile(root, allowlist, failures) {
   for (const [key, entry] of entries) {
     if (key === '') continue;
     if (entry === null || typeof entry !== 'object') throw new GuardInputError(`lockfile entry "${key}" is not an object`);
-    if (entry.link === true) continue;
+    if (entry.link === true) {
+      failures.push(`package-lock.json "${key}": link/workspace entries are not allowed`);
+      continue;
+    }
     if (!key.startsWith(NODE_MODULES_SEGMENT)) {
       failures.push(`package-lock.json "${key}": entry outside node_modules/ is not allowed`);
       continue;
@@ -229,7 +275,12 @@ function checkNpmLockfile(root, allowlist, failures) {
     if (entry.dev === true) {
       const id = `${name}@${entry.version}`;
       const license = typeof entry.license === 'string' && entry.license.trim() !== '' ? entry.license.trim() : null;
-      if (!devPackages.has(id)) devPackages.set(id, { id, license });
+      const existing = devPackages.get(id);
+      if (existing === undefined) {
+        devPackages.set(id, { id, license });
+      } else if (existing.license !== license) {
+        failures.push(`dev dependency ${id}: conflicting licences in package-lock.json ("${String(existing.license)}" vs "${String(license)}")`);
+      }
     }
   }
 
@@ -268,6 +319,52 @@ function joinLogicalLines(text) {
   return logical;
 }
 
+function stripInlineComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i).trim();
+    }
+  }
+  return line.trim();
+}
+
+function validatePythonRequirementLine(relPath, rawEntry, failures) {
+  const entry = stripInlineComment(rawEntry);
+  if (entry === '') return false;
+  if (PYTHON_FORBIDDEN_DIRECTIVE.test(entry)) {
+    failures.push(`${relPath}: forbidden URL, editable install, or index override in "${entry.slice(0, 80)}"`);
+    return false;
+  }
+  const hashIdx = entry.indexOf('--hash=');
+  const specPart = (hashIdx === -1 ? entry : entry.slice(0, hashIdx)).trim();
+  const pinMatch = PYTHON_REQ_SPEC_PATTERN.exec(specPart);
+  if (pinMatch === null) {
+    failures.push(`${relPath}: requirement must use exact == pin without wildcards: "${entry.slice(0, 80)}"`);
+    return false;
+  }
+  if (hashIdx === -1) {
+    failures.push(`${relPath}: ${pinMatch[1]}==${pinMatch[2]} is missing --hash=sha256:<64-hex>`);
+    return false;
+  }
+  const hashTokens = entry.slice(hashIdx).trim().split(/\s+/).filter(Boolean);
+  let allValid = true;
+  for (const token of hashTokens) {
+    if (!PYTHON_SHA256_HASH_TOKEN.test(token)) {
+      failures.push(`${relPath}: ${pinMatch[1]}==${pinMatch[2]} has invalid hash or trailing token "${token.slice(0, 80)}"`);
+      allValid = false;
+    }
+  }
+  return allValid && hashTokens.length > 0;
+}
+
 function checkPythonRequirements(root, failures) {
   let pinnedTotal = 0;
   for (const relPath of PYTHON_REQUIREMENT_FILES) {
@@ -278,21 +375,9 @@ function checkPythonRequirements(root, failures) {
       continue;
     }
     for (const entry of lines) {
-      if (PYTHON_FORBIDDEN_DIRECTIVE.test(entry)) {
-        failures.push(`${relPath}: forbidden URL, editable install, or index override in "${entry.slice(0, 80)}"`);
-        continue;
+      if (validatePythonRequirementLine(relPath, entry, failures)) {
+        pinnedTotal += 1;
       }
-      const pinMatch = PYTHON_REQ_PIN_PATTERN.exec(entry);
-      if (pinMatch === null) {
-        failures.push(`${relPath}: requirement must use exact == pin: "${entry.slice(0, 80)}"`);
-        continue;
-      }
-      const hashes = [...entry.matchAll(PYTHON_HASH_PATTERN)];
-      if (hashes.length === 0) {
-        failures.push(`${relPath}: ${pinMatch[1]}==${pinMatch[2]} is missing --hash=sha256:<64-hex>`);
-        continue;
-      }
-      pinnedTotal += 1;
     }
   }
   return pinnedTotal;
@@ -308,8 +393,12 @@ function checkCargoLockfiles(root, failures) {
       continue;
     }
     for (const block of blocks) {
-      const name = /^name = "([^"]+)"/m.exec(block)?.[1] ?? '(unknown)';
-      const version = /^version = "([^"]+)"/m.exec(block)?.[1] ?? '(unknown)';
+      const name = /^name = "([^"]+)"/m.exec(block)?.[1];
+      const version = /^version = "([^"]+)"/m.exec(block)?.[1];
+      if (!name || !version) {
+        failures.push(`${relPath}: [[package]] block is missing name or version`);
+        continue;
+      }
       const source = /^source = "([^"]+)"/m.exec(block)?.[1];
       if (source === undefined) continue;
       externalCrates += 1;
@@ -322,7 +411,42 @@ function checkCargoLockfiles(root, failures) {
       }
     }
   }
+  if (externalCrates === 0) {
+    failures.push('Cargo.lock files contain zero external crates.io packages with checksums');
+  }
   return externalCrates;
+}
+
+function unwrapQuotes(val) {
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    return val.slice(1, -1);
+  }
+  return val;
+}
+
+function extractArgRef(ref) {
+  const braced = /^\$\{([A-Z0-9_]+)\}$/.exec(ref);
+  if (braced !== null) return braced[1];
+  const bare = /^\$([A-Z0-9_]+)$/.exec(ref);
+  return bare === null ? null : bare[1];
+}
+
+function checkDockerImageRef(relPath, lineNumber, directive, imageRef, declaredStages, stageCount, pinnedArgs, failures) {
+  const lower = imageRef.toLowerCase();
+  if (directive === 'FROM' && lower === 'scratch') return 0;
+  if (declaredStages.has(lower)) return 0;
+  if (directive === 'COPY --from' && /^\d+$/.test(imageRef) && Number(imageRef) < stageCount) return 0;
+  const argName = extractArgRef(imageRef);
+  if (argName !== null) {
+    if (!pinnedArgs.has(argName)) {
+      failures.push(`${relPath}:${lineNumber}: ${directive} ${imageRef} references unpinned ARG ${argName}`);
+    }
+    return 0;
+  }
+  if (!IMAGE_DIGEST_PATTERN.test(imageRef)) {
+    failures.push(`${relPath}:${lineNumber}: ${directive} ${imageRef} must pin an @sha256:<64-hex> digest`);
+  }
+  return 1;
 }
 
 function checkDockerfilePins(root, failures) {
@@ -331,15 +455,16 @@ function checkDockerfilePins(root, failures) {
     const lines = readBoundedText(node_path.join(root, relPath), relPath).replace(/\r\n?/g, '\n').split('\n');
     const declaredStages = new Set();
     const pinnedArgs = new Set();
+    let stageCount = 0;
 
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx].trim();
       const argMatch = /^ARG\s+([A-Z0-9_]*IMAGE)=(.+)$/.exec(line);
       if (argMatch !== null) {
         const [, argName, argValRaw] = argMatch;
-        const argVal = argValRaw.trim();
-        const refMatch = /^\$\{([A-Z0-9_]+)\}$/.exec(argVal);
-        if (refMatch !== null && pinnedArgs.has(refMatch[1])) {
+        const argVal = unwrapQuotes(argValRaw.trim());
+        const refArg = extractArgRef(argVal);
+        if (refArg !== null && pinnedArgs.has(refArg)) {
           pinnedArgs.add(argName);
           continue;
         }
@@ -353,20 +478,17 @@ function checkDockerfilePins(root, failures) {
       }
 
       const fromMatch = /^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i.exec(line);
-      if (fromMatch === null) continue;
-      const [, imageRef, stageName] = fromMatch;
-      if (stageName !== undefined) declaredStages.add(stageName.toLowerCase());
-      if (imageRef.toLowerCase() === 'scratch' || declaredStages.has(imageRef.toLowerCase())) continue;
-      const argRef = /^\$\{([A-Z0-9_]+)\}$/.exec(imageRef);
-      if (argRef !== null) {
-        if (!pinnedArgs.has(argRef[1])) {
-          failures.push(`${relPath}:${idx + 1}: FROM ${imageRef} references unpinned ARG ${argRef[1]}`);
-        }
+      if (fromMatch !== null) {
+        const [, imageRef, stageName] = fromMatch;
+        checkedImages += checkDockerImageRef(relPath, idx + 1, 'FROM', imageRef, declaredStages, stageCount, pinnedArgs, failures);
+        if (stageName !== undefined) declaredStages.add(stageName.toLowerCase());
+        stageCount += 1;
         continue;
       }
-      checkedImages += 1;
-      if (!IMAGE_DIGEST_PATTERN.test(imageRef)) {
-        failures.push(`${relPath}:${idx + 1}: FROM ${imageRef} must pin an @sha256:<64-hex> digest`);
+
+      const copyFromMatch = /^COPY\b.*\s--from=(\S+)/i.exec(line);
+      if (copyFromMatch !== null) {
+        checkedImages += checkDockerImageRef(relPath, idx + 1, 'COPY --from', copyFromMatch[1], declaredStages, stageCount, pinnedArgs, failures);
       }
     }
   }

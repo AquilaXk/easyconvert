@@ -35,6 +35,7 @@ jobs:
           --retries 3
           --retry-delay-ms 15000
           --max-latency-ms 15000
+          --timeout-ms 15000
 
       - name: Read the readiness probe of production
         env:

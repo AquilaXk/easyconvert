@@ -56,17 +56,22 @@ describe('P1-3 SSRF hardening audit across IPv6 zone IDs, embedded credentials, 
     for (const zoned of [
       '2606:4700:4700::1111%lo0',
       '2606:4700:4700::1111%eth0',
+      '2606:4700:4700::1111%25lo0',
       '[2606:4700:4700::1111%1]',
       'fe80::1%eth0',
       'fe80::1%en0',
+      '[fe80::1%25lo0]',
+      '127.0.0.1%eth0',
     ]) {
       expect(isPublicAddress(zoned), zoned).toBe(false);
       expect(isBlockedIpv6(zoned), zoned).toBe(true);
       expect(isBlockedIp(zoned), zoned).toBe(true);
+      expect(isPrivateOrRestrictedHost(zoned), zoned).toBe(true);
     }
     // Unscoped global unicast remains allowed.
     expect(isPublicAddress('2606:4700:4700::1111')).toBe(true);
     expect(isBlockedIpv6('2606:4700:4700::1111')).toBe(false);
+    expect(isPrivateOrRestrictedHost('2606:4700:4700::1111')).toBe(false);
   });
 
   it('refuses octal, hex, decimal, short IPv4, CGNAT, IPv4-mapped IPv6, and trailing-dot internal hosts', () => {
@@ -81,6 +86,8 @@ describe('P1-3 SSRF hardening audit across IPv6 zone IDs, embedded credentials, 
       '::ffff:127.0.0.1',
       '::ffff:7f00:1',
       '::ffff:169.254.169.254',
+      '::ffff:0177.0.0.1',
+      '::ffff:127.1',
       '0.0.0.0',
     ]) {
       expect(isPrivateOrRestrictedHost(host), host).toBe(true);
@@ -214,17 +221,64 @@ describe('P1-3 Media client WebCodecs abort and resource-cleanup audit', () => {
       }
     );
 
+    const progressEvents: number[] = [];
     const ac = new AbortController();
-    const pending = convertWithWebCodecs(new Blob(['abc']), 'mp4', 'webm', {}, undefined, ac.signal);
+    const pending = convertWithWebCodecs(new Blob(['abc']), 'mp4', 'webm', {}, (pct) => progressEvents.push(pct), ac.signal);
     ac.abort(new Error('user aborted media job'));
 
     await expect(pending).rejects.toThrow('user aborted media job');
     expect(terminated).toBe(true);
     expect(workerHook.onmessage).toBeTypeOf('function');
-    // Late worker COMPLETED message arriving after abort must allocate zero object URLs.
+    const progressBeforeLateMessages = progressEvents.length;
+    // Late worker PROGRESS and COMPLETED messages arriving after abort must be ignored and allocate zero object URLs.
+    workerHook.onmessage?.({
+      data: { type: 'PROGRESS', jobId: capturedJobId, progress: 88 },
+    } as MessageEvent);
     workerHook.onmessage?.({
       data: { type: 'COMPLETED', jobId: capturedJobId, buffer: new ArrayBuffer(4), mimeType: 'video/webm' },
     } as MessageEvent);
+    expect(progressEvents.length).toBe(progressBeforeLateMessages);
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects immediately on AbortSignal during in-process fallback conversion without leaking blob URLs or late progress', async () => {
+    let finishSlowEncode: ((value: { buffer: ArrayBuffer; mimeType: string }) => void) | null = null;
+    let capturedProgress: ((pct: number) => void) | undefined;
+    vi.spyOn(webcodecsWorker, 'processWebCodecsConversion').mockImplementation(
+      (_req, onProgress) =>
+        new Promise((resolve) => {
+          capturedProgress = onProgress;
+          finishSlowEncode = resolve;
+        })
+    );
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:should-never-exist');
+    vi.stubGlobal('window', {});
+    vi.stubGlobal(
+      'Worker',
+      class ThrowingWorker {
+        constructor() {
+          throw new Error('Worker unavailable');
+        }
+      }
+    );
+
+    const progressEvents: number[] = [];
+    const ac = new AbortController();
+    const pending = convertWithWebCodecs(new Blob(['abc']), 'mp4', 'webm', {}, (pct) => progressEvents.push(pct), ac.signal);
+    // Let arrayBuffer() settle so processWebCodecsConversion is in flight.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(finishSlowEncode).toBeTypeOf('function');
+
+    const countBeforeAbort = progressEvents.length;
+    ac.abort(new Error('aborted during fallback encode'));
+    // Must reject immediately without waiting for finishSlowEncode to resolve.
+    await expect(pending).rejects.toThrow('aborted during fallback encode');
+
+    // Late progress and completion from the orphaned in-process promise must have zero side effects.
+    capturedProgress?.(95);
+    finishSlowEncode!({ buffer: new ArrayBuffer(8), mimeType: 'video/webm' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(progressEvents.length).toBe(countBeforeAbort);
     expect(createObjectUrlSpy).not.toHaveBeenCalled();
   });
 });

@@ -211,18 +211,20 @@ async function readBoundedBytes(response, probe, latencyMs) {
 async function timedRequest(probe, url, init, config, secret) {
   const startedAt = performance.now();
   let response;
+  let body;
   try {
     response = await fetch(url, {
       ...init,
       redirect: 'manual',
       signal: AbortSignal.timeout(config.timeoutMs),
     });
+    body = await readBoundedBytes(response, probe, Math.round(performance.now() - startedAt));
   } catch (err) {
+    if (err instanceof CanaryProbeError) throw err;
     const latencyMs = Math.round(performance.now() - startedAt);
     const detail = scrubSecret(err instanceof Error ? err.message : String(err), secret);
     throw new CanaryProbeError(probe, `network/timeout error: ${detail}`, latencyMs);
   }
-  const body = await readBoundedBytes(response, probe, Math.round(performance.now() - startedAt));
   const latencyMs = Math.round(performance.now() - startedAt);
   if (latencyMs > config.maxLatencyMs) {
     throw new CanaryProbeError(
@@ -478,7 +480,13 @@ export async function runCanaryProbes(rawOptions, env = process.env) {
     json: false,
     ...rawOptions,
   };
-  const secret = config.apiKeyEnv ? String(env[config.apiKeyEnv] ?? '').trim() : '';
+  let secret = '';
+  if (config.apiKeyEnv) {
+    secret = String(env[config.apiKeyEnv] ?? '').trim();
+    if (!secret) {
+      throw new CanaryUsageError(`--api-key-env ${config.apiKeyEnv} is unset or empty`);
+    }
+  }
   let lastError = null;
 
   for (let attempt = 1; attempt <= config.retries; attempt += 1) {

@@ -65,11 +65,13 @@ function makeLiveRouteFetch(): typeof fetch {
 }
 
 describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python metadata & parity)', () => {
-  it('builds sdk/typescript cleanly and loads identically from real CommonJS and ESM Node consumers', async () => {
+  it('builds sdk/typescript cleanly and loads identically from real CommonJS, ESM, and NodeNext TypeScript consumers', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-sdk-pkg-'));
-    const sdkCopy = path.join(scratch, 'sdk-ts');
+    const sdkCopy = path.join(scratch, 'node_modules', '@easyconvert', 'sdk');
+    fs.mkdirSync(path.dirname(sdkCopy), { recursive: true });
     fs.cpSync(TS_SDK_DIR, sdkCopy, { recursive: true });
-    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(sdkCopy, 'node_modules'));
+    fs.symlinkSync(path.join(ROOT, 'node_modules', 'openapi-fetch'), path.join(scratch, 'node_modules', 'openapi-fetch'));
+    fs.symlinkSync(path.join(ROOT, 'node_modules', '@types'), path.join(scratch, 'node_modules', '@types'));
 
     const server = http.createServer((req, res) => {
       if (req.url === '/api/v1/jobs?limit=5' && req.method === 'GET') {
@@ -85,30 +87,24 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
 
     try {
       const tscBin = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-      const esbuildBin = path.join(ROOT, 'node_modules', '.bin', 'esbuild');
-      execFileSync(tscBin, ['-p', 'tsconfig.json'], { cwd: sdkCopy, stdio: 'pipe' });
-      execFileSync(
-        esbuildBin,
-        [
-          'src/index.ts',
-          '--bundle',
-          '--format=esm',
-          '--platform=neutral',
-          '--packages=external',
-          '--outfile=dist/index.mjs',
-        ],
-        { cwd: sdkCopy, stdio: 'pipe' }
-      );
-      fs.cpSync(path.join(sdkCopy, 'src', 'generated'), path.join(sdkCopy, 'dist', 'generated'), { recursive: true });
-
-      // Verify every declared package.json entrypoint exists after build.
+      const buildEnv = {
+        ...process.env,
+        PATH: `${path.join(ROOT, 'node_modules', '.bin')}${path.delimiter}${process.env.PATH ?? ''}`,
+      };
+      // Execute the exact package.json build script so any quoting or emit regression fails the test.
       const pkg = JSON.parse(fs.readFileSync(path.join(sdkCopy, 'package.json'), 'utf8')) as {
         main: string;
         module: string;
         types: string;
         files?: string[];
+        scripts: { build: string };
         exports?: { '.': { import: { default: string; types: string }; require: { default: string; types: string } } };
       };
+      execFileSync('/bin/sh', ['-c', pkg.scripts.build], { cwd: sdkCopy, stdio: 'pipe', env: buildEnv });
+
+      // Verify package.json build script produces dist/index.d.mts and every declared entrypoint exists.
+      expect(pkg.scripts.build).toContain('dist/index.d.mts');
+      expect(pkg.exports?.['.'].import.types).toBe('./dist/index.d.mts');
       expect(pkg.files).toEqual(expect.arrayContaining(['dist']));
       for (const rel of [
         pkg.main,
@@ -125,39 +121,69 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
 
       const execFileAsync = promisify(execFile);
 
-      // Real CommonJS consumer via require().
+      // Real CommonJS package resolution through package.json conditional exports.
       const { stdout: cjsOut } = await execFileAsync(
         process.execPath,
         [
           '-e',
           `
-          const mod = require(${JSON.stringify(path.join(sdkCopy, pkg.main))});
+          const mod = require('@easyconvert/sdk');
           const client = new mod.EasyConvertClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
           client.listJobs({ limit: 5 }).then((res) => {
             console.log(JSON.stringify({ defaultMatches: mod.default === mod.EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
           });
           `,
         ],
-        { cwd: sdkCopy, encoding: 'utf8' }
+        { cwd: scratch, encoding: 'utf8' }
       );
       expect(JSON.parse(cjsOut)).toEqual({ defaultMatches: true, count: 1, id: 'pkg_job_1' });
 
-      // Real ESM consumer via import().
+      // Real ESM package resolution through package.json conditional exports.
       const { stdout: esmOut } = await execFileAsync(
         process.execPath,
         [
           '--input-type=module',
           '-e',
           `
-          import DefaultClient, { EasyConvertClient } from ${JSON.stringify(path.join(sdkCopy, pkg.module))};
+          import DefaultClient, { EasyConvertClient } from '@easyconvert/sdk';
           const client = new DefaultClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
           const res = await client.listJobs({ limit: 5 });
           console.log(JSON.stringify({ defaultMatches: DefaultClient === EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
           `,
         ],
-        { cwd: sdkCopy, encoding: 'utf8' }
+        { cwd: scratch, encoding: 'utf8' }
       );
       expect(JSON.parse(esmOut)).toEqual({ defaultMatches: true, count: 1, id: 'pkg_job_1' });
+
+      // Real TypeScript NodeNext type checking for both ESM ("type": "module") and CJS consumers (prevents masquerading-as-CJS TS2351).
+      const consumerEntry = [
+        `import DefaultClient, { EasyConvertClient, type JobDetails } from '@easyconvert/sdk';`,
+        `const a = new DefaultClient({ apiKey: 'ec_live_pkg_test' });`,
+        `const b = new EasyConvertClient({ apiKey: 'ec_live_pkg_test' });`,
+        `const job: Promise<JobDetails> = a.getJob('pkg_job_1');`,
+        `void job; void a.listJobs({ limit: 5 }); void b.cancelJob('pkg_job_1');`,
+      ].join('\n');
+      fs.writeFileSync(path.join(scratch, 'consumer.ts'), consumerEntry, 'utf8');
+      fs.writeFileSync(
+        path.join(scratch, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            target: 'ES2022',
+            strict: true,
+            esModuleInterop: true,
+            noEmit: true,
+            skipLibCheck: false,
+          },
+          include: ['consumer.ts'],
+        }),
+        'utf8'
+      );
+      for (const consumerType of ['module', 'commonjs'] as const) {
+        fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'sdk-consumer', type: consumerType }), 'utf8');
+        execFileSync(tscBin, ['-p', 'tsconfig.json'], { cwd: scratch, stdio: 'pipe' });
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(scratch, { recursive: true, force: true });

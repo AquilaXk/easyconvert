@@ -300,4 +300,84 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     expect(res.status).toBe(2);
     expect(res.stderr).toContain('GuardInputError: only lockfileVersion 3 is supported');
   });
+
+  it('closes adversarial bypasses across npm ports/links/duplicates/optionalDependencies, allowlist/exception copyleft, Python hashes/wildcards, Cargo, and Dockerfile stages', () => {
+    const dir = createFixtureWorkspace({
+      packageJson: {
+        name: 'fixture-app',
+        version: '1.0.0',
+        dependencies: { alpha: '^1.0.0' },
+        devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+        optionalDependencies: { 'opt-only': '^1.0.0' },
+      },
+      lockfile: {
+        name: 'fixture-app',
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            dependencies: { alpha: '^1.0.0' },
+            devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+          },
+          'node_modules/alpha': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org:8443/alpha/-/alpha-1.0.0.tgz',
+            integrity: VALID_SHA512,
+            license: 'MIT',
+          },
+          'node_modules/evil-link': {
+            link: true,
+            resolved: 'file:../../evil',
+          },
+          'node_modules/openapi-fetch': {
+            version: '0.17.0',
+            resolved: 'https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'MIT',
+          },
+          'node_modules/dev-helper': {
+            version: '2.0.0',
+            resolved: 'https://registry.npmjs.org/dev-helper/-/dev-helper-2.0.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'MIT',
+          },
+          'node_modules/nested/node_modules/dev-helper': {
+            version: '2.0.0',
+            resolved: 'https://registry.npmjs.org/dev-helper/-/dev-helper-2.0.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'GPL-3.0-only',
+          },
+        },
+      },
+      allowlist: {
+        allowed: ['MIT', 'Apache-2.0'],
+        exceptions: {},
+        devAllowed: ['LGPL-3.0-only OR AGPL-3.0-only'],
+        devExceptions: {
+          'openapi-fetch@0.17.0': { license: 'AGPL-3.0-only', reason: 'should be blocked' },
+        },
+      },
+      pyGenReq: `httpx2==2.* --hash=sha256:${VALID_SHA256}\n`,
+      pySharpReq: `meson==1.12.1 --hash=sha256:${VALID_SHA256} --hash=md5:deadbeef\n`,
+      vtracerCargoLock: 'version = 4\n\n[[package]]\nname = "local-only"\nversion = "0.1.0"\n',
+      dockerfileWeb: 'FROM ubuntu AS ubuntu\n',
+      dockerfileWorker: `FROM node:24@sha256:${VALID_SHA256} AS base\nCOPY --from=evil/img:latest /a /b\n`,
+    });
+
+    const res = runGuard(dir);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('root optionalDependencies.opt-only');
+    expect(res.stderr).toContain('node_modules/alpha": resolved URL must use https://registry.npmjs.org/*.tgz without port, query, or credentials');
+    expect(res.stderr).toContain('node_modules/evil-link": link/workspace entries are not allowed');
+    expect(res.stderr).toContain('dev dependency dev-helper@2.0.0: conflicting licences in package-lock.json');
+    expect(res.stderr).toContain('permits forbidden copyleft licence "LGPL-3.0-only OR AGPL-3.0-only" (AGPL-3.0-only)');
+    expect(res.stderr).toContain('devException "openapi-fetch@0.17.0" permits forbidden copyleft licence "AGPL-3.0-only"');
+    expect(res.stderr).toContain('requirement must use exact == pin without wildcards');
+    expect(res.stderr).toContain('meson==1.12.1 has invalid hash or trailing token "--hash=md5:deadbeef"');
+    expect(res.stderr).toContain('Cargo.lock files contain zero external crates.io packages with checksums');
+    expect(res.stderr).toContain('Dockerfile.web:1: FROM ubuntu must pin an @sha256:<64-hex> digest');
+    expect(res.stderr).toContain('Dockerfile.worker:2: COPY --from evil/img:latest must pin an @sha256:<64-hex> digest');
+  });
 });

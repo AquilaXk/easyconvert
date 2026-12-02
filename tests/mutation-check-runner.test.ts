@@ -6,6 +6,7 @@ import {
   applyMutant,
   collectMutants,
   DEFAULT_MUTATION_TARGETS,
+  parseCliTargets,
   runMutationTarget,
 } from '../scripts/run-mutation-check';
 
@@ -53,7 +54,7 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
     }
   });
 
-  it('kills mutants under a strong test and fails closed when a mutant survives under a weak test', () => {
+  it('kills mutants under a strong test and fails closed when a mutant survives under a weak test', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-mut-selftest-'));
     try {
       const targetSrc = path.join(scratch, 'guard.ts');
@@ -91,7 +92,7 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
       );
 
       // Strong test kills the `<= -> <` mutant.
-      const strongReport = runMutationTarget(
+      const strongReport = await runMutationTarget(
         { sourceFile: targetSrc, testFiles: [strongTest], minKillRate: 1.0, maxMutants: 4 },
         { rootDir: ROOT, timeoutMs: 20_000 }
       );
@@ -102,7 +103,7 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
       expect(strongReport.passed).toBe(true);
 
       // Weak test misses boundary 5, so the `<= -> <` mutant survives and runner fails closed.
-      const weakReport = runMutationTarget(
+      const weakReport = await runMutationTarget(
         { sourceFile: targetSrc, testFiles: [weakTest], minKillRate: 1.0, maxMutants: 4 },
         { rootDir: ROOT, timeoutMs: 20_000 }
       );
@@ -111,6 +112,70 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
       expect(weakReport.killed).toBe(0);
       expect(weakReport.survived).toBe(1);
       expect(weakReport.passed).toBe(false);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('rejects unknown CLI flags and missing --target values fail-closed', () => {
+    expect(() => parseCliTargets(['--bogus'])).toThrow(/Unknown CLI argument/);
+    expect(() => parseCliTargets(['--target'])).toThrow(/requires a repository-relative source path/);
+    expect(() => parseCliTargets(['--target', 'src/does-not-exist.ts'])).toThrow(/Unknown mutation target/);
+    expect(parseCliTargets(['--target', 'src/lib/security/own-page.ts'])).toHaveLength(1);
+  });
+
+  it('terminates the entire vitest process group when a mutant triggers an infinite loop timeout', async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-mut-timeout-'));
+    const pidFile = path.join(scratch, 'worker.pid');
+    try {
+      const targetSrc = path.join(scratch, 'loop.ts');
+      const loopTest = path.join(scratch, 'loop.test.ts');
+      fs.writeFileSync(
+        targetSrc,
+        `export function spinIfMutated(): boolean {\n  let stop = true;\n  while (!stop) {}\n  return stop;\n}\n`,
+        'utf8'
+      );
+      fs.writeFileSync(
+        loopTest,
+        [
+          `import fs from 'node:fs';`,
+          `import { expect, it } from 'vitest';`,
+          `import { spinIfMutated } from ${JSON.stringify(targetSrc)};`,
+          `it('stops cleanly on baseline and spins if mutated', () => {`,
+          `  fs.appendFileSync(${JSON.stringify(pidFile)}, process.pid + '\\n', 'utf8');`,
+          `  expect(spinIfMutated()).toBe(true);`,
+          `});`,
+        ].join('\n'),
+        'utf8'
+      );
+
+      const report = await runMutationTarget(
+        { sourceFile: targetSrc, testFiles: [loopTest], minKillRate: 1.0, maxMutants: 1 },
+        { rootDir: ROOT, timeoutMs: 3_000 }
+      );
+      expect(report.baselinePassed).toBe(true);
+      expect(report.total).toBe(1);
+      expect(report.timedOut).toBe(1);
+      expect(report.passed).toBe(true);
+
+      // Give the kernel a short slice to finish reaping the killed process group, then confirm the mutated worker PID is gone.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const pids = fs
+        .readFileSync(pidFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => Number(line.trim()))
+        .filter((pid) => Number.isInteger(pid) && pid > 0);
+      expect(pids).toHaveLength(2);
+      const mutatedWorkerPid = pids[1];
+      let alive = false;
+      try {
+        process.kill(mutatedWorkerPid, 0);
+        alive = true;
+      } catch {
+        alive = false;
+      }
+      expect(alive).toBe(false);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

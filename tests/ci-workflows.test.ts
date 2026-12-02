@@ -908,7 +908,7 @@ describe('the uptime workflow', () => {
     expect(canaryIdx).toBe(1);
     expect(readinessIdx).toBe(2);
     expect(steps[canaryIdx]?.run?.trim()).toBe(
-      'node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 3 --retry-delay-ms 15000 --max-latency-ms 15000'
+      'node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 3 --retry-delay-ms 15000 --max-latency-ms 15000 --timeout-ms 15000'
     );
   });
 });
