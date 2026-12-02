@@ -402,19 +402,32 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
 
   it('propagates SandboxUnavailableError instead of ImageFetchRefusal when STRICT_SANDBOX confinement fails', async () => {
     vi.stubEnv('STRICT_SANDBOX', 'true');
-    if (process.platform === 'linux') {
+    const isLinux = process.platform === 'linux';
+    const { resetUnshareCapabilityCache } = await import('../src/lib/security/process-sandbox');
+    if (isLinux) {
       // Force pid-init confinement refusal via missing PID_INIT_PATH on Linux
       vi.stubEnv('PID_INIT_PATH', '/nonexistent/pid-init-missing');
-      const { resetUnshareCapabilityCache } = await import('../src/lib/security/process-sandbox');
       resetUnshareCapabilityCache();
-      try {
-        await expect(new ImageFetchSession().fetch(at('/a.png'))).rejects.toBeInstanceOf(SandboxUnavailableError);
-      } finally {
-        vi.unstubAllEnvs();
-        resetUnshareCapabilityCache();
-      }
+    }
+    let caught: unknown;
+    try {
+      await new ImageFetchSession().fetch(at('/a.png'));
+    } catch (error) {
+      caught = error;
+    } finally {
+      vi.unstubAllEnvs();
+      if (isLinux) resetUnshareCapabilityCache();
+    }
+    expect(caught).toBeInstanceOf(SandboxUnavailableError);
+    expect(caught).not.toBeInstanceOf(ImageFetchRefusal);
+    const err = caught as SandboxUnavailableError;
+    expect(err.name).toBe('SandboxUnavailableError');
+    expect(err.engineName).toBe('sandbox');
+    if (isLinux) {
+      expect(err.message).toMatch(/STRICT_SANDBOX|pid-init|Landlock|sandbox/i);
     } else {
-      await expect(new ImageFetchSession().fetch(at('/a.png'))).rejects.toBeInstanceOf(SandboxUnavailableError);
+      expect(err.message).toContain(process.platform);
+      expect(err.message).toContain('Linux namespace confinement');
     }
   });
 });
