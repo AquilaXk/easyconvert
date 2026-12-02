@@ -546,6 +546,7 @@ Security
 495. [Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI](#495-run-two-tier-playwright-e2e-real-browser-axe-core-wcag-22-aa-audits-and-chromium-webcodecs-transcode-verification-in-ci)
 496. [Use fresh compiled sandbox-launcher bundles, bound transient helper ENOMEM retries, and partition Poppler page concurrency across corpus pool workers](#496-use-fresh-compiled-sandbox-launcher-bundles-bound-transient-helper-enomem-retries-and-partition-poppler-page-concurrency-across-corpus-pool-workers)
 497. [Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults](#497-validate-live-api-responses-against-openapi-31-schemas-gate-security-guards-with-ast-mutation-checks-and-test-mid-flight-chaos-faults)
+498. [Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility](#498-ship-dual-cjs-and-esm-typescript-sdk-entrypoints-align-job-and-webhook-rotation-helpers-across-sdks-and-verify-live-route-compatibility)
 
 ---
 
@@ -14652,3 +14653,24 @@ Security
   - Mutation checks run in `nightly.yml` (`nightly-suites`) and via `npm run test:mutation` rather than on every push shard to keep push CI duration fast.
 - **Verified by**: `tests/api-response-openapi-contract.test.ts`, `tests/mutation-check-runner.test.ts`, `tests/chaos-fault-injection.test.ts`, `tests/http-header-guards.test.ts`, `npm run test:mutation`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Additional critical security or billing guard modules merit inclusion in `DEFAULT_MUTATION_TARGETS`.
+
+---
+
+## 498. Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-2), decided 2026-12-02 (extends entries 141 and 497).
+- **Decision**:
+  1. **Dual CJS + ESM packaging (`sdk/typescript/package.json`)**: Add a conditional `exports` map (`import` pointing at `./dist/index.mjs`, `require` pointing at `./dist/index.js`, both typed via `./dist/index.d.ts`) and a `files` publish whitelist (`dist`, `README.md`). Emit `./dist/index.mjs` in the SDK `build` script using existing `esbuild` alongside `tsc -p tsconfig.json` so `module` and `exports.import` resolve to a real ESM artifact where default and named imports match identically (`Default === EasyConvertClient`).
+  2. **Cross-SDK job and webhook rotation helpers (`sdk/typescript/src/client.ts`, `sdk/python/easyconvert/client.py`)**: Add `listJobs`/`list_jobs`, `cancelJob`/`cancel_job`, and `rotateWebhookSecret`/`rotate_webhook_secret` over the generated OpenAPI operations in both SDKs, keeping generated files untouched (`npm run sdk:check`).
+  3. **Packaging and live-route compatibility suite (`tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`)**: Build `sdk/typescript` into a temporary copy, verify every `package.json` entrypoint exists, execute real CommonJS `require()` and ESM `import()` Node subprocesses against a local HTTP server, test TypeScript SDK calls directly against live Next.js App Router handlers (`convert`, raw binary `convert`, `createJob`, `listJobs`, `getJob`, `cancelJob`, `waitForJob`, `rotateWebhookSecret`, `404`/`429` RFC 7807 errors), verify TypeScript-to-Python method parity and `pyproject.toml` metadata, and extend `tests/sdk-python-roundtrip.test.ts` (run in CI `checks` with `EASYCONVERT_SDK_PYTHON_REQUIRED=1`) for `list_jobs`, `cancel_job`, `rotate_webhook_secret`, `wait_for_job` timeout/terminal states, and `429` errors.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Permissive OSS & standards checked**: Node.js conditional `exports` specification and `openapi-ts/openapi-typescript` (`openapi-fetch`, MIT, already in `package.json`) dual-module conventions.
+  2. **Existing dependency reuse**: Reused `typescript`, `esbuild`, `openapi-fetch`, `openapi-typescript`, and `openapi-python-client` already installed in the repository with zero new dependencies.
+  3. **Custom bounded implementation**: Added three thin convenience wrappers per SDK over existing generated operations and an isolated build/import verification test.
+- **Why**:
+  - `sdk/typescript/package.json` previously pointed `"module"` at `./dist/index.mjs`, which `npm run build` never produced, and ESM consumers importing default from the CommonJS `./dist/index.js` received the module namespace wrapper rather than the `EasyConvertClient` class.
+  - Job listing, cancellation, and webhook secret rotation required dropping down to raw generated operations instead of matching the ergonomic client surface.
+- **Trade-offs**:
+  - `sdk/typescript`'s build invokes `esbuild` alongside `tsc`; consumers installing from npm still receive zero runtime dependencies beyond `openapi-fetch`.
+- **Verified by**: `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts` (`EASYCONVERT_SDK_PYTHON_REQUIRED=1`), `tests/sdk-convert-async.test.ts`, `tests/sdk-ergonomic-helpers.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `npm run sdk:check`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: SDK packages are published to npm and PyPI under their final package names (tracked in `TODO.md`).

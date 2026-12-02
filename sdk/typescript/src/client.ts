@@ -251,6 +251,37 @@ export class EasyConvertClient {
     return data;
   }
 
+  /** Lists asynchronous conversion jobs and graphs of the authenticated user. */
+  async listJobs(params: { status?: string; limit?: number } = {}): Promise<{
+    jobs?: JobDetails[];
+    count?: number;
+  }> {
+    const query: { status?: string; limit?: number } = {};
+    if (params.status !== undefined) query.status = params.status;
+    if (params.limit !== undefined) query.limit = params.limit;
+    const { data, error, response } = await this.api.GET('/api/v1/jobs', { params: { query } });
+    if (data === undefined) throw new EasyConvertApiError(response.status, error as ProblemDetails | undefined);
+    return data as { jobs?: JobDetails[]; count?: number };
+  }
+
+  /** Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units. */
+  async cancelJob(jobId: string): Promise<{ jobId?: string; status?: string; message?: string }> {
+    const { data, error, response } = await this.api.DELETE('/api/v1/jobs/{id}', { params: { path: { id: jobId } } });
+    if (data === undefined) throw new EasyConvertApiError(response.status, error as ProblemDetails | undefined);
+    return data as { jobId?: string; status?: string; message?: string };
+  }
+
+  /** Rotates the webhook signing secret for an endpoint or API key with dual-signature grace period support. */
+  async rotateWebhookSecret(
+    params: Schemas['WebhookSecretRotateRequest']
+  ): Promise<Schemas['WebhookSecretRotateResponse']> {
+    const { data, error, response } = await this.api.POST('/api/v1/webhooks/secrets/rotate', {
+      body: params,
+    });
+    if (data === undefined) throw new EasyConvertApiError(response.status, error as ProblemDetails | undefined);
+    return data;
+  }
+
   /** Polls until the job completed, failed or was cancelled, and returns its last state; check `status`. */
   async waitForJob(jobId: string, options: WaitForJobOptions = {}): Promise<JobDetails> {
     const { intervalMs = DEFAULT_POLL_INTERVAL_MS, timeoutMs = DEFAULT_WAIT_TIMEOUT_MS } = options;
