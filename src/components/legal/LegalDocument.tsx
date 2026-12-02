@@ -33,6 +33,7 @@ export function LegalDocument({ id, locale }: Readonly<{ id: LegalDocumentId; lo
           <time dateTime={version}>{t('effective', { date: effective })}</time>
         </p>
         <h1 className="mt-2 text-3xl sm:text-4xl text-ink">{page.title}</h1>
+        {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- static repo Markdown rendered with HTML escaping in src/lib/legal/render.ts */}
         <div className={`${PROSE_CLASS} text-lg text-ink-2`} dangerouslySetInnerHTML={{ __html: page.introHtml }} />
       </header>
 
@@ -48,6 +49,7 @@ export function LegalDocument({ id, locale }: Readonly<{ id: LegalDocumentId; lo
             ))}
           </ol>
         </nav>
+        {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- static repo Markdown rendered with HTML escaping in src/lib/legal/render.ts */}
         <div className={`${PROSE_CLASS} ${SECTION_CLASS} min-w-0`} dangerouslySetInnerHTML={{ __html: page.bodyHtml }} />
       </div>
     </article>

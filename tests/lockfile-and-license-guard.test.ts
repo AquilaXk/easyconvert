@@ -27,6 +27,9 @@ interface FixtureOverrides {
   pySharpReq?: string;
   vtracerCargoLock?: string;
   quantizrCargoLock?: string;
+  vtracerPinnedCargoLock?: string;
+  oxipngPinnedCargoLock?: string;
+  extraCargoLockFiles?: Record<string, string>;
   dockerfileWeb?: string;
   dockerfileWorker?: string;
   tsSdkPkg?: Record<string, unknown>;
@@ -108,6 +111,19 @@ function createFixtureWorkspace(overrides: FixtureOverrides = {}): string {
     overrides.quantizrCargoLock ?? `version = 4\n\n[[package]]\nname = "quantizr-pixels"\nversion = "0.1.0"\n`
   );
   writeFileEnsureDir(
+    path.join(dir, 'scripts/vtracer-notices/upstream/Cargo.lock.pinned'),
+    overrides.vtracerPinnedCargoLock ??
+      `version = 4\n\n[[package]]\nname = "adler2"\nversion = "2.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${VALID_SHA256}"\n`
+  );
+  writeFileEnsureDir(
+    path.join(dir, 'scripts/oxipng-notices/upstream/Cargo.lock.pinned'),
+    overrides.oxipngPinnedCargoLock ??
+      `version = 4\n\n[[package]]\nname = "aho-corasick"\nversion = "1.1.4"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${VALID_SHA256}"\n`
+  );
+  for (const [relPath, content] of Object.entries(overrides.extraCargoLockFiles ?? {})) {
+    writeFileEnsureDir(path.join(dir, relPath), content);
+  }
+  writeFileEnsureDir(
     path.join(dir, 'Dockerfile.web'),
     overrides.dockerfileWeb ??
       `ARG NODE_IMAGE=node:24.20.0-trixie-slim@sha256:${VALID_SHA256}\nARG WORKER_IMAGE=\${NODE_IMAGE}\nFROM \${NODE_IMAGE} AS webbuilder\nFROM \${WORKER_IMAGE} AS web\n`
@@ -162,7 +178,7 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     const res = runGuard(dir);
     expect(res.stderr).toBe('');
     expect(res.status).toBe(0);
-    expect(res.stdout).toContain('3 npm entries (2 dev), 2 Python hash pins, 1 Cargo crates, 2 Dockerfile image digests.');
+    expect(res.stdout).toContain('3 npm entries (2 dev), 2 Python hash pins, 3 Cargo crates, 2 Dockerfile image digests.');
   });
 
   it('fails closed on non-HTTPS, non-npmjs, credentialed, or missing resolved URLs and weak/missing integrity hashes', () => {
@@ -362,6 +378,8 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
       pyGenReq: `httpx2==2.* --hash=sha256:${VALID_SHA256}\n`,
       pySharpReq: `meson==1.12.1 --hash=sha256:${VALID_SHA256} --hash=md5:deadbeef\n`,
       vtracerCargoLock: 'version = 4\n\n[[package]]\nname = "local-only"\nversion = "0.1.0"\n',
+      vtracerPinnedCargoLock: 'version = 4\n\n[[package]]\nname = "local-vtracer"\nversion = "0.1.0"\n',
+      oxipngPinnedCargoLock: 'version = 4\n\n[[package]]\nname = "local-oxipng"\nversion = "0.1.0"\n',
       dockerfileWeb: 'FROM ubuntu AS ubuntu\n',
       dockerfileWorker: `FROM node:24@sha256:${VALID_SHA256} AS base\nCOPY --from=evil/img:latest /a /b\n`,
     });
@@ -379,5 +397,22 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     expect(res.stderr).toContain('Cargo.lock files contain zero external crates.io packages with checksums');
     expect(res.stderr).toContain('Dockerfile.web:1: FROM ubuntu must pin an @sha256:<64-hex> digest');
     expect(res.stderr).toContain('Dockerfile.worker:2: COPY --from evil/img:latest must pin an @sha256:<64-hex> digest');
+  });
+
+  it('audits *.Cargo.lock.pinned files including dynamically discovered ones and rejects missing checksums or non-crates.io sources', () => {
+    const dir = createFixtureWorkspace({
+      vtracerPinnedCargoLock:
+        'version = 4\n\n[[package]]\nname = "bad-source"\nversion = "1.0.0"\nsource = "git+https://evil.example/repo.git"\nchecksum = "' +
+        VALID_SHA256 +
+        '"\n',
+      extraCargoLockFiles: {
+        'scripts/new-tool/tool.Cargo.lock.pinned':
+          'version = 4\n\n[[package]]\nname = "no-checksum"\nversion = "0.2.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+      },
+    });
+    const res = runGuard(dir);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('scripts/vtracer-notices/upstream/Cargo.lock.pinned: bad-source@1.0.0 uses disallowed source');
+    expect(res.stderr).toContain('scripts/new-tool/tool.Cargo.lock.pinned: no-checksum@0.2.0 is missing a 64-hex SHA-256 checksum');
   });
 });

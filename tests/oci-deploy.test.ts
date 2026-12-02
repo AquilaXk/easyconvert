@@ -655,6 +655,18 @@ describe('deploy workflow', () => {
     expect(fullstack).toBeLessThan(push);
     expect(boot).toBeLessThan(push);
     expect(steps[push].run).not.toContain(':main');
+
+    const trivySteps = steps
+      .map((step, index) => ({ step, index }))
+      .filter(({ step }) => step.uses?.startsWith('aquasecurity/trivy-action@'));
+    expect(trivySteps).toHaveLength(3);
+    expect(trivySteps.map(({ step }) => step.with?.['scan-type'])).toEqual(['fs', 'image', 'image']);
+    for (const { step, index } of trivySteps) {
+      expect(index).toBeLessThan(push);
+      expect(String(step.with?.['ignore-unfixed'])).toBe('true');
+      expect(step.with?.severity).toBe('CRITICAL,HIGH');
+      expect(String(step.with?.['exit-code'])).toBe('1');
+    }
   });
 
   it('labels both images with their commit, which is how the deploy gate finds the commit an image was built from', () => {

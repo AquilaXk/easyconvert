@@ -58,7 +58,13 @@ const PYTHON_REQUIREMENT_FILES = [
 const CARGO_LOCK_FILES = [
   'scripts/vtracer-pixels/Cargo.lock',
   'scripts/quantizr-pixels/Cargo.lock',
+  'scripts/vtracer-notices/upstream/Cargo.lock.pinned',
+  'scripts/oxipng-notices/upstream/Cargo.lock.pinned',
 ];
+const CARGO_DISCOVERY_ROOTS = ['scripts', 'native', 'docker'];
+const CARGO_LOCK_NAME_PATTERN = /^(?:.+\.)?Cargo\.lock(?:\.pinned)?$/;
+const MAX_CARGO_DISCOVERY_DEPTH = 6;
+const MAX_CARGO_DISCOVERY_FILES = 64;
 const DOCKERFILES = ['Dockerfile.web', 'Dockerfile.worker'];
 
 class GuardInputError extends Error {
@@ -383,9 +389,42 @@ function checkPythonRequirements(root, failures) {
   return pinnedTotal;
 }
 
+function discoverCargoLockfiles(root) {
+  const discovered = new Set(CARGO_LOCK_FILES);
+  const stack = [];
+  for (const rel of CARGO_DISCOVERY_ROOTS) {
+    const abs = node_path.join(root, rel);
+    if (node_fs.existsSync(abs)) stack.push({ abs, rel, depth: 0 });
+  }
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current.depth > MAX_CARGO_DISCOVERY_DEPTH) continue;
+    let entries;
+    try {
+      entries = node_fs.readdirSync(current.abs, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === 'target' || entry.name === '.git') continue;
+      const childRel = `${current.rel}/${entry.name}`;
+      const childAbs = node_path.join(current.abs, entry.name);
+      if (entry.isDirectory()) {
+        stack.push({ abs: childAbs, rel: childRel, depth: current.depth + 1 });
+      } else if (entry.isFile() && CARGO_LOCK_NAME_PATTERN.test(entry.name)) {
+        if (discovered.size >= MAX_CARGO_DISCOVERY_FILES) {
+          throw new GuardInputError(`discovered Cargo lockfiles exceed ${MAX_CARGO_DISCOVERY_FILES}`);
+        }
+        discovered.add(childRel);
+      }
+    }
+  }
+  return [...discovered].sort(compareCodeUnits);
+}
+
 function checkCargoLockfiles(root, failures) {
   let externalCrates = 0;
-  for (const relPath of CARGO_LOCK_FILES) {
+  for (const relPath of discoverCargoLockfiles(root)) {
     const text = readBoundedText(node_path.join(root, relPath), relPath);
     const blocks = text.replace(/\r\n?/g, '\n').split(/^\[\[package\]\]\s*$/m).slice(1);
     if (blocks.length === 0) {

@@ -185,6 +185,44 @@ jobs:
             { echo '### Full-stack arm64 HTTP verification'; echo '```'; cat "$RUNNER_TEMP/verify-fullstack-arm64.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Scan repository files with Trivy (fs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          skip-dirs: 'node_modules,.next,dist'
+          cache-dir: '${{ runner.temp }}/trivy-cache'
+
+      - name: Scan the worker image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WORKER_REPO }}@${{ steps.worker.outputs.digest }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-cache'
+          skip-setup-trivy: true
+          cache: false
+
+      - name: Scan the web image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WEB_REPO }}:sha-${{ github.sha }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-cache'
+          skip-setup-trivy: true
+          cache: false
+
       - name: Push the web image
         id: web
         run: |

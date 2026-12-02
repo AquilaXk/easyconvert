@@ -217,6 +217,23 @@ jobs:
       - name: Verify lockfile integrity, pin digests, and dev dependency licences
         run: npm run guard:lockfile
 
+      - name: Run Semgrep SAST scan (source and Dockerfiles)
+        shell: bash
+        run: |
+          set -euo pipefail
+          df_stage="$(mktemp -d)"
+          trap 'rm -rf "${df_stage:?}"' EXIT
+          for df in Dockerfile.*; do
+            [ -f "$df" ] || continue
+            cp "$df" "$df_stage/${df#Dockerfile.}.dockerfile"
+          done
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -v "$df_stage:/dockerfiles:ro" \
+            -w /src \
+            semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 \
+            semgrep scan --no-git-ignore --config p/nodejs --config p/typescript --config p/dockerfile --timeout 120 --metrics=off --error /src/src /dockerfiles
+
       - name: Run linter
         run: npm run lint
 

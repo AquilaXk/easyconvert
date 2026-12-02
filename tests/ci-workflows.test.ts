@@ -147,12 +147,19 @@ describe('the pull request workflow', () => {
     expect(Number(nodeSteps[0]?.with?.['node-version']), 'the Node.js setup before the step').toBeGreaterThanOrEqual(22);
   });
 
-  it('does not install the test tools for the static gates', () => {
+  it('does not install the test tools for the static gates and runs Semgrep over src and Dockerfile.*', () => {
     const uses = ci.jobs.checks.steps.map((step) => step.uses ?? '');
     expect(uses).not.toContain('./.github/actions/ci-setup');
     expect(ci.jobs.checks.steps.map((step) => step.run)).toEqual(
       expect.arrayContaining(['npm run guard:anti-cheat', 'npm run guard:code-smells', 'npm run guard:lockfile', 'npm run lint', 'npm run build'])
     );
+    const semgrep = ci.jobs.checks.steps.find((step) => (step.run ?? '').includes('semgrep scan'));
+    expect(semgrep).toBeDefined();
+    expect(semgrep!.run).toMatch(/semgrep\/semgrep:[0-9.]+@sha256:[0-9a-f]{64}/);
+    expect(semgrep!.run).toContain('Dockerfile.*');
+    expect(semgrep!.run).toContain('--config p/dockerfile');
+    expect(semgrep!.run).toContain('--timeout 120');
+    expect(semgrep!.run).toContain('--error');
   });
 
   it('gives the heavy jobs a dependency on the change filter and gates them on its verdict', () => {

@@ -54,6 +54,7 @@ export default async function PageMessages({
   ]);
   return (
     <>
+      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via webApplicationJsonLd */}
       {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}
       <NextIntlClientProvider locale={locale} messages={clientMessages(messages, page, formatIds)}>
         <ViewerTimeZone>{children}</ViewerTimeZone>
