@@ -807,8 +807,10 @@ export function encodeWmf(svgBuffer: Buffer): Buffer {
 }
 
 function writeWmf(doc: ParsedSvgVectorDocument, bitmaps: readonly RegionBitmap[]): Buffer {
-  const width = Math.max(1, doc.width);
-  const height = Math.max(1, doc.height);
+  // Bitmap-backed pages carry unrounded full-page StretchDIB rects (`doc.width` / `doc.height`), so scale their frame
+  // before rounding to match `wmfStretchDib`. Pure-vector pages keep integer CSS-pixel dimensions, matching `writeEmf` and `writeCgm`.
+  const width = Math.max(1, bitmaps.length > 0 ? doc.width : Math.round(doc.width));
+  const height = Math.max(1, bitmaps.length > 0 ? doc.height : Math.round(doc.height));
 
   const deviceOps = planDocument(doc);
   assertEstimatedSize(deviceOps, 'wmf', bitmapBytes(bitmaps, 'wmf'));

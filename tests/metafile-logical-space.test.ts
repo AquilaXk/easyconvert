@@ -101,6 +101,20 @@ describe('metafile logical space resolution floor and WMF refinement', () => {
     expect(Math.abs(parsed.header.aldusBottom / parsed.header.aldusInch - 200 / 72)).toBeLessThanOrEqual(0.5 / parsed.header.aldusInch);
   });
 
+  it('keeps integer CSS-pixel frame dimensions on pure-vector WMF pages to match EMF and CGM', () => {
+    // 599.04pt x 599.04pt = 798.72 x 798.72 CSS px; rounding CSS pixels before scaling gives 799*14 = 11186, matching writeEmf's 799 frame.
+    const svg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="599.04pt" height="599.04pt" viewBox="0 0 599.04 599.04">' +
+        '<line x1="11.52" y1="11.52" x2="587.52" y2="587.52" stroke="#5c6bc0" stroke-width="0.75"/>' +
+        '</svg>',
+      'utf-8'
+    );
+    const parsed = wmfOracleRecords(encodeWmf(svg));
+    expect(parsed.header.aldusInch).toBe(1344);
+    expect(parsed.header.aldusRight).toBe(799 * 14);
+    expect(parsed.header.aldusBottom).toBe(799 * 14);
+  });
+
   it('accounts for bitmap region extents in CGM so cell-array VDC coordinates never overflow int16', () => {
     // doc.width rounds to 32767 (<= 32767), while the raster region x1 rounds up to 32768 (> 32767)
     const svg = Buffer.from(
