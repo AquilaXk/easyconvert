@@ -17,6 +17,8 @@ node_modules/
 # Testing & Coverage
 coverage/
 *.lcov
+playwright-report/
+test-results/
 
 # Next.js build
 .next/

@@ -51,6 +51,7 @@ const WORKFLOWS = path.join(ROOT, '.github', 'workflows');
 const SETUP_ACTION = path.join(ROOT, '.github', 'actions', 'ci-setup', 'action.yml');
 const read = (file: string): string => readFileSync(file, 'utf-8');
 const ciText = read(path.join(WORKFLOWS, 'ci.yml'));
+const e2eText = read(path.join(WORKFLOWS, 'e2e-browser.yml'));
 const nightlyText = read(path.join(WORKFLOWS, 'nightly.yml'));
 const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
 const setupText = read(SETUP_ACTION);
@@ -62,6 +63,7 @@ const fetchesTestSamplesBeforeVitest = (steps: Step[]): boolean => {
   return fetchAt > -1 && fetchAt < steps.findIndex(runsVitest);
 };
 const ci = parse(ciText) as Workflow;
+const e2e = parse(e2eText) as Workflow;
 const nightly = parse(nightlyText) as Workflow;
 const regression = parse(regressionText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
@@ -100,6 +102,7 @@ describe('concurrency and triggers of ci.yml', () => {
 
 describe.each([
   ['ci.yml', ci],
+  ['e2e-browser.yml', e2e],
   ['nightly.yml', nightly],
   ['regression-corpus.yml', regression],
 ])('jobs of %s', (_name, workflow) => {
@@ -376,6 +379,7 @@ describe('the nightly workflow', () => {
 describe('third-party actions', () => {
   const all = [
     ...stepsOf(ci).map(({ job, step }) => ({ where: `ci.yml ${job}`, uses: step.uses })),
+    ...stepsOf(e2e).map(({ job, step }) => ({ where: `e2e-browser.yml ${job}`, uses: step.uses })),
     ...stepsOf(nightly).map(({ job, step }) => ({ where: `nightly.yml ${job}`, uses: step.uses })),
     ...stepsOf(regression).map(({ job, step }) => ({ where: `regression-corpus.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
@@ -391,7 +395,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, nightlyText, regressionText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -409,9 +413,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 31 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(34);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(31);
+  it('reads every job of every workflow file: 32 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(35);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(32);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 

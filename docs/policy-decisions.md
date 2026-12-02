@@ -543,6 +543,7 @@ Security
 492. [Restore nightly ZIP64 and media conformance gates, expand Redis suite registration scanning, and complete CI shard durations](#492-restore-nightly-zip64-and-media-conformance-gates-expand-redis-suite-registration-scanning-and-complete-ci-shard-durations)
 493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
+495. [Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI](#495-run-two-tier-playwright-e2e-real-browser-axe-core-wcag-22-aa-audits-and-chromium-webcodecs-transcode-verification-in-ci)
 
 ---
 
@@ -14591,3 +14592,21 @@ Security
   - Adds one live multi-container boot and two conversion round-trips to the `deploy-oci.yml` `build` job.
 - **Verified by**: `bash -n scripts/verify-fullstack-stack.sh`, `tests/verify-fullstack-stack.test.ts` (mock `http.Server` pass/fail + stand-in `docker`/`curl`), `tests/oci-deploy.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Pull-request CI runs a multi-container Compose integration job on both `x86_64` and `arm64`.
+
+---
+
+## 495. Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI
+
+- **Status**: Implemented (QA request from the test-suite audit P0-4), decided 2026-12-02 (extends entries 124 and 494).
+- **Decision**:
+  1. **Browser project configuration (`playwright.config.ts`)**: Run `@playwright/test` with full Chrome for Testing (`channel: 'chromium'`, headless-new) rather than `chromium-headless-shell`. Full `chromium` resolves `VideoDecoder.isConfigSupported` cleanly in `probeEdgeCapabilities()`, whereas `chromium-headless-shell` deadlocks on WebCodecs probing.
+  2. **Two-tier browser E2E (`e2e/stubbed.spec.ts`, `e2e/live.spec.ts`)**: Verify fast deterministic locale/theme switching and stubbed `/api/convert` success/RFC 7807 error handling without external Redis in tier 1, and unmocked browser Canvas (`png -> webp`), server-worker queue (`png -> ico`), CSP `nonce-`, and register/confirm/login/dashboard API key lifecycle against real `next start` + `worker` + `redis-server` in tier 2.
+  3. **Real-browser accessibility audit (`e2e/a11y.spec.ts`, `src/components/workbench/HomeEditorialSections.tsx`)**: Run `@axe-core/playwright` across `/`, `/png-to-webp`, `/pricing`, `/api-docs`, `/auth`, and `/ko` at `1440x900`, `1024x768`, `768x1024`, and `390x844` in both light and dark modes with WCAG 2.2 AA tags and `color-contrast`, `target-size`, and `scrollable-region-focusable` enabled, plus keyboard `Tab` focus movement checks. Add `tabIndex={0}` to the horizontally scrollable REST API `<pre>` block in `src/components/workbench/HomeEditorialSections.tsx` (matching `src/components/api-docs/CodeBlock.tsx`) so mobile viewports satisfy `scrollable-region-focusable`.
+  4. **Real Chromium WebCodecs L1 media suite (`e2e/webcodecs.spec.ts`, `tests/edge-webcodecs-browser-harness.test.ts`)**: Block `/api/convert` to enforce pure in-browser WebCodecs execution, convert synthetic H.264+AAC MP4 to WebM (VP9+Opus, `ffprobe` duration within 1 frame, `ffmpeg` SSIM >= 0.95, aligned audio SNR >= 20 dB), MP4 to VP9 MP4 (`vp09` + `vpcC`, `ffmpeg` decode), and WAV to M4A (`ftyp M4A ` + `esds` + `ffprobe` AAC in MP4), replacing the `it.todo` placeholders in `tests/edge-webcodecs-browser-harness.test.ts` with harness contract checks.
+  5. **Browser E2E workflow (`.github/workflows/e2e-browser.yml`)**: Run all four Playwright suites on `ubuntu-24.04` against pinned `redis:7.4-alpine` and built `next start` + `dist/worker.js`, and regenerate `THIRD_PARTY_NOTICES.md` for Playwright packages.
+- **Why**:
+  - Jsdom accessibility tests (`tests/a11y-axe.test.ts`) skip layout-dependent rules (`color-contrast`, `target-size`, `scrollable-region-focusable`), and Node tests stub WebCodecs encoders and browser DOM state transitions.
+- **Trade-offs**:
+  - Adds `@playwright/test`, `@axe-core/playwright`, and an `ubuntu-24.04` Chromium E2E workflow job.
+- **Verified by**: `npm run build`, `npm run build:worker`, `npm run test:e2e:stubbed`, `npm run test:e2e:a11y`, `npm run test:e2e:live`, `npm run test:e2e:webcodecs`, `tests/edge-webcodecs-browser-harness.test.ts`, `tests/ci-workflows.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Browser WebGPU image filters gain hardware GPU runners in CI.

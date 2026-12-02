@@ -6,7 +6,7 @@ Full licence text is embedded for every non-optional package. Optional platform 
 prebuilt image-processing and rendering binaries) are listed without text because they are installed only on
 matching hosts; their licence files and bundled library notices ship in the package itself.
 
-Total packages: 205
+Total packages: 208
 
 ---
 
@@ -916,6 +916,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+### @playwright/test@1.65.2
+
+- **License**: `Apache-2.0`
+- **Source**: https://registry.npmjs.org/@playwright/test/-/test-1.65.2.tgz
+
+Licence text: not embedded (optional platform package that is not installed on every host); the full text ships in the package.
 
 ---
 
@@ -5755,6 +5764,24 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
+
+---
+
+### playwright@1.65.2
+
+- **License**: `Apache-2.0`
+- **Source**: https://registry.npmjs.org/playwright/-/playwright-1.65.2.tgz
+
+Licence text: not embedded (optional platform package that is not installed on every host); the full text ships in the package.
+
+---
+
+### playwright-core@1.65.2
+
+- **License**: `Apache-2.0`
+- **Source**: https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.2.tgz
+
+Licence text: not embedded (optional platform package that is not installed on every host); the full text ships in the package.
 
 ---
 

@@ -126,7 +126,7 @@ export function RestApiWorkflowCard({ origin }: Readonly<{ origin: string }>) {
             {copied ? <Check aria-hidden="true" className="size-3.5 text-success" /> : <Copy aria-hidden="true" className="size-3.5" />}
           </button>
         </div>
-        <pre className="overflow-x-auto px-4 py-3 font-mono text-xs leading-[14px] text-ink">
+        <pre tabIndex={0} className="overflow-x-auto px-4 py-3 font-mono text-xs leading-[14px] text-ink">
           <code>{example}</code>
         </pre>
       </div>
