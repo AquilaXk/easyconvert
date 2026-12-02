@@ -255,4 +255,106 @@ describe('XmlSaxParser streaming and XML 1.0 / Namespaces 1.0 edge cases', () =>
     expect(attrs.a).toBe('x&y\nz');
     expect(texts.join('')).toBe('hi 😀\na <end>');
   });
+
+  it('streams multi-megabyte XML comments in 64 KiB chunks in linear time with exact line, column, and position', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const CHUNK_BYTES = 64 * 1024;
+    const TOTAL_FILL = 4 * 1024 * 1024;
+    const fillerChunk = ' '.repeat(CHUNK_BYTES);
+    const tail = '--></r>';
+
+    // Without a comment handler (the worksheet budget verification path).
+    const noHandler = new XmlSaxParser({ xmlns: false, position: true });
+    let closedRoot = false;
+    noHandler.on('closetag', (t) => {
+      if (t.name === 'r') closedRoot = true;
+    });
+    noHandler.write('<r><!--');
+    let remaining = TOTAL_FILL;
+    while (remaining > 0) {
+      const len = Math.min(CHUNK_BYTES, remaining);
+      noHandler.write(len === CHUNK_BYTES ? fillerChunk : ' '.repeat(len));
+      remaining -= len;
+    }
+    noHandler.write(tail).close();
+    expect(closedRoot).toBe(true);
+    expect(noHandler.position).toBe(7 + TOTAL_FILL + tail.length);
+    expect(noHandler.line).toBe(1);
+    expect(noHandler.column).toBe(7 + TOTAL_FILL + tail.length);
+
+    // With a comment handler subscribed and embedded newlines inside the comment.
+    const withHandler = new XmlSaxParser({ xmlns: false, position: true });
+    const comments: string[] = [];
+    withHandler.on('comment', (text) => comments.push(text));
+    withHandler.write('<r><!--alpha\n');
+    for (let i = 0; i < 64; i += 1) {
+      withHandler.write(fillerChunk);
+    }
+    withHandler.write('omega--></r>').close();
+    expect(comments).toHaveLength(1);
+    expect(comments[0].length).toBe('alpha\n'.length + 64 * CHUNK_BYTES + 'omega'.length);
+    expect(comments[0].startsWith('alpha\n')).toBe(true);
+    expect(comments[0].endsWith('omega')).toBe(true);
+    expect(withHandler.line).toBe(2);
+    expect(withHandler.column).toBe(64 * CHUNK_BYTES + 'omega--></r>'.length);
+  });
+
+  it('handles comment and CDATA chunk-boundary splits, CRLF, surrogate pairs, and malformed constructs', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+
+    // Valid splits across chunk boundaries: '-', '--', '\r\n', and surrogate pairs.
+    const splitCases: Array<{ chunks: string[]; expectedComments: string[] }> = [
+      { chunks: ['<r><!--a-', '->b</r>'], expectedComments: ['a'] },
+      { chunks: ['<r><!--a--', '>b</r>'], expectedComments: ['a'] },
+      { chunks: ['<r><!----', '></r>'], expectedComments: [''] },
+      { chunks: ['<r><!--a\r', '\nb\r-->\r', '\n</r>'], expectedComments: ['a\nb\n'] },
+      { chunks: ['<r><!--hi \uD83D', '\uDE00 end--></r>'], expectedComments: ['hi 😀 end'] },
+    ];
+    for (const tc of splitCases) {
+      const p = new XmlSaxParser({ xmlns: true });
+      const comments: string[] = [];
+      const errors: string[] = [];
+      p.on('comment', (c) => comments.push(c));
+      p.on('error', (e) => errors.push(e.message));
+      for (const ch of tc.chunks) p.write(ch);
+      p.close();
+      expect(errors).toEqual([]);
+      expect(comments).toEqual(tc.expectedComments);
+    }
+
+    // 1-char-at-a-time streaming for CDATA containing ']]]>' + CRLF + surrogate pair.
+    const cdataStream = '<r><![CDATA[val\r\n😀]]]><![CDATA[tail]]></r>';
+    const cp = new XmlSaxParser({ xmlns: true });
+    const cdataOut: string[] = [];
+    const cdataErrs: string[] = [];
+    cp.on('cdata', (t) => cdataOut.push(t));
+    cp.on('error', (e) => cdataErrs.push(e.message));
+    for (let i = 0; i < cdataStream.length; i += 1) cp.write(cdataStream[i]);
+    cp.close();
+    expect(cdataErrs).toEqual([]);
+    expect(cdataOut).toEqual(['val\n😀]', 'tail']);
+
+    // Double-hyphen and unterminated comment/CDATA diagnostics across chunk splits.
+    const invalidStreams: Array<{ chunks: string[]; match: RegExp }> = [
+      { chunks: ['<r><!--a--', '-></r>'], match: /double hyphen "--"/ },
+      { chunks: ['<r><!--a---', '></r>'], match: /double hyphen "--"/ },
+      { chunks: ['<r><!----->', '</r>'], match: /double hyphen "--"/ },
+      { chunks: ['<r><!-->', '</r>'], match: /unterminated comment/ },
+      { chunks: ['<r><!--->', '</r>'], match: /unterminated comment/ },
+      { chunks: ['<r><!--abc'], match: /unterminated comment/ },
+      { chunks: ['<r><!--abc--'], match: /unterminated comment/ },
+      { chunks: ['<r><![CDATA[unterminated'], match: /unterminated CDATA section/ },
+      { chunks: ['<r><![CDATA[a]'], match: /unterminated CDATA section/ },
+      { chunks: ['<r><!--', '\u0000', '--></r>'], match: /disallowed XML 1\.0 character/ },
+    ];
+    for (const tc of invalidStreams) {
+      const p = new XmlSaxParser({ xmlns: false });
+      const errs: string[] = [];
+      p.on('error', (e) => errs.push(e.message));
+      for (const ch of tc.chunks) p.write(ch);
+      p.close();
+      expect(errs.length, tc.chunks.join('')).toBeGreaterThan(0);
+      expect(errs[0], tc.chunks.join('')).toMatch(tc.match);
+    }
+  });
 });

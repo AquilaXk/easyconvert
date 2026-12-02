@@ -233,6 +233,34 @@ function computeSafeTextEnd(src: string, start: number, eof: boolean): number {
   return end;
 }
 
+/** Computes a safe streaming end inside `<!-- ... -->` without splitting `-`, `\r\n`, or surrogate pairs. */
+function commentSafeChunkEnd(src: string, start: number): number {
+  const end = src.length;
+  if (end <= start) return start;
+  const tail = src.charCodeAt(end - 1);
+  if (tail === 0x2d || tail === 0x0d || (tail >= 0xd800 && tail <= 0xdbff)) {
+    return end - 1;
+  }
+  return end;
+}
+
+/** Computes a safe streaming end inside `<![CDATA[ ... ]]>` without splitting `]]>`, `\r\n`, or surrogate pairs. */
+function cdataSafeChunkEnd(src: string, start: number): number {
+  let end = src.length;
+  let heldBrackets = 0;
+  while (end > start && heldBrackets < 2 && src.charCodeAt(end - 1) === 0x5d) {
+    end -= 1;
+    heldBrackets += 1;
+  }
+  if (heldBrackets === 0 && end > start) {
+    const tail = src.charCodeAt(end - 1);
+    if (tail === 0x0d || (tail >= 0xd800 && tail <= 0xdbff)) {
+      end -= 1;
+    }
+  }
+  return end;
+}
+
 interface RawAttr {
   name: string;
   value: string;
@@ -283,6 +311,8 @@ export class XmlSaxParser<TNs extends boolean = false> {
   private sawDoctype = false;
   private sawAnyMarkup = false;
   private hadError = false;
+  private activeConstruct: 'none' | 'comment' | 'cdata' = 'none';
+  private constructChunks: string[] | null = null;
 
   constructor(options: XmlSaxOptions & { xmlns?: TNs } = {}) {
     this.xmlns = Boolean(options.xmlns);
@@ -604,46 +634,115 @@ export class XmlSaxParser<TNs extends boolean = false> {
     return true;
   }
 
-  private parseComment(eof: boolean): boolean {
-    const closeIdx = this.buf.indexOf('-->', this.pos + 4);
-    if (closeIdx === -1) {
-      if (!eof) return false;
-      this.advance(this.buf.length);
-      this.emitError('unterminated comment');
-      return true;
+  private appendConstructChunk(from: number, to: number): boolean {
+    if (to <= from) return true;
+    const piece = this.buf.slice(from, to);
+    if (!this.validateSlice(piece, from)) {
+      this.activeConstruct = 'none';
+      this.constructChunks = null;
+      return false;
     }
-    this.advance(this.pos + 4); // skip '<!--'
-    const body = this.buf.slice(this.pos, closeIdx);
-    if (!this.validateSlice(body, this.pos)) return true;
-    if (body.includes('--') || body.endsWith('-')) {
-      this.advance(closeIdx);
-      this.emitError('double hyphen "--" is not allowed inside XML comments');
-      return true;
-    }
-    this.advance(closeIdx + 3);
-    this.sawAnyMarkup = true;
-    this.handlers.comment?.(normalizeLineEndings(body));
+    this.constructChunks?.push(normalizeLineEndings(piece));
+    this.advance(to);
     return true;
   }
 
-  private parseCdata(eof: boolean): boolean {
+  private emitConstructText(kind: 'comment' | 'cdata', tail: string): void {
+    const chunks = this.constructChunks;
+    this.constructChunks = null;
+    if (!chunks) return;
+    if (tail.length > 0) chunks.push(tail);
+    const text = chunks.length <= 1 ? (chunks[0] ?? '') : chunks.join('');
+    if (kind === 'comment') this.handlers.comment?.(text);
+    else this.handlers.cdata?.(text);
+  }
+
+  private pumpComment(eof: boolean): boolean {
+    const dd = this.buf.indexOf('--', this.pos);
+    if (dd !== -1) {
+      if (dd + 2 >= this.buf.length) {
+        if (!this.appendConstructChunk(this.pos, dd)) return true;
+        if (!eof) return false;
+        this.advance(this.buf.length);
+        this.activeConstruct = 'none';
+        this.constructChunks = null;
+        this.emitError('unterminated comment');
+        return true;
+      }
+      const closeChar = this.buf.charCodeAt(dd + 2);
+      const body = this.buf.slice(this.pos, dd);
+      if (!this.validateSlice(body, this.pos)) {
+        this.activeConstruct = 'none';
+        this.constructChunks = null;
+        return true;
+      }
+      if (closeChar !== 0x3e) {
+        this.advance(dd);
+        this.activeConstruct = 'none';
+        this.constructChunks = null;
+        this.emitError('double hyphen "--" is not allowed inside XML comments');
+        return true;
+      }
+      this.advance(dd + 3);
+      this.activeConstruct = 'none';
+      this.emitConstructText('comment', normalizeLineEndings(body));
+      return true;
+    }
+    if (eof) {
+      if (!this.appendConstructChunk(this.pos, this.buf.length)) return true;
+      this.activeConstruct = 'none';
+      this.constructChunks = null;
+      this.emitError('unterminated comment');
+      return true;
+    }
+    const end = commentSafeChunkEnd(this.buf, this.pos);
+    this.appendConstructChunk(this.pos, end);
+    return this.hadError;
+  }
+
+  private pumpCdata(eof: boolean): boolean {
+    const closeIdx = this.buf.indexOf(']]>', this.pos);
+    if (closeIdx !== -1) {
+      const body = this.buf.slice(this.pos, closeIdx);
+      if (!this.validateSlice(body, this.pos)) {
+        this.activeConstruct = 'none';
+        this.constructChunks = null;
+        return true;
+      }
+      this.advance(closeIdx + 3);
+      this.activeConstruct = 'none';
+      this.emitConstructText('cdata', normalizeLineEndings(body));
+      return true;
+    }
+    if (eof) {
+      if (!this.appendConstructChunk(this.pos, this.buf.length)) return true;
+      this.activeConstruct = 'none';
+      this.constructChunks = null;
+      this.emitError('unterminated CDATA section');
+      return true;
+    }
+    const end = cdataSafeChunkEnd(this.buf, this.pos);
+    this.appendConstructChunk(this.pos, end);
+    return this.hadError;
+  }
+
+  private startComment(eof: boolean): boolean {
+    this.advance(this.pos + 4); // skip '<!--'
+    this.sawAnyMarkup = true;
+    this.activeConstruct = 'comment';
+    this.constructChunks = this.handlers.comment ? [] : null;
+    return this.pumpComment(eof);
+  }
+
+  private startCdata(eof: boolean): boolean {
     if (this.stack.length === 0) {
       this.emitError('CDATA section outside root element');
       return true;
     }
-    const closeIdx = this.buf.indexOf(']]>', this.pos + 9);
-    if (closeIdx === -1) {
-      if (!eof) return false;
-      this.advance(this.buf.length);
-      this.emitError('unterminated CDATA section');
-      return true;
-    }
     this.advance(this.pos + 9); // skip '<![CDATA['
-    const body = this.buf.slice(this.pos, closeIdx);
-    if (!this.validateSlice(body, this.pos)) return true;
-    this.advance(closeIdx + 3);
-    this.handlers.cdata?.(normalizeLineEndings(body));
-    return true;
+    this.activeConstruct = 'cdata';
+    this.constructChunks = this.handlers.cdata ? [] : null;
+    return this.pumpCdata(eof);
   }
 
   private parseDoctype(eof: boolean): boolean {
@@ -991,8 +1090,8 @@ export class XmlSaxParser<TNs extends boolean = false> {
 
   private parseBangMarkup(eof: boolean): boolean {
     const avail = this.buf.length - this.pos;
-    if (this.buf.startsWith('<!--', this.pos)) return this.parseComment(eof);
-    if (this.buf.startsWith('<![CDATA[', this.pos)) return this.parseCdata(eof);
+    if (this.buf.startsWith('<!--', this.pos)) return this.startComment(eof);
+    if (this.buf.startsWith('<![CDATA[', this.pos)) return this.startCdata(eof);
     if (this.buf.startsWith('<!DOCTYPE', this.pos)) return this.parseDoctype(eof);
     if (!eof && avail < 9) {
       const prefix = this.buf.slice(this.pos);
@@ -1014,7 +1113,15 @@ export class XmlSaxParser<TNs extends boolean = false> {
       }
     }
 
-    while (this.pos < this.buf.length && !this.hadError) {
+    while ((this.pos < this.buf.length || (eof && this.activeConstruct !== 'none')) && !this.hadError) {
+      if (this.activeConstruct === 'comment') {
+        if (!this.pumpComment(eof)) return;
+        continue;
+      }
+      if (this.activeConstruct === 'cdata') {
+        if (!this.pumpCdata(eof)) return;
+        continue;
+      }
       if (this.buf.charCodeAt(this.pos) !== 0x3c) {
         if (!this.parseTextSegment(eof)) return;
         continue;

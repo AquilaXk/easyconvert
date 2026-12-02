@@ -344,13 +344,16 @@ function tlsServername(host: string): string | undefined {
   return net.isIP(bare) !== 0 ? undefined : bare;
 }
 
+function normalizeTlsCa(
+  ca: NonNullable<SmtpTransportOptions['tls']>['ca']
+): string | Buffer | Array<string | Buffer> | undefined {
+  if (ca === undefined) return undefined;
+  if (typeof ca === 'string' || Buffer.isBuffer(ca)) return ca;
+  return [...ca];
+}
+
 function buildTlsBaseOptions(host: string, tlsOpts: SmtpTransportOptions['tls']): tls.ConnectionOptions {
-  const ca =
-    tlsOpts?.ca === undefined
-      ? undefined
-      : typeof tlsOpts.ca === 'string' || Buffer.isBuffer(tlsOpts.ca)
-        ? tlsOpts.ca
-        : [...tlsOpts.ca];
+  const ca = normalizeTlsCa(tlsOpts?.ca);
   return {
     servername: tlsServername(host),
     minVersion: tlsOpts?.minVersion ?? 'TLSv1.2',
