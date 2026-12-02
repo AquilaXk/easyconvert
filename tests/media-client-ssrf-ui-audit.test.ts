@@ -335,5 +335,25 @@ describe('P1-3 Web UI accessibility, Tab traversal, and Korean copy-voice audit'
     );
     expect(popoverDismiss).toContain("event.key === 'Escape'");
     expect(popoverDismiss).toContain('closeToTrigger()');
+
+    // Every scrollable <pre> block under src/components or src/app must be keyboard-focusable (WCAG 2.1.1 / scrollable-region-focusable).
+    const uiFiles = [...componentFiles, ...listTsxFiles(path.join(ROOT, 'src', 'app'))];
+    const preBlocksWithoutTabIndex: string[] = [];
+    for (const file of uiFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const match of src.matchAll(/<pre\b[^>]*>/g)) {
+        const tag = match[0];
+        if (/\boverflow(?:-[xy])?-(?:auto|scroll)\b/.test(tag) && !/tabIndex\s*=\s*\{0\}/.test(tag)) {
+          preBlocksWithoutTabIndex.push(`${path.relative(ROOT, file)}: ${tag}`);
+        }
+      }
+    }
+    expect(preBlocksWithoutTabIndex).toEqual([]);
+
+    // Copied button states in IntegrationGuide and DlqPayloadDialog must omit aria-label so visible "Copied"/"복사됨" stays in the accessible name (WCAG 2.5.3).
+    const guideSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'dashboard', 'IntegrationGuide.tsx'), 'utf8');
+    expect(guideSrc).toContain('aria-label={copiedSnippet ? undefined :');
+    const dlqDialogSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'dashboard', 'DlqPayloadDialog.tsx'), 'utf8');
+    expect(dlqDialogSrc).toContain('aria-label={copiedPayload ? undefined :');
   });
 });

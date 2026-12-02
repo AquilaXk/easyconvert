@@ -563,7 +563,7 @@
         "target": "Target URL",
         "error": "Delivery error",
         "payload": "Payload JSON",
-        "copyLabel": "Copy webhook payload JSON",
+        "copyLabel": "Copy payload JSON",
         "copied": "Copied",
         "copy": "Copy payload",
         "copiedAnnouncement": "Webhook payload copied",
