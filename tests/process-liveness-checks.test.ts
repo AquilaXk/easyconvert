@@ -33,10 +33,10 @@ describe('whether a test asks if a process is still running', () => {
 
   it('sees a signal of 0 where one is written, so the scan above is not empty by accident', () => {
     expect(probes(path.join(TESTS, 'process-state.test.ts'))).toEqual([
-      expect.stringMatching(/^process-state\.test\.ts:\d+: process\.kill\(pid, 0\);$/),
+      expect.stringMatching(/^process-state\.test\.ts:[1-9]\d*: process\.kill\(pid, 0\);$/),
     ]);
     expect(probes(path.join(TESTS, 'sandbox-isolation.test.ts'))).toEqual([
-      expect.stringMatching(/^sandbox-isolation\.test\.ts:\d+: try \{ process\.kill\(parentPid, 0\); \} catch \(err\) \{ parentVisible = err\.code === 'EPERM'; \}$/),
+      expect.stringMatching(/^sandbox-isolation\.test\.ts:[1-9]\d*: try \{ process\.kill\(parentPid, 0\); \} catch \(err\) \{ parentVisible = err\.code === 'EPERM'; \}$/),
     ]);
   });
 });
