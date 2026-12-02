@@ -307,4 +307,120 @@ describe('clean-room SMTP transport protocol hardening', () => {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
+
+  it('verifies STARTTLS server certificates against the IP literal host instead of defaulting to localhost', async () => {
+    const cp = await import('node:child_process');
+    const fs = await import('node:fs');
+    const net = await import('node:net');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const tls = await import('node:tls');
+    const { createTransport } = await vi.importActual<typeof import('../src/lib/auth/smtp-transport')>('../src/lib/auth/smtp-transport');
+
+    const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smtp-starttls-'));
+    const makeCert = (name: string, san: string): { key: Buffer; cert: Buffer } => {
+      const keyPath = path.join(certDir, `${name}.key`);
+      const certPath = path.join(certDir, `${name}.crt`);
+      cp.execFileSync('openssl', [
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+        '-keyout', keyPath, '-out', certPath,
+        '-days', '1', '-subj', '/CN=test', '-addext', `subjectAltName=${san}`,
+      ], { stdio: 'pipe' });
+      return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
+    };
+
+    const startStartTlsServer = async (pair: { key: Buffer; cert: Buffer }) => {
+      const srv = net.createServer((raw) => {
+        raw.write('220 127.0.0.1 ESMTP\r\n');
+        let plainBuf = '';
+        const onPlain = (chunk: Buffer) => {
+          plainBuf += chunk.toString('latin1');
+          while (plainBuf.includes('\r\n')) {
+            const idx = plainBuf.indexOf('\r\n');
+            const cmd = plainBuf.slice(0, idx);
+            plainBuf = plainBuf.slice(idx + 2);
+            if (cmd.startsWith('EHLO')) {
+              raw.write('250-127.0.0.1\r\n250 STARTTLS\r\n');
+            } else if (cmd === 'STARTTLS') {
+              raw.off('data', onPlain);
+              raw.write('220 Ready to start TLS\r\n');
+              const tlsSock = new tls.TLSSocket(raw, { isServer: true, key: pair.key, cert: pair.cert });
+              tlsSock.on('error', () => undefined);
+              let tlsBuf = '';
+              let inData = false;
+              tlsSock.on('data', (tlsChunk: Buffer) => {
+                tlsBuf += tlsChunk.toString('latin1');
+                if (inData) {
+                  const end = tlsBuf.indexOf('\r\n.\r\n');
+                  if (end >= 0) {
+                    tlsBuf = tlsBuf.slice(end + 5);
+                    inData = false;
+                    tlsSock.write('250 2.0.0 Ok: queued\r\n');
+                  }
+                  return;
+                }
+                while (!inData && tlsBuf.includes('\r\n')) {
+                  const cr = tlsBuf.indexOf('\r\n');
+                  const line = tlsBuf.slice(0, cr);
+                  tlsBuf = tlsBuf.slice(cr + 2);
+                  if (line.startsWith('EHLO')) tlsSock.write('250-127.0.0.1\r\n250 SIZE 1048576\r\n');
+                  else if (line.startsWith('MAIL FROM:')) tlsSock.write('250 2.1.0 Ok\r\n');
+                  else if (line.startsWith('RCPT TO:')) tlsSock.write('250 2.1.5 Ok\r\n');
+                  else if (line === 'DATA') {
+                    inData = true;
+                    tlsSock.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+                  } else if (line === 'QUIT') {
+                    tlsSock.write('221 2.0.0 Bye\r\n');
+                    tlsSock.end();
+                  }
+                }
+              });
+              return;
+            }
+          }
+        };
+        raw.on('data', onPlain);
+      });
+      await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      const port = (srv.address() as import('node:net').AddressInfo).port;
+      return { srv, port };
+    };
+
+    const ipCert = makeCert('ip', 'IP:127.0.0.1');
+    const localhostCert = makeCert('localhost', 'DNS:localhost');
+    const ipSrv = await startStartTlsServer(ipCert);
+    const localhostSrv = await startStartTlsServer(localhostCert);
+
+    const tpIp = createTransport({
+      host: '127.0.0.1',
+      port: ipSrv.port,
+      secure: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true, ca: ipCert.cert },
+    });
+    const tpMismatch = createTransport({
+      host: '127.0.0.1',
+      port: localhostSrv.port,
+      secure: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true, ca: localhostCert.cert },
+    });
+
+    try {
+      const sent = await tpIp.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'starttls-ip', text: 'hello' });
+      expect(sent.response).toContain('queued');
+
+      await expect(
+        tpMismatch.sendMail({ from: 'a@b.test', to: 'c@d.test', subject: 'starttls-mismatch', text: 'hello' })
+      ).rejects.toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    } finally {
+      tpIp.close();
+      tpMismatch.close();
+      await Promise.all([
+        new Promise<void>((resolve) => ipSrv.srv.close(() => resolve())),
+        new Promise<void>((resolve) => localhostSrv.srv.close(() => resolve())),
+      ]);
+      fs.rmSync(certDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -16,7 +16,7 @@ export interface SmtpTransportOptions {
   secure?: boolean;
   requireTLS?: boolean;
   auth?: { user: string; pass: string };
-  tls?: { minVersion?: tls.SecureVersion; rejectUnauthorized?: boolean };
+  tls?: { minVersion?: tls.SecureVersion; rejectUnauthorized?: boolean; ca?: string | Buffer | ReadonlyArray<string | Buffer> };
   connectionTimeout?: number;
   greetingTimeout?: number;
   socketTimeout?: number;
@@ -105,9 +105,15 @@ function buildMimePayload(message: SmtpMailMessage, domain: string): { messageId
   return { messageId, data: `${stuffed}\r\n.\r\n` };
 }
 
+function stripHostBrackets(host: string): string {
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+}
+
 function lookupHost(host: string, timeoutMs: number): Promise<{ address: string; family: number }> {
-  if (net.isIP(host) !== 0) {
-    return Promise.resolve({ address: host, family: net.isIPv6(host) ? 6 : 4 });
+  const bare = stripHostBrackets(host);
+  const ipVersion = net.isIP(bare);
+  if (ipVersion !== 0) {
+    return Promise.resolve({ address: bare, family: ipVersion });
   }
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -116,7 +122,7 @@ function lookupHost(host: string, timeoutMs: number): Promise<{ address: string;
       settled = true;
       reject(codedError('EDNS', 'DNS lookup timed out'));
     }, timeoutMs);
-    dns.lookup(host, { verbatim: true }, (err, address, family) => {
+    dns.lookup(bare, { verbatim: true }, (err, address, family) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -133,6 +139,7 @@ interface SmtpReply {
 
 interface PendingReply {
   lines: string[];
+  totalBytes: number;
   timer: NodeJS.Timeout;
   resolve: (reply: SmtpReply) => void;
   reject: (err: Error) => void;
@@ -210,6 +217,11 @@ class SmtpConnection {
         this.failConnection(codedError('EPROTOCOL', 'Malformed SMTP reply'));
         return;
       }
+      waiter.totalBytes += line.length + 2;
+      if (waiter.totalBytes > MAX_REPLY_BYTES) {
+        this.failConnection(codedError('EPROTOCOL', 'SMTP reply exceeds size limit'));
+        return;
+      }
       waiter.lines.push(line);
       if (line[3] !== '-') {
         this.settlePending(null, { code: Number.parseInt(line.slice(0, 3), 10), lines: waiter.lines });
@@ -239,7 +251,7 @@ class SmtpConnection {
       const timer = setTimeout(() => {
         this.settlePending(codedError('ETIMEDOUT', 'SMTP response timed out'));
       }, timeoutMs);
-      this.pending = { lines: [], timer, resolve, reject };
+      this.pending = { lines: [], totalBytes: 0, timer, resolve, reject };
       this.drainPending();
     });
   }
@@ -279,45 +291,72 @@ class SmtpConnection {
     this.detachSocket(rawSocket);
     // Discard any unencrypted pipelined bytes per RFC 3207 before TLS handshake.
     this.buffer = '';
+    const bareHost = stripHostBrackets(host);
     await new Promise<void>((resolve, reject) => {
       let settled = false;
-      const tlsSocket = tls.connect(
-        {
-          socket: rawSocket,
-          servername: tlsServername(host),
-          minVersion: tlsOpts?.minVersion ?? 'TLSv1.2',
-          rejectUnauthorized: tlsOpts?.rejectUnauthorized ?? true,
-        },
-        () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          this.socket = tlsSocket;
-          this.attachSocket(tlsSocket);
-          resolve();
-        }
-      );
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        tlsSocket.destroy();
-        reject(codedError('ETIMEDOUT', 'STARTTLS handshake timed out'));
-      }, timeoutMs);
-      tlsSocket.on('error', (err) => {
+      let tlsSocket: tls.TLSSocket | undefined;
+      const cleanupHandshakeListeners = (): void => {
+        if (!tlsSocket) return;
+        tlsSocket.off('error', onTlsError);
+        tlsSocket.off('close', onTlsClose);
+      };
+      const failHandshake = (err: Error): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        tlsSocket.destroy();
+        cleanupHandshakeListeners();
+        tlsSocket?.destroy();
         reject(err);
-      });
+      };
+      const onTlsError = (err: Error): void => failHandshake(err);
+      const onTlsClose = (): void => failHandshake(codedError('ECONNRESET', 'STARTTLS socket closed unexpectedly'));
+      const timer = setTimeout(() => failHandshake(codedError('ETIMEDOUT', 'STARTTLS handshake timed out')), timeoutMs);
+
+      try {
+        tlsSocket = tls.connect(
+          {
+            socket: rawSocket,
+            host: bareHost,
+            ...buildTlsBaseOptions(host, tlsOpts),
+          },
+          () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanupHandshakeListeners();
+            this.attachSocket(tlsSocket!);
+            resolve();
+          }
+        );
+        this.socket = tlsSocket;
+        tlsSocket.once('error', onTlsError);
+        tlsSocket.once('close', onTlsClose);
+      } catch (err) {
+        failHandshake(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 }
 
 function tlsServername(host: string): string | undefined {
-  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const bare = stripHostBrackets(host);
   // RFC 6066 §3 forbids IP address literals in the TLS SNI host_name extension.
-  return net.isIP(bare) !== 0 ? undefined : host;
+  return net.isIP(bare) !== 0 ? undefined : bare;
+}
+
+function buildTlsBaseOptions(host: string, tlsOpts: SmtpTransportOptions['tls']): tls.ConnectionOptions {
+  const ca =
+    tlsOpts?.ca === undefined
+      ? undefined
+      : typeof tlsOpts.ca === 'string' || Buffer.isBuffer(tlsOpts.ca)
+        ? tlsOpts.ca
+        : [...tlsOpts.ca];
+  return {
+    servername: tlsServername(host),
+    minVersion: tlsOpts?.minVersion ?? 'TLSv1.2',
+    rejectUnauthorized: tlsOpts?.rejectUnauthorized ?? true,
+    ...(ca !== undefined ? { ca } : {}),
+  };
 }
 
 function openSocket(
@@ -328,38 +367,31 @@ function openSocket(
 ): Promise<net.Socket | tls.TLSSocket> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const done = (err: Error | null, sock?: net.Socket | tls.TLSSocket): void => {
+    let sock: net.Socket | tls.TLSSocket | undefined;
+    const done = (err: Error | null, socket?: net.Socket | tls.TLSSocket): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (err) reject(err);
-      else resolve(sock!);
+      else resolve(socket!);
     };
     const timer = setTimeout(() => {
-      sock.destroy();
+      sock?.destroy();
       done(codedError('ETIMEDOUT', 'SMTP connection timed out'));
     }, timeoutMs);
 
-    const sock: net.Socket | tls.TLSSocket = options.secure
-      ? tls.connect(
-          {
-            host: address,
-            port: options.port,
-            servername: tlsServername(options.host),
-            minVersion: options.tls?.minVersion ?? 'TLSv1.2',
-            rejectUnauthorized: options.tls?.rejectUnauthorized ?? true,
-          },
-          () => {
-            sock.pause();
-            done(null, sock);
-          }
-        )
-      : net.connect({ host: address, port: options.port, family }, () => {
-          sock.pause();
-          done(null, sock);
-        });
-
-    sock.once('error', (err) => done(err));
+    try {
+      const onConnect = () => {
+        sock!.pause();
+        done(null, sock);
+      };
+      sock = options.secure
+        ? tls.connect({ host: address, port: options.port, ...buildTlsBaseOptions(options.host, options.tls) }, onConnect)
+        : net.connect({ host: address, port: options.port, family }, onConnect);
+      sock.once('error', (err) => done(err));
+    } catch (err) {
+      done(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 

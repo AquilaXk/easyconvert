@@ -407,4 +407,19 @@ describe('Paddle clean-room REST client hardening', () => {
     expect(Object.prototype.hasOwnProperty.call(parsed.data, '__proto__')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(parsed.data, 'constructor')).toBe(false);
   });
+
+  it('rejects HTTP 200 responses that omit the required data object instead of returning undefined', async () => {
+    const { Paddle } = await import('../src/lib/billing/paddle-client');
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn(
+        async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+      ) as typeof fetch;
+      const client = new Paddle('pdl_test_secret', { environment: 'https://sandbox-api.paddle.com' });
+      await expect(client.customerPortalSessions.create('ctm_1', ['sub_1'])).rejects.toThrow(/missing .* payload/i);
+      await expect(client.subscriptions.update('sub_1', { scheduledChange: null })).rejects.toThrow(/missing .* payload/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

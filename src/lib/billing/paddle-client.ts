@@ -238,6 +238,13 @@ export interface PaddleClientOptions {
   environment?: PaddleEnvironmentUrl;
 }
 
+function requireDataObject(res: Record<string, unknown>, context: string): Record<string, unknown> {
+  if (!res.data || typeof res.data !== 'object' || Array.isArray(res.data)) {
+    throw new Error(`Paddle API returned missing ${context} payload`);
+  }
+  return res.data as Record<string, unknown>;
+}
+
 export class Paddle {
   private readonly baseUrl: string;
   private readonly apiKey: string;
@@ -270,11 +277,11 @@ export class Paddle {
       list: (params) => new PaddleListCollection<PaddleSubscriptionEntity>(req, `${this.baseUrl}/subscriptions${buildQueryString(params)}`),
       update: async (subscriptionId, body) => {
         const res = await req(`${this.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}`, 'PATCH', convertKeysToSnake(body));
-        return convertKeysToCamel(res.data) as PaddleSubscriptionEntity;
+        return convertKeysToCamel(requireDataObject(res, 'subscription')) as PaddleSubscriptionEntity;
       },
       cancel: async (subscriptionId, body) => {
         const res = await req(`${this.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`, 'POST', convertKeysToSnake(body));
-        return convertKeysToCamel(res.data) as PaddleSubscriptionEntity;
+        return convertKeysToCamel(requireDataObject(res, 'subscription')) as PaddleSubscriptionEntity;
       },
     };
 
@@ -293,7 +300,7 @@ export class Paddle {
           'POST',
           { subscription_ids: subscriptionIds }
         );
-        return convertKeysToCamel(res.data) as PaddlePortalSessionEntity;
+        return convertKeysToCamel(requireDataObject(res, 'portal session')) as PaddlePortalSessionEntity;
       },
     };
   }

@@ -744,5 +744,13 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     );
     await quotedDone;
     expect(fields).toEqual({ target: 'pdf' });
+
+    const singleChunkOversizedHeader = new MultipartStreamParser({
+      contentType: 'multipart/form-data; boundary=abc',
+    });
+    const singleChunkErr = new Promise<Error>((resolve) => singleChunkOversizedHeader.on('error', resolve));
+    const oversizedHeader = `Content-Disposition: form-data; name="a"\r\nX-Pad: ${'x'.repeat(66 * 1024)}\r\n\r\nv\r\n--abc--\r\n`;
+    singleChunkOversizedHeader.end(Buffer.from(`--abc\r\n${oversizedHeader}`));
+    expect((await singleChunkErr).message).toMatch(/header block exceeds maximum size/i);
   });
 });

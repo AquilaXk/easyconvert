@@ -458,6 +458,9 @@ export class MultipartStreamParser extends Writable {
       }
       return false;
     }
+    if (endIdx > MAX_HEADER_BLOCK_BYTES) {
+      throw new TypeError('Multipart part header block exceeds maximum size.');
+    }
     const headerBuf = this.buf.subarray(0, endIdx);
     this.buf = this.buf.subarray(endIdx + HEADER_END.length);
     this.beginPartFromHeaders(headerBuf);
