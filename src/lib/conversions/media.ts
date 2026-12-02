@@ -491,7 +491,7 @@ async function executeFfmpegTranscode(
     }
 
     const outputBuffer = readSandboxOutput(outputPath);
-    const outputFailure = await outputSizeError(outputBuffer.length, input, ffmpegBin, tgt);
+    const outputFailure = await outputSizeError(outputBuffer.length, input, ffmpegBin, tgt, outputPath);
     if (outputFailure) throw outputFailure;
     return {
       buffer: outputBuffer,

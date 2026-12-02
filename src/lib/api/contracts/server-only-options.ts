@@ -22,5 +22,6 @@ export const SERVER_ONLY_OPTION_KEYS = [
   'inProcessFallback',
   'pdfExportPageRange',
   'keepEmbeddedExcelObjects',
+  'allowFlatOdfEmbeddedObjects',
   'disableNativeEngine',
 ] as const satisfies readonly (keyof WorkerEngineOptions | keyof WorkerVfsPayload)[];

@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LibreOfficePoolManager, standaloneProfileArguments } from '../src/worker/libreoffice-pool';
 import { writeKeepExcelObjectsSetting, writeOfficeProfile } from '../src/worker/libreoffice-profile';
-import type { SandboxedExecutionOptions, SandboxedExecutionResult } from '../src/lib/security/process-sandbox';
+import { hasSafeFlatOdfEmbeddedObject, withFlatOdfEmbeddedObjectRetry, type OfficeSuiteRun } from '../src/worker/office-suite-route';
+import { SandboxedProcessError, type SandboxedExecutionOptions, type SandboxedExecutionResult } from '../src/lib/security/process-sandbox';
 
 /**
  * Every office suite run starts from the fixed profile: macros off, links never updated. The settings are read back from the file the suite
@@ -120,5 +121,52 @@ describe('the fixed office profile', () => {
     } finally {
       await pool.shutdown();
     }
+  });
+
+  it('omits only DisableActiveContent when allowFlatOdfEmbeddedObjects is set, keeping all macro and link locks', () => {
+    const root = scratch();
+    writeOfficeProfile(root, { allowFlatOdfEmbeddedObjects: true });
+    const xcu = registry(root);
+    expect(xcu).not.toContain('DisableActiveContent');
+    for (const [section, name, value] of SETTINGS) {
+      if (name === 'DisableActiveContent') continue;
+      expect(xcu, `${section} ${name}`).toContain(`<item oor:path="${section}"><prop oor:name="${name}" oor:op="fuse"><value>${value}</value></prop></item>`);
+    }
+  });
+
+  it('hasSafeFlatOdfEmbeddedObject allows inline ODF chart objects and rejects OLE, DDE, scripts, and external links', () => {
+    const safeChart = '<office:document office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><draw:object><office:document office:mimetype="application/vnd.oasis.opendocument.chart"><chart:chart xlink:href=".."/></office:document></draw:object></office:body></office:document>';
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart)).toBe(true);
+    expect(hasSafeFlatOdfEmbeddedObject('<office:document><office:body><table:table/></office:body></office:document>')).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<draw:object>', '<draw:object><draw:object-ole/>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><table:dde-link/>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><ooo:module ooo:name="M1"/>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('<office:body>', '<office:body><script:event-listener/>'))).toBe(false);
+    expect(hasSafeFlatOdfEmbeddedObject(safeChart.replace('xlink:href=".."', 'xlink:href="https://evil.example/x"'))).toBe(false);
+  });
+
+  it('withFlatOdfEmbeddedObjectRetry retries safe embedded-chart Flat ODF load failures once and never retries hostile or non-Flat-ODF inputs', async () => {
+    const safeChart = Buffer.from('<office:document><draw:object><office:document office:mimetype="application/vnd.oasis.opendocument.chart"/></draw:object></office:document>');
+    const hostileOle = Buffer.from('<office:document><draw:object><office:document/><draw:object-ole/></draw:object></office:document>');
+    const loadErr = new SandboxedProcessError('Error: source file could not be loaded', 1, 'Error: source file could not be loaded', '', 'soffice');
+    const ok = { buffer: Buffer.from('ok'), mimeType: 'application/pdf', filename: 'out.pdf', size: 2, engineUsed: 'native-soffice' as const };
+
+    const seenOpts: Array<Record<string, unknown>> = [];
+    const run: OfficeSuiteRun = async (_input, _src, _tgt, opts) => {
+      seenOpts.push({ ...(opts ?? {}) });
+      if (!opts?.allowFlatOdfEmbeddedObjects) throw loadErr;
+      return ok;
+    };
+
+    expect(await withFlatOdfEmbeddedObjectRetry(run)(safeChart, 'fods', 'xlsx', {}, 'chart.fods')).toBe(ok);
+    expect(seenOpts).toEqual([{}, { allowFlatOdfEmbeddedObjects: true }]);
+
+    seenOpts.length = 0;
+    await expect(withFlatOdfEmbeddedObjectRetry(run)(hostileOle, 'fods', 'xlsx', {}, 'ole.fods')).rejects.toBe(loadErr);
+    expect(seenOpts).toEqual([{}]);
+
+    seenOpts.length = 0;
+    await expect(withFlatOdfEmbeddedObjectRetry(run)(safeChart, 'ods', 'xlsx', {}, 'plain.ods')).rejects.toBe(loadErr);
+    expect(seenOpts).toEqual([{}]);
   });
 });

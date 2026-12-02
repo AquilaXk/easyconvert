@@ -61,4 +61,11 @@ describe('the code page of a dBASE table', () => {
     expect(dbfCodePageForLdid(0x68)).toBeUndefined();
     expect(dbfCodePageForLdid(0xff)).toBeUndefined();
   });
+
+  it('routes dbf -> xlsx through the in-process easyconvert engine by default without requiring LibreOffice Base drivers', async () => {
+    const table = dbf(0x03, Buffer.from('NAME'), iconv.encode('Alpha', 'cp1252'));
+    const result = await dispatchConversion(table, 'dbf', 'xlsx', {}, 'table.dbf');
+    expect(result.engine).toBe('easyconvert');
+    expect(result.buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true);
+  });
 });

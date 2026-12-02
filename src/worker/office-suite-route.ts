@@ -60,7 +60,6 @@ export const OFFICE_NATIVE_SOURCES: ReadonlySet<string> = new Set([
   'fodt',
   'fods',
   'fodp',
-  'dbf',
   'dif',
   'slk',
   'wk1',
@@ -254,6 +253,79 @@ export function withEmbeddedWorkbookRetry(run: OfficeSuiteRun): OfficeSuiteRun {
       if (officeReadingFormat(sourceFormat) !== 'ppt' || options?.keepEmbeddedExcelObjects || options?.signal?.aborted || !endedWithoutVerdict(err)) throw err;
       try {
         return await run(input, sourceFormat, targetFormat, { ...options, keepEmbeddedExcelObjects: true }, originalFilename);
+      } catch {
+        options?.signal?.throwIfAborted();
+        throw err;
+      }
+    }
+  };
+}
+
+const FLAT_ODF_FORMATS: ReadonlySet<string> = new Set(['fods', 'fodt', 'fodp']);
+const MAX_FLAT_ODF_INSPECT_BYTES = 16 * 1024 * 1024;
+const FLAT_ODF_DRAW_OBJECT_PATTERN = /<draw:object[\s>]/i;
+const FLAT_ODF_UNSAFE_CONTENT_PATTERN =
+  /<draw:object-ole\b|<(?:table|text):dde-(?:connection-decl|link|source)\b|<script:event-listener\b|<ooo:module\b|\bxlink:href\s*=\s*["']\s*(?:https?:|ftp:|file:|javascript:|vnd\.sun\.star\.script:)/i;
+
+/**
+ * True when a Flat ODF XML document contains an inline `<draw:object><office:document>` sub-document
+ * (such as an embedded Calc chart) and no OLE binary objects, DDE links, script modules, event listeners,
+ * or external/script `xlink:href` targets.
+ */
+export function hasSafeFlatOdfEmbeddedObject(xml: string): boolean {
+  if (!FLAT_ODF_DRAW_OBJECT_PATTERN.test(xml)) return false;
+  const firstDoc = xml.indexOf('<office:document');
+  if (firstDoc < 0 || xml.indexOf('<office:document', firstDoc + 16) < 0) return false;
+  return !FLAT_ODF_UNSAFE_CONTENT_PATTERN.test(xml);
+}
+
+function readBoundedFlatOdfXml(input: Buffer | WorkerVfsPayload): string | undefined {
+  try {
+    if (Buffer.isBuffer(input)) {
+      return input.length <= MAX_FLAT_ODF_INSPECT_BYTES ? input.toString('utf-8') : undefined;
+    }
+    if (input.inputBuffer) {
+      return input.inputBuffer.length <= MAX_FLAT_ODF_INSPECT_BYTES ? input.inputBuffer.toString('utf-8') : undefined;
+    }
+    if (input.inputPath && fs.existsSync(input.inputPath)) {
+      if (fs.statSync(input.inputPath).size > MAX_FLAT_ODF_INSPECT_BYTES) return undefined;
+      return fs.readFileSync(input.inputPath, 'utf-8');
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function isFlatOdfLoadFailure(err: unknown): boolean {
+  if (err instanceof SandboxedProcessError && LIBREOFFICE_LOAD_FAILURE_PATTERN.test(err.message)) return true;
+  return err instanceof Error && !(err instanceof ConversionFailedError) && LIBREOFFICE_NO_OUTPUT_PATTERN.test(err.message);
+}
+
+/**
+ * Retries a Flat ODF (`fods`, `fodt`, `fodp`) load failure once in a standalone profile that omits
+ * `DisableActiveContent` when the XML embeds an inline ODF sub-document (for example, a Calc chart)
+ * without OLE objects, DDE links, script modules, or external links. LibreOffice's
+ * `OOoEmbeddedObjectFactory::createInstanceInitNew` (`embeddedobj/source/commonembedding/xfactory.cxx`)
+ * rejects inline ODF embedded objects when `DisableActiveContent=true`, aborting Flat ODF SAX import.
+ */
+export function withFlatOdfEmbeddedObjectRetry(run: OfficeSuiteRun): OfficeSuiteRun {
+  return async (input, sourceFormat, targetFormat, options, originalFilename) => {
+    try {
+      return await run(input, sourceFormat, targetFormat, options, originalFilename);
+    } catch (err) {
+      if (
+        !FLAT_ODF_FORMATS.has(officeReadingFormat(sourceFormat)) ||
+        options?.allowFlatOdfEmbeddedObjects ||
+        options?.signal?.aborted ||
+        !isFlatOdfLoadFailure(err)
+      ) {
+        throw err;
+      }
+      const xml = readBoundedFlatOdfXml(input);
+      if (xml === undefined || !hasSafeFlatOdfEmbeddedObject(xml)) throw err;
+      try {
+        return await run(input, sourceFormat, targetFormat, { ...options, allowFlatOdfEmbeddedObjects: true }, originalFilename);
       } catch {
         options?.signal?.throwIfAborted();
         throw err;

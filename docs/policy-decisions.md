@@ -544,6 +544,7 @@ Security
 493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
 495. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#495-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
+496. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#496-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
 
 ---
 
@@ -14612,3 +14613,24 @@ Security
   - Keeping the seven readerless formats in `FORMAT_REGISTRY` with `available: false` preserves stable format slugs and explicit refusal reasons rather than returning generic unknown-format errors.
 - **Verified by**: `tests/hdr-source-conversion.test.ts`, `tests/magic-byte-container-families.test.ts`, `tests/presigned-direct-upload.test.ts`, `tests/upload-completion-receipt.test.ts`, `tests/engine-choice-api.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/archive-unreadable-sources.test.ts`, `tests/vector-sources-real-samples.test.ts`, `tests/parity-audit.test.ts`, `tests/frontend-wcag-responsive.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
 - **Revisit when**: A production-ready permissive reader is added for any of `dwf`, `sk`, `sk1`, `ace`, `alz`, `arc`, or `rz`.
+
+---
+
+## 496. Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects
+
+- **Status**: Implemented (QA request from production deep-test P2-1 through P2-4), decided 2026-12-02 (extends entries 169, 447, and 450).
+- **Decision**:
+  1. **CAVS container whitelist and 0-stream output refusal (`src/lib/conversions/media-process.ts`, `src/lib/conversions/media-empty-output.ts`, `src/lib/conversions/media.ts`)**: Expand `MEDIA_INPUT_DEMUXERS.cavs` to `['cavsvideo', 'mpeg', 'mpegts']` so MPEG-PS CAVS inputs (`fate-cavs.mpg`) and raw bitstreams both decode cleanly. Probe container outputs smaller than 8 KiB with sandboxed `ffprobe` and fail with `ConversionFailedError` when `streams.length === 0`.
+  2. **In-process DBF routing (`src/worker/office-suite-route.ts`)**: Remove `'dbf'` from `OFFICE_NATIVE_SOURCES` so `dbf -> xlsx` and `dbf -> csv` use the in-process DBF reader (`src/lib/conversions/office/sheet-legacy.ts`) by default without needing `libreoffice-base-drivers` in the worker container.
+  3. **VFS input extension preservation (`src/worker/worker-output.ts`)**: In `resolveInputContext`, when a VFS `inputPath` lacks the declared extension (for example `<sha256>.bin`), create a symlink `input.<ext>` inside `tempDir` pointing to the stored file. Native `7z` and `diskImageMessage` read the declared extension with zero file copies and full Landlock compatibility (`native/pid-init/pid-init.c:196`).
+  4. **Safe Flat ODF embedded-object retry (`src/worker/libreoffice-profile.ts`, `src/worker/libreoffice-pool.ts`, `src/worker/office-suite-route.ts`, `src/worker/engines.ts`, `src/worker/worker-types.ts`, `src/lib/api/contracts/server-only-options.ts`)**: Keep `DisableActiveContent=true` in every default and pooled profile. Add server-only `allowFlatOdfEmbeddedObjects` and `withFlatOdfEmbeddedObjectRetry`, which retries a Flat ODF (`fods`, `fodt`, `fodp`) load failure once in a standalone sandboxed profile omitting only `DisableActiveContent` when bounded XML inspection (<= 16 MB) verifies an inline `<draw:object>` + `<office:document>` sub-document and zero OLE objects, DDE links, Basic modules, event listeners, or external `xlink:href` URLs. Matches LibreOffice `embeddedobj/source/commonembedding/xfactory.cxx` (`createInstanceInitNew` throws `NoSupportException` under `DisableActiveContent=true`).
+- **Why**:
+  - Forcing `-f cavsvideo` on MPEG-PS CAVS inputs previously wrote a 261-byte trackless MP4 with HTTP 200 and charged 1 credit.
+  - Default `dbf -> xlsx` failed in the hardened worker container because `libreoffice-base-drivers` is absent, while the in-process reader handles UTF-8, LDID code pages, and FoxPro binary fields in under 50 ms.
+  - Passing `<sha256>.bin` to `7z` broke gzip files with `FEXTRA|FCOMMENT` flags (`cc-grafana-9.2.9.tgz`) and disabled `diskImageMessage` diagnostics on `.img`/`.dmg`.
+  - `DisableActiveContent=true` aborted Flat ODF SAX import on safe embedded charts (`tika-testfods_embeddedchart.fods`).
+- **Trade-offs**:
+  - Small (< 8 KiB) container outputs incur one bounded `ffprobe` call; larger media outputs incur zero overhead.
+  - Flat ODF files with embedded charts run one standalone retry after the pooled attempt fails; normal Flat ODF files keep pooled speed and full `DisableActiveContent=true`.
+- **Verified by**: `tests/media-empty-audio.test.ts`, `tests/media-container-named-otherwise.test.ts`, `tests/dbf-code-pages.test.ts`, `tests/worker-vfs-streaming.test.ts`, `tests/libreoffice-fixed-profile.test.ts`, `tests/libreoffice-no-unpooled-fallback.test.ts`, `tests/office-suite-route.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: Upstream LibreOffice exempts inline OpenDocument chart sub-documents from `DisableActiveContent` during Flat ODF import.
