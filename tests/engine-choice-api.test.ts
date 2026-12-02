@@ -11,6 +11,7 @@ import { userStore } from '../src/lib/auth/user-store';
 import { graphScheduler } from '../src/lib/queue/graph';
 import { Worker } from '../src/lib/queue/bullmq-engine';
 import { allConversionQueues, attachJobLifecycleListeners, conversionQueue, processConversionJob } from '../src/lib/queue/conversion-queue';
+import { getLiveWorkerEngines, publishLiveWorkerEngines, resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
 import { installedEngineVersion } from '../src/worker/engine-registry';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
@@ -311,6 +312,114 @@ describe('GET /api/formats with engines', () => {
       for (const pair of pairs) {
         expect(pair.engines.every((e: { available: boolean }) => e.available === false)).toBe(true);
       }
+    }
+  });
+
+  it('reports live worker fleet engine availability and versions in WEB_EXECUTION_MODE=queue-only even when web has no local native binaries', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.stubEnv('SOFFICE_PATH', '/nonexistent/soffice-on-webslim');
+    vi.stubEnv('FFMPEG_PATH', '/nonexistent/ffmpeg-on-webslim');
+    resetLocalLiveWorkersForTests();
+    try {
+      const now = Date.now();
+      await publishLiveWorkerEngines(
+        [
+          { id: 'easyconvert', installed: true, version: '0.1.0' },
+          { id: 'libreoffice', installed: true, version: '26.8.3.1' },
+          { id: 'ffmpeg', installed: true, version: '7.1.1' },
+          { id: 'poppler', installed: false },
+        ],
+        'worker-arm64-1:100',
+        now
+      );
+      await publishLiveWorkerEngines(
+        [{ id: 'poppler', installed: true, version: '25.03.0' }],
+        'worker-stale:99',
+        now - 120_000
+      );
+
+      const catalogue = await (await get()).json();
+      expect(catalogue.engines.find((e: { id: string }) => e.id === 'libreoffice')).toEqual({
+        id: 'libreoffice',
+        name: 'LibreOffice',
+        installed: true,
+        version: '26.8.3.1',
+      });
+      expect(catalogue.engines.find((e: { id: string }) => e.id === 'ffmpeg')).toEqual({
+        id: 'ffmpeg',
+        name: 'FFmpeg',
+        installed: true,
+        version: '7.1.1',
+      });
+      expect(catalogue.engines.find((e: { id: string }) => e.id === 'poppler')).toEqual({
+        id: 'poppler',
+        name: 'Poppler',
+        installed: false,
+      });
+
+      const { pairs } = await (await get('?source=docx&target=pdf')).json();
+      expect(pairs).toHaveLength(1);
+      expect(pairs[0].engines[0]).toEqual({
+        id: 'libreoffice',
+        name: 'LibreOffice',
+        version: '26.8.3.1',
+        default: true,
+        available: true,
+      });
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('disables caching on GET /api/formats in queue-only mode until a worker engine snapshot is published and prunes stale worker fields', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+    try {
+      const bootRes = await get();
+      expect(bootRes.headers.get('cache-control')).toBe('no-store');
+
+      const now = Date.now();
+      const fakeHash: Record<string, string> = {};
+      for (let i = 0; i < 70; i++) {
+        fakeHash[`00-dead-worker-${String(i).padStart(2, '0')}:1`] = JSON.stringify({
+          updatedAt: now - 120_000,
+          engines: [{ id: 'poppler', installed: true, version: '25.03.0' }],
+        });
+      }
+      fakeHash['zz-live-worker:99'] = JSON.stringify({
+        updatedAt: now,
+        engines: [{ id: 'libreoffice', installed: true, version: '26.8.3.1' }],
+      });
+      const hdelCalls: string[][] = [];
+      const getClientSpy = vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue({
+        hgetall: async () => ({ ...fakeHash }),
+        hdel: async (_key: string, ...fields: string[]) => {
+          hdelCalls.push(fields);
+          for (const field of fields) delete fakeHash[field];
+          return fields.length;
+        },
+      } as unknown as ReturnType<typeof redisKeyStore.getRedisClient>);
+      try {
+        const merged = await getLiveWorkerEngines(now);
+        expect(merged?.get('libreoffice')).toEqual({
+          id: 'libreoffice',
+          name: 'LibreOffice',
+          installed: true,
+          version: '26.8.3.1',
+        });
+        expect(merged?.get('poppler')?.installed).toBe(false);
+        expect(hdelCalls.flat()).toHaveLength(70);
+        expect(Object.keys(fakeHash)).toEqual(['zz-live-worker:99']);
+
+        const liveRes = await get();
+        expect(liveRes.headers.get('cache-control')).toContain('s-maxage=300');
+      } finally {
+        getClientSpy.mockRestore();
+      }
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
     }
   });
 });

@@ -2,25 +2,67 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAllFormats, getFormatByExtension, CATEGORIES } from '@/lib/registry';
 import { CAPTURE_OUTPUT_FORMATS, websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
-import { ENGINE_NAMES, isEngineId } from '@/lib/conversions/engine-ids';
-import { describeEngines, enginesForPair, installedEngineVersion, isEngineInstalled } from '@/worker/engine-registry';
+import { BUILT_IN_ENGINE, ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '@/lib/conversions/engine-ids';
+import { getLiveWorkerEngines, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { describeEngines, enginesForPair, installedEngineVersion, type EngineDescription } from '@/worker/engine-registry';
 
 export const dynamic = 'force-dynamic';
 
 const HTTP_BAD_REQUEST = 400;
 const FORMATS_CACHE_HEADERS = { 'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600' };
+const FORMATS_NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 
-/** The engines of one pair, each with its installed version and whether its program is installed here. */
-async function pairEntry(source: string, target: string) {
+/**
+ * Resolves the engines offered by this deployment. In `WEB_EXECUTION_MODE=queue-only` (`webslim`),
+ * reads the native engine inventory published by live worker replicas over Redis so stateless web
+ * containers report accurate worker availability and versions instead of local binary absence.
+ */
+async function resolveDeploymentEngines(): Promise<{ engines: EngineDescription[]; cacheable: boolean }> {
+  if (isQueueOnlyWebMode()) {
+    const fleet = await getLiveWorkerEngines();
+    if (fleet !== null) {
+      const builtInVersion = await installedEngineVersion(BUILT_IN_ENGINE);
+      return {
+        cacheable: true,
+        engines: ENGINE_IDS.map((id) => {
+          if (id === BUILT_IN_ENGINE) {
+            return {
+              id,
+              name: ENGINE_NAMES[id],
+              installed: true,
+              ...(builtInVersion === undefined ? {} : { version: builtInVersion }),
+            };
+          }
+          const entry = fleet.get(id);
+          return {
+            id,
+            name: ENGINE_NAMES[id],
+            installed: entry?.installed ?? false,
+            ...(entry?.version === undefined ? {} : { version: entry.version }),
+          };
+        }),
+      };
+    }
+    return { engines: await describeEngines(), cacheable: false };
+  }
+  return { engines: await describeEngines(), cacheable: true };
+}
+
+/** The engines of one pair, each with its installed version and whether its program is installed on the serving tier. */
+function pairEntry(source: string, target: string, engineById: ReadonlyMap<EngineId, EngineDescription>) {
   const formatAvailable =
     getFormatByExtension(source)?.available !== false &&
     getFormatByExtension(target)?.available !== false;
-  const engines = await Promise.all(
-    enginesForPair(source, target).map(async ({ id, default: isDefault }) => {
-      const version = await installedEngineVersion(id);
-      return { id, name: ENGINE_NAMES[id], ...(version === undefined ? {} : { version }), default: isDefault, available: formatAvailable && isEngineInstalled(id) };
-    })
-  );
+  const engines = enginesForPair(source, target).map(({ id, default: isDefault }) => {
+    const info = engineById.get(id);
+    return {
+      id,
+      name: ENGINE_NAMES[id],
+      ...(info?.version === undefined ? {} : { version: info.version }),
+      default: isDefault,
+      available: formatAvailable && (info?.installed ?? false),
+    };
+  });
   return { source, target, engines };
 }
 
@@ -30,7 +72,9 @@ async function pairEntry(source: string, target: string) {
  */
 export async function GET(req: NextRequest) {
   const formats = getAllFormats();
-  const engines = await describeEngines();
+  const { engines, cacheable } = await resolveDeploymentEngines();
+  const cacheHeaders = cacheable ? FORMATS_CACHE_HEADERS : FORMATS_NO_STORE_HEADERS;
+  const engineById = new Map<EngineId, EngineDescription>(engines.map((entry) => [entry.id, entry]));
   const params = req.nextUrl.searchParams;
   const sourceParam = params.get('source');
   const targetParam = params.get('target');
@@ -38,7 +82,7 @@ export async function GET(req: NextRequest) {
   const capture = { website: { enabled: websiteCaptureEnabled(), formats: CAPTURE_OUTPUT_FORMATS } };
   const body = { success: true, count: formats.length, categories: CATEGORIES, formats, engines, capture };
   if (sourceParam === null && targetParam === null && engineParam === null) {
-    return NextResponse.json(body, { headers: FORMATS_CACHE_HEADERS });
+    return NextResponse.json(body, { headers: cacheHeaders });
   }
 
   const instance = req.nextUrl.pathname;
@@ -54,9 +98,9 @@ export async function GET(req: NextRequest) {
   for (const def of source ? [source] : formats) {
     for (const targetId of def.targetFormats) {
       if (target && targetId !== target.id) continue;
-      const entry = await pairEntry(def.id, targetId);
+      const entry = pairEntry(def.id, targetId, engineById);
       if (engineParam === null || entry.engines.some((e) => e.id === engineParam)) pairs.push(entry);
     }
   }
-  return NextResponse.json({ ...body, pairs }, { headers: FORMATS_CACHE_HEADERS });
+  return NextResponse.json({ ...body, pairs }, { headers: cacheHeaders });
 }

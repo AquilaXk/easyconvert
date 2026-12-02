@@ -415,4 +415,17 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     expect(res.stderr).toContain('scripts/vtracer-notices/upstream/Cargo.lock.pinned: bad-source@1.0.0 uses disallowed source');
     expect(res.stderr).toContain('scripts/new-tool/tool.Cargo.lock.pinned: no-checksum@0.2.0 is missing a 64-hex SHA-256 checksum');
   });
+
+  it('fails closed when a Cargo lockfile under a discovery root is a symlink', () => {
+    const dir = createFixtureWorkspace();
+    const target = path.join(dir, 'outside.lock');
+    writeFileEnsureDir(target, 'version = 4\n');
+    const linkPath = path.join(dir, 'scripts/symlinked/Cargo.lock.pinned');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(target, linkPath);
+
+    const res = runGuard(dir);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain('scripts/symlinked/Cargo.lock.pinned: Cargo lockfile must not be a symlink');
+  });
 });

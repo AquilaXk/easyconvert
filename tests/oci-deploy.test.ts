@@ -2056,6 +2056,15 @@ exit 0`
     expect(synced.status, synced.stderr).toBe(0);
     expect(synced.stderr).not.toContain('differs from');
 
+    // Invoking deploy from the installed $HOME_DIR/bin/deploy.sh path (as easyconvert-deploy.sudoers permits)
+    // must still validate both AppArmor profiles against SOURCE_DIR/deploy/oci rather than failing in bin/.
+    const sudoPathDeploy = spawnSync('bash', [installedScript, 'deploy', ref('c')], {
+      encoding: 'utf-8',
+      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: process.env.HOME ?? '', ...hostEnv() } as unknown as NodeJS.ProcessEnv,
+    });
+    expect(sudoPathDeploy.status, sudoPathDeploy.stderr).toBe(0);
+    expect(currentRelease()).toContain(ref('c'));
+
     rmSync(path.join(home, 'bin'), { recursive: true });
     expect(run(['deploy', ref('b')], { env: hostEnv({ STUB_FAIL_HEALTH: ref('b') }) }).status).toBe(1);
     expect(existsSync(path.join(home, 'bin'))).toBe(false);
@@ -2435,4 +2444,127 @@ esac`
     expect(result.stderr).toContain('VERIFY_LIBREOFFICE must be 0 or 1');
     expect(calls()).toEqual([]);
   });
+});
+
+describe('deploy/oci/docker-user-firewall.sh against stateful iptables stand-ins', () => {
+  const sandboxes: string[] = [];
+  let binDir: string;
+  let v4State: string;
+  let v6State: string;
+  let opLog: string;
+
+  const makeIptablesStub = (name: string, stateFile: string) => {
+    const file = path.join(binDir, name);
+    writeFileSync(
+      file,
+      `#!/usr/bin/env bash
+set -euo pipefail
+STATE=${JSON.stringify(stateFile)}
+LOG=${JSON.stringify(opLog)}
+TOOL=${JSON.stringify(name)}
+while [ "\${1:-}" = "-w" ]; do shift 2; done
+action="\${1:-}"
+chain="\${2:-}"
+shift 2 || exit 2
+[ "$chain" = "DOCKER-USER" ] || exit 2
+canonical() {
+  local s="$*"
+  s="\${s//ESTABLISHED,RELATED/RELATED,ESTABLISHED}"
+  printf '%s' "$s" | sed -E 's/--comment ([^" ]+)/--comment "\\1"/g'
+}
+case "$action" in
+  -S)
+    printf '%s\\n' '-N DOCKER-USER'
+    while IFS= read -r l; do [ -n "$l" ] && printf -- '-A DOCKER-USER %s\\n' "$l"; done < "$STATE"
+    ;;
+  -C)
+    target="$(canonical "$*")"
+    grep -Fxq -- "$target" "$STATE"
+    ;;
+  -I)
+    pos="$1"; shift
+    rule="$(canonical "$*")"
+    printf '%s -I %s %s\\n' "$TOOL" "$pos" "$rule" >> "$LOG"
+    awk -v p="$pos" -v r="$rule" 'BEGIN{i=0} {i++; if(i==p) print r; print} END{if(p>i) print r}' "$STATE" > "$STATE.tmp"
+    mv "$STATE.tmp" "$STATE"
+    ;;
+  -D)
+    pos="$1"
+    printf '%s -D %s\\n' "$TOOL" "$pos" >> "$LOG"
+    awk -v p="$pos" 'NR != p { print }' "$STATE" > "$STATE.tmp"
+    mv "$STATE.tmp" "$STATE"
+    ;;
+  *) exit 2 ;;
+esac
+`
+    );
+    chmodSync(file, 0o755);
+  };
+
+  beforeEach(() => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'easyconvert-fw-test-'));
+    sandboxes.push(dir);
+    binDir = path.join(dir, 'bin');
+    v4State = path.join(dir, 'v4.rules');
+    v6State = path.join(dir, 'v6.rules');
+    opLog = path.join(dir, 'ops.log');
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(v4State, '-j RETURN\n');
+    writeFileSync(v6State, '-j RETURN\n');
+    writeFileSync(opLog, '');
+    makeIptablesStub('iptables', v4State);
+    makeIptablesStub('ip6tables', v6State);
+  });
+
+  afterAll(() => {
+    for (const dir of sandboxes) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const runFw = (mode: string, extraEnv: Record<string, string> = {}) =>
+    spawnSync('bash', [path.join(ROOT, 'deploy', 'oci', 'docker-user-firewall.sh'), mode], {
+      encoding: 'utf-8',
+      env: { PATH: `${binDir}:${process.env.PATH ?? ''}`, ...extraEnv } as unknown as NodeJS.ProcessEnv,
+    });
+
+  it('installs ordered IMDS, return-traffic, and bidirectional sibling rules idempotently and repairs misordered or stale rules', () => {
+    const before = runFw('--check');
+    expect(before.status).toBe(1);
+    expect(before.stderr).toContain('missing: iptables DOCKER-USER');
+
+    const applied = runFw('--apply');
+    expect(applied.status, applied.stderr).toBe(0);
+
+    const v4Lines = readFileSync(v4State, 'utf8').split('\n').filter(Boolean);
+    expect(v4Lines[0]).toContain('-d 169.254.169.254/32');
+    expect(v4Lines[0]).toContain('-j DROP');
+    expect(v4Lines[1]).toContain('-s 172.30.240.0/24 -m conntrack --ctstate RELATED,ESTABLISHED');
+    expect(v4Lines[1]).toContain('-j RETURN');
+    expect(v4Lines[2]).toContain('-d 172.30.240.0/24 -m conntrack --ctstate RELATED,ESTABLISHED');
+    expect(v4Lines[2]).toContain('-j RETURN');
+    expect(v4Lines.some((l) => l.includes('-s 172.30.240.0/24 -d 172.16.0.0/12') && l.includes('-j DROP'))).toBe(true);
+    expect(v4Lines.some((l) => l.includes('-s 10.0.0.0/8 -d 172.30.240.0/24') && l.includes('-j DROP'))).toBe(true);
+    expect(v4Lines[v4Lines.length - 1]).toBe('-j RETURN');
+    expect(readFileSync(v6State, 'utf8')).toContain('-d fd00:c1::a9fe:a9fe/128');
+
+    const after = runFw('--check');
+    expect(after.status, after.stderr).toBe(0);
+
+    // Second --apply must be a pure no-op.
+    writeFileSync(opLog, '');
+    expect(runFw('--apply').status).toBe(0);
+    expect(readFileSync(opLog, 'utf8')).toBe('');
+
+    // Reversing DROP before ESTABLISHED,RELATED RETURN must fail --check and be repaired by --apply without stale leftovers.
+    const misordered = [v4Lines[3], v4Lines[0], v4Lines[1], v4Lines[2], ...v4Lines.slice(4)];
+    writeFileSync(v4State, misordered.join('\n') + '\n');
+    const badCheck = runFw('--check');
+    expect(badCheck.status).toBe(1);
+    expect(badCheck.stderr).toContain('misordered:');
+
+    const repaired = runFw('--apply');
+    expect(repaired.status, repaired.stderr).toBe(0);
+    expect(runFw('--check').status).toBe(0);
+    const repairedLines = readFileSync(v4State, 'utf8').split('\n').filter(Boolean);
+    expect(repairedLines).toEqual(v4Lines);
+  }, 15_000);
 });

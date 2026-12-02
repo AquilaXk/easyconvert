@@ -22,7 +22,13 @@ import { startBillingReconcile, stopBillingReconcile } from '../lib/billing/reco
 import { startUnverifiedAccountPurge, stopUnverifiedAccountPurge } from '../lib/auth/purge-unverified-accounts';
 import { startRetentionSweep } from '../lib/storage/retention-service';
 import { processNodeJob, nativeEngine } from '../lib/queue/node-processor';
-import { registerLiveWorkerHeartbeat, unregisterLiveWorkerHeartbeat } from '../lib/queue/worker-presence';
+import { redisKeyStore } from '../lib/api-keys/redis-key-store';
+import {
+  publishLiveWorkerEngines,
+  registerLiveWorkerHeartbeat,
+  unregisterLiveWorkerHeartbeat,
+} from '../lib/queue/worker-presence';
+import { describeEngines } from './engine-registry';
 import { killProcessGroup } from '../lib/security/process-sandbox';
 import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandbox-launcher';
 import { libreOfficePool, probeNativeEngines } from './engines';
@@ -123,6 +129,19 @@ export function writeHeartbeatSync(
   }
 }
 
+let enginePublishInFlight = false;
+
+function refreshPublishedWorkerEngines(): void {
+  if (enginePublishInFlight || !redisKeyStore.getRedisClient()) return;
+  enginePublishInFlight = true;
+  void describeEngines()
+    .then((engines) => (engines.length > 0 ? publishLiveWorkerEngines(engines) : undefined))
+    .catch(() => undefined)
+    .finally(() => {
+      enginePublishInFlight = false;
+    });
+}
+
 /**
  * Starts periodic heartbeat updates.
  */
@@ -135,10 +154,12 @@ export function startHeartbeat(
   }
   writeHeartbeatSync('healthy', filePath);
   void registerLiveWorkerHeartbeat();
+  refreshPublishedWorkerEngines();
   heartbeatTimer = setInterval(() => {
     if (!isDraining) {
       writeHeartbeatSync('healthy', filePath);
       void registerLiveWorkerHeartbeat();
+      refreshPublishedWorkerEngines();
     }
   }, intervalMs);
   if (typeof heartbeatTimer.unref === 'function') {

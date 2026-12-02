@@ -73,6 +73,12 @@ export function makeValidPngBuffer(width = 16, height = 16) {
   ]);
 }
 
+function assertPngBytes(bytes, label) {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert(bytes.length >= PNG_SIG.length, `${label}: expected PNG output >= 8 bytes, got ${bytes.length}`);
+  assert(bytes.subarray(0, PNG_SIG.length).equals(PNG_SIG), `${label}: missing PNG signature`);
+}
+
 function assertWebpBytes(bytes, label) {
   assert(bytes.length >= 12, `${label}: expected WebP output >= 12 bytes, got ${bytes.length}`);
   assert.equal(bytes.subarray(0, 4).toString('ascii'), 'RIFF', `${label}: missing RIFF signature`);
@@ -117,6 +123,19 @@ async function checkPublicEndpoints(base, commonHeaders, origin) {
   assert.equal(healthRes.status, 200, `GET /api/health returned ${healthRes.status}`);
   const healthJson = await healthRes.json();
   assert.equal(healthJson.status, 'healthy', `GET /api/health unexpected body: ${JSON.stringify(healthJson)}`);
+
+  // Loopback deploy smoke probe: verifies queue-only webslim dispatches PPM->PNG to a live sandboxed worker,
+  // and that externally forwarded requests to /api/health/conversion are refused with 404.
+  const smokeRes = await timedFetch(`${base}/api/health/conversion`);
+  assert.equal(smokeRes.status, 200, `GET /api/health/conversion (loopback) returned ${smokeRes.status}`);
+  const smokePng = Buffer.from(await smokeRes.arrayBuffer());
+  assertPngBytes(smokePng, 'GET /api/health/conversion');
+  const forwardedSmokeRes = await timedFetch(`${base}/api/health/conversion`, { headers: commonHeaders });
+  assert.equal(
+    forwardedSmokeRes.status,
+    404,
+    `GET /api/health/conversion with x-forwarded-for returned ${forwardedSmokeRes.status}, expected 404`
+  );
 
   const formatsRes = await timedFetch(`${base}/api/formats`, { headers: commonHeaders });
   assert.equal(formatsRes.status, 200, `GET /api/formats returned ${formatsRes.status}`);

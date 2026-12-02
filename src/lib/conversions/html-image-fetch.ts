@@ -127,7 +127,7 @@ export function resolveImageFetchChildEntry(): ImageFetchChildEntry {
     const packageJson = nearestWorkspaceEntry(path.dirname(realCompiled), 'package.json', 'file');
     childEntry = {
       binary: process.execPath,
-      args: [heap, compiled],
+      args: [heap, realCompiled],
       readDirs: packageJson ? [realCompiled, packageJson] : [realCompiled],
       env: {},
     };
@@ -146,7 +146,7 @@ export function resolveImageFetchChildEntry(): ImageFetchChildEntry {
     const relTsx = nodeModules ? path.relative(nodeModules, realTsxApi) : '..';
     if (relTsx.startsWith('..') || path.isAbsolute(relTsx)) readSet.add(realTsxApi);
     if (packageJson) readSet.add(packageJson);
-    const bootstrap = `require(${JSON.stringify(tsxApi)}).register(); require(${JSON.stringify(source)});`;
+    const bootstrap = `require(${JSON.stringify(realTsxApi)}).register(); require(${JSON.stringify(realSource)});`;
     childEntry = {
       binary: process.execPath,
       args: [heap, '-e', bootstrap],

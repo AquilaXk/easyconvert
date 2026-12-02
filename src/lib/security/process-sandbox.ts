@@ -917,6 +917,38 @@ function confinementOf(
   return ['--confine', ...(strict ? ['--require'] : []), ...writable.flatMap((directory) => ['--write', directory]), ...readable.flatMap((directory) => ['--read', directory]), ...sockets.flatMap((directory) => ['--sockets', directory])];
 }
 
+type ResolveSandboxOptions = {
+  networkIsolated?: boolean;
+  sandboxOptions?: UnshareIsolationOptions;
+  strictIsolation?: boolean;
+  memoryLimitMb?: number;
+  maxFileSize?: number;
+  rlimits?: SandboxedRlimitsOptions;
+} & SandboxFileScope;
+
+function parseResolveSandboxOptions(networkIsolatedOrOptions?: boolean | ResolveSandboxOptions) {
+  const opts = typeof networkIsolatedOrOptions === 'object' && networkIsolatedOrOptions ? networkIsolatedOrOptions : undefined;
+  const networkIsolated = typeof networkIsolatedOrOptions === 'boolean' ? networkIsolatedOrOptions : (opts?.networkIsolated ?? true);
+  const sandboxOptions = opts?.sandboxOptions ?? {};
+  const strictIsolation = opts?.strictIsolation ?? strictSandboxEnabled();
+  const effectiveRlimits = effectiveRlimitsOf(opts?.rlimits, opts?.memoryLimitMb, opts?.maxFileSize);
+  return { networkIsolated, sandboxOptions, strictIsolation, effectiveRlimits, scope: opts ? fileScopeOf(opts) : {} };
+}
+
+function assertStrictSandboxAvailable(strictIsolation: boolean, networkIsolated: boolean, keepsNetwork: boolean, unshare: UnshareCapability | undefined): void {
+  if (!strictIsolation) return;
+  if (!networkIsolated && !keepsNetwork) {
+    throw sandboxUnavailable('Strict sandbox: a run with networkIsolated=false must opt into namespace and file confinement (sandboxOptions.keepNetwork: true); the program is not started.');
+  }
+  if (unshare) throw sandboxUnavailable('Strict network isolation failed: Linux unshare capability is unavailable');
+  if (networkIsolated && process.platform !== 'linux') {
+    throw sandboxUnavailable(`Strict network isolation failed: OS platform "${process.platform}" does not support Linux network namespaces`);
+  }
+  if (keepsNetwork && process.platform !== 'linux') {
+    throw sandboxUnavailable(`Strict sandbox failed: OS platform "${process.platform}" does not support Linux namespace confinement`);
+  }
+}
+
 /**
  * Resolves the final execution command, wrapping with unshare namespace isolation
  * when networkIsolated is requested and running on a supported Linux host with unshare capabilities.
@@ -924,45 +956,12 @@ function confinementOf(
 export function resolveSandboxedCommand(
   binaryPath: string,
   args: string[],
-  networkIsolatedOrOptions?:
-    | boolean
-    | {
-        networkIsolated?: boolean;
-        sandboxOptions?: UnshareIsolationOptions;
-        strictIsolation?: boolean;
-        memoryLimitMb?: number;
-        maxFileSize?: number;
-        rlimits?: SandboxedRlimitsOptions;
-      } & SandboxFileScope
+  networkIsolatedOrOptions?: boolean | ResolveSandboxOptions
 ): { binary: string; args: string[]; wrapped: boolean; levelsAboveProgram: number } {
-  let networkIsolated = true;
-  let sandboxOptions: UnshareIsolationOptions = {};
-  let strictIsolation = strictSandboxEnabled();
-  let memoryLimitMb: number | undefined;
-  let maxFileSize: number | undefined;
-  let rlimits: SandboxedRlimitsOptions | undefined;
-  let scope: SandboxFileScope = {};
-
-  if (typeof networkIsolatedOrOptions === 'boolean') {
-    networkIsolated = networkIsolatedOrOptions;
-  } else if (networkIsolatedOrOptions && typeof networkIsolatedOrOptions === 'object') {
-    networkIsolated = networkIsolatedOrOptions.networkIsolated ?? true;
-    sandboxOptions = networkIsolatedOrOptions.sandboxOptions ?? {};
-    if (networkIsolatedOrOptions.strictIsolation !== undefined) {
-      strictIsolation = networkIsolatedOrOptions.strictIsolation;
-    }
-    memoryLimitMb = networkIsolatedOrOptions.memoryLimitMb;
-    maxFileSize = networkIsolatedOrOptions.maxFileSize;
-    rlimits = networkIsolatedOrOptions.rlimits;
-    scope = fileScopeOf(networkIsolatedOrOptions);
-  }
-
-  const effectiveRlimits = effectiveRlimitsOf(rlimits, memoryLimitMb, maxFileSize);
+  const { networkIsolated, sandboxOptions, strictIsolation, effectiveRlimits, scope } = parseResolveSandboxOptions(networkIsolatedOrOptions);
   const keepsNetwork = !networkIsolated && sandboxOptions.keepNetwork === true;
   if (strictIsolation && !networkIsolated && !keepsNetwork) {
-    throw sandboxUnavailable(
-      'Strict sandbox: a run with networkIsolated=false must opt into namespace and file confinement (sandboxOptions.keepNetwork: true); the program is not started.'
-    );
+    assertStrictSandboxAvailable(strictIsolation, networkIsolated, keepsNetwork, undefined);
   }
   const unshare = process.platform === 'linux' && (networkIsolated || keepsNetwork) ? getUnshareCapability() : undefined;
   const isolationArgs = unshare?.available ? buildUnshareIsolationArgs(unshare, sandboxOptions) : undefined;
@@ -978,31 +977,19 @@ export function resolveSandboxedCommand(
   // pid-init has put the limits on the program itself when it launches the run; otherwise prlimit stands in front of the tool where the host has it.
   const limited = pidInitLaunches ? { binary: binaryPath, args: [...args], wrapped: false } : withPrlimit(binaryPath, args, effectiveRlimits, capPrlimit);
 
-  if (unshare) {
-    if (isolationArgs && pidInitLaunches) {
+  if (unshare && isolationArgs) {
+    if (pidInitLaunches) {
       // One launcher in front of the tool: pid-init makes the namespaces and sets the limits, and its wrapper holds the options.
       return { binary: pid.wrapper[0], args: [...pid.wrapper.slice(1), limited.binary, ...limited.args], wrapped: true, levelsAboveProgram: pid.levelsAboveProgram };
     }
-    if (isolationArgs) {
-      return {
-        binary: unshare.path,
-        args: [...isolationArgs, '--', ...pid.wrapper, limited.binary, ...limited.args],
-        wrapped: true,
-        levelsAboveProgram: pid.levelsAboveProgram,
-      };
-    } else if (strictIsolation) {
-      // Typed for the API (503, retryable) and thrown before any spawn: no caller may run the tool unwrapped.
-      throw sandboxUnavailable('Strict network isolation failed: Linux unshare capability is unavailable');
-    }
-  } else if (strictIsolation && networkIsolated && process.platform !== 'linux') {
-    throw sandboxUnavailable(
-      `Strict network isolation failed: OS platform "${process.platform}" does not support Linux network namespaces`
-    );
-  } else if (strictIsolation && keepsNetwork && process.platform !== 'linux') {
-    throw sandboxUnavailable(
-      `Strict sandbox failed: OS platform "${process.platform}" does not support Linux namespace confinement`
-    );
+    return {
+      binary: unshare.path,
+      args: [...isolationArgs, '--', ...pid.wrapper, limited.binary, ...limited.args],
+      wrapped: true,
+      levelsAboveProgram: pid.levelsAboveProgram,
+    };
   }
+  assertStrictSandboxAvailable(strictIsolation, networkIsolated, keepsNetwork, unshare);
 
   return { ...limited, levelsAboveProgram: 0 };
 }

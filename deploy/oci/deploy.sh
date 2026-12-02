@@ -286,11 +286,16 @@ check_pair() { # check_pair <web repo@digest> <worker repo@digest>
 }
 
 # Both AppArmor profile files installed on the host match this checkout: `easyconvert` (userns) for workers and
-# `easyconvert-web` (deny userns) for the stateless web container.
-check_profile() {
-  cmp -s "$SCRIPT_DIR/apparmor-easyconvert" "$APPARMOR_INSTALLED" \
+# `easyconvert-web` (deny userns) for the stateless web container. Reads from `$source_dir/deploy/oci` when available
+# so invocations via `/opt/easyconvert/bin/deploy.sh` (sudoers path) compare against the release checkout.
+check_profile() { # check_profile [source-dir]
+  local profile_dir="$SCRIPT_DIR"
+  if [ -n "${1:-}" ] && [ -r "$1/deploy/oci/apparmor-easyconvert" ]; then
+    profile_dir="$1/deploy/oci"
+  fi
+  cmp -s "$profile_dir/apparmor-easyconvert" "$APPARMOR_INSTALLED" \
     || die "$APPARMOR_INSTALLED is missing or differs from deploy/oci/apparmor-easyconvert: install the profile again (docs/deploy-oci.md, first-time setup, step 7)"
-  cmp -s "$SCRIPT_DIR/apparmor-easyconvert-web" "$WEB_APPARMOR_INSTALLED" \
+  cmp -s "$profile_dir/apparmor-easyconvert-web" "$WEB_APPARMOR_INSTALLED" \
     || die "$WEB_APPARMOR_INSTALLED is missing or differs from deploy/oci/apparmor-easyconvert-web: install the profile again (docs/deploy-oci.md, first-time setup, step 7)"
 }
 
@@ -569,11 +574,13 @@ prune_releases() {
 install_bin_scripts() {
   local bin_dir="$HOME_DIR/bin" src dst mode
   if [ "$(id -u)" -eq 0 ]; then
+    [ ! -L "$bin_dir" ] || die "$bin_dir must not be a symlink"
     install -d -o root -g root -m 0755 "$bin_dir"
     for spec in "deploy.sh:0755" "env-allowlist.txt:0644" "nginx-easyconvert.conf:0644"; do
       src="$SCRIPT_DIR/${spec%%:*}"
       dst="$bin_dir/${spec%%:*}"
       mode="${spec##*:}"
+      [ ! -L "$dst" ] || rm -f -- "$dst"
       if [ "$src" -ef "$dst" ]; then
         chown root:root "$dst"
         chmod "$mode" "$dst"
@@ -596,19 +603,30 @@ install_bin_scripts() {
   done
 }
 
-# When invoked via sudo, refuse to run if $HOME_DIR/bin or $HOME_DIR/bin/deploy.sh is writable by a non-root user.
+# When invoked via sudo, refuse to run if $HOME_DIR/bin or any sudo-read script/config under it is a symlink,
+# non-root-owned, or writable by group/others.
 verify_sudo_bin_ownership() {
   [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] || return 0
-  local target owner perm
-  for target in "$HOME_DIR/bin" "$HOME_DIR/bin/deploy.sh"; do
+  local spec target kind owner perm
+  for spec in "$HOME_DIR/bin:exec" "$HOME_DIR/bin/deploy.sh:exec" "$HOME_DIR/bin/env-allowlist.txt:data" "$HOME_DIR/bin/nginx-easyconvert.conf:data"; do
+    target="${spec%%:*}"
+    kind="${spec##*:}"
+    [ -L "$target" ] && die "$target must not be a symlink"
     [ -e "$target" ] || continue
     owner="$(stat -c '%u:%g' "$target" 2>/dev/null || stat -f '%u:%g' "$target")"
     perm="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target")"
     [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
-    case "$perm" in
-      755|750|700|555|550|500) ;;
-      *) die "$target must not be group/world writable (found mode $perm)" ;;
-    esac
+    if [ "$kind" = "exec" ]; then
+      case "$perm" in
+        755|750|700|555|550|500) ;;
+        *) die "$target must not be group/world writable (found mode $perm)" ;;
+      esac
+    else
+      case "$perm" in
+        644|640|600|444|440|400) ;;
+        *) die "$target must not be group/world writable (found mode $perm)" ;;
+      esac
+    fi
   done
 }
 
@@ -619,7 +637,7 @@ deploy() {
   [[ "$ref" =~ $IMAGE_REF_PATTERN ]] || die "the image ref must be main or sha-<40 hex characters>"
   [[ "${ANONYMOUS_DAILY_LIMIT:-}" =~ ^[0-9]*$ ]] || die "ANONYMOUS_DAILY_LIMIT must be digits only (or empty for the default), as it is written into the env file"
   guard "$raw_env"
-  check_profile
+  check_profile "$source_dir"
   budget_env="$(budget "$(env_value "$raw_env" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$raw_env" EASYCONVERT_BUDGET_MEMORY_GB)")" \
     || die "the budget in the env secret cannot be used"
   [ -n "$(env_value "$raw_env" REDIS_URL)" ] || [ -n "$(env_value "$raw_env" REDIS_PASSWORD)" ] \
@@ -702,6 +720,7 @@ deploy() {
 
 rollback() {
   local previous current
+  verify_sudo_bin_ownership
   previous="$(readlink -f "$HOME_DIR/previous" 2> /dev/null || true)"
   [ -n "$previous" ] && [ -d "$previous" ] || die "there is no previous release"
   current="$(readlink -f "$HOME_DIR/current" 2> /dev/null || true)"
@@ -719,6 +738,7 @@ rollback() {
 # release was built from would not do: a release of the ref main has no fixed name to deploy again.
 reconcile() {
   local current
+  verify_sudo_bin_ownership
   if [ -e "$HOLD_MARKER" ]; then log "the stack is held ($HOLD_MARKER exists): reconcile does nothing; deploy.sh release removes the hold"; return 0; fi
   current="$(readlink -f "$HOME_DIR/current" 2> /dev/null || true)"
   [ -n "$current" ] && [ -d "$current" ] || die "there is no current release"

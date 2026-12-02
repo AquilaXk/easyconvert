@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inspectArchive } from '../conversions';
 import { dispatchConversion } from '../conversions/dispatch';
+import { JOB_DEADLINE_AT, type JobDeadlined } from '../conversions/job-time';
 import { CONVERSION_REFUSAL_CODES, isCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { maskServerText } from '../security/server-paths';
 import { storageProvider } from '../storage';
@@ -344,6 +345,7 @@ export async function dispatchSyncRouteConversion(
   await storageProvider.saveObject(tempInputKey, params.inputBuffer, 'application/octet-stream', safeName);
 
   const { signal, deadlineAt, ...serializableOptions } = params.options;
+  const effectiveDeadlineAt = deadlineAt ?? (params.options as JobDeadlined)[JOB_DEADLINE_AT];
   const resourceClass = resolveResourceClass(
     params.sourceFormat,
     params.targetFormat,
@@ -373,7 +375,7 @@ export async function dispatchSyncRouteConversion(
       'convert',
       jobData,
       { jobId, priority: tierToPriority(params.tier) },
-      { tier: params.tier, inputBytes: params.inputBuffer.length, notAfter: deadlineAt }
+      { tier: params.tier, inputBytes: params.inputBuffer.length, notAfter: effectiveDeadlineAt }
     );
     enqueued = true;
     const jobResult = await waitForQueuedJobResult(jobId, signal, targetQueue, (promise) => {

@@ -17,11 +17,13 @@ export const METRICS_PATH = '/metrics';
 export const DEFAULT_METRICS_HOST = '127.0.0.1';
 export const BACKEND_METRICS_HOST = 'backend';
 const DEFAULT_ROUTE_HEX = '00000000';
+const RTF_UP = 0x1;
 
 /**
  * Resolves the bind address for the metrics listener. When `METRICS_HOST=backend` on Linux, binds strictly to the
- * IPv4 address of the internal (non-default-route) container interface so metrics are never exposed on the egress
- * bridge. Fails closed to `127.0.0.1` when no separate internal interface is present.
+ * IPv4 address of an active internal (non-default-route) container interface so metrics are never exposed on the
+ * egress bridge, supporting both dual-homed (`backend` + `egress`) and airgapped (`backend`-only) containers.
+ * Fails closed to `127.0.0.1` when no active non-default-route interface is present.
  */
 export function resolveMetricsBindHost(
   configuredHost: string,
@@ -47,20 +49,25 @@ export function resolveMetricsBindHost(
       return DEFAULT_METRICS_HOST;
     }
   }
+  const activeRouteIfaces = new Set<string>();
   const defaultRouteIfaces = new Set<string>();
   for (const line of routeTable.split('\n').slice(1)) {
     const cols = line.trim().split(/\s+/);
-    if (cols.length >= 2 && cols[1] === DEFAULT_ROUTE_HEX) {
+    if (cols.length < 8) continue;
+    const flags = Number.parseInt(cols[3], 16);
+    if (!Number.isFinite(flags) || (flags & RTF_UP) === 0) continue;
+    activeRouteIfaces.add(cols[0]);
+    if (cols[1] === DEFAULT_ROUTE_HEX && cols[7] === DEFAULT_ROUTE_HEX) {
       defaultRouteIfaces.add(cols[0]);
     }
   }
-  if (defaultRouteIfaces.size === 0) {
+  if (activeRouteIfaces.size === 0) {
     return DEFAULT_METRICS_HOST;
   }
   const ifaces = options?.interfaces ?? os.networkInterfaces();
   const candidates: Array<{ name: string; address: string }> = [];
   for (const [name, entries] of Object.entries(ifaces)) {
-    if (!entries || defaultRouteIfaces.has(name)) continue;
+    if (!entries || !activeRouteIfaces.has(name) || defaultRouteIfaces.has(name)) continue;
     for (const entry of entries) {
       if (entry.family === 'IPv4' && !entry.internal) {
         candidates.push({ name, address: entry.address });

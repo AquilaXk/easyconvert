@@ -42,6 +42,16 @@ async function withMockFullstackServer<T>(
       res.end(JSON.stringify({ status: 'healthy' }));
       return;
     }
+    if (url.pathname === '/api/health/conversion') {
+      if (req.headers['x-forwarded-for']) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not Found' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(makeValidPngBuffer(1, 1));
+      return;
+    }
     if (url.pathname === '/api/formats') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ success: true, count: 311, formats: Array.from({ length: 311 }, (_, i) => ({ id: `f${i}` })) }));

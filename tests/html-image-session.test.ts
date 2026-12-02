@@ -430,4 +430,33 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
       expect(err.message).toContain('Linux namespace confinement');
     }
   });
+
+  it('surfaces pid-init exit 125 confinement refusals from child stderr as SandboxUnavailableError without restarting', async () => {
+    const processSandbox = await import('../src/lib/security/process-sandbox');
+    const spy = vi.spyOn(processSandbox, 'resolveSandboxedCommand').mockReturnValue({
+      binary: process.execPath,
+      args: [
+        '-e',
+        'process.stderr.write("pid-init: /proc not hidden: ignored\\npid-init: cannot confine: landlock_restrict_self was refused\\n"); process.exit(125);',
+      ],
+      wrapped: true,
+      levelsAboveProgram: 1,
+    });
+    const session = new ImageFetchSession();
+    let caught: unknown;
+    try {
+      await session.fetch(at('/a.png'));
+    } catch (error) {
+      caught = error;
+    } finally {
+      session.close();
+      spy.mockRestore();
+    }
+    expect(caught).toBeInstanceOf(SandboxUnavailableError);
+    expect(caught).not.toBeInstanceOf(ImageFetchRefusal);
+    const err = caught as SandboxUnavailableError;
+    expect(err.name).toBe('SandboxUnavailableError');
+    expect(err.message).toContain('landlock_restrict_self was refused');
+    expect(session.childrenStarted).toBe(1);
+  });
 });

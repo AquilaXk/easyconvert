@@ -409,6 +409,9 @@ function discoverCargoLockfiles(root) {
       if (entry.name === 'node_modules' || entry.name === 'target' || entry.name === '.git') continue;
       const childRel = `${current.rel}/${entry.name}`;
       const childAbs = node_path.join(current.abs, entry.name);
+      if (entry.isSymbolicLink() && CARGO_LOCK_NAME_PATTERN.test(entry.name)) {
+        throw new GuardInputError(`${childRel}: Cargo lockfile must not be a symlink`);
+      }
       if (entry.isDirectory()) {
         stack.push({ abs: childAbs, rel: childRel, depth: current.depth + 1 });
       } else if (entry.isFile() && CARGO_LOCK_NAME_PATTERN.test(entry.name)) {
