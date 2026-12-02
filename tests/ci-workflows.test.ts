@@ -54,6 +54,7 @@ const ciText = read(path.join(WORKFLOWS, 'ci.yml'));
 const e2eText = read(path.join(WORKFLOWS, 'e2e-browser.yml'));
 const nightlyText = read(path.join(WORKFLOWS, 'nightly.yml'));
 const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
+const uptimeText = read(path.join(WORKFLOWS, 'uptime.yml'));
 const setupText = read(SETUP_ACTION);
 const TEST_SAMPLES_ACTION = './.github/actions/test-samples';
 const testSamples = parse(read(path.join(ROOT, '.github', 'actions', 'test-samples', 'action.yml'))) as { runs: { steps: Step[] } };
@@ -66,6 +67,7 @@ const ci = parse(ciText) as Workflow;
 const e2e = parse(e2eText) as Workflow;
 const nightly = parse(nightlyText) as Workflow;
 const regression = parse(regressionText) as Workflow;
+const uptimeWorkflow = parse(uptimeText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
 
 /** The longest a job may be allowed to run: a hung job must not hold a runner for hours. */
@@ -384,6 +386,7 @@ describe('third-party actions', () => {
     ...stepsOf(e2e).map(({ job, step }) => ({ where: `e2e-browser.yml ${job}`, uses: step.uses })),
     ...stepsOf(nightly).map(({ job, step }) => ({ where: `nightly.yml ${job}`, uses: step.uses })),
     ...stepsOf(regression).map(({ job, step }) => ({ where: `regression-corpus.yml ${job}`, uses: step.uses })),
+    ...stepsOf(uptimeWorkflow).map(({ job, step }) => ({ where: `uptime.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
   ].filter((entry): entry is { where: string; uses: string } => typeof entry.uses === 'string' && !entry.uses.startsWith('./'));
 
@@ -397,7 +400,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, e2eText, nightlyText, regressionText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -896,5 +899,16 @@ describe('the uptime workflow', () => {
     expect(script).toContain('"status":"healthy"');
     expect(script).toContain('for attempt in 1 2 3');
     expect(script.trimEnd().endsWith('exit 1')).toBe(true);
+  });
+
+  it('runs the synthetic public canary probe script against production before the readiness check', () => {
+    const steps = job.steps ?? [];
+    const canaryIdx = steps.findIndex((step) => step.name === 'Run synthetic public canary probes');
+    const readinessIdx = steps.findIndex((step) => step.name === 'Read the readiness probe of production');
+    expect(canaryIdx).toBe(1);
+    expect(readinessIdx).toBe(2);
+    expect(steps[canaryIdx]?.run?.trim()).toBe(
+      'node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 3 --retry-delay-ms 15000 --max-latency-ms 15000'
+    );
   });
 });

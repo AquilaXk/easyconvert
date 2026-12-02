@@ -21,6 +21,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Checkout canary probe script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: scripts/run-canary-probe.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Run synthetic public canary probes
+        run: >-
+          node scripts/run-canary-probe.mjs
+          --base-url https://convert.aquilaxk.site
+          --mode public
+          --retries 3
+          --retry-delay-ms 15000
+          --max-latency-ms 15000
+
       - name: Read the readiness probe of production
         env:
           URL: https://convert.aquilaxk.site/api/health

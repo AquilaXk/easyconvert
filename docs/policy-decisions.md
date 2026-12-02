@@ -549,6 +549,7 @@ Security
 498. [Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility](#498-ship-dual-cjs-and-esm-typescript-sdk-entrypoints-align-job-and-webhook-rotation-helpers-across-sdks-and-verify-live-route-compatibility)
 499. [Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants](#499-reject-ipv6-zone-scoped-addresses-and-embedded-url-credentials-on-outbound-fetches-guard-webcodecs-abort-cleanup-and-codify-ui-audit-invariants)
 500. [Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests](#500-enforce-fail-closed-lockfile-supply-chain-integrity-dev-dependency-licence-policy-and-digest-pins-across-npm-python-cargo-dockerfiles-and-sdk-manifests)
+501. [Run automated synthetic public and internal canary probes with latency bounds and zero-secret scheduling](#501-run-automated-synthetic-public-and-internal-canary-probes-with-latency-bounds-and-zero-secret-scheduling)
 
 ---
 
@@ -14726,3 +14727,26 @@ Security
   - Adding a new dev dependency whose npm manifest omits `license` (such as legacy `licenses` arrays) or uses a non-listed permissive licence requires an explicit review entry in `licenses.allow.json`, and bumping its version trips the stale-exception check until re-verified.
 - **Verified by**: `tests/lockfile-and-license-guard.test.ts`, `tests/third-party-notices.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:lockfile`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/ci.yml`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Additional ecosystems or workspace lockfiles are added to the repository.
+
+---
+
+## 501. Run automated synthetic public and internal canary probes with latency bounds and zero-secret scheduling
+
+- **Status**: Implemented (QA request from the test-suite roadmap P2-1), decided 2026-12-02 (extends entry 173).
+- **Decision**:
+  1. **Zero-dependency synthetic canary runner (`scripts/run-canary-probe.mjs`, `npm run canary:public`)**:
+     - `--mode public` (default, HTTPS-only unless `--allow-http` is explicitly set): verifies `GET /api/health` (`200`, `status: "healthy"`), `GET /api/formats` (`200`, `>= 300` formats), `GET /` (`200`, HTML + per-request CSP `nonce-`), `POST /api/convert` with explicit-length multipart 1x1 PPM and `options=not-json` (`400`, `code: "invalid_options"`, zero quota spent), `POST /api/v1/convert` without `x-api-key` (`401`, `application/problem+json`), and `GET /api/health/conversion` (`404`, confirming external edge isolation).
+     - `--mode internal`: validates the loopback `/api/health/conversion` smoke conversion (`200`, `image/png`, exact 8-byte PNG signature, `IHDR` `1x1` dimensions) alongside health, formats, convert guard, and auth fail-closed checks.
+     - Optional `--api-key-env <VAR>` adds an authenticated `POST /api/v1/convert` CSV-to-JSON conversion check and scrubs the secret value from every error diagnostic before output.
+     - Enforces bounded retries (`1..5`), per-request timeout, per-probe `--max-latency-ms` ceiling, and an 8 MiB response byte cap.
+  2. **Scheduled production canary (`.github/workflows/uptime.yml`)**: Keep the 15-minute schedule, read-only permissions, single `probe` job, zero `secrets.`, and existing HTTPS readiness check, and run `scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public` via a single-file sparse checkout (`actions/checkout` pinned by full 40-char SHA).
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Candidate packages checked**: `checkly/checkly-cli` (MIT, SaaS-coupled) and `upptime/upptime` (MIT, separate repo workflow). Neither fits a zero-secret, zero-dependency, single-script probe enforcing EasyConvert's exact CSP nonce, `invalid_options` zero-credit route check, and edge isolation contract.
+  2. **Existing dependency reuse**: Reused Node built-in `fetch`, `AbortSignal.timeout`, and the zero-credit `invalid_options` pattern established in `deploy/oci/deploy.sh` and `scripts/verify-fullstack-http.mjs`.
+  3. **Custom bounded implementation**: Added `scripts/run-canary-probe.mjs` and local mock-server tests in `tests/canary-probe.test.ts`.
+- **Why**:
+  - Previously `.github/workflows/uptime.yml` checked only `GET /api/health`, which cannot detect broken format catalogue responses, missing CSP nonces, broken `/api/convert` multipart parsing, auth middleware fail-open regressions, or accidentally exposed internal health probes.
+- **Trade-offs**:
+  - Public scheduled runs never hold an API key secret (`tests/ci-workflows.test.ts`), so authenticated conversion canaries run on demand via `--api-key-env` rather than from the public uptime workflow.
+- **Verified by**: `tests/canary-probe.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, live public probe run `node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 1`, `npm run guard:lockfile`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/uptime.yml`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Multi-region external probes or dedicated canary API accounts with automated rotation are introduced.

@@ -214,6 +214,7 @@
   "tests/cad-wmf-real-samples.test.ts": 12,
   "tests/camera-raw-ahd-amaze-separation.test.ts": 0.5,
   "tests/camera-raw-false-color-suppression.test.ts": 0,
+  "tests/canary-probe.test.ts": 0.7,
   "tests/capture-driver-config.test.ts": 0.3,
   "tests/capture-gate-ssrf.test.ts": 0.9,
   "tests/cbz-page-order.test.ts": 0.8,
