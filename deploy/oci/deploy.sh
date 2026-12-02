@@ -137,7 +137,14 @@ stop_child() {
 # releases against one Compose project.
 acquire_lock() {
   [ ! -L "$HOME_DIR/deploy.lock" ] || die "$HOME_DIR/deploy.lock must not be a symlink"
+  if [ "$(id -u)" -eq 0 ]; then
+    umask 022
+  fi
   exec 9> "$HOME_DIR/deploy.lock" || die "cannot open $HOME_DIR/deploy.lock"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown root:root "$HOME_DIR/deploy.lock"
+    chmod 0644 "$HOME_DIR/deploy.lock"
+  fi
   flock -n 9 || die "another deploy.sh is running"
 }
 
@@ -210,12 +217,19 @@ compose() { # compose <release-dir> <args...>
   local profiles=()
   if ! grep -q '^REDIS_URL=' "$dir/.env"; then profiles+=(--profile redis); fi
   if [ -n "$(env_value "$dir/.env" ALERTMANAGER_WEBHOOK_URL)" ]; then profiles+=(--profile monitoring); fi
-  local extra_profiles="$(env_value "$dir/.env" COMPOSE_PROFILES)"
+  local extra_profiles
+  extra_profiles="$(env_value "$dir/.env" COMPOSE_PROFILES)"
   if [ -n "$extra_profiles" ]; then
+    local -a extra_arr
+    local p
     IFS=',' read -ra extra_arr <<< "$extra_profiles"
     for p in "${extra_arr[@]}"; do
-      p="$(echo "$p" | xargs)"
-      if [ -n "$p" ]; then profiles+=(--profile "$p"); fi
+      p="${p#"${p%%[![:space:]]*}"}"
+      p="${p%"${p##*[![:space:]]*}"}"
+      if [ -n "$p" ]; then
+        [[ "$p" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || die "invalid COMPOSE_PROFILES entry"
+        profiles+=(--profile "$p")
+      fi
     done
   fi
   docker compose --project-name easyconvert --project-directory "$dir" --env-file "$dir/.env" \
@@ -614,8 +628,23 @@ path_owner() {
   stat -c '%u:%g' "$1" 2>/dev/null || stat -f '%u:%g' "$1"
 }
 
+path_owner_follow() {
+  stat -L -c '%u:%g' "$1" 2>/dev/null || stat -L -f '%u:%g' "$1"
+}
+
 path_perm() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
+sudo_invoking_uid() {
+  local uid=""
+  if [ -n "${SUDO_UID:-}" ]; then
+    uid="$SUDO_UID"
+  else
+    uid="$(id -u "$SUDO_USER" 2>/dev/null || true)"
+  fi
+  [[ "$uid" =~ ^[0-9]+$ ]] || die "cannot determine invoking SUDO_UID for ENV_FILE ownership check"
+  printf '%s' "$uid"
 }
 
 normalize_abs_path() {
@@ -627,7 +656,7 @@ normalize_abs_path() {
 }
 
 # Verifies that <path> exists, is not a symlink (unless kind=symlink), is owned by root:root, and is not group/world writable.
-verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|symlink>
+verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|file|symlink>
   local target="$1" kind="$2" owner perm
   if [ "$kind" = "symlink" ]; then
     [ -L "$target" ] || die "$target must be a symlink"
@@ -638,23 +667,29 @@ verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|symlin
   if [ -L "$target" ]; then die "$target must not be a symlink"; fi
   case "$kind" in
     dir) [ -d "$target" ] || die "$target must be a directory" ;;
-    exec|data) [ -f "$target" ] || die "$target must be a regular file" ;;
+    exec|data|file) [ -f "$target" ] || die "$target must be a regular file" ;;
     *) die "unknown ownership check kind: $kind" ;;
   esac
   owner="$(path_owner "$target")" || die "cannot inspect $target"
   perm="$(path_perm "$target")" || die "cannot inspect permissions of $target"
   [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
-  if [ "$kind" = "data" ]; then
-    case "$perm" in
-      644|640|600|444|440|400) ;;
-      *) die "$target must not be group/world writable (found mode $perm)" ;;
-    esac
-  else
-    case "$perm" in
-      755|750|700|555|550|500) ;;
-      *) die "$target must not be group/world writable (found mode $perm)" ;;
-    esac
-  fi
+  case "$kind" in
+    data)
+      case "$perm" in
+        644|640|600|444|440|400) ;;
+        *) die "$target must not be group/world writable or executable/setuid (found mode $perm)" ;;
+      esac ;;
+    file)
+      case "$perm" in
+        644|640|600|444|440|400|755|750|700|555|550|500) ;;
+        *) die "$target must not be group/world writable or setuid/setgid (found mode $perm)" ;;
+      esac ;;
+    dir|exec)
+      case "$perm" in
+        755|750|700|555|550|500) ;;
+        *) die "$target must not be group/world writable or setuid/setgid (found mode $perm)" ;;
+      esac ;;
+  esac
 }
 
 # Verifies every parent directory of an absolute path up to / is a non-symlink root-owned non-group/world-writable directory.
@@ -670,26 +705,37 @@ verify_root_ancestors() {
 }
 
 verify_sudo_release_link() { # verify_sudo_release_link <link-path> <releases-dir>
-  local link="$1" releases_dir="$2" releases_real target sub rel kind p
+  local link="$1" releases_dir="$2" releases_real raw_target candidate target sub rel kind p
   if [ ! -L "$link" ] && [ ! -e "$link" ]; then return 0; fi
   verify_root_owned_path "$link" symlink
   if [ -L "$releases_dir" ] || [ ! -d "$releases_dir" ]; then
     die "$releases_dir must be a directory when $link is present"
   fi
   releases_real="$(readlink -f "$releases_dir")" || die "cannot resolve $releases_dir"
+  raw_target="$(readlink "$link" 2>/dev/null || true)"
+  [ -n "$raw_target" ] || die "cannot read symlink target of $link"
+  case "/$raw_target/" in */../*|*/./*) die "$link target ($raw_target) must not contain dot segments" ;; esac
+  case "$raw_target" in
+    /*) candidate="$raw_target" ;;
+    *) candidate="$(dirname "$link")/$raw_target" ;;
+  esac
+  while [ "$candidate" != "/" ] && [ "${candidate%/}" != "$candidate" ]; do candidate="${candidate%/}"; done
+  if [ -L "$candidate" ]; then
+    die "$link target ($raw_target) must not point to another symlink"
+  fi
   target="$(readlink -f "$link" 2>/dev/null || true)"
   if [ -z "$target" ] || [ ! -d "$target" ]; then
     die "$link must point to an existing release directory"
   fi
-  if [ "$(dirname "$target")" != "$releases_real" ]; then
-    die "$link target ($target) must reside directly under $releases_real"
+  if [ "$candidate" != "$target" ] || [ "$(dirname "$target")" != "$releases_real" ]; then
+    die "$link target ($raw_target) must reside directly under $releases_real without intermediate symlinks"
   fi
   verify_root_owned_path "$target" dir
   verify_root_owned_path "$target/docker-compose.prod.yml" data
   verify_root_owned_path "$target/.env" data
   for sub in "images.env:data" "docker:dir" "docker/seccomp-worker.json:data" "deploy:dir" "deploy/oci:dir" \
     "deploy/oci/prometheus.yml:data" "deploy/oci/prometheus-alerts.yml:data" "deploy/oci/alertmanager.yml:data" \
-    "deploy/oci/redis-backup-offhost.mjs:data" "deploy/oci/nginx-easyconvert.conf:data"; do
+    "deploy/oci/redis-backup-offhost.mjs:file" "deploy/oci/nginx-easyconvert.conf:data"; do
     rel="${sub%%:*}"
     kind="${sub##*:}"
     p="$target/$rel"
@@ -698,12 +744,12 @@ verify_sudo_release_link() { # verify_sudo_release_link <link-path> <releases-di
   done
 }
 
-# When invoked via sudo, refuse to run unless $HOME_DIR, its ancestors, bin/, releases/, current/previous (and their
-# release targets), and lock/hold files are all owned by root:root, non-symlinks (except current/previous), and not
-# writable by group or others.
+# When invoked via sudo, refuse to run unless $HOME_DIR, its ancestors, bin/ (including executing from bin/deploy.sh),
+# releases/, current/previous (and their direct release targets), and lock/hold files are all owned by root:root,
+# non-symlinks (except current/previous), and not writable by group or others.
 verify_sudo_bin_ownership() {
   is_sudo_root || return 0
-  local home_norm bin_dir releases_dir target
+  local home_norm bin_dir bin_real script_real releases_dir target
   home_norm="$(normalize_abs_path "$HOME_DIR")"
   HOME_DIR="$home_norm"
   HOLD_MARKER="$HOME_DIR/hold"
@@ -719,6 +765,13 @@ verify_sudo_bin_ownership() {
   verify_root_owned_path "$bin_dir/env-allowlist.txt" data
   if [ -L "$bin_dir/nginx-easyconvert.conf" ]; then die "$bin_dir/nginx-easyconvert.conf must not be a symlink"; fi
   if [ -e "$bin_dir/nginx-easyconvert.conf" ]; then verify_root_owned_path "$bin_dir/nginx-easyconvert.conf" data; fi
+  script_real="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)"
+  bin_real="$(readlink -f "$bin_dir" 2>/dev/null || true)"
+  if [ -z "$script_real" ] || [ -z "$bin_real" ] || [ "$script_real" != "$bin_real/deploy.sh" ]; then
+    die "under sudo, deploy.sh must be executed from $bin_dir/deploy.sh"
+  fi
+  SCRIPT_DIR="$bin_dir"
+  ALLOWLIST="$bin_dir/env-allowlist.txt"
   releases_dir="$HOME_DIR/releases"
   if [ -L "$releases_dir" ]; then die "$releases_dir must not be a symlink"; fi
   if [ -e "$releases_dir" ]; then verify_root_owned_path "$releases_dir" dir; fi
@@ -746,15 +799,37 @@ verify_sudo_source_dir() {
     deploy/oci/prometheus.yml \
     deploy/oci/prometheus-alerts.yml \
     deploy/oci/alertmanager.yml \
-    deploy/oci/redis-backup-offhost.mjs \
     deploy/oci/nginx-easyconvert.conf; do
     verify_root_owned_path "$src/$rel" data
   done
+  verify_root_owned_path "$src/deploy/oci/redis-backup-offhost.mjs" file
+}
+
+# Verifies ENV_FILE is a readable regular non-symlink file; under sudo, also requires a canonical
+# absolute path without ancestor symlinks and ownership matching the invoking SUDO_UID so root never
+# reads root-only files on behalf of an unprivileged caller.
+verify_env_file() { # verify_env_file <path>
+  local target="$1" norm resolved expected_uid owner_uid
+  if [ -L "$target" ]; then die "ENV_FILE must not be a symlink"; fi
+  if [ ! -f "$target" ] || [ ! -r "$target" ]; then die "ENV_FILE must be a readable regular file"; fi
+  if is_sudo_root; then
+    norm="$(normalize_abs_path "$target")"
+    resolved="$(readlink -f "$norm" 2>/dev/null || true)"
+    if [ -z "$resolved" ] || [ "$resolved" != "$norm" ]; then
+      die "ENV_FILE must not traverse symlinks under sudo"
+    fi
+    expected_uid="$(sudo_invoking_uid)"
+    owner_uid="$(path_owner "$norm")" || die "cannot inspect $norm"
+    owner_uid="${owner_uid%%:*}"
+    if [ "$owner_uid" != "$expected_uid" ]; then
+      die "ENV_FILE must be owned by the invoking user (uid $expected_uid, found uid $owner_uid)"
+    fi
+  fi
 }
 
 deploy() {
-  local ref="${1:-}" source_dir raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}"
-  local release worker web previous budget_env origin
+  local ref="${1:-}" source_dir raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}" env_src
+  local release worker web previous budget_env origin invoking_uid="" fd_owner
   verify_sudo_bin_ownership
   if is_sudo_root; then
     source_dir="$(normalize_abs_path "${SOURCE_DIR:-$HOME_DIR/source}")"
@@ -765,13 +840,31 @@ deploy() {
   fi
   [[ "$ref" =~ $IMAGE_REF_PATTERN ]] || die "the image ref must be main or sha-<40 hex characters>"
   [[ "${ANONYMOUS_DAILY_LIMIT:-}" =~ ^[0-9]*$ ]] || die "ANONYMOUS_DAILY_LIMIT must be digits only (or empty for the default), as it is written into the env file"
-  if [ -L "$raw_env" ]; then die "ENV_FILE must not be a symlink"; fi
-  if [ ! -f "$raw_env" ] || [ ! -r "$raw_env" ]; then die "ENV_FILE must be a readable regular file"; fi
+  verify_env_file "$raw_env"
+  if is_sudo_root; then
+    env_src="$(normalize_abs_path "$raw_env")"
+    invoking_uid="$(sudo_invoking_uid)"
+  else
+    env_src="$raw_env"
+  fi
   if [ -L "$ALLOWLIST" ] || [ ! -f "$ALLOWLIST" ] || [ ! -r "$ALLOWLIST" ]; then
     die "allowlist $ALLOWLIST must be a readable regular non-symlink file"
   fi
   FILTERED_ENV="$(umask 077 && mktemp)"
-  filter_env < "$raw_env" > "$FILTERED_ENV"
+  exec 8< "$env_src"
+  if is_sudo_root && [ -e /proc/self/fd/8 ]; then
+    if [ ! -f /proc/self/fd/8 ]; then
+      exec 8<&-
+      die "ENV_FILE must be a readable regular file"
+    fi
+    fd_owner="$(path_owner_follow /proc/self/fd/8)" || { exec 8<&-; die "cannot inspect opened ENV_FILE"; }
+    if [ "${fd_owner%%:*}" != "$invoking_uid" ]; then
+      exec 8<&-
+      die "ENV_FILE ownership changed before read (expected uid $invoking_uid, found uid ${fd_owner%%:*})"
+    fi
+  fi
+  filter_env <&8 > "$FILTERED_ENV"
+  exec 8<&-
   guard "$FILTERED_ENV"
   check_profile "$source_dir"
   budget_env="$(budget "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_MEMORY_GB)")" \
@@ -786,6 +879,10 @@ deploy() {
   previous="$(readlink -f "$HOME_DIR/current" 2> /dev/null || true)"
   [ -d "$previous" ] || previous=""
   release="$HOME_DIR/releases/$(date -u +%Y%m%dT%H%M%SZ)-$ref"
+  if [ -e "$release" ]; then
+    release="${release}-$$"
+  fi
+  [ ! -e "$release" ] || die "release directory $release already exists"
   PENDING_RELEASE="$release"
   trap 'cancelled "$previous" "$release"' INT TERM
   if [ "$(id -u)" -eq 0 ]; then
@@ -798,11 +895,15 @@ deploy() {
   cp -P "$source_dir/deploy/oci/prometheus.yml" "$source_dir/deploy/oci/prometheus-alerts.yml" "$source_dir/deploy/oci/alertmanager.yml" \
     "$source_dir/deploy/oci/redis-backup-offhost.mjs" "$source_dir/deploy/oci/nginx-easyconvert.conf" "$release/deploy/oci/"
   if [ "$(id -u)" -eq 0 ]; then
+    chown root:root "$release/docker-compose.prod.yml" "$release/docker/seccomp-worker.json" \
+      "$release/deploy/oci/prometheus.yml" "$release/deploy/oci/prometheus-alerts.yml" "$release/deploy/oci/alertmanager.yml" \
+      "$release/deploy/oci/redis-backup-offhost.mjs" "$release/deploy/oci/nginx-easyconvert.conf"
     chmod 0644 "$release/docker-compose.prod.yml" "$release/docker/seccomp-worker.json" \
       "$release/deploy/oci/prometheus.yml" "$release/deploy/oci/prometheus-alerts.yml" "$release/deploy/oci/alertmanager.yml" \
       "$release/deploy/oci/redis-backup-offhost.mjs" "$release/deploy/oci/nginx-easyconvert.conf"
   fi
   printf 'EASYCONVERT_WORKER_IMAGE=%s\nEASYCONVERT_WEB_IMAGE=%s\n' "$worker" "$web" > "$release/images.env"
+  if [ "$(id -u)" -eq 0 ]; then chown root:root "$release/images.env"; fi
   chmod 0644 "$release/images.env"
 
   (
@@ -819,6 +920,7 @@ deploy() {
     fi
     printf 'ANONYMOUS_DAILY_LIMIT=%s\n' "${ANONYMOUS_DAILY_LIMIT:-}" >> "$release/.env"
   )
+  if [ "$(id -u)" -eq 0 ]; then chown root:root "$release/.env"; fi
   chmod 600 "$release/.env"
 
   compose "$release" config --quiet || die "the compose file does not accept this env secret"
@@ -896,29 +998,41 @@ reconcile() {
 }
 
 hold() {
-  mkdir -p "$HOME_DIR"
-  : > "$HOLD_MARKER"
+  verify_sudo_bin_ownership
+  if [ "$(id -u)" -eq 0 ]; then
+    umask 022
+    install -d -o root -g root -m 0755 "$HOME_DIR"
+    [ ! -L "$HOLD_MARKER" ] || die "$HOLD_MARKER must not be a symlink"
+    : > "$HOLD_MARKER"
+    chown root:root "$HOLD_MARKER"
+    chmod 0644 "$HOLD_MARKER"
+  else
+    mkdir -p "$HOME_DIR"
+    : > "$HOLD_MARKER"
+  fi
   log "hold set: reconcile does nothing until deploy.sh release"
 }
 
 release_hold() {
+  verify_sudo_bin_ownership
   rm -f -- "$HOLD_MARKER"
   log "hold removed"
 }
 
 sweep() {
+  verify_sudo_bin_ownership
   sweep_release "$HOME_DIR/current"
 }
 
 case "${1:-}" in
   filter-env) filter_env ;;
   budget) budget "${EASYCONVERT_BUDGET_CPUS:-3.5}" "${EASYCONVERT_BUDGET_MEMORY_GB:-20}" ;;
-  guard) guard "${2:-$HOME_DIR/current/.env}" ;;
-  sweep) sweep ;;
-  deploy) verify_sudo_bin_ownership; acquire_lock; deploy "${2:-}" ;;
-  rollback) verify_sudo_bin_ownership; acquire_lock; rollback ;;
-  reconcile) verify_sudo_bin_ownership; acquire_lock; reconcile ;;
-  hold) hold ;;
-  release) release_hold ;;
+  guard) [ "$#" -le 2 ] || die "usage: deploy.sh guard [env-file]"; verify_sudo_bin_ownership; guard "${2:-$HOME_DIR/current/.env}" ;;
+  sweep) [ "$#" -eq 1 ] || die "usage: deploy.sh sweep"; sweep ;;
+  deploy) [ "$#" -eq 2 ] || die "usage: deploy.sh deploy <image-ref>"; verify_sudo_bin_ownership; acquire_lock; deploy "${2:-}" ;;
+  rollback) [ "$#" -eq 1 ] || die "usage: deploy.sh rollback"; verify_sudo_bin_ownership; acquire_lock; rollback ;;
+  reconcile) [ "$#" -eq 1 ] || die "usage: deploy.sh reconcile"; verify_sudo_bin_ownership; acquire_lock; reconcile ;;
+  hold) [ "$#" -eq 1 ] || die "usage: deploy.sh hold"; hold ;;
+  release) [ "$#" -eq 1 ] || die "usage: deploy.sh release"; release_hold ;;
   *) die "usage: deploy.sh filter-env | budget | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;
 esac

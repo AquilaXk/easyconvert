@@ -277,6 +277,58 @@ describe('docker-compose.prod.yml resource budget', () => {
     expect(amCommand.indexOf('test -n "$$egress_dev"')).toBeLessThan(amCommand.indexOf('backend_ip='));
     expect(amCommand).toContain('--web.listen-address="127.0.0.1:9093"');
     expect(amCommand).toContain('--web.listen-address="$${backend_ip}:9093"');
+
+    // Execute the resolved Alertmanager startup shell snippet against a stubbed `ip` command to prove fail-closed
+    // refusal when no default route exists and strict loopback + backend-IP binding when both routes exist.
+    const amSandbox = mkdtempSync(path.join(tmpdir(), 'oci-am-cmd-'));
+    try {
+      const amStubBin = path.join(amSandbox, 'bin');
+      mkdirSync(amStubBin);
+      const ipStub = path.join(amStubBin, 'ip');
+      writeFileSync(
+        ipStub,
+        `#!/usr/bin/env bash
+if [ "$1" = "route" ]; then
+  [ "\${STUB_EMPTY_ROUTE:-0}" = "1" ] && exit 0
+  echo "default via 172.30.240.1 dev eth1"
+  exit 0
+fi
+if [ "$1" = "-o" ]; then
+  echo "2: eth0    inet 172.31.0.5/16 brd 172.31.255.255 scope global eth0"
+  echo "3: eth1    inet 172.30.240.2/24 brd 172.30.240.255 scope global eth1"
+  exit 0
+fi
+exit 1
+`
+      );
+      chmodSync(ipStub, 0o755);
+      const resolvedCmd = amCommand
+        .replaceAll('$$', '$')
+        .replace('/tmp/webhook_url', path.join(amSandbox, 'webhook_url'))
+        .replace('exec /bin/alertmanager', 'echo EXEC_AM');
+      const runAm = (emptyRoute: string) =>
+        spawnSync('/bin/sh', ['-c', resolvedCmd], {
+          encoding: 'utf-8',
+          env: {
+            PATH: `${amStubBin}:${process.env.PATH ?? ''}`,
+            ALERTMANAGER_WEBHOOK_URL: 'https://hooks.example.test/secret',
+            STUB_EMPTY_ROUTE: emptyRoute,
+          } as unknown as NodeJS.ProcessEnv,
+          timeout: 10_000,
+        });
+      const noRoute = runAm('1');
+      expect(noRoute.status).toBe(1);
+      expect(noRoute.stderr).toContain('Could not resolve egress default route interface');
+      expect(noRoute.stdout).toBe('');
+
+      const okRoute = runAm('0');
+      expect(okRoute.status, okRoute.stderr).toBe(0);
+      expect(okRoute.stdout).toContain('--web.listen-address=127.0.0.1:9093');
+      expect(okRoute.stdout).toContain('--web.listen-address=172.31.0.5:9093');
+      expect(okRoute.stdout).not.toContain('172.30.240.2');
+    } finally {
+      rmSync(amSandbox, { recursive: true, force: true });
+    }
   });
 });
 
@@ -2180,7 +2232,7 @@ exit 0`
     let sudoEnvFile: string;
     let sudoScript: string;
 
-    const stageSourceTree = (dest: string): void => {
+    const stageSourceTree = (dest: string, options: { backupScriptMode?: number } = {}): void => {
       mkdirSync(path.join(dest, 'docker'), { recursive: true });
       mkdirSync(path.join(dest, 'deploy', 'oci'), { recursive: true });
       for (const rel of [
@@ -2196,7 +2248,8 @@ exit 0`
       ]) {
         const target = path.join(dest, rel);
         copyFileSync(path.join(ROOT, rel), target);
-        chmodSync(target, 0o644);
+        const mode = rel === 'deploy/oci/redis-backup-offhost.mjs' && options.backupScriptMode !== undefined ? options.backupScriptMode : 0o644;
+        chmodSync(target, mode);
       }
       chmodSync(dest, 0o755);
       chmodSync(path.join(dest, 'docker'), 0o755);
@@ -2204,7 +2257,11 @@ exit 0`
       chmodSync(path.join(dest, 'deploy', 'oci'), 0o755);
     };
 
-    const runSudo = (args: string[], extra: Record<string, string | undefined> = {}) => {
+    const runSudo = (
+      args: string[],
+      extra: Record<string, string | undefined> = {},
+      options: { scriptPath?: string; shellPrefix?: string } = {}
+    ) => {
       const merged: Record<string, string> = {
         PATH: `${sudoBin}:${bin}:${process.env.PATH ?? ''}`,
         HOME: process.env.HOME ?? '',
@@ -2212,7 +2269,9 @@ exit 0`
           EASYCONVERT_HOME: sudoHome,
           ENV_FILE: sudoEnvFile,
           SUDO_USER: 'easyconvert-deploy',
+          SUDO_UID: '1000',
           STUB_SANDBOX_ROOT: realSandbox,
+          STUB_USER_OWNED_PATH: sudoEnvFile,
         }),
       };
       delete merged.SOURCE_DIR;
@@ -2221,11 +2280,18 @@ exit 0`
         else merged[k] = v;
       }
       merged.PATH = `${sudoBin}:${bin}:${process.env.PATH ?? ''}`;
-      const result = spawnSync('bash', [sudoScript, ...args], {
-        encoding: 'utf-8',
-        env: merged as unknown as NodeJS.ProcessEnv,
-        timeout: 60_000,
-      });
+      const targetScript = options.scriptPath ?? sudoScript;
+      const result = options.shellPrefix
+        ? spawnSync('bash', ['-c', `${options.shellPrefix}; exec bash "$1" "\${@:2}"`, '_', targetScript, ...args], {
+            encoding: 'utf-8',
+            env: merged as unknown as NodeJS.ProcessEnv,
+            timeout: 60_000,
+          })
+        : spawnSync('bash', [targetScript, ...args], {
+            encoding: 'utf-8',
+            env: merged as unknown as NodeJS.ProcessEnv,
+            timeout: 60_000,
+          });
       return { status: result.status, stdout: result.stdout, stderr: result.stderr };
     };
 
@@ -2257,7 +2323,7 @@ exit 0`
         writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`);
         chmodSync(file, 0o755);
       };
-      writeStub('id', 'if [ "${1:-}" = "-u" ]; then echo 0; exit 0; fi\nexec /usr/bin/id "$@"');
+      writeStub('id', 'if [ "${1:-}" = "-u" ] && [ "$#" -eq 1 ]; then echo 0; exit 0; fi\nif [ "${1:-}" = "-u" ] && [ "${2:-}" = "easyconvert-deploy" ]; then echo 1000; exit 0; fi\nexec /usr/bin/id "$@"');
       writeStub('chown', 'exit 0');
       writeStub(
         'install',
@@ -2271,22 +2337,30 @@ done
 exec /usr/bin/install "\${args[@]}"`
       );
       // Delegate permissions to the real filesystem while virtualizing root ownership (0:0)
-      // except for STUB_NONROOT_PATH and normalizing macOS temp ancestors above STUB_SANDBOX_ROOT.
+      // except for STUB_USER_OWNED_PATH / STUB_NONROOT_PATH (1000:1000) and normalizing macOS temp ancestors.
       writeStub(
         'stat',
-        `fmt=""
+        `follow=0
+if [ "\${1:-}" = "-L" ]; then follow=1; shift; fi
+fmt=""
 target=""
 if [ "$1" = "-c" ] || [ "$1" = "-f" ]; then fmt="$2"; target="$3"; else exec /usr/bin/stat "$@"; fi
-real_perm="$(/usr/bin/stat -c '%a' "$target" 2>/dev/null || /usr/bin/stat -f '%Lp' "$target")"
+lookup="$target"
+if [ "$follow" -eq 1 ]; then
+  lookup="$(/usr/bin/readlink -f "$target" 2>/dev/null || printf '%s' "$target")"
+fi
+real_perm="$(/usr/bin/stat -c '%a' "$lookup" 2>/dev/null || /usr/bin/stat -f '%Lp' "$lookup")"
 case "$fmt" in
   '%u:%g')
-    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$target" = "$STUB_NONROOT_PATH" ]; then
+    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$lookup" = "$STUB_NONROOT_PATH" ]; then
+      echo "1000:1000"
+    elif [ -n "\${STUB_USER_OWNED_PATH:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH" ]; then
       echo "1000:1000"
     else
       echo "0:0"
     fi ;;
   '%a'|'%Lp')
-    case "$target" in
+    case "$lookup" in
       "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*) echo "$real_perm" ;;
       *) echo "755" ;;
     esac ;;
@@ -2305,6 +2379,40 @@ esac`
       const releaseEnv = readFileSync(path.join(sudoHome, 'releases', deployed, '.env'), 'utf-8');
       expect(releaseEnv).not.toContain('COMPOSE_FILE=');
       expect(releaseEnv).not.toContain('STRICT_SANDBOX=');
+    });
+
+    it('accepts git 0755 mode on redis-backup-offhost.mjs, resists umask 0002 on deploy.lock, and ignores inherited SCRIPT_DIR', () => {
+      // Git tracks redis-backup-offhost.mjs as 0755; both source and migrated releases must pass while 0775 is refused.
+      stageSourceTree(sudoSource, { backupScriptMode: 0o755 });
+      const evilScriptDir = path.join(realSandbox, 'evil-scripts');
+      mkdirSync(evilScriptDir);
+      writeFileSync(path.join(evilScriptDir, 'deploy.sh'), '#!/usr/bin/env bash\necho PWNED\n');
+      chmodSync(path.join(evilScriptDir, 'deploy.sh'), 0o755);
+
+      const first = runSudo(['deploy', ref('1')], { SCRIPT_DIR: evilScriptDir }, { shellPrefix: 'umask 0002' });
+      expect(first.status, first.stderr).toBe(0);
+      expect(statSync(path.join(sudoHome, 'deploy.lock')).mode & 0o777).toBe(0o644);
+      // install_bin_scripts must NOT have overwritten $HOME_DIR/bin/deploy.sh from inherited SCRIPT_DIR.
+      expect(readFileSync(sudoScript, 'utf-8')).not.toContain('PWNED');
+
+      // Migrated release retaining 0755 on redis-backup-offhost.mjs must still reconcile cleanly; 0775 must fail.
+      const deployedDir = readlinkSync(path.join(sudoHome, 'current'));
+      const releaseBackupScript = path.join(deployedDir, 'deploy', 'oci', 'redis-backup-offhost.mjs');
+      chmodSync(releaseBackupScript, 0o755);
+      expect(runSudo(['reconcile']).status).toBe(0);
+      chmodSync(releaseBackupScript, 0o775);
+      const writableBackup = runSudo(['reconcile']);
+      chmodSync(releaseBackupScript, 0o644);
+      expect(writableBackup.status).toBe(1);
+      expect(writableBackup.stderr).toContain('must not be group/world writable');
+
+      // Invoking deploy.sh from a path outside $HOME_DIR/bin must be refused under sudo.
+      const outsideScript = path.join(realSandbox, 'outside-deploy.sh');
+      copyFileSync(SCRIPT, outsideScript);
+      chmodSync(outsideScript, 0o755);
+      const viaOutside = runSudo(['reconcile'], {}, { scriptPath: outsideScript });
+      expect(viaOutside.status).toBe(1);
+      expect(viaOutside.stderr).toContain(`must be executed from ${path.join(sudoHome, 'bin')}/deploy.sh`);
     });
 
     it('refuses sudo deploy, rollback, and reconcile when HOME_DIR, bin, releases, deploy.lock, or current/previous links are untrusted', () => {
@@ -2365,6 +2473,18 @@ esac`
       expect(writableAllowlist.status).toBe(1);
       expect(writableAllowlist.stderr).toContain('env-allowlist.txt must not be group/world writable');
 
+      // 4c. Intermediate symlink hop (current -> attacker-hop -> releases/<valid>)
+      const attackerHop = path.join(realSandbox, 'attacker-hop');
+      symlinkSync(savedCurrentTarget, attackerHop);
+      rmSync(currentLink);
+      symlinkSync(attackerHop, currentLink);
+      const chainedCurrent = runSudo(['reconcile']);
+      rmSync(currentLink);
+      symlinkSync(savedCurrentTarget, currentLink);
+      rmSync(attackerHop);
+      expect(chainedCurrent.status).toBe(1);
+      expect(chainedCurrent.stderr).toContain('must not point to another symlink');
+
       // 5. Repointed previous symlink outside $HOME_DIR/releases
       const previousLink = path.join(sudoHome, 'previous');
       const savedPreviousTarget = readlinkSync(previousLink);
@@ -2388,10 +2508,21 @@ esac`
       expect(tamperedCompose.status).toBe(1);
       expect(tamperedCompose.stderr).toContain('must not be group/world writable');
 
+      // 7. Extra trailing arguments must be refused before locking or calling Docker
+      const extraDeployArg = runSudo(['deploy', ref('3'), '--extra']);
+      expect(extraDeployArg.status).toBe(1);
+      expect(extraDeployArg.stderr).toContain('usage: deploy.sh deploy <image-ref>');
+      const extraRollbackArg = runSudo(['rollback', 'extra']);
+      expect(extraRollbackArg.status).toBe(1);
+      expect(extraRollbackArg.stderr).toContain('usage: deploy.sh rollback');
+      const extraReconcileArg = runSudo(['reconcile', 'extra']);
+      expect(extraReconcileArg.status).toBe(1);
+      expect(extraReconcileArg.stderr).toContain('usage: deploy.sh reconcile');
+
       expect(calls()).toEqual([]);
     });
 
-    it('refuses untrusted, non-root, symlinked, group-writable, or non-normalized SOURCE_DIR under sudo before pulling images', () => {
+    it('refuses untrusted SOURCE_DIR, symlink-traversed or root-owned ENV_FILE, and malformed COMPOSE_PROFILES under sudo', () => {
       const evilSource = path.join(realSandbox, 'attacker-checkout');
       stageSourceTree(evilSource);
 
@@ -2422,14 +2553,40 @@ esac`
       expect(dotSegmentSource.status).toBe(1);
       expect(dotSegmentSource.stderr).toContain('must not contain dot segments');
 
-      // Symlinked ENV_FILE must also be refused under sudo before pulling images.
+      // Symlinked ENV_FILE must be refused under sudo before pulling images.
       const sudoEnvLink = path.join(realSandbox, 'sudo-env-link');
       symlinkSync(sudoEnvFile, sudoEnvLink);
       const viaSudoEnvLink = runSudo(['deploy', ref('a')], { ENV_FILE: sudoEnvLink });
       expect(viaSudoEnvLink.status).toBe(1);
       expect(viaSudoEnvLink.stderr).toContain('ENV_FILE must not be a symlink');
 
+      // Parent-directory symlink bypass on ENV_FILE must be refused BEFORE reading the target file.
+      const rootOnlyDir = path.join(realSandbox, 'root-only');
+      mkdirSync(rootOnlyDir, { mode: 0o755 });
+      const rootOnlyEnv = path.join(rootOnlyDir, 'secret.env');
+      writeFileSync(rootOnlyEnv, 'root:$6$secret-line\n');
+      chmodSync(rootOnlyEnv, 0o600);
+      const symlinkParent = path.join(realSandbox, 'symlink-parent');
+      symlinkSync(rootOnlyDir, symlinkParent);
+      const viaParentSymlink = runSudo(['deploy', ref('a')], { ENV_FILE: path.join(symlinkParent, 'secret.env') });
+      expect(viaParentSymlink.status).toBe(1);
+      expect(viaParentSymlink.stderr).toContain('ENV_FILE must not traverse symlinks under sudo');
+      expect(viaParentSymlink.stderr).not.toContain('dropped a line');
+
+      // Direct path to a root-owned file (uid 0 != SUDO_UID 1000) must also be refused before reading.
+      const viaRootOwnedEnv = runSudo(['deploy', ref('a')], { ENV_FILE: rootOnlyEnv });
+      expect(viaRootOwnedEnv.status).toBe(1);
+      expect(viaRootOwnedEnv.stderr).toContain('ENV_FILE must be owned by the invoking user (uid 1000, found uid 0)');
+      expect(viaRootOwnedEnv.stderr).not.toContain('dropped a line');
+
       expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+
+      // Malformed COMPOSE_PROFILES (quote or leading dash) must fail closed without invoking xargs.
+      writeFileSync(sudoEnvFile, `${ENV_BODY}\nCOMPOSE_PROFILES=split'\n`);
+      const badProfile = runSudo(['deploy', ref('b')]);
+      expect(badProfile.status).toBe(1);
+      expect(badProfile.stderr).toContain('invalid COMPOSE_PROFILES entry');
+      expect(badProfile.stderr).not.toContain('xargs');
     });
 
     it('omits SOURCE_DIR from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
