@@ -173,11 +173,17 @@ describe('the pull request workflow', () => {
   });
 
   it('collects V8 LCOV coverage in every test shard and conformance part and merges all 10 shards in the coverage job', () => {
+    const testShardCount = ci.jobs.tests.strategy?.matrix?.shard?.length ?? 0;
+    const conformancePartCount = ci.jobs.conformance.strategy?.matrix?.part?.length ?? 0;
+    const expectedShardCount = testShardCount + conformancePartCount;
+    expect(expectedShardCount).toBe(10);
+
     const testRun = stepRun(ci, 'tests', 'Run unit and integration tests');
     expect(testRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
     expect(testRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"');
     const testUpload = ci.jobs.tests.steps.find((step) => step.name === 'Upload shard LCOV coverage');
     expect(testUpload?.with?.name).toBe('coverage-shard-tests-${{ matrix.shard }}');
+    expect(testUpload?.with?.path).toBe('${{ runner.temp }}/coverage-tests-${{ matrix.shard }}/lcov-tests-${{ matrix.shard }}.info');
     expect(testUpload?.with?.['if-no-files-found']).toBe('error');
 
     const confRun = stepRun(ci, 'conformance', 'Run the registry conformance gate');
@@ -185,15 +191,23 @@ describe('the pull request workflow', () => {
     expect(confRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"');
     const confUpload = ci.jobs.conformance.steps.find((step) => step.name === 'Upload conformance part LCOV coverage');
     expect(confUpload?.with?.name).toBe('coverage-shard-conformance-${{ matrix.part }}');
+    expect(confUpload?.with?.path).toBe('${{ runner.temp }}/coverage-conformance-${{ matrix.part }}/lcov-conformance-${{ matrix.part }}.info');
     expect(confUpload?.with?.['if-no-files-found']).toBe('error');
+
+    const coverageUses = ci.jobs.coverage.steps.map((step) => step.uses ?? '');
+    const coverageRuns = ci.jobs.coverage.steps.map((step) => step.run ?? '').join('\n');
+    expect(coverageUses).not.toContain('./.github/actions/ci-setup');
+    expect(coverageRuns).not.toContain('npm ci');
 
     const download = ci.jobs.coverage.steps.find((step) => step.name === 'Download shard LCOV reports');
     expect(download?.with?.pattern).toBe('coverage-shard-*');
     expect(download?.with?.['merge-multiple']).toBe(true);
     const mergeRun = stepRun(ci, 'coverage', 'Merge and validate LCOV coverage');
     expect(mergeRun).toContain('node scripts/ci-merge-lcov.mjs');
-    expect(mergeRun).toContain('--expected 10');
+    expect(mergeRun).toContain(`--expected ${expectedShardCount}`);
     expect(mergeRun).toContain('--out coverage/lcov.info');
+    expect(mergeRun).toContain('--summary-json coverage/coverage-summary.json');
+    expect(mergeRun).toContain('--summary-md "$GITHUB_STEP_SUMMARY"');
     const mergedUpload = ci.jobs.coverage.steps.find((step) => step.name === 'Upload merged LCOV coverage');
     expect(mergedUpload?.with?.name).toBe('coverage-lcov');
     expect(mergedUpload?.with?.['if-no-files-found']).toBe('error');

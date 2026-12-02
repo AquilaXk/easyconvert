@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -63,12 +63,13 @@ describe('normalizeSourcePath', () => {
     ).toBe('src/lib/alpha.ts');
   });
 
-  it('rejects traversal, paths outside src/, control characters, oversized paths, missing files, and escaping symlinks', () => {
-    const repo = makeFakeRepo(['src/lib/alpha.ts']);
+  it('rejects traversal, paths outside src/, control characters, oversized paths, missing files, and file or directory symlinks', () => {
+    const repo = makeFakeRepo(['src/lib/alpha.ts', 'src/realdir/beta.ts']);
     const outside = makeTempDir('lcov-outside-');
     const outsideFile = path.join(outside, 'secret.ts');
     writeFileSync(outsideFile, 'export const x = 1;\n', 'utf8');
     symlinkSync(outsideFile, path.join(repo, 'src', 'lib', 'escape.ts'));
+    symlinkSync(path.join(repo, 'src', 'realdir'), path.join(repo, 'src', 'symdir'));
 
     for (const bad of [
       '',
@@ -95,7 +96,17 @@ describe('normalizeSourcePath', () => {
     expect((missingErr as { exitCode: number }).exitCode).toBe(EXIT_POLICY_FAILURE);
 
     expect(() => normalizeSourcePath('src/lib/escape.ts', { root: repo, verifyPaths: true })).toThrow(LcovMergeError);
+    expect(() => normalizeSourcePath('src/symdir/beta.ts', { root: repo, verifyPaths: true })).toThrow(LcovMergeError);
     expect(normalizeSourcePath('src/lib/missing.ts', { root: repo, verifyPaths: false })).toBe('src/lib/missing.ts');
+
+    const parentWithSrc = makeTempDir('lcov-parent-src-');
+    const nestedRepo = path.join(parentWithSrc, 'src', 'repo');
+    mkdirSync(path.join(nestedRepo, 'src'), { recursive: true });
+    writeFileSync(path.join(nestedRepo, 'src', 'a.ts'), 'export const a = 1;\n', 'utf8');
+    const realNestedRepo = realpathSync(nestedRepo);
+    expect(
+      normalizeSourcePath(path.join(realNestedRepo, 'src', 'a.ts'), { root: nestedRepo, verifyPaths: false })
+    ).toBe('src/a.ts');
   });
 });
 
@@ -215,12 +226,12 @@ describe('parseAndMergeLcov, serializeLcov, and summarizeCoverage', () => {
     expect(formatMarkdownSummary(summary)).toContain('| Lines | 3 | 4 | 75.00% |');
   });
 
-  it('fills in the true FN line number when FNDA arrives in an earlier shard than FN', () => {
-    const repo = makeFakeRepo(['src/late.ts']);
-    const merged = new Map();
-    parseAndMergeLcov('SF:src/late.ts\nFNDA:4,lateFn\nDA:42,4\nend_of_record\n', merged, { root: repo });
-    parseAndMergeLcov('SF:src/late.ts\nFN:42,lateFn\nFNDA:2,lateFn\nDA:42,2\nend_of_record\n', merged, { root: repo });
-    expect(serializeLcov(merged)).toBe(
+  it('fills in the true FN line number when FNDA arrives in an earlier or later shard than FN, and fails closed on unresolved orphan FNDA', () => {
+    const repo = makeFakeRepo(['src/late.ts', 'src/orphan.ts']);
+    const mergedLate = new Map();
+    parseAndMergeLcov('SF:src/late.ts\nFNDA:4,lateFn\nDA:42,4\nend_of_record\n', mergedLate, { root: repo });
+    parseAndMergeLcov('SF:src/late.ts\nFN:42,lateFn\nFNDA:2,lateFn\nDA:42,2\nend_of_record\n', mergedLate, { root: repo });
+    expect(serializeLcov(mergedLate)).toBe(
       [
         'TN:',
         'SF:src/late.ts',
@@ -237,6 +248,48 @@ describe('parseAndMergeLcov, serializeLcov, and summarizeCoverage', () => {
         '',
       ].join('\n')
     );
+
+    const mergedAfter = new Map();
+    parseAndMergeLcov('SF:src/late.ts\nFN:42,lateFn\nFNDA:2,lateFn\nDA:42,2\nend_of_record\n', mergedAfter, { root: repo });
+    parseAndMergeLcov('SF:src/late.ts\nFNDA:4,lateFn\nDA:42,4\nend_of_record\n', mergedAfter, { root: repo });
+    expect(serializeLcov(mergedAfter)).toContain('FN:42,lateFn\nFNF:1\nFNH:1\nFNDA:6,lateFn\n');
+
+    const mergedOrphan = new Map();
+    parseAndMergeLcov('SF:src/orphan.ts\nFNDA:4,orphanFn\nDA:1,4\nend_of_record\n', mergedOrphan, { root: repo });
+    expect(() => serializeLcov(mergedOrphan)).toThrow(/no matching FN declaration/);
+    expect(() => summarizeCoverage(mergedOrphan, 1)).toThrow(/no matching FN declaration/);
+  });
+
+  it('matches duplicate function names by declaration line even when shards reorder or omit functions', () => {
+    const repo = makeFakeRepo(['src/reordered.ts', 'src/subset.ts', 'src/sameline.ts']);
+
+    const reordered = new Map();
+    parseAndMergeLcov(
+      'SF:src/reordered.ts\nFN:10,run\nFN:50,run\nFNDA:2,run\nFNDA:0,run\nDA:10,2\nDA:50,0\nend_of_record\n',
+      reordered,
+      { root: repo }
+    );
+    parseAndMergeLcov(
+      'SF:src/reordered.ts\nFN:50,run\nFN:10,run\nFNDA:3,run\nFNDA:0,run\nDA:10,0\nDA:50,3\nend_of_record\n',
+      reordered,
+      { root: repo }
+    );
+    expect(serializeLcov(reordered)).toContain('FN:10,run\nFN:50,run\nFNF:2\nFNH:2\nFNDA:2,run\nFNDA:3,run\n');
+    expect(summarizeCoverage(reordered, 2).functions).toEqual({ total: 2, covered: 2, pct: 100 });
+
+    const subset = new Map();
+    parseAndMergeLcov(
+      'SF:src/subset.ts\nFN:10,run\nFN:50,run\nFNDA:2,run\nFNDA:0,run\nDA:10,2\nDA:50,0\nend_of_record\n',
+      subset,
+      { root: repo }
+    );
+    parseAndMergeLcov('SF:src/subset.ts\nFN:50,run\nFNDA:3,run\nDA:50,3\nend_of_record\n', subset, { root: repo });
+    expect(serializeLcov(subset)).toContain('FN:10,run\nFN:50,run\nFNF:2\nFNH:2\nFNDA:2,run\nFNDA:3,run\n');
+
+    const sameLine = new Map();
+    parseAndMergeLcov('SF:src/sameline.ts\nFN:10,cb\nFN:10,cb\nFNDA:1,cb\nFNDA:0,cb\nDA:10,1\nend_of_record\n', sameLine, { root: repo });
+    parseAndMergeLcov('SF:src/sameline.ts\nFN:10,cb\nFN:10,cb\nFNDA:0,cb\nFNDA:4,cb\nDA:10,4\nend_of_record\n', sameLine, { root: repo });
+    expect(serializeLcov(sameLine)).toContain('FN:10,cb\nFN:10,cb\nFNF:2\nFNH:2\nFNDA:1,cb\nFNDA:4,cb\n');
   });
 
   it.each([
@@ -249,6 +302,8 @@ describe('parseAndMergeLcov, serializeLcov, and summarizeCoverage', () => {
     ['zero DA line', 'SF:src/a.ts\nDA:0,1\nend_of_record\n'],
     ['negative DA hits', 'SF:src/a.ts\nDA:1,-1\nend_of_record\n'],
     ['malformed DA field count', 'SF:src/a.ts\nDA:1,2,3,4\nend_of_record\n'],
+    ['empty DA checksum', 'SF:src/a.ts\nDA:1,1,\nend_of_record\n'],
+    ['control char in DA checksum', 'SF:src/a.ts\nDA:1,1,\x07bad\nend_of_record\n'],
     ['malformed BRDA field count', 'SF:src/a.ts\nBRDA:1,0,0\nend_of_record\n'],
     ['invalid BRDA taken', 'SF:src/a.ts\nBRDA:1,0,0,abc\nend_of_record\n'],
     ['invalid BRDA block', 'SF:src/a.ts\nBRDA:1,bad block,0,1\nend_of_record\n'],
@@ -277,6 +332,12 @@ describe('discoverLcovFiles and mergeLcovFiles bounds', () => {
       mkdirSync(cur);
     }
     expect(() => discoverLcovFiles(deepRoot)).toThrow(/nesting exceeds/);
+
+    const crowded = makeTempDir('lcov-crowded-');
+    for (let i = 0; i < 6; i += 1) {
+      writeFileSync(path.join(crowded, `junk-${i}.txt`), 'x', 'utf8');
+    }
+    expect(() => discoverLcovFiles(crowded, { maxEntries: 5 })).toThrow(/entry count exceeds 5/);
 
     const repo = makeFakeRepo(['src/a.ts']);
     const tooMany = Array.from({ length: MAX_INPUT_FILES + 1 }, (_, i) => path.join(dir, `f-${i}.info`));
@@ -357,5 +418,27 @@ describe('ci-merge-lcov CLI', () => {
     const missingOut = spawnSync('node', [SCRIPT, '--input-dir', inDir], { encoding: 'utf8' });
     expect(missingOut.status).toBe(EXIT_MALFORMED_INPUT);
     expect(missingOut.stderr).toContain('--out');
+
+    const emptySummaryMd = spawnSync(
+      'node',
+      [SCRIPT, '--root', repo, '--input-dir', inDir, '--out', outLcov, '--summary-md', ''],
+      { encoding: 'utf8' }
+    );
+    expect(emptySummaryMd.status).toBe(EXIT_MALFORMED_INPUT);
+    expect(emptySummaryMd.stderr).toContain('--summary-md requires a non-empty value');
+
+    const outIsDir = spawnSync('node', [SCRIPT, '--root', repo, '--input-dir', inDir, '--out', work], {
+      encoding: 'utf8',
+    });
+    expect(outIsDir.status).toBe(EXIT_MALFORMED_INPUT);
+    expect(outIsDir.stderr).toContain('output path is a directory');
+
+    const symlinkOut = path.join(work, 'out-link.info');
+    symlinkSync(outLcov, symlinkOut);
+    const outIsSymlink = spawnSync('node', [SCRIPT, '--root', repo, '--input-dir', inDir, '--out', symlinkOut], {
+      encoding: 'utf8',
+    });
+    expect(outIsSymlink.status).toBe(EXIT_MALFORMED_INPUT);
+    expect(outIsSymlink.stderr).toContain('refusing symlink output path');
   });
 });

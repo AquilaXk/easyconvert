@@ -33,11 +33,13 @@ export const MAX_LINES_PER_FILE = 200_000;
 export const MAX_BRANCHES_PER_FILE = 500_000;
 export const MAX_FUNCTIONS_PER_FILE = 100_000;
 export const MAX_WALK_DEPTH = 4;
+export const MAX_WALK_ENTRIES = 10_000;
 export const MAX_PATH_LENGTH = 1024;
 
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
 const BRANCH_TOKEN_PATTERN = /^[0-9A-Za-z_.-]{1,64}$/;
+const DA_CHECKSUM_PATTERN = /^[0-9A-Za-z+/=_-]{1,128}$/;
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const SUMMARY_PREFIXES = new Set(['FNF', 'FNH', 'LF', 'LH', 'BRF', 'BRH']);
 
@@ -130,19 +132,31 @@ function isRegularFileInsideSrc(root, srcRealPath, relPosix) {
   } catch {
     return false;
   }
-  return realCandidate.startsWith(`${srcRealPath}${path.sep}`);
+  const expectedReal = path.join(srcRealPath, ...relPosix.split('/').slice(1));
+  return realCandidate === expectedReal;
+}
+
+function resolveRealPosixPath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath).replace(/\\/g, '/').replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Normalizes an LCOV `SF:` path into a canonical repository-relative POSIX path (`src/...`).
  * Rejects path traversal, control characters, paths outside `src/`, and (when `verifyPaths`
- * is true) missing files or symlinks escaping `<root>/src`.
+ * is true) missing files or symlinks along any path segment under `<root>/src`.
  *
  * @param {string} rawPath
- * @param {{ root?: string, verifyPaths?: boolean, srcRealPath?: string | null }} [options]
+ * @param {{ root?: string, verifyPaths?: boolean, srcRealPath?: string | null, rootRealPosix?: string | null }} [options]
  * @returns {string}
  */
-export function normalizeSourcePath(rawPath, { root = ROOT_DEFAULT, verifyPaths = true, srcRealPath = null } = {}) {
+export function normalizeSourcePath(
+  rawPath,
+  { root = ROOT_DEFAULT, verifyPaths = true, srcRealPath = null, rootRealPosix } = {}
+) {
   if (typeof rawPath !== 'string' || rawPath.trim() === '') {
     throw new LcovMergeError('SF record has an empty source path');
   }
@@ -152,12 +166,15 @@ export function normalizeSourcePath(rawPath, { root = ROOT_DEFAULT, verifyPaths 
 
   const posix = rawPath.replace(/\\/g, '/');
   const rootPosix = path.resolve(root).replace(/\\/g, '/').replace(/\/+$/, '');
+  const resolvedRootRealPosix = rootRealPosix === undefined ? resolveRealPosixPath(root) : rootRealPosix;
   const resolvedSrcReal =
     srcRealPath ?? (verifyPaths && fs.existsSync(path.join(root, 'src')) ? fs.realpathSync(path.join(root, 'src')) : null);
 
   let relPosix = null;
   if (posix.startsWith(`${rootPosix}/`)) {
     relPosix = posix.slice(rootPosix.length + 1);
+  } else if (resolvedRootRealPosix !== null && posix.startsWith(`${resolvedRootRealPosix}/`)) {
+    relPosix = posix.slice(resolvedRootRealPosix.length + 1);
   } else if (!isPosixAbsolute(posix)) {
     let stripped = posix;
     while (stripped.startsWith('./')) stripped = stripped.slice(2);
@@ -204,6 +221,7 @@ function createEmptyFileRecord(sourcePath) {
     lines: new Map(),
     branches: new Map(),
     functions: new Map(),
+    orphanFunctions: new Map(),
   };
 }
 
@@ -211,6 +229,9 @@ function parseDaRecord(fileRecord, suffix, where) {
   const parts = suffix.split(',');
   if (parts.length !== 2 && parts.length !== 3) {
     throw new LcovMergeError(`${where}: malformed DA record "${suffix}"`);
+  }
+  if (parts.length === 3 && !DA_CHECKSUM_PATTERN.test(parts[2])) {
+    throw new LcovMergeError(`${where}: malformed DA checksum "${parts[2].slice(0, 40)}"`);
   }
   const line = parseStrictPositiveInt(parts[0], `${where} DA line`);
   const hits = parseStrictNonNegativeInt(parts[1], `${where} DA hits`);
@@ -250,7 +271,7 @@ function parseBrdaRecord(fileRecord, suffix, where) {
   }
 }
 
-function parseFnRecord(fileRecord, fnCounts, suffix, where) {
+function parseFnRecord(blockFns, filePath, suffix, where) {
   const commaIdx = suffix.indexOf(',');
   if (commaIdx <= 0 || commaIdx === suffix.length - 1) {
     throw new LcovMergeError(`${where}: malformed FN record "${suffix}"`);
@@ -260,21 +281,13 @@ function parseFnRecord(fileRecord, fnCounts, suffix, where) {
   if (CONTROL_CHAR_PATTERN.test(name)) {
     throw new LcovMergeError(`${where}: FN name contains control characters`);
   }
-  const occ = fnCounts.get(name) ?? 0;
-  fnCounts.set(name, occ + 1);
-  const key = `${name}\0${occ}`;
-  const existing = fileRecord.functions.get(key);
-  if (existing === undefined) {
-    if (fileRecord.functions.size >= MAX_FUNCTIONS_PER_FILE) {
-      throw new LcovMergeError(`${where}: ${fileRecord.path} exceeds ${MAX_FUNCTIONS_PER_FILE} FN records`);
-    }
-    fileRecord.functions.set(key, { line, name, occ, hits: 0 });
-  } else if (existing.line === null || line < existing.line) {
-    existing.line = line;
+  if (blockFns.length >= MAX_FUNCTIONS_PER_FILE) {
+    throw new LcovMergeError(`${where}: ${filePath} exceeds ${MAX_FUNCTIONS_PER_FILE} FN records`);
   }
+  blockFns.push({ line, name });
 }
 
-function parseFndaRecord(fileRecord, fndaCounts, suffix, where) {
+function parseFndaRecord(blockFndas, filePath, suffix, where) {
   const commaIdx = suffix.indexOf(',');
   if (commaIdx <= 0 || commaIdx === suffix.length - 1) {
     throw new LcovMergeError(`${where}: malformed FNDA record "${suffix}"`);
@@ -284,30 +297,135 @@ function parseFndaRecord(fileRecord, fndaCounts, suffix, where) {
   if (CONTROL_CHAR_PATTERN.test(name)) {
     throw new LcovMergeError(`${where}: FNDA name contains control characters`);
   }
-  const occ = fndaCounts.get(name) ?? 0;
-  fndaCounts.set(name, occ + 1);
-  const key = `${name}\0${occ}`;
-  const existing = fileRecord.functions.get(key);
-  if (existing === undefined) {
-    if (fileRecord.functions.size >= MAX_FUNCTIONS_PER_FILE) {
+  if (blockFndas.length >= MAX_FUNCTIONS_PER_FILE) {
+    throw new LcovMergeError(`${where}: ${filePath} exceeds ${MAX_FUNCTIONS_PER_FILE} FNDA records`);
+  }
+  blockFndas.push({ hits, name });
+}
+
+function countOrphanFunctions(orphanMap) {
+  let total = 0;
+  for (const slots of orphanMap.values()) total += slots.length;
+  return total;
+}
+
+function registerBlockFnDeclarations(fileRecord, blockFns, where) {
+  const intraLineCounts = new Map();
+  const blockEntriesByName = new Map();
+
+  for (const { line, name } of blockFns) {
+    const intraKey = `${line}\0${name}`;
+    const intraOcc = intraLineCounts.get(intraKey) ?? 0;
+    intraLineCounts.set(intraKey, intraOcc + 1);
+
+    const key = `${line}\0${name}\0${intraOcc}`;
+    let entry = fileRecord.functions.get(key);
+    if (entry === undefined) {
+      if (fileRecord.functions.size >= MAX_FUNCTIONS_PER_FILE) {
+        throw new LcovMergeError(`${where}: ${fileRecord.path} exceeds ${MAX_FUNCTIONS_PER_FILE} FN records`);
+      }
+      const orphans = fileRecord.orphanFunctions.get(name);
+      const adoptedHits = orphans && orphans.length > 0 ? orphans.shift() : 0;
+      if (orphans && orphans.length === 0) {
+        fileRecord.orphanFunctions.delete(name);
+      }
+      entry = { line, name, intraOcc, hits: adoptedHits };
+      fileRecord.functions.set(key, entry);
+    }
+
+    let nameEntries = blockEntriesByName.get(name);
+    if (nameEntries === undefined) {
+      nameEntries = [];
+      blockEntriesByName.set(name, nameEntries);
+    }
+    nameEntries.push(entry);
+  }
+  return blockEntriesByName;
+}
+
+function buildDeclaredByNameIndex(functionsMap) {
+  const index = new Map();
+  const sorted = [...functionsMap.values()].sort(
+    (a, b) => a.line - b.line || compareCodeUnits(a.name, b.name) || a.intraOcc - b.intraOcc
+  );
+  for (const fn of sorted) {
+    let list = index.get(fn.name);
+    if (list === undefined) {
+      list = [];
+      index.set(fn.name, list);
+    }
+    list.push(fn);
+  }
+  return index;
+}
+
+function applyUnmatchedFnda(fileRecord, name, hits, orphanIdx, blockEntries, declaredByName, where) {
+  const matchedSet = blockEntries ? new Set(blockEntries) : null;
+  const known = (declaredByName.get(name) ?? []).filter((fn) => matchedSet === null || !matchedSet.has(fn));
+  if (orphanIdx < known.length) {
+    known[orphanIdx].hits = addSaturating(known[orphanIdx].hits, hits);
+    return;
+  }
+
+  let orphans = fileRecord.orphanFunctions.get(name);
+  if (orphans === undefined) {
+    orphans = [];
+    fileRecord.orphanFunctions.set(name, orphans);
+  }
+  const slotIdx = orphanIdx - known.length;
+  if (slotIdx >= orphans.length) {
+    if (fileRecord.functions.size + countOrphanFunctions(fileRecord.orphanFunctions) >= MAX_FUNCTIONS_PER_FILE) {
       throw new LcovMergeError(`${where}: ${fileRecord.path} exceeds ${MAX_FUNCTIONS_PER_FILE} FNDA records`);
     }
-    fileRecord.functions.set(key, { line: null, name, occ, hits });
+    orphans.push(hits);
   } else {
-    existing.hits = addSaturating(existing.hits, hits);
+    orphans[slotIdx] = addSaturating(orphans[slotIdx], hits);
+  }
+}
+
+function flushBlockFunctions(fileRecord, blockFns, blockFndas, where) {
+  const blockEntriesByName = registerBlockFnDeclarations(fileRecord, blockFns, where);
+  const usedInBlock = new Map();
+  const orphanSlotByName = new Map();
+  let declaredByName = null;
+
+  for (const { hits, name } of blockFndas) {
+    const blockEntries = blockEntriesByName.get(name);
+    const blockIdx = usedInBlock.get(name) ?? 0;
+    if (blockEntries !== undefined && blockIdx < blockEntries.length) {
+      usedInBlock.set(name, blockIdx + 1);
+      blockEntries[blockIdx].hits = addSaturating(blockEntries[blockIdx].hits, hits);
+      continue;
+    }
+
+    if (declaredByName === null) {
+      declaredByName = buildDeclaredByNameIndex(fileRecord.functions);
+    }
+    const orphanIdx = orphanSlotByName.get(name) ?? 0;
+    orphanSlotByName.set(name, orphanIdx + 1);
+    applyUnmatchedFnda(fileRecord, name, hits, orphanIdx, blockEntries, declaredByName, where);
+  }
+}
+
+function assertNoOrphanFunctions(mergedFiles) {
+  for (const record of mergedFiles.values()) {
+    if (record.orphanFunctions && record.orphanFunctions.size > 0) {
+      const [firstName] = record.orphanFunctions.keys();
+      throw new LcovMergeError(`${record.path}: FNDA record for "${firstName}" has no matching FN declaration`);
+    }
   }
 }
 
 function dispatchLcovRecord(prefix, suffix, state, where) {
-  const { current, fnCounts, fndaCounts } = state;
+  const { current, blockFns, blockFndas } = state;
   if (prefix === 'DA') {
     parseDaRecord(current, suffix, where);
   } else if (prefix === 'BRDA') {
     parseBrdaRecord(current, suffix, where);
   } else if (prefix === 'FN') {
-    parseFnRecord(current, fnCounts, suffix, where);
+    parseFnRecord(blockFns, current.path, suffix, where);
   } else if (prefix === 'FNDA') {
-    parseFndaRecord(current, fndaCounts, suffix, where);
+    parseFndaRecord(blockFndas, current.path, suffix, where);
   } else if (SUMMARY_PREFIXES.has(prefix)) {
     parseStrictNonNegativeInt(suffix, `${where} ${prefix}`);
   } else if (prefix !== 'VER') {
@@ -320,16 +438,17 @@ function dispatchLcovRecord(prefix, suffix, state, where) {
  *
  * @param {string} text
  * @param {Map<string, unknown>} mergedFiles
- * @param {{ label?: string, root?: string, verifyPaths?: boolean, srcRealPath?: string | null, pathCache?: Map<string, string> }} [options]
+ * @param {{ label?: string, root?: string, verifyPaths?: boolean, srcRealPath?: string | null, rootRealPosix?: string | null, pathCache?: Map<string, string> }} [options]
  * @returns {number}
  */
 export function parseAndMergeLcov(
   text,
   mergedFiles,
-  { label = '<input>', root = ROOT_DEFAULT, verifyPaths = true, srcRealPath = null, pathCache } = {}
+  { label = '<input>', root = ROOT_DEFAULT, verifyPaths = true, srcRealPath = null, rootRealPosix, pathCache } = {}
 ) {
+  const resolvedRootRealPosix = rootRealPosix === undefined ? resolveRealPosixPath(root) : rootRealPosix;
   const lines = text.split(/\r?\n/);
-  const state = { current: null, fnCounts: new Map(), fndaCounts: new Map() };
+  const state = { current: null, blockFns: [], blockFndas: [] };
   let recordCount = 0;
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -341,9 +460,10 @@ export function parseAndMergeLcov(
       if (state.current === null) {
         throw new LcovMergeError(`${where}: unexpected end_of_record without SF`);
       }
+      flushBlockFunctions(state.current, state.blockFns, state.blockFndas, where);
       state.current = null;
-      state.fnCounts.clear();
-      state.fndaCounts.clear();
+      state.blockFns.length = 0;
+      state.blockFndas.length = 0;
       recordCount += 1;
       continue;
     }
@@ -363,7 +483,12 @@ export function parseAndMergeLcov(
       }
       let normalized = pathCache?.get(suffix);
       if (normalized === undefined) {
-        normalized = normalizeSourcePath(suffix, { root, verifyPaths, srcRealPath });
+        normalized = normalizeSourcePath(suffix, {
+          root,
+          verifyPaths,
+          srcRealPath,
+          rootRealPosix: resolvedRootRealPosix,
+        });
         pathCache?.set(suffix, normalized);
       }
       let record = mergedFiles.get(normalized);
@@ -375,8 +500,8 @@ export function parseAndMergeLcov(
         mergedFiles.set(normalized, record);
       }
       state.current = record;
-      state.fnCounts.clear();
-      state.fndaCounts.clear();
+      state.blockFns.length = 0;
+      state.blockFndas.length = 0;
       continue;
     }
 
@@ -394,13 +519,14 @@ export function parseAndMergeLcov(
 
 /** Serializes the merged coverage map into deterministic LCOV text with recomputed summary counts. */
 export function serializeLcov(mergedFiles) {
+  assertNoOrphanFunctions(mergedFiles);
   const sortedPaths = [...mergedFiles.keys()].sort(compareCodeUnits);
   const chunks = [];
 
   for (const filePath of sortedPaths) {
     const record = mergedFiles.get(filePath);
     const fns = [...record.functions.values()].sort(
-      (a, b) => (a.line ?? Number.MAX_SAFE_INTEGER) - (b.line ?? Number.MAX_SAFE_INTEGER) || compareCodeUnits(a.name, b.name) || a.occ - b.occ
+      (a, b) => a.line - b.line || compareCodeUnits(a.name, b.name) || a.intraOcc - b.intraOcc
     );
     const daEntries = [...record.lines.entries()].sort((a, b) => a[0] - b[0]);
     const brdaEntries = [...record.branches.values()].sort(
@@ -413,7 +539,7 @@ export function serializeLcov(mergedFiles) {
 
     chunks.push('TN:', `SF:${filePath}`);
     for (const fn of fns) {
-      if (fn.line !== null) chunks.push(`FN:${fn.line},${fn.name}`);
+      chunks.push(`FN:${fn.line},${fn.name}`);
     }
     chunks.push(`FNF:${fns.length}`, `FNH:${fnh}`);
     for (const fn of fns) chunks.push(`FNDA:${fn.hits},${fn.name}`);
@@ -435,6 +561,7 @@ function pct(covered, total) {
 
 /** Computes global line, function, and branch totals for the merged coverage map. */
 export function summarizeCoverage(mergedFiles, shardCount) {
+  assertNoOrphanFunctions(mergedFiles);
   let coveredFiles = 0;
   let linesTotal = 0;
   let linesCovered = 0;
@@ -490,8 +617,8 @@ export function formatMarkdownSummary(summary) {
   ].join('\n');
 }
 
-/** Discovers `.info` files inside `dir` up to `MAX_WALK_DEPTH`, refusing symlinks. */
-export function discoverLcovFiles(dir) {
+/** Discovers `.info` files inside `dir` up to `MAX_WALK_DEPTH` and `MAX_WALK_ENTRIES`, refusing symlinks. */
+export function discoverLcovFiles(dir, { maxEntries = MAX_WALK_ENTRIES } = {}) {
   let rootStat;
   try {
     rootStat = fs.lstatSync(dir);
@@ -503,12 +630,17 @@ export function discoverLcovFiles(dir) {
   }
 
   const found = [];
+  let visitedEntries = 0;
   const walk = (currentDir, depth) => {
     if (depth > MAX_WALK_DEPTH) {
       throw new LcovMergeError(`input directory nesting exceeds ${MAX_WALK_DEPTH} levels at ${currentDir}`);
     }
     const entries = fs.readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
+      visitedEntries += 1;
+      if (visitedEntries > maxEntries) {
+        throw new LcovMergeError(`input directory entry count exceeds ${maxEntries}`);
+      }
       const fullPath = path.join(currentDir, entry.name);
       const stat = fs.lstatSync(fullPath);
       if (stat.isSymbolicLink()) {
@@ -571,6 +703,7 @@ export function mergeLcovFiles(inputFiles, { expected = null, minFiles = 1, root
   }
 
   const srcDir = path.join(path.resolve(root), 'src');
+  const rootRealPosix = resolveRealPosixPath(root);
   const srcRealPath = verifyPaths && fs.existsSync(srcDir) ? fs.realpathSync(srcDir) : null;
   if (verifyPaths && srcRealPath === null) {
     throw new LcovMergeError(`source root directory does not exist: ${srcDir}`, EXIT_POLICY_FAILURE);
@@ -581,7 +714,14 @@ export function mergeLcovFiles(inputFiles, { expected = null, minFiles = 1, root
   const byteState = { totalBytes: 0 };
   for (const filePath of uniqueFiles) {
     const text = readBoundedLcovFile(filePath, byteState);
-    const records = parseAndMergeLcov(text, mergedFiles, { label: filePath, root, verifyPaths, srcRealPath, pathCache });
+    const records = parseAndMergeLcov(text, mergedFiles, {
+      label: filePath,
+      root,
+      verifyPaths,
+      srcRealPath,
+      rootRealPosix,
+      pathCache,
+    });
     if (records === 0) {
       throw new LcovMergeError(`LCOV file contains no SF records: ${filePath}`, EXIT_POLICY_FAILURE);
     }
@@ -616,8 +756,8 @@ function parseCliArgs(argv) {
 
   const nextValue = (flag, index) => {
     const val = argv[index + 1];
-    if (val === undefined || val.startsWith('--')) {
-      throw new LcovMergeError(`${flag} requires a value`);
+    if (val === undefined || val.trim() === '' || val.startsWith('--')) {
+      throw new LcovMergeError(`${flag} requires a non-empty value`);
     }
     return val;
   };
@@ -664,6 +804,22 @@ function parseCliArgs(argv) {
 
 function writeFileCreatingParent(filePath, content, append = false) {
   const resolved = path.resolve(filePath);
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(resolved);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      throw new LcovMergeError(`cannot inspect output path ${resolved}: ${error.message}`);
+    }
+  }
+  if (existingStat !== null) {
+    if (existingStat.isDirectory()) {
+      throw new LcovMergeError(`output path is a directory: ${resolved}`);
+    }
+    if (!append && existingStat.isSymbolicLink()) {
+      throw new LcovMergeError(`refusing symlink output path: ${resolved}`);
+    }
+  }
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   if (append) {
     fs.appendFileSync(resolved, content, 'utf8');
