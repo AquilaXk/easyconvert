@@ -229,6 +229,8 @@ describe('the nightly workflow', () => {
     expect(media?.run).toBe(
       'npx --no-install vitest run tests/registry-engine-conformance.test.ts -t "audio and video sources routed through the media transcoder"'
     );
+    const mutation = job.steps.find((candidate) => candidate.name === 'Run security guard mutation tests');
+    expect(mutation?.run).toBe('npx --no-install tsx scripts/run-mutation-check.ts');
   });
 
   it('runs the benchmark and the licence gate only when their scripts exist, and says so when they do not', () => {

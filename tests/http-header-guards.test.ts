@@ -22,6 +22,8 @@ import {
   CUSTOM_HEADER_VALUE_REGEX,
   FORBIDDEN_CUSTOM_HEADERS,
   FORBIDDEN_CUSTOM_HEADER_PREFIXES,
+  formatCustomHeaderIssue,
+  inspectCustomHeaders,
   InvalidCustomHeaderError,
   isForbiddenCustomHeader,
   sanitizeHeaderNameForReport,
@@ -171,6 +173,31 @@ describe('HTTP header security guards', () => {
         expect(caught).toBeInstanceOf(InvalidCustomHeaderError);
         expect((caught as Error).message).not.toContain(SECRET_HEADER_VALUE);
       }
+    });
+
+    it('enforces plain-object maps, exact length/count boundaries, and issue formatting in inspectCustomHeaders', () => {
+      // Container checks: null, primitives, arrays, and non-plain objects are rejected; null-prototype maps pass.
+      for (const invalidContainer of [null, 'X-A: 1', 42, ['X-A'], new Map([['X-A', '1']])]) {
+        const issues = inspectCustomHeaders(invalidContainer);
+        expect(issues).toEqual([{ reason: 'headers must be an object of strings' }]);
+        expect(formatCustomHeaderIssue(issues[0])).toBe('headers must be an object of strings');
+      }
+      const nullProto = Object.assign(Object.create(null) as Record<string, string>, { 'X-Null-Proto': 'ok' });
+      expect(inspectCustomHeaders(nullProto)).toEqual([]);
+
+      // Exact ceiling vs ceiling + 1 for header count, name length, and value length.
+      const limits = { maxHeaders: 2, maxNameChars: 8, maxValueChars: 6 };
+      expect(inspectCustomHeaders({ 'X-Header': '123456', 'X-Second': 'ok' }, limits)).toEqual([]);
+
+      const tooMany = inspectCustomHeaders({ 'X-A': '1', 'X-B': '2', 'X-C': '3' }, limits);
+      expect(tooMany).toEqual([{ reason: 'more than 2 headers' }]);
+
+      const longName = inspectCustomHeaders({ 'X-Header9': '1' }, limits);
+      expect(longName).toEqual([{ headerName: 'X-Header9', reason: 'header name is longer than 8 characters' }]);
+      expect(formatCustomHeaderIssue(longName[0])).toBe('header "X-Header9": header name is longer than 8 characters');
+
+      const longValue = inspectCustomHeaders({ 'X-A': '1234567' }, limits);
+      expect(longValue).toEqual([{ headerName: 'X-A', reason: 'header value is longer than 6 characters' }]);
     });
   });
 

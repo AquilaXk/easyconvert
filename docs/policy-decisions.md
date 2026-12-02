@@ -545,6 +545,7 @@ Security
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
 495. [Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI](#495-run-two-tier-playwright-e2e-real-browser-axe-core-wcag-22-aa-audits-and-chromium-webcodecs-transcode-verification-in-ci)
 496. [Use fresh compiled sandbox-launcher bundles, bound transient helper ENOMEM retries, and partition Poppler page concurrency across corpus pool workers](#496-use-fresh-compiled-sandbox-launcher-bundles-bound-transient-helper-enomem-retries-and-partition-poppler-page-concurrency-across-corpus-pool-workers)
+497. [Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults](#497-validate-live-api-responses-against-openapi-31-schemas-gate-security-guards-with-ast-mutation-checks-and-test-mid-flight-chaos-faults)
 
 ---
 
@@ -14629,3 +14630,25 @@ Security
   - Multi-worker corpus shards run fewer parallel Poppler pages per individual PDF job so three sibling workers share 4 cores and 16 GB RAM cleanly without oversubscription.
 - **Verified by**: `npm run build:worker`, `tests/sandbox-launcher.test.ts`, `tests/sandbox-launcher-enomem-retry.test.ts`, `tests/sandbox-launcher-files.test.ts`, `tests/sandbox-launcher-protocol.test.ts`, `tests/render-launcher.test.ts`, `tests/compiled-worker-entry.test.ts`, `tests/poppler-ppm-png.test.ts`, `tests/realworld-corpus.test.ts`, `tests/config-schema.test.ts`, `tests/config-docs-drift.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Production runs multiple worker processes inside one cgroup without external CPU partitioning, or Linux `posix_spawn` with `POSIX_SPAWN_SETSID` and `chdir` avoids parent `fork()` accounting in Node.js `libuv`.
+
+---
+
+## 497. Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-1), decided 2026-12-02 (extends entries 141 and 492).
+- **Decision**:
+  1. **Live OpenAPI 3.1 response contract validation (`tests/api-response-openapi-contract.test.ts`)**: Compile response schemas from `GET /api/openapi.json` with `Ajv2020` and `ajv-formats` and validate real JSON and RFC 7807 `ProblemDetails` responses returned by `/api/health`, `/api/health/live`, `/api/formats`, `/api/v1/ocr/languages`, `/api/convert`, `/api/v1/convert`, `/api/v1/jobs`, `/api/v1/jobs/{id}`, `/api/v1/storage/credentials`, and `/api/v1/webhooks/secrets/rotate`, with a negative self-check proving schema violations fail.
+  2. **Deterministic AST mutation runner (`scripts/run-mutation-check.ts`, `tests/mutation-check-runner.test.ts`, `.github/workflows/nightly.yml`)**: Enumerate bounded equality, boundary, logical, and boolean AST mutants via the TypeScript compiler API and run each mutant through an isolated Vite `load()` overlay in `os.tmpdir()` without touching tracked repository files. Gate `src/lib/billing/webhook-signature.ts` (`>= 90%`), `src/lib/security/http-headers.ts` (`>= 85%`), and `src/lib/security/own-page.ts` (`>= 80%`) in `nightly-suites` (`npm run test:mutation`), and strengthen `tests/http-header-guards.test.ts` to close the seven boundary, container, and issue-formatting gaps exposed by mutation testing (raising its kill rate from `56.3%` to `100.0%`).
+  3. **Mid-flight chaos fault-injection suite (`tests/chaos-fault-injection.test.ts`)**: Verify fail-closed HTTP 503 with zero dispatched work on Redis `ECONNRESET` during quota reservation, quota rollback and zero leaked concurrency slots on mid-flight client abort (`499`) and Redis `READONLY` rollback failure (`500`), temporary output file removal on storage `ENOSPC`, and `deleteObjectIfUnchanged` cleanup when `AbortSignal` races with storage persistence in `processNodeJob`.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Permissive OSS surveyed**: `stryker-mutator/stryker-js` (~2.8k stars, Apache-2.0) defines the standard equality/boundary/logical/boolean mutant operator set; rejected adding `@stryker-mutator/*` as a heavy multi-package devDependency tree for a focused security-guard check.
+  2. **Existing dependency reuse**: Reused `ajv` (`Ajv2020`), `ajv-formats`, `typescript` compiler AST API, and `vitest` Vite plugin `load()` hooks already installed in `package.json`.
+  3. **Custom bounded implementation**: Built `scripts/run-mutation-check.ts` with zero working-tree edits, explicit `maxMutants` and `timeoutMs` caps, and fail-closed baseline and kill-rate checks.
+- **Why**:
+  - Prior OpenAPI checks verified the specification document and route parity statically without validating real runtime handler JSON responses against declared response schemas.
+  - Running real AST mutation checks immediately caught seven missing boundary and container assertions in `tests/http-header-guards.test.ts`.
+  - Mid-flight fault injection confirms concurrency slots, reserved credits, and temporary sandbox files never leak when Redis or storage fails mid-request.
+- **Trade-offs**:
+  - Mutation checks run in `nightly.yml` (`nightly-suites`) and via `npm run test:mutation` rather than on every push shard to keep push CI duration fast.
+- **Verified by**: `tests/api-response-openapi-contract.test.ts`, `tests/mutation-check-runner.test.ts`, `tests/chaos-fault-injection.test.ts`, `tests/http-header-guards.test.ts`, `npm run test:mutation`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Additional critical security or billing guard modules merit inclusion in `DEFAULT_MUTATION_TARGETS`.
