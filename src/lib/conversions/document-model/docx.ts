@@ -4,7 +4,7 @@ import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
 import { uniqueAnchors } from './anchors';
-import { NS_WPG, NS_WPS } from './shape-xml';
+import { effectExtentPadEmu, NS_WPG, NS_WPS, pointsToEmu, shadowEffectXml, wordShapeAnchor } from './shape-xml';
 import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from './word-shape-batch';
 import { escapeXmlText } from './xml-text';
 import type {
@@ -17,6 +17,7 @@ import type {
   ListBlock,
   ListLevelFormat,
   NoteDefinition,
+  PageDropShadow,
   PageShape,
   ParagraphBlock,
   ParagraphFormat,
@@ -311,7 +312,7 @@ class PartWriter {
   }
 
   /** A picture in a run, or with `position` a picture set at that place on the page (points from its top left corner) that takes no room from the text. */
-  private drawing(image: NonNullable<Inline['image']>, drawingId: number, position?: NonNullable<ImageBlock['position']>): string {
+  private drawing(image: NonNullable<Inline['image']>, drawingId: number, position?: NonNullable<ImageBlock['position']>, shadow?: PageDropShadow): string {
     const media = this.state.media.get(image.imageId);
     if (!media) return '';
     const relationshipId = this.relate(`${REL_BASE}/image`, media.path, false);
@@ -319,11 +320,24 @@ class PartWriter {
     const heightEmu = image.widthPt && image.heightPt ? Math.round(image.heightPt * EMU_PER_POINT) : media.heightEmu;
     const alt = attr(image.alt);
     const name = `Picture ${drawingId}`;
+    const pad = effectExtentPadEmu(shadow);
+    const effect = shadow
+      ? shadowEffectXml(
+          {
+            color: Number.parseInt(shadow.color, 16),
+            alpha: shadow.alpha,
+            distPt: shadow.distPt,
+            dirDeg: shadow.dirDeg,
+            blurPt: shadow.blurPt,
+          },
+          pointsToEmu
+        )
+      : '';
     const placement = position
       ? '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>' +
         `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(position.x * EMU_PER_POINT)}</wp:posOffset></wp:positionH>` +
         `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round(position.y * EMU_PER_POINT)}</wp:posOffset></wp:positionV>` +
-        `<wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
+        `<wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:effectExtent l="${pad}" t="${pad}" r="${pad}" b="${pad}"/><wp:wrapNone/>`
       : `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${widthEmu}" cy="${heightEmu}"/>`;
     return (
       `<w:r><w:drawing>${placement}<wp:docPr id="${drawingId}" name="${name}" descr="${alt}"/>` +
@@ -331,7 +345,7 @@ class PartWriter {
       `<a:graphic><a:graphicData uri="${NS_PIC}">` +
       `<pic:pic><pic:nvPicPr><pic:cNvPr id="${drawingId}" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr>` +
       `<pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effect}</pic:spPr>` +
       `</pic:pic></a:graphicData></a:graphic></wp:${position ? 'anchor' : 'inline'}></w:drawing></w:r>`
     );
   }
@@ -385,11 +399,18 @@ class PartWriter {
     return this.model.pageFlow ? `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr></w:p>` : `<w:p>${paragraphProperties({ sectPr })}</w:p>`;
   }
 
-  private paragraph(runs: readonly Inline[], props: ParagraphProperties, size?: number, shapes?: readonly PageShape[], extraDrawings?: string): string {
+  private paragraph(
+    runs: readonly Inline[],
+    props: ParagraphProperties,
+    size?: number,
+    shapes?: readonly PageShape[],
+    extraDrawings?: string,
+    leadingDrawings?: string
+  ): string {
     const hanging = this.emitAnchoredShapes && shapes ? wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes) : '';
     // A column of the page starts with a break in a paragraph of its own, as it would not take the space above the paragraph that follows it.
     const columnBreak = props.format?.columnBreakBefore ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr><w:r><w:br w:type="column"/></w:r></w:p>` : '';
-    return `${columnBreak}<w:p>${paragraphProperties(props)}${hanging}${extraDrawings ?? ''}${this.runsXml(runs, size, props.style === 'Code')}</w:p>`;
+    return `${columnBreak}<w:p>${paragraphProperties(props)}${leadingDrawings ?? ''}${hanging}${extraDrawings ?? ''}${this.runsXml(runs, size, props.style === 'Code')}</w:p>`;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -503,21 +524,23 @@ class PartWriter {
   // -------------------------------------------------------------------------------------------
 
   /** The paragraphs and tables of `block`, one piece per element the schema holds at body level. */
-  pieces(block: Block, quoted: boolean, nextIsTable: boolean, last: boolean, extraDrawings?: () => string): Piece[] {
+  pieces(block: Block, quoted: boolean, nextIsTable: boolean, last: boolean, extraDrawings?: () => string, leadingDrawings?: () => string): Piece[] {
     const quoteStyle = quoted ? 'Quote' : undefined;
     switch (block.type) {
       case 'heading':
         return [
           {
             carriesSection: !block.format?.frame,
-            render: (sectPr?: string) => this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.()),
+            render: (sectPr?: string) =>
+              this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.()),
           },
         ];
       case 'paragraph':
         return [
           {
             carriesSection: !block.format?.frame,
-            render: (sectPr?: string) => this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.()),
+            render: (sectPr?: string) =>
+              this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.()),
           },
         ];
       case 'list':
@@ -550,7 +573,7 @@ class PartWriter {
           {
             carriesSection: false,
             render: () => {
-              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position);
+              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position, block.shadow);
               // A picture set at its place on the page is held by a paragraph with no height, so the text flows as if it were not there.
               return block.position ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr>${picture}</w:p>` : `<w:p>${picture}</w:p>`;
             },
@@ -576,7 +599,7 @@ class PartWriter {
     }
   }
 
-  private chunkPieces(chunk: readonly Block[], quoted: boolean, hasNextChunk: boolean): Piece[] {
+  private chunkPieces(chunk: readonly Block[], quoted: boolean, hasNextChunk: boolean, leadingBackground?: PageShape): Piece[] {
     const positioned: (ImageBlock | TableBlock)[] = [];
     const emitted: Block[] = [];
     for (const block of chunk) {
@@ -584,41 +607,58 @@ class PartWriter {
       if ((block.type === 'image' || block.type === 'table') && block.position) positioned.push(block);
       else emitted.push(block);
     }
-    if (positioned.length === 0) {
+    const drawLeading = leadingBackground && this.emitAnchoredShapes ? (): string => wordShapeAnchor(leadingBackground, this.state.drawingId()) : undefined;
+    if (positioned.length === 0 && !drawLeading) {
       return emitted.flatMap((block, index) => this.pieces(block, quoted, emitted[index + 1]?.type === 'table', !hasNextChunk && index === emitted.length - 1));
     }
-    const drawPositioned = (): string =>
-      positioned
-        .map((item) =>
-          item.type === 'image'
-            ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position)
-            : this.tableDrawing(item, this.state.drawingId())
-        )
-        .join('');
+    const drawPositioned =
+      positioned.length > 0
+        ? (): string =>
+            positioned
+              .map((item) =>
+                item.type === 'image'
+                  ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position, item.shadow)
+                  : this.tableDrawing(item, this.state.drawingId())
+              )
+              .join('')
+        : undefined;
     const hostIndex = quoted ? -1 : emitted.findIndex((block) => (block.type === 'paragraph' || block.type === 'heading') && !block.format?.frame);
     const pieces = emitted.flatMap((block, index) => {
       const nextIsTable = emitted[index + 1]?.type === 'table';
       const lastInChunk = !hasNextChunk && hostIndex >= 0 && index === emitted.length - 1;
-      return this.pieces(block, quoted, nextIsTable, lastInChunk, index === hostIndex ? drawPositioned : undefined);
+      return this.pieces(block, quoted, nextIsTable, lastInChunk, index === hostIndex ? drawPositioned : undefined, index === hostIndex ? drawLeading : undefined);
     });
     if (hostIndex < 0) {
-      pieces.push({ carriesSection: true, render: (sectPr?: string) => `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr>${drawPositioned()}</w:p>` });
+      pieces.push({
+        carriesSection: true,
+        render: (sectPr?: string) => `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr>${drawLeading?.() ?? ''}${drawPositioned?.() ?? ''}</w:p>`,
+      });
     }
     return pieces;
   }
 
-  blockPieces(blocks: readonly Block[], quoted = false): Piece[] {
+  blockPieces(blocks: readonly Block[], quoted = false, leadingBackground?: PageShape): Piece[] {
     const flat = unwrapOuterLayoutTables(blocks);
     const result: Piece[] = [];
     let chunkStart = 0;
+    let pendingBg = leadingBackground;
     for (let i = 0; i < flat.length; i++) {
       if (flat[i].type === 'pageBreak') {
-        if (i > chunkStart) result.push(...this.chunkPieces(flat.slice(chunkStart, i), quoted, true));
+        if (i > chunkStart) {
+          result.push(...this.chunkPieces(flat.slice(chunkStart, i), quoted, true, pendingBg));
+          pendingBg = undefined;
+        }
         result.push(...this.pieces(flat[i], quoted, flat[i + 1]?.type === 'table', i === flat.length - 1));
         chunkStart = i + 1;
       }
     }
-    if (chunkStart < flat.length) result.push(...this.chunkPieces(flat.slice(chunkStart), quoted, false));
+    if (chunkStart < flat.length) {
+      result.push(...this.chunkPieces(flat.slice(chunkStart), quoted, false, pendingBg));
+      pendingBg = undefined;
+    } else if (pendingBg && this.emitAnchoredShapes) {
+      const bg = pendingBg;
+      result.push({ carriesSection: true, render: (sectPr?: string) => `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr>${wordShapeAnchor(bg, this.state.drawingId())}</w:p>` });
+    }
     return result;
   }
 
@@ -849,17 +889,24 @@ function stylesXml(model: DocumentModel, language: string | undefined): string {
  * header (or footer) is a title page of its own: its first-page references are the empty part for what it omits and the document's
  * part for the other.
  */
-function furnitureReferences(model: DocumentModel, section?: Section): string {
+function furnitureReferences(model: DocumentModel, section?: Section, hasHeader = false, hasFooter = false, headerRelId = HEADER_RELATIONSHIP_ID): string {
   const omits = section?.omitsHeader === true || section?.omitsFooter === true;
-  const header = model.pageHeader && model.pageHeader.length > 0 ? `<w:headerReference w:type="default" r:id="${HEADER_RELATIONSHIP_ID}"/>` : '';
-  const footer = model.pageFooter && model.pageFooter.length > 0 ? `<w:footerReference w:type="default" r:id="${FOOTER_RELATIONSHIP_ID}"/>` : '';
+  const header = hasHeader ? `<w:headerReference w:type="default" r:id="${headerRelId}"/>` : '';
+  const footer = hasFooter ? `<w:footerReference w:type="default" r:id="${FOOTER_RELATIONSHIP_ID}"/>` : '';
   if (!omits) return header + footer;
-  const firstHeader = header ? `<w:headerReference w:type="first" r:id="${section?.omitsHeader ? BLANK_HEADER_RELATIONSHIP_ID : HEADER_RELATIONSHIP_ID}"/>` : '';
+  const firstHeader = header ? `<w:headerReference w:type="first" r:id="${section?.omitsHeader ? BLANK_HEADER_RELATIONSHIP_ID : headerRelId}"/>` : '';
   const firstFooter = footer ? `<w:footerReference w:type="first" r:id="${section?.omitsFooter ? BLANK_FOOTER_RELATIONSHIP_ID : FOOTER_RELATIONSHIP_ID}"/>` : '';
   return header + firstHeader + footer + firstFooter;
 }
 
-function sectionProperties(model: DocumentModel, section: Section, first: boolean): string {
+function sectionProperties(
+  model: DocumentModel,
+  section: Section,
+  first: boolean,
+  hasHeader: boolean,
+  hasFooter: boolean,
+  headerRelId = HEADER_RELATIONSHIP_ID
+): string {
   const width = twips(section.pageWidthPt !== undefined && Number.isFinite(section.pageWidthPt) && section.pageWidthPt > 0 ? section.pageWidthPt : model.pageWidthPt);
   const height = twips(section.pageHeightPt !== undefined && Number.isFinite(section.pageHeightPt) && section.pageHeightPt > 0 ? section.pageHeightPt : model.pageHeightPt);
   const { margins } = model;
@@ -870,7 +917,7 @@ function sectionProperties(model: DocumentModel, section: Section, first: boolea
   const headerDist = section.omitsHeader ? 0 : twips(model.headerDistancePt ?? DEFAULT_FURNITURE_DISTANCE_PT);
   const footerDist = section.omitsFooter ? 0 : twips(model.footerDistancePt ?? DEFAULT_FURNITURE_DISTANCE_PT);
   return (
-    `<w:sectPr>${furnitureReferences(model, section)}${type}<w:pgSz w:w="${width}" w:h="${height}"${orient}/>` +
+    `<w:sectPr>${furnitureReferences(model, section, hasHeader, hasFooter, headerRelId)}${type}<w:pgSz w:w="${width}" w:h="${height}"${orient}/>` +
     `<w:pgMar w:top="${twips(section.marginTopPt ?? margins.top)}" w:right="${twips(margins.right)}" w:bottom="${twips(margins.bottom)}" w:left="${twips(margins.left)}" w:header="${headerDist}" w:footer="${footerDist}" w:gutter="0"/>` +
     `${columns}${section.omitsHeader || section.omitsFooter ? '<w:titlePg/>' : ''}</w:sectPr>`
   );
@@ -899,19 +946,54 @@ function blankFurnitureParts(blank: boolean): [string, string][] {
   ];
 }
 
-/** A header (`w:hdr`) or footer (`w:ftr`) part holding one paragraph per running line. */
-function furniturePartXml(tag: 'hdr' | 'ftr', lines: Inline[][], part: PartWriter, pageFlow = false): string {
-  const renderLine = (runs: Inline[]): string => {
-    if (!pageFlow) return `<w:p>${part.runsXml(runs)}</w:p>`;
+/** A header (`w:hdr`) or footer (`w:ftr`) part holding one paragraph per running line and optional anchored shapes. */
+function furniturePartXml(
+  tag: 'hdr' | 'ftr',
+  lines: readonly Inline[][],
+  shapes: readonly PageShape[],
+  part: PartWriter,
+  state: PackageState,
+  pageFlow = false
+): string {
+  const shapesXml = shapes.length > 0 ? wordParagraphShapesXml(shapes, () => state.drawingId(), false) : '';
+  const namespaces = shapes.length > 0 ? DOCUMENT_NAMESPACES : `xmlns:w="${NS_W}" xmlns:r="${NS_R}"`;
+  if (lines.length === 0) {
+    return `${XML_HEADER}<w:${tag} ${namespaces}><w:p><w:pPr>${FILLER_SPACING}</w:pPr>${shapesXml}</w:p></w:${tag}>`;
+  }
+  const renderLine = (runs: Inline[], index: number): string => {
+    const draw = index === 0 ? shapesXml : '';
+    if (!pageFlow) return `<w:p>${draw}${part.runsXml(runs)}</w:p>`;
     const sizes = runs.map((run) => run.sizePt).filter((size): size is number => size !== undefined && Number.isFinite(size) && size > 0);
     const maxSize = sizes.length > 0 ? Math.max(...sizes) : undefined;
     const pPr =
       maxSize !== undefined
         ? `<w:pPr><w:spacing w:before="0" w:after="0" w:line="${Math.max(FILLER_LINE_TWIPS, twips(maxSize * 1.15))}" w:lineRule="atLeast"/></w:pPr>`
         : '';
-    return `<w:p>${pPr}${part.runsXml(runs)}</w:p>`;
+    return `<w:p>${pPr}${draw}${part.runsXml(runs)}</w:p>`;
   };
-  return `${XML_HEADER}<w:${tag} xmlns:w="${NS_W}" xmlns:r="${NS_R}">${lines.map(renderLine).join('')}</w:${tag}>`;
+  return `${XML_HEADER}<w:${tag} ${namespaces}>${lines.map(renderLine).join('')}</w:${tag}>`;
+}
+
+/**
+ * Returns the uppercase 6-hex colour when every page-starting section shares the exact same full-page opaque solid
+ * background (allowing native `<w:background>` + `<w:displayBackgroundShape/>`), or null when pages differ or use gradients/patterns.
+ */
+function uniformSolidBackground(model: DocumentModel): string | null {
+  const pageStarts = model.sections.filter((section, index) => index === 0 || section.breakType === 'nextPage');
+  if (pageStarts.length === 0) return null;
+  let shared: string | null = null;
+  for (const section of pageStarts) {
+    const bg = section.background;
+    if (!bg || bg.kind !== 'rect' || !bg.fill || bg.gradient || bg.pattern || bg.stroke || (bg.alpha ?? 1) < 0.99) return null;
+    if (!/^[0-9A-Fa-f]{6}$/.test(bg.fill)) return null;
+    const pageW = section.pageWidthPt ?? model.pageWidthPt;
+    const pageH = section.pageHeightPt ?? model.pageHeightPt;
+    if (bg.x > 1 || bg.y > 1 || bg.width < pageW - 2 || bg.height < pageH - 2) return null;
+    const color = bg.fill.toUpperCase();
+    if (shared === null) shared = color;
+    else if (shared !== color) return null;
+  }
+  return shared;
 }
 
 const DOCUMENT_NAMESPACES = `xmlns:w="${NS_W}" xmlns:r="${NS_R}" xmlns:wp="${NS_WP}" xmlns:a="${NS_A}" xmlns:pic="${NS_PIC}" xmlns:wps="${NS_WPS}" xmlns:wpg="${NS_WPG}"`;
@@ -947,7 +1029,18 @@ function notesXml(kind: 'footnote' | 'endnote', notes: readonly NoteDefinition[]
   return `${xml}</w:${plural}>`;
 }
 
-function contentTypesXml(parts: { numbering: boolean; header: boolean; footer: boolean; blankFurniture: boolean; settings: boolean; footnotes: boolean; endnotes: boolean; core: boolean; mediaTypes: Map<string, string> }): string {
+function contentTypesXml(parts: {
+  numbering: boolean;
+  header: boolean;
+  footer: boolean;
+  extraHeaders: readonly string[];
+  blankFurniture: boolean;
+  settings: boolean;
+  footnotes: boolean;
+  endnotes: boolean;
+  core: boolean;
+  mediaTypes: Map<string, string>;
+}): string {
   const defaults = [
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
     '<Default Extension="xml" ContentType="application/xml"/>',
@@ -960,6 +1053,7 @@ function contentTypesXml(parts: { numbering: boolean; header: boolean; footer: b
     ...(parts.numbering ? [`<Override PartName="/word/numbering.xml" ContentType="${wordml}.numbering+xml"/>`] : []),
     ...(parts.settings ? [`<Override PartName="/word/settings.xml" ContentType="${wordml}.settings+xml"/>`] : []),
     ...(parts.header ? [`<Override PartName="/word/header1.xml" ContentType="${wordml}.header+xml"/>`] : []),
+    ...parts.extraHeaders.map((name) => `<Override PartName="/word/${name}" ContentType="${wordml}.header+xml"/>`),
     ...(parts.footer ? [`<Override PartName="/word/footer1.xml" ContentType="${wordml}.footer+xml"/>`] : []),
     ...(parts.blankFurniture ? [`<Override PartName="/word/header2.xml" ContentType="${wordml}.header+xml"/>`, `<Override PartName="/word/footer2.xml" ContentType="${wordml}.footer+xml"/>`] : []),
     ...(parts.footnotes ? [`<Override PartName="/word/footnotes.xml" ContentType="${wordml}.footnotes+xml"/>`] : []),
@@ -1000,7 +1094,12 @@ function documentLists(model: DocumentModel): ListBlock[] {
 }
 
 function shouldEmitAnchoredShapes(model: DocumentModel, maxAnchoredShapes: number | undefined): boolean {
-  return maxAnchoredShapes === undefined || countAnchoredShapesInBlocks(bodyBlocks(model), maxAnchoredShapes) <= maxAnchoredShapes;
+  if (maxAnchoredShapes === undefined) return true;
+  const extra =
+    (model.pageHeaderShapes?.length ?? 0) +
+    (model.pageFooterShapes?.length ?? 0) +
+    model.sections.reduce((sum, s) => sum + (s.background ? 1 : 0), 0);
+  return extra + countAnchoredShapesInBlocks(bodyBlocks(model), maxAnchoredShapes) <= maxAnchoredShapes;
 }
 
 function shouldBatchPageShapes(model: DocumentModel, emitAnchoredShapes: boolean): boolean {
@@ -1016,6 +1115,101 @@ function shouldBatchPageShapes(model: DocumentModel, emitAnchoredShapes: boolean
     }
   });
   return count > PAGE_SHAPE_BATCH_THRESHOLD;
+}
+
+interface SectionRenderContext {
+  model: DocumentModel;
+  state: PackageState;
+  documentPart: PartWriter;
+  furniturePart: PartWriter;
+  uniformBg: string | null;
+  emitAnchoredShapes: boolean;
+  headerShapes: readonly PageShape[];
+  hasHeader: boolean;
+  hasFooter: boolean;
+  extraHeaderParts: { id: string; target: string; xml: string }[];
+  sectionHeaderRelId: Map<number, string>;
+}
+
+function renderDocumentSections(ctx: SectionRenderContext): string[] {
+  const { model, state, documentPart, furniturePart, uniformBg, emitAnchoredShapes, headerShapes, hasHeader, hasFooter, extraHeaderParts, sectionHeaderRelId } = ctx;
+  const bodyParts: string[] = [];
+  model.sections.forEach((section, sectionIndex) => {
+    const widthPt = section.pageWidthPt !== undefined && Number.isFinite(section.pageWidthPt) && section.pageWidthPt > 0 ? section.pageWidthPt : model.pageWidthPt;
+    documentPart.setAvailableTwips(twips(widthPt - model.margins.left - model.margins.right));
+    const last = sectionIndex === model.sections.length - 1;
+    let bodyBg: PageShape | undefined;
+    if (uniformBg === null && emitAnchoredShapes && section.background) {
+      // When a page carries a running header (text or shapes) and a per-page background, place the background first inside a
+      // per-section header part so it stays behind both header content and body drawings in Writer and Word.
+      if (hasHeader && !section.omitsHeader) {
+        const bgIndex = extraHeaderParts.length + 1;
+        const id = `rIdHeaderBg${bgIndex}`;
+        const target = `headerBg${bgIndex}.xml`;
+        const xml = furniturePartXml('hdr', model.pageHeader ?? [], [section.background, ...headerShapes], furniturePart, state, model.pageFlow === true);
+        extraHeaderParts.push({ id, target, xml });
+        sectionHeaderRelId.set(sectionIndex, id);
+      } else {
+        bodyBg = section.background;
+      }
+    }
+    const hdrRelId = sectionHeaderRelId.get(sectionIndex) ?? HEADER_RELATIONSHIP_ID;
+    const sectPr = (): string => sectionProperties(model, section, sectionIndex === 0, hasHeader, hasFooter, hdrRelId);
+    const pieces = documentPart.blockPieces(section.blocks, false, bodyBg);
+    pieces.forEach((piece, pieceIndex) => {
+      if (last || pieceIndex !== pieces.length - 1) bodyParts.push(piece.render());
+      else if (piece.carriesSection) bodyParts.push(piece.render(sectPr()));
+      else bodyParts.push(piece.render(), documentPart.fillerParagraph(sectPr()));
+    });
+    if (pieces.length === 0 && !last) bodyParts.push(documentPart.fillerParagraph(sectPr()));
+  });
+  return bodyParts;
+}
+
+function settingsPartXml(uniformBg: string | null, hasFootnotes: boolean, hasEndnotes: boolean): string {
+  return (
+    `${XML_HEADER}<w:settings xmlns:w="${NS_W}"><w:defaultTabStop w:val="720"/>` +
+    (uniformBg !== null ? '<w:displayBackgroundShape/>' : '') +
+    (hasFootnotes ? `<w:footnotePr><w:footnote w:id="${FOOTNOTE_SEPARATOR_ID}"/><w:footnote w:id="${FOOTNOTE_CONTINUATION_ID}"/></w:footnotePr>` : '') +
+    (hasEndnotes ? `<w:endnotePr><w:endnote w:id="${FOOTNOTE_SEPARATOR_ID}"/><w:endnote w:id="${FOOTNOTE_CONTINUATION_ID}"/></w:endnotePr>` : '') +
+    '</w:settings>'
+  );
+}
+
+function corePropertiesXml(title: string | undefined, author: string | undefined, language: string | undefined): string {
+  const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  return (
+    `${XML_HEADER}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
+    (title ? `<dc:title>${escapeXmlText(title)}</dc:title>` : '') +
+    (author ? `<dc:creator>${escapeXmlText(author)}</dc:creator>` : '') +
+    (language ? `<dc:language>${escapeXmlText(language)}</dc:language>` : '') +
+    `<dcterms:created xsi:type="dcterms:W3CDTF">${created}</dcterms:created></cp:coreProperties>`
+  );
+}
+
+function buildDocumentRelationships(opts: {
+  hasLists: boolean;
+  hasSettings: boolean;
+  hasFootnotes: boolean;
+  hasEndnotes: boolean;
+  hasHeader: boolean;
+  hasFooter: boolean;
+  extraHeaderParts: readonly { id: string; target: string }[];
+  blankFurniture: boolean;
+  partRelationships: readonly Relationship[];
+}): Relationship[] {
+  return [
+    { id: 'rIdStyles', type: `${REL_BASE}/styles`, target: 'styles.xml', external: false },
+    ...(opts.hasLists ? [{ id: 'rIdNumbering', type: `${REL_BASE}/numbering`, target: 'numbering.xml', external: false }] : []),
+    ...(opts.hasSettings ? [{ id: 'rIdSettings', type: `${REL_BASE}/settings`, target: 'settings.xml', external: false }] : []),
+    ...(opts.hasFootnotes ? [{ id: 'rIdFootnotes', type: `${REL_BASE}/footnotes`, target: 'footnotes.xml', external: false }] : []),
+    ...(opts.hasEndnotes ? [{ id: 'rIdEndnotes', type: `${REL_BASE}/endnotes`, target: 'endnotes.xml', external: false }] : []),
+    ...(opts.hasHeader ? [{ id: HEADER_RELATIONSHIP_ID, type: `${REL_BASE}/header`, target: 'header1.xml', external: false }] : []),
+    ...opts.extraHeaderParts.map((part) => ({ id: part.id, type: `${REL_BASE}/header`, target: part.target, external: false })),
+    ...(opts.hasFooter ? [{ id: FOOTER_RELATIONSHIP_ID, type: `${REL_BASE}/footer`, target: 'footer1.xml', external: false }] : []),
+    ...blankFurnitureRelationships(opts.blankFurniture),
+    ...opts.partRelationships,
+  ];
 }
 
 /**
@@ -1061,31 +1255,37 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   const availableTwips = twips(model.pageWidthPt - model.margins.left - model.margins.right);
   const emitAnchoredShapes = shouldEmitAnchoredShapes(model, options.maxAnchoredShapes);
   const batchPageShapes = shouldBatchPageShapes(model, emitAnchoredShapes);
+  const uniformBg = uniformSolidBackground(model);
+  const headerShapes = emitAnchoredShapes ? (model.pageHeaderShapes ?? []) : [];
+  const footerShapes = emitAnchoredShapes ? (model.pageFooterShapes ?? []) : [];
+  const hasHeader = Boolean((model.pageHeader && model.pageHeader.length > 0) || headerShapes.length > 0);
+  const hasFooter = Boolean((model.pageFooter && model.pageFooter.length > 0) || footerShapes.length > 0);
+  const furniturePart = new PartWriter(model, state, availableTwips);
+  const extraHeaderParts: { id: string; target: string; xml: string }[] = [];
+  const sectionHeaderRelId = new Map<number, string>();
   const documentPart = new PartWriter(model, state, availableTwips, emitAnchoredShapes, batchPageShapes);
-  const bodyParts: string[] = [];
-  model.sections.forEach((section, sectionIndex) => {
-    const sectionWidthPt = section.pageWidthPt !== undefined && Number.isFinite(section.pageWidthPt) && section.pageWidthPt > 0 ? section.pageWidthPt : model.pageWidthPt;
-    documentPart.setAvailableTwips(twips(sectionWidthPt - model.margins.left - model.margins.right));
-    const last = sectionIndex === model.sections.length - 1;
-    const pieces = documentPart.blockPieces(section.blocks);
-    pieces.forEach((piece, pieceIndex) => {
-      const endsSection = !last && pieceIndex === pieces.length - 1;
-      if (!endsSection) {
-        bodyParts.push(piece.render());
-      } else if (piece.carriesSection) {
-        bodyParts.push(piece.render(sectionProperties(model, section, sectionIndex === 0)));
-      } else {
-        bodyParts.push(piece.render(), documentPart.fillerParagraph(sectionProperties(model, section, sectionIndex === 0)));
-      }
-    });
-    if (pieces.length === 0 && !last) bodyParts.push(documentPart.fillerParagraph(sectionProperties(model, section, sectionIndex === 0)));
+  const bodyParts = renderDocumentSections({
+    model,
+    state,
+    documentPart,
+    furniturePart,
+    uniformBg,
+    emitAnchoredShapes,
+    headerShapes,
+    hasHeader,
+    hasFooter,
+    extraHeaderParts,
+    sectionHeaderRelId,
   });
   // A body ends with a paragraph or a section break; an empty document still needs one paragraph.
   if (bodyParts.length === 0) bodyParts.push('<w:p/>');
-  const finalSection = model.sections[model.sections.length - 1] ?? { columns: 1, blocks: [] };
+  const finalIndex = Math.max(0, model.sections.length - 1);
+  const finalSection = model.sections[finalIndex] ?? { columns: 1, blocks: [] };
+  const finalHdrRelId = sectionHeaderRelId.get(finalIndex) ?? HEADER_RELATIONSHIP_ID;
+  const documentBgXml = uniformBg !== null ? `<w:background w:color="${uniformBg}"/>` : '';
   const document =
-    `${XML_HEADER}<w:document ${DOCUMENT_NAMESPACES}>` +
-    `<w:body>${bodyParts.join('')}${sectionProperties(model, finalSection, model.sections.length <= 1)}</w:body></w:document>`;
+    `${XML_HEADER}<w:document ${DOCUMENT_NAMESPACES}>${documentBgXml}` +
+    `<w:body>${bodyParts.join('')}${sectionProperties(model, finalSection, model.sections.length <= 1, hasHeader, hasFooter, finalHdrRelId)}</w:body></w:document>`;
 
   const footnotePart = new PartWriter(model, state, availableTwips);
   const endnotePart = new PartWriter(model, state, availableTwips);
@@ -1095,13 +1295,10 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   const endnotes = hasEndnotes ? notesXml('endnote', cited.endnote, endnotePart) : '';
 
   const lists = documentLists(model);
-  const hasHeader = Boolean(model.pageHeader && model.pageHeader.length > 0);
-  const hasFooter = Boolean(model.pageFooter && model.pageFooter.length > 0);
-  const furniturePart = new PartWriter(model, state, availableTwips);
-  const header = hasHeader && model.pageHeader ? furniturePartXml('hdr', model.pageHeader, furniturePart, model.pageFlow === true) : '';
-  const footer = hasFooter && model.pageFooter ? furniturePartXml('ftr', model.pageFooter, furniturePart, model.pageFlow === true) : '';
+  const header = hasHeader ? furniturePartXml('hdr', model.pageHeader ?? [], headerShapes, furniturePart, state, model.pageFlow === true) : '';
+  const footer = hasFooter ? furniturePartXml('ftr', model.pageFooter ?? [], footerShapes, furniturePart, state, model.pageFlow === true) : '';
   const blankFurniture = omitsFurniture(model);
-  const hasSettings = hasFootnotes || hasEndnotes;
+  const hasSettings = hasFootnotes || hasEndnotes || uniformBg !== null;
   const hasCore = Boolean(title || model.author || language);
 
   const zip = new JSZip();
@@ -1110,7 +1307,21 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   };
   const mediaTypes = new Map<string, string>();
   for (const media of state.media.values()) mediaTypes.set(media.path.slice(media.path.lastIndexOf('.') + 1), IMAGE_MIME[media.format]);
-  add('[Content_Types].xml', contentTypesXml({ numbering: lists.length > 0, header: hasHeader, footer: hasFooter, blankFurniture, settings: hasSettings, footnotes: hasFootnotes, endnotes: hasEndnotes, core: hasCore, mediaTypes }));
+  add(
+    '[Content_Types].xml',
+    contentTypesXml({
+      numbering: lists.length > 0,
+      header: hasHeader,
+      footer: hasFooter,
+      extraHeaders: extraHeaderParts.map((part) => part.target),
+      blankFurniture,
+      settings: hasSettings,
+      footnotes: hasFootnotes,
+      endnotes: hasEndnotes,
+      core: hasCore,
+      mediaTypes,
+    })
+  );
   add(
     '_rels/.rels',
     relationshipsXml([
@@ -1118,42 +1329,25 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
       ...(hasCore ? [{ id: 'rId2', type: 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', target: 'docProps/core.xml', external: false }] : []),
     ])
   );
-  if (hasCore) {
-    const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-    add(
-      'docProps/core.xml',
-      `${XML_HEADER}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
-        (title ? `<dc:title>${escapeXmlText(title)}</dc:title>` : '') +
-        (model.author ? `<dc:creator>${escapeXmlText(model.author)}</dc:creator>` : '') +
-        (language ? `<dc:language>${escapeXmlText(language)}</dc:language>` : '') +
-        `<dcterms:created xsi:type="dcterms:W3CDTF">${created}</dcterms:created></cp:coreProperties>`
-    );
-  }
-  const documentRelationships: Relationship[] = [
-    { id: 'rIdStyles', type: `${REL_BASE}/styles`, target: 'styles.xml', external: false },
-    ...(lists.length > 0 ? [{ id: 'rIdNumbering', type: `${REL_BASE}/numbering`, target: 'numbering.xml', external: false }] : []),
-    ...(hasSettings ? [{ id: 'rIdSettings', type: `${REL_BASE}/settings`, target: 'settings.xml', external: false }] : []),
-    ...(hasFootnotes ? [{ id: 'rIdFootnotes', type: `${REL_BASE}/footnotes`, target: 'footnotes.xml', external: false }] : []),
-    ...(hasEndnotes ? [{ id: 'rIdEndnotes', type: `${REL_BASE}/endnotes`, target: 'endnotes.xml', external: false }] : []),
-    ...(hasHeader ? [{ id: HEADER_RELATIONSHIP_ID, type: `${REL_BASE}/header`, target: 'header1.xml', external: false }] : []),
-    ...(hasFooter ? [{ id: FOOTER_RELATIONSHIP_ID, type: `${REL_BASE}/footer`, target: 'footer1.xml', external: false }] : []),
-    ...blankFurnitureRelationships(blankFurniture),
-    ...documentPart.relationships,
-  ];
+  if (hasCore) add('docProps/core.xml', corePropertiesXml(title, model.author, language));
+  const documentRelationships = buildDocumentRelationships({
+    hasLists: lists.length > 0,
+    hasSettings,
+    hasFootnotes,
+    hasEndnotes,
+    hasHeader,
+    hasFooter,
+    extraHeaderParts,
+    blankFurniture,
+    partRelationships: documentPart.relationships,
+  });
   add('word/_rels/document.xml.rels', relationshipsXml(documentRelationships));
   add('word/document.xml', document);
   add('word/styles.xml', stylesXml(model, language));
   if (lists.length > 0) add('word/numbering.xml', numberingXml(lists));
-  if (hasSettings) {
-    add(
-      'word/settings.xml',
-      `${XML_HEADER}<w:settings xmlns:w="${NS_W}"><w:defaultTabStop w:val="720"/>` +
-        (hasFootnotes ? `<w:footnotePr><w:footnote w:id="${FOOTNOTE_SEPARATOR_ID}"/><w:footnote w:id="${FOOTNOTE_CONTINUATION_ID}"/></w:footnotePr>` : '') +
-        (hasEndnotes ? `<w:endnotePr><w:endnote w:id="${FOOTNOTE_SEPARATOR_ID}"/><w:endnote w:id="${FOOTNOTE_CONTINUATION_ID}"/></w:endnotePr>` : '') +
-        '</w:settings>'
-    );
-  }
+  if (hasSettings) add('word/settings.xml', settingsPartXml(uniformBg, hasFootnotes, hasEndnotes));
   if (hasHeader) add('word/header1.xml', header);
+  extraHeaderParts.forEach((part) => add(`word/${part.target}`, part.xml));
   if (hasFooter) add('word/footer1.xml', footer);
   blankFurnitureParts(blankFurniture).forEach(([name, xml]) => add(name, xml));
   if (hasFootnotes) {

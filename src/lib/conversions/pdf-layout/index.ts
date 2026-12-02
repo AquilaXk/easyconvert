@@ -7,6 +7,7 @@ import type {
   DocumentModel,
   HeadingBlock,
   ListBlock,
+  PageShape,
   ParagraphBlock,
   ParagraphFormat,
   Section,
@@ -18,7 +19,7 @@ import { buildRows } from './lines';
 import { LayoutBudget } from './limits';
 import { pageCounterBlocks, type CounterForm, type FurnitureLine } from './page-counters';
 import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow } from './paragraphs';
-import { hangShapes, type BlockOrigin, type BodyBlocks } from './figures';
+import { extractFurnitureShapes, hangShapes, pageBackgroundShape, pageShadowOf, type BlockOrigin, type BodyBlocks } from './figures';
 import { hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
 import { WrapMetrics, writtenSize } from './wrap-fit';
@@ -109,17 +110,35 @@ class Counter {
   }
 }
 
+/** Foreground photographs and figures of a page, excluding full-page scans and full-width/height background strips. */
+const PHOTO_OBSTACLE_MIN_SIDE = 24;
+const PHOTO_OBSTACLE_MAX_PAGE_SHARE = 0.85;
+
+function photoObstaclesOf(page: PdfPageContent): Box[] {
+  const maxW = page.width * PHOTO_OBSTACLE_MAX_PAGE_SHARE;
+  const maxH = page.height * PHOTO_OBSTACLE_MAX_PAGE_SHARE;
+  const out: Box[] = [];
+  for (const image of page.images) {
+    if (image.width < PHOTO_OBSTACLE_MIN_SIDE || image.height < PHOTO_OBSTACLE_MIN_SIDE) continue;
+    if (image.width >= maxW || image.height >= maxH) continue;
+    out.push({ x0: image.x, y0: image.y, x1: image.x + image.width, y1: image.y + image.height });
+  }
+  return out;
+}
+
 function layoutPage(page: PdfPageContent, fonts: FontList, flows: Counter, bandBase: number): PageLayout {
   const budget = new LayoutBudget(page.pageNumber);
   const vertical = extractVerticalLines(page.items, fonts, budget);
-  const lattice = detectLatticeTables(page.rules, vertical.rest, fonts, budget, page.pageNumber);
+  const photoObstacles = photoObstaclesOf(page);
+  const lattice = detectLatticeTables(page.rules, vertical.rest, fonts, budget, page.pageNumber, photoObstacles);
   let rows = buildRows(lattice.remaining, fonts, budget);
   rows = detectStreamTables(
     rows,
     fonts,
     budget,
     page.pageNumber,
-    lattice.tables.map((table) => table.box)
+    lattice.tables.map((table) => table.box),
+    photoObstacles
   );
   rows = sortedRows([...rows, ...lattice.tables.map(tableRow)]);
   const groups: LineGroup[] = orderRows(rows, budget, isRightToLeftRegion(rows));
@@ -313,7 +332,8 @@ function plainWeight(runs: Inline[], applies: boolean): Inline[] {
 function inkOfParagraph(paragraph: Paragraph, runs: Inline[], ink: PageInk | undefined): { runs: Inline[]; shading?: string } {
   if (!ink?.active) return { runs };
   const fill = ink.fillBehind(paragraph.pageNumber, paragraph.box);
-  return { runs: readableRuns(runs, fill !== undefined), ...(fill === undefined ? {} : { shading: hexOf(fill) }) };
+  const filled = fill !== undefined || ink.hasDarkPageBackground(paragraph.pageNumber);
+  return { runs: readableRuns(runs, filled), ...(fill === undefined ? {} : { shading: hexOf(fill) }) };
 }
 
 function paragraphBlockOf(paragraph: Paragraph, bodySize: number, header = false, ink?: PageInk, cellFilled?: boolean): ParagraphBlock {
@@ -362,7 +382,10 @@ function tableBlockOf(table: DetectedTable, bodySize: number, ink?: PageInk, flo
       const inCell = flow?.cell({ y0: table.rowEdges?.[rowIndex], y1: table.rowEdges?.[rowIndex + 1], x0: columnEdges[column], x1: columnEdges[column] + (columnEdges[column + cell.colSpan] - columnEdges[column]) * scale });
       column += cell.colSpan;
       const paragraphs = cell.paragraphs.map((paragraph) =>
-        formatted(paragraphBlockOf(paragraph, bodySize, cell.header, ink, ink?.active ? fill !== undefined : undefined), inCell?.paragraph(paragraph, 1))
+        formatted(
+          paragraphBlockOf(paragraph, bodySize, cell.header, ink, ink?.active ? fill !== undefined || ink.hasDarkPageBackground(table.pageNumber) : undefined),
+          inCell?.paragraph(paragraph, 1)
+        )
       );
       const rowTop = table.rowEdges?.[rowIndex];
       if (inCell?.end !== undefined && rowTop !== undefined && cell.rowSpan <= 1) needed = Math.max(needed, inCell.end - rowTop);
@@ -593,7 +616,7 @@ function furnitureRowsOf(paragraphs: readonly Paragraph[]): { baseline: number; 
   return rows;
 }
 
-function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean): Inline[][] {
+function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean, filled = false): Inline[][] {
   const rows = furnitureRowsOf(paragraphs);
   return rows.map((row) => {
     const ordered = [...row.items].sort((a, b) => a.box.x0 - b.box.x0);
@@ -602,7 +625,7 @@ function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carr
       const sizePt = carrySizes && paragraph.size > 0 && Math.abs(paragraph.size - bodySize) > 0.5 ? paragraph.size : undefined;
       // The space between two pieces of a line has the size of the piece after it: at the body's size it would make a line of small type as tall as the body's.
       if (index > 0) runs.push({ text: ' ', bold: false, italic: false, monospace: false, ...(sizePt === undefined ? {} : { sizePt }) });
-      for (const run of readableRuns(inlineRuns(paragraph.runs), false)) {
+      for (const run of readableRuns(inlineRuns(paragraph.runs), filled)) {
         runs.push(sizePt !== undefined && run.sizePt === undefined ? { ...run, sizePt } : run);
       }
     });
@@ -809,7 +832,19 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     }
     if (block.kind === 'image') {
       const position = flow ? { x: block.image.x, y: block.image.y } : undefined;
-      push({ type: 'image', imageId: block.imageId, widthPt: block.image.width, heightPt: block.image.height, ...(position ? { position } : {}) }, block.columns, block.pageNumber);
+      const shadow = block.image.shadow ? pageShadowOf(block.image.shadow) : undefined;
+      push(
+        {
+          type: 'image',
+          imageId: block.imageId,
+          widthPt: block.image.width,
+          heightPt: block.image.height,
+          ...(position ? { position } : {}),
+          ...(shadow ? { shadow } : {}),
+        },
+        block.columns,
+        block.pageNumber
+      );
       at++;
       continue;
     }
@@ -842,8 +877,13 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     for (const listRun of listRuns) {
       for (; cursor < listRun.from; cursor++) emitParagraph(cursor);
       const list: ListBlock = listRun.list;
-      // A list item has no fill of its own, so the light text of one is left in the default colour.
-      if (ink.active) for (const item of list.items) item.runs = readableRuns(item.runs, false);
+      // A list item has no fill of its own unless its page carries a dark per-page background.
+      if (ink.active) {
+        list.items.forEach((item, index) => {
+          const itemPage = runParagraphs[listRun.from + index].pageNumber;
+          item.runs = readableRuns(item.runs, ink.hasDarkPageBackground(itemPage));
+        });
+      }
       const columns = run[listRun.from].columns;
       list.items.forEach((item, index) => formatted(item, formatOf(runParagraphs[listRun.from + index], columns, true)));
       push(list, columnsAt(runParagraphs[listRun.from].pageNumber, columns), runParagraphs[listRun.from].pageNumber, originOfRun(runParagraphs.slice(listRun.from, listRun.to)));
@@ -880,6 +920,22 @@ function pageTextOf(layout: PageLayout, counters: ReadonlyMap<PageBlock, Counter
     for (const { text } of block.paragraph.lines) lines.push(text);
   }
   return { pageNumber, lines, hasHeaderBareCounter };
+}
+
+function sharedPageBackground(
+  pages: readonly PdfPageContent[],
+  pageBackgrounds: ReadonlyMap<number, PageShape>
+): PageShape | undefined {
+  if (pages.length === 0 || pageBackgrounds.size !== pages.length) return undefined;
+  const firstBg = pageBackgrounds.get(pages[0].pageNumber);
+  if (!firstBg) return undefined;
+  if (pages.length === 1) return firstBg;
+  if (!firstBg.fill || firstBg.gradient || firstBg.pattern) return undefined;
+  const allMatch = pages.every((p) => {
+    const other = pageBackgrounds.get(p.pageNumber);
+    return other !== undefined && !other.gradient && !other.pattern && other.fill === firstBg.fill;
+  });
+  return allMatch ? firstBg : undefined;
 }
 
 /**
@@ -929,7 +985,16 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   const margins = keeping?.margins ?? marginsOf(layouts);
   const body = bodyOf(blocks, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
   if (keeping) joinPictureColumns(body);
-  if (ink.active) hangShapes(body, pages, ink, gridBoxesOf(layouts, ink), keeping !== undefined);
+  const grids = gridBoxesOf(layouts, ink);
+  const furnitureShapes = ink.active ? extractFurnitureShapes(pages, ink, grids, furniture) : undefined;
+  const pageBackgrounds = new Map<number, ReturnType<typeof pageBackgroundShape>>();
+  if (ink.active) {
+    for (const page of pages) {
+      const bg = ink.pageBackground(page.pageNumber);
+      if (bg !== undefined) pageBackgrounds.set(page.pageNumber, pageBackgroundShape(bg, page));
+    }
+    hangShapes(body, pages, ink, grids, keeping !== undefined, furnitureShapes?.carried);
+  }
   if (keeping) hoistColumnGaps(body);
   const first = pages[0];
   const documentSize = { width: first?.width ?? 0, height: first?.height ?? 0 };
@@ -945,11 +1010,18 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
           documentSize,
           pageSizes: keeping.pageSizes,
           columnGaps: keeping.columnGaps,
+          pageBackgrounds,
         },
         keeping.tops.margins
       )
     : sectionsOf(body);
+  if (!keeping && sections.length > 0) {
+    const sharedBg = sharedPageBackground(pages, pageBackgrounds);
+    if (sharedBg !== undefined) sections[0].background = sharedBg;
+  }
   const carryFurnitureSizes = Boolean(options.pages);
+  const headerFilled = furnitureShapes?.headerFilled === true;
+  const footerFilled = furnitureShapes?.footerFilled === true;
   const documentModel: DocumentModel = {
     sections,
     images: documentImages,
@@ -961,8 +1033,10 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
     headingSizes: headingSizesOf(levels),
     pageCount: pages.length,
     ...(options.pages ? { pageFlow: true as const, ...furnitureDistances(furniture, pages, keeping ? bodyBottomsOf(blocks, keeping.flow) : new Map(), bodySize) } : {}),
-    ...(furniture.header.length > 0 ? { pageHeader: furnitureLines(furniture.header, bodySize, carryFurnitureSizes) } : {}),
-    ...(furniture.footer.length > 0 ? { pageFooter: furnitureLines(furniture.footer, bodySize, carryFurnitureSizes) } : {}),
+    ...(furniture.header.length > 0 ? { pageHeader: furnitureLines(furniture.header, bodySize, carryFurnitureSizes, headerFilled) } : {}),
+    ...(furnitureShapes && furnitureShapes.headerShapes.length > 0 ? { pageHeaderShapes: furnitureShapes.headerShapes } : {}),
+    ...(furniture.footer.length > 0 ? { pageFooter: furnitureLines(furniture.footer, bodySize, carryFurnitureSizes, footerFilled) } : {}),
+    ...(furnitureShapes && furnitureShapes.footerShapes.length > 0 ? { pageFooterShapes: furnitureShapes.footerShapes } : {}),
   };
   return { model: documentModel, tables, pageText: layouts.map((layout) => pageTextOf(layout, furniture.counters, furniture.headerBareCounters)) };
 }

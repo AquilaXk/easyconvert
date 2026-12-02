@@ -1,5 +1,5 @@
 import { parseColour, type Rgb } from './pdf-content-colours';
-import { PDF_CONTENT_MAX_GRADIENT_STOPS, type PdfGradientStop, type PdfLinearGradient } from './pdf-text-types';
+import { PDF_CONTENT_MAX_GRADIENT_STOPS, type PdfGradient, type PdfGradientStop, type PdfLinearGradient } from './pdf-text-types';
 
 export type Matrix = [number, number, number, number, number, number];
 
@@ -25,8 +25,12 @@ export interface ShadingRef {
   matrix: Matrix | null;
 }
 
-export type ResolvedShading =
+export type ResolvedAxialShading =
   | { kind: 'gradient'; gradient: PdfLinearGradient }
+  | { kind: 'solid'; color: Rgb; alpha: number };
+
+export type ResolvedShading =
+  | { kind: 'gradient'; gradient: PdfGradient }
   | { kind: 'solid'; color: Rgb; alpha: number };
 
 const MATRIX_LEN = 6;
@@ -37,6 +41,8 @@ const AXIS_TOLERANCE = 0.5;
 const BOUNDARY_TRANSPARENT_POS = 0.001;
 const BOUNDARY_SOLID_POS = 0.002;
 const MAX_RAW_STOPS = 4_096;
+/** Minimum side in points for a 2D radial gradient shape (thinner bars are 1D rules suppressed per entry 438). */
+const MIN_RADIAL_BOX_SIDE = 3;
 
 interface RawStop {
   t: number;
@@ -373,7 +379,7 @@ function remapStopsToBox(stops: readonly RawStop[], sMin: number, sMax: number):
   return reduced;
 }
 
-function solidFromSample(sample: PdfGradientStop): ResolvedShading | null {
+function solidFromSample(sample: PdfGradientStop): { kind: 'solid'; color: Rgb; alpha: number } | null {
   const alpha = sample.alpha ?? 1;
   return alpha <= 0 ? null : { kind: 'solid', color: sample.color, alpha };
 }
@@ -412,7 +418,7 @@ export function axialShadingGradient(
   box: RectBox,
   toViewport: (p: Point) => Point,
   fillAlpha: number
-): ResolvedShading | null {
+): ResolvedAxialShading | null {
   if (!Array.isArray(ir) || ir[0] !== 'RadialAxial' || ir[1] !== 'axial') return null;
   if (fillAlpha <= 0) return null;
   const stops = parseRawStops(ir[3], Math.min(1, Math.max(0, fillAlpha)));
@@ -439,4 +445,173 @@ export function axialShadingGradient(
   if (boxStops.every((s) => s.color === first.color && s.alpha === first.alpha)) return solidFromSample(first);
   const angleDeg = Number((((Math.atan2(wy, wx) * 180) / Math.PI + 360) % 360).toFixed(3));
   return { kind: 'gradient', gradient: { kind: 'linear', angleDeg, stops: boxStops } };
+}
+
+function viewportRadiusScale(toViewport: (p: Point) => Point): number | null {
+  const o = toViewport({ x: 0, y: 0 });
+  const ex = toViewport({ x: 1, y: 0 });
+  const ey = toViewport({ x: 0, y: 1 });
+  const sx = Math.hypot(ex.x - o.x, ex.y - o.y);
+  const sy = Math.hypot(ey.x - o.x, ey.y - o.y);
+  const scale = (sx + sy) * 0.5;
+  return Number.isFinite(scale) && scale > 1e-9 ? scale : null;
+}
+
+function maxCornerDistance(focus: Point, box: RectBox): number {
+  const dx = Math.max(Math.abs(focus.x - box.x0), Math.abs(box.x1 - focus.x));
+  const dy = Math.max(Math.abs(focus.y - box.y0), Math.abs(box.y1 - focus.y));
+  return Math.hypot(dx, dy);
+}
+
+function axisBoxDistance(coord: number, min: number, max: number): number {
+  if (coord < min) return min - coord;
+  if (coord > max) return coord - max;
+  return 0;
+}
+
+function minPointBoxDistance(p: Point, box: RectBox): number {
+  return Math.hypot(axisBoxDistance(p.x, box.x0, box.x1), axisBoxDistance(p.y, box.y0, box.y1));
+}
+
+function capGradientStops(mapped: PdfGradientStop[]): PdfGradientStop[] {
+  if (mapped.length <= PDF_CONTENT_MAX_GRADIENT_STOPS) return mapped;
+  const reduced: PdfGradientStop[] = [];
+  const maxIdx = PDF_CONTENT_MAX_GRADIENT_STOPS - 1;
+  for (let i = 0; i <= maxIdx; i++) {
+    reduced.push(mapped[Math.round((i / maxIdx) * (mapped.length - 1))]);
+  }
+  return reduced;
+}
+
+function appendUniqueStop(mapped: PdfGradientStop[], entry: PdfGradientStop): void {
+  const prev = mapped[mapped.length - 1];
+  if (prev && Math.abs(prev.pos - entry.pos) <= 1e-5 && prev.color === entry.color && prev.alpha === entry.alpha) return;
+  mapped.push(entry);
+}
+
+function rawStopsHaveBoundaryTransparent(rawStops: unknown): { start: boolean; end: boolean } {
+  if (!Array.isArray(rawStops) || rawStops.length < 2) return { start: false, end: false };
+  const first = rawStops[0];
+  const last = rawStops[rawStops.length - 1];
+  const start = Array.isArray(first) && typeof first[0] === 'number' && first[0] <= BOUNDARY_TRANSPARENT_POS && first[1] === 'transparent';
+  const end = Array.isArray(last) && typeof last[0] === 'number' && last[0] >= 1 - BOUNDARY_TRANSPARENT_POS && last[1] === 'transparent';
+  return { start, end };
+}
+
+function mapRadialStops(stops: readonly RawStop[], rIn: number, rOut: number, maxRadius: number, fadeOutside: boolean): PdfGradientStop[] {
+  const span = rOut - rIn;
+  const mapped: PdfGradientStop[] = [];
+  if (rIn > 1e-4 * maxRadius) {
+    const first = stops[0];
+    appendUniqueStop(mapped, { pos: 0, color: first.color, ...(first.alpha < 1 - 1e-4 ? { alpha: Number(first.alpha.toFixed(4)) } : {}) });
+  }
+  for (const s of stops) {
+    const dist = rIn + s.t * span;
+    if (dist > maxRadius + 1e-5) break;
+    const pos = Math.min(1, Math.max(0, dist / maxRadius));
+    appendUniqueStop(mapped, {
+      pos: Number(pos.toFixed(5)),
+      color: s.color,
+      ...(s.alpha < 1 - 1e-4 ? { alpha: Number(s.alpha.toFixed(4)) } : {}),
+    });
+  }
+  if (rOut > maxRadius + 1e-5 && span > 1e-6) {
+    const tEdge = Math.min(1, Math.max(0, (maxRadius - rIn) / span));
+    appendUniqueStop(mapped, { ...sampleStopsAt(stops, tEdge), pos: 1 });
+  } else if (mapped.length > 0 && mapped[mapped.length - 1].pos < 1 - 1e-4) {
+    const tail = mapped[mapped.length - 1];
+    if (fadeOutside) {
+      const cutPos = Math.min(1, Number((tail.pos + 0.001).toFixed(5)));
+      appendUniqueStop(mapped, { pos: cutPos, color: tail.color, alpha: 0 });
+      appendUniqueStop(mapped, { pos: 1, color: tail.color, alpha: 0 });
+    } else {
+      appendUniqueStop(mapped, { ...tail, pos: 1 });
+    }
+  }
+  if (mapped.length > 0 && mapped[0].pos > 1e-4) mapped.unshift({ ...mapped[0], pos: 0 });
+  return capGradientStops(mapped);
+}
+
+interface ParsedRadialInputs {
+  vpIn: Point;
+  vpOut: Point;
+  rIn: number;
+  rOut: number;
+  stops: RawStop[];
+  fadeOutside: boolean;
+}
+
+function parseRadialInputs(ir: unknown, toViewport: (p: Point) => Point, fillAlpha: number): ParsedRadialInputs | null {
+  if (!Array.isArray(ir) || ir[0] !== 'RadialAxial' || ir[1] !== 'radial') return null;
+  if (!isArrayLikeNumbers(ir[4], 2) || !isArrayLikeNumbers(ir[5], 2)) return null;
+  if (typeof ir[6] !== 'number' || !Number.isFinite(ir[6]) || ir[6] < 0) return null;
+  if (typeof ir[7] !== 'number' || !Number.isFinite(ir[7]) || ir[7] < 0) return null;
+  const rawStops = parseRawStops(ir[3], Math.min(1, Math.max(0, fillAlpha)));
+  const scale = rawStops.length > 0 ? viewportRadiusScale(toViewport) : null;
+  if (scale === null) return null;
+  let vpIn = toViewport({ x: ir[4][0], y: ir[4][1] });
+  let vpOut = toViewport({ x: ir[5][0], y: ir[5][1] });
+  let rIn = ir[6] * scale;
+  let rOut = ir[7] * scale;
+  if (![vpIn.x, vpIn.y, vpOut.x, vpOut.y, rIn, rOut].every(Number.isFinite)) return null;
+  const boundary = rawStopsHaveBoundaryTransparent(ir[3]);
+  let stops = rawStops;
+  let fadeOutside = boundary.end;
+  if (rIn > rOut) {
+    [vpIn, vpOut] = [vpOut, vpIn];
+    [rIn, rOut] = [rOut, rIn];
+    stops = rawStops.map((s) => ({ ...s, t: 1 - s.t })).reverse();
+    fadeOutside = boundary.start;
+  }
+  return { vpIn, vpOut, rIn, rOut, stops, fadeOutside };
+}
+
+/**
+ * Resolves a PDF Type 3 radial shading (`pdfjs` `RadialAxial` `"radial"` IR, `pdf.worker.mjs:12045–12054`)
+ * into a DrawingML `<a:path path="circle">` gradient (`pos = 0` at `fillToRect` focus, `pos = 1` at farthest corner)
+ * or a solid fallback when the shape falls wholly inside or outside the shading circles.
+ */
+export function radialShadingGradient(
+  ir: unknown,
+  box: RectBox,
+  toViewport: (p: Point) => Point,
+  fillAlpha: number
+): ResolvedShading | null {
+  const bw = box.x1 - box.x0;
+  const bh = box.y1 - box.y0;
+  if (fillAlpha <= 0 || !Number.isFinite(bw) || !Number.isFinite(bh) || bw <= MIN_RADIAL_BOX_SIDE || bh <= MIN_RADIAL_BOX_SIDE) {
+    return null;
+  }
+  const parsed = parseRadialInputs(ir, toViewport, fillAlpha);
+  if (parsed === null) return null;
+  const { vpIn, vpOut, rIn, rOut, stops, fadeOutside } = parsed;
+  if (rOut <= 1e-6 || minPointBoxDistance(vpOut, box) >= rOut) {
+    return fadeOutside ? null : solidFromSample(sampleStopsAt(stops, 1));
+  }
+  const fx = Math.min(1, Math.max(0, (vpIn.x - box.x0) / bw));
+  const fy = Math.min(1, Math.max(0, (vpIn.y - box.y0) / bh));
+  const maxRadius = maxCornerDistance({ x: box.x0 + fx * bw, y: box.y0 + fy * bh }, box);
+  if (!Number.isFinite(maxRadius) || maxRadius <= 1e-6) return null;
+  if (rIn >= maxRadius) return solidFromSample(sampleStopsAt(stops, 0));
+  const mapped = mapRadialStops(stops, rIn, rOut, maxRadius, fadeOutside && rOut < maxRadius - 0.5);
+  if (mapped.length === 0) return null;
+  const first = mapped[0];
+  if (mapped.every((s) => s.color === first.color && s.alpha === first.alpha)) return solidFromSample(first);
+  return {
+    kind: 'gradient',
+    gradient: { kind: 'radial', fx: Number(fx.toFixed(4)), fy: Number(fy.toFixed(4)), stops: mapped },
+  };
+}
+
+/** Resolves either an axial (Type 2) or radial (Type 3) PDF shading IR against `box`. */
+export function resolveShadingGradient(
+  ir: unknown,
+  box: RectBox,
+  toViewport: (p: Point) => Point,
+  fillAlpha: number
+): ResolvedShading | null {
+  if (!Array.isArray(ir) || ir[0] !== 'RadialAxial') return null;
+  if (ir[1] === 'axial') return axialShadingGradient(ir, box, toViewport, fillAlpha);
+  if (ir[1] === 'radial') return radialShadingGradient(ir, box, toViewport, fillAlpha);
+  return null;
 }

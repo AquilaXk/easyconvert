@@ -7,7 +7,7 @@ import { dominantRuleInk, ruleInside, UNIFORM_RULE_SHARE } from '../pdf-layout/i
 import { pageSelectionOf } from '../page-range';
 import { readPdfContentForOffice } from '../pdf-office';
 import type { PdfContentFont, PdfContentImage, PdfContentRule, PdfContentShape } from '../pdf-text-types';
-import { shapeProperties } from '../document-model/shape-xml';
+import { shapeProperties, shadowEffectXml } from '../document-model/shape-xml';
 import { hexOf } from '../pdf-content-colours';
 
 /**
@@ -193,10 +193,11 @@ class SlideXml {
     const relation = this.mediaRelation(image);
     if (relation === null) return;
     const id = this.id();
+    const effect = shadowEffectXml(image.shadow, (pts) => this.length(pts));
     this.shapes.push(
       `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}" descr=""/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
         `<p:blipFill><a:blip r:embed="${relation}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-        `<p:spPr><a:xfrm><a:off x="${this.x(image.x)}" y="${this.y(image.y)}"/><a:ext cx="${this.length(image.width)}" cy="${this.length(image.height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`
+        `<p:spPr><a:xfrm><a:off x="${this.x(image.x)}" y="${this.y(image.y)}"/><a:ext cx="${this.length(image.width)}" cy="${this.length(image.height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effect}</p:spPr></p:pic>`
     );
   }
 

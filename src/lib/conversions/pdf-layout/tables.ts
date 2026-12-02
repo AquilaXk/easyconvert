@@ -249,6 +249,69 @@ function gridOf(xs: number[], ys: number[], horizontal: Segment[], vertical: Seg
   };
 }
 
+/** Minimum photo dimension (points) for a page image to act as a foreground photo obstacle against false table grids. */
+const PHOTO_MIN_SIDE_PT = 24;
+const PHOTO_LATTICE_MIN_SIDE_PT = 36;
+const PHOTO_OVERLAP_MIN_PT = 12;
+const PHOTO_OVERLAP_MIN_SHARE = 0.25;
+const PHOTO_LATTICE_CONTAINED_SHARE = 0.4;
+const PHOTO_LATTICE_SPARSE_FILL = 0.5;
+const PHOTO_LATTICE_DOMINANT_AREA = 0.25;
+const PHOTO_LATTICE_MODERATE_FILL = 0.75;
+const PHOTO_LATTICE_PROSE_AREA = 0.12;
+const PHOTO_LATTICE_PROSE_LINES = 3;
+const PHOTO_LATTICE_PROSE_CHARS = 120;
+
+function overlapBoxArea(a: Box, b: Box): number {
+  const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+/**
+ * Whether a ruled lattice grid is actually a magazine/brochure layout framing photographs or prose columns over
+ * photographs rather than a data table: overlapping non-background photos paired with sparse empty cells,
+ * photo-dominated area, or multi-line prose columns inside the framed grid.
+ */
+function isPhotoFramedLattice(table: DetectedTable, photos: readonly Box[]): boolean {
+  if (photos.length === 0) return false;
+  const tableArea = (table.box.x1 - table.box.x0) * (table.box.y1 - table.box.y0);
+  if (tableArea <= 0) return false;
+  let overlappingPhotos = 0;
+  let photoOverlapArea = 0;
+  for (const photo of photos) {
+    const pw = photo.x1 - photo.x0;
+    const ph = photo.y1 - photo.y0;
+    if (pw < PHOTO_LATTICE_MIN_SIDE_PT || ph < PHOTO_LATTICE_MIN_SIDE_PT) continue;
+    const area = overlapBoxArea(table.box, photo);
+    if (area >= PHOTO_LATTICE_CONTAINED_SHARE * pw * ph) {
+      overlappingPhotos++;
+      photoOverlapArea += area;
+    }
+  }
+  if (overlappingPhotos === 0) return false;
+  let totalCells = 0;
+  let nonEmptyCells = 0;
+  let proseCells = 0;
+  for (const row of table.rows) {
+    for (const cell of row) {
+      if (cell.continuation) continue;
+      totalCells++;
+      if (cell.paragraphs.length === 0) continue;
+      nonEmptyCells++;
+      const lines = cell.paragraphs.reduce((sum, p) => sum + p.lines.length, 0);
+      const chars = cell.paragraphs.reduce((sum, p) => sum + p.text.length, 0);
+      if (lines >= PHOTO_LATTICE_PROSE_LINES && chars >= PHOTO_LATTICE_PROSE_CHARS) proseCells++;
+    }
+  }
+  if (totalCells === 0) return true;
+  const fillShare = nonEmptyCells / totalCells;
+  const photoShare = photoOverlapArea / tableArea;
+  if (fillShare < PHOTO_LATTICE_SPARSE_FILL) return true;
+  if (photoShare >= PHOTO_LATTICE_DOMINANT_AREA && fillShare < PHOTO_LATTICE_MODERATE_FILL) return true;
+  return proseCells >= 1 && photoShare >= PHOTO_LATTICE_PROSE_AREA;
+}
+
 /**
  * Tables drawn with ruling lines. Items inside a table's cells are removed from the page's text.
  */
@@ -257,7 +320,8 @@ export function detectLatticeTables(
   items: PdfContentItem[],
   fonts: FontList,
   budget: LayoutBudget,
-  pageNumber: number
+  pageNumber: number,
+  photos: readonly Box[] = []
 ): LatticeResult {
   const horizontalRules: Segment[] = [];
   const verticalRules: Segment[] = [];
@@ -302,7 +366,7 @@ export function detectLatticeTables(
     const grid = gridOf(xs, ys, group.h, group.v, budget);
     tableNumber++;
     const table = buildLattice(grid, remaining, fonts, budget, pageNumber, tableNumber);
-    if (table === null) continue;
+    if (table === null || isPhotoFramedLattice(table.table, photos)) continue;
     tables.push(table.table);
     remaining = table.remaining;
   }
@@ -532,8 +596,33 @@ function overlapsObstacle(box: Box, obstacles: readonly Box[]): boolean {
   return false;
 }
 
+/** Whether a candidate stream table spans across a foreground photograph or figure (magazine photo columns, poster captions). */
+function overlapsPhoto(box: Box, photos: readonly Box[]): boolean {
+  for (const photo of photos) {
+    const pw = photo.x1 - photo.x0;
+    const ph = photo.y1 - photo.y0;
+    if (pw < PHOTO_MIN_SIDE_PT || ph < PHOTO_MIN_SIDE_PT) continue;
+    const ox = Math.min(photo.x1, box.x1) - Math.max(photo.x0, box.x0);
+    const oy = Math.min(photo.y1, box.y1) - Math.max(photo.y0, box.y0);
+    if (ox >= Math.min(PHOTO_OVERLAP_MIN_PT, pw * PHOTO_OVERLAP_MIN_SHARE) && oy >= Math.min(PHOTO_OVERLAP_MIN_PT, ph * PHOTO_OVERLAP_MIN_SHARE)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface StreamBuildContext {
+  fonts: FontList;
+  budget: LayoutBudget;
+  pageNumber: number;
+  tableNumber: number;
+  obstacles: readonly Box[];
+  photos: readonly Box[];
+}
+
 /** The table a run of rows makes, or null when the run is prose in columns or too thin to be a table. */
-function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number, tableNumber: number, obstacles: readonly Box[]): DetectedTable | null {
+function buildStreamTable(run: Row[], ctx: StreamBuildContext): DetectedTable | null {
+  const { budget, pageNumber, tableNumber, obstacles, photos } = ctx;
   const tabular = run.filter(isTabular);
   if (tabular.length < MIN_STREAM_ROWS) return null;
   // Most of the rows are list items with their bullets apart: a list (with the header above it, or the text of a column beside it), not a table.
@@ -541,7 +630,7 @@ function buildStreamTable(run: Row[], fonts: FontList, budget: LayoutBudget, pag
   const left = Math.min(...run.map((row) => row.segments[0].box.x0));
   const right = Math.max(...run.map((row) => Math.max(...row.segments.map((segment) => segment.box.x1))));
   const box = { x0: left, y0: Math.min(...run.map((row) => row.top)), x1: right, y1: Math.max(...run.map((row) => row.bottom)) };
-  if (obstacles.length > 0 && overlapsObstacle(box, obstacles)) return null;
+  if ((obstacles.length > 0 && overlapsObstacle(box, obstacles)) || (photos.length > 0 && overlapsPhoto(box, photos))) return null;
   const channels = tableChannels(tabular, budget);
   if (channels.length === 0) return null;
   const bands = channels.length + 1;
@@ -621,7 +710,14 @@ function cellRow(row: Row, fonts: FontList): Row {
 }
 
 /** Replaces each run of rows that is a stream table with one table row. */
-export function detectStreamTables(pageRows: Row[], fonts: FontList, budget: LayoutBudget, pageNumber: number, obstacles: readonly Box[] = []): Row[] {
+export function detectStreamTables(
+  pageRows: Row[],
+  fonts: FontList,
+  budget: LayoutBudget,
+  pageNumber: number,
+  obstacles: readonly Box[] = [],
+  photos: readonly Box[] = []
+): Row[] {
   const rows = pageRows.map((row) => cellRow(row, fonts));
   const output: Row[] = [];
   let at = 0;
@@ -648,7 +744,7 @@ export function detectStreamTables(pageRows: Row[], fonts: FontList, budget: Lay
     while (runEnd > at && !isTabular(rows[runEnd - 1])) runEnd--;
     const run = rows.slice(at, runEnd);
     tableNumber++;
-    const table = buildStreamTable(run, fonts, budget, pageNumber, tableNumber, obstacles);
+    const table = buildStreamTable(run, { fonts, budget, pageNumber, tableNumber, obstacles, photos });
     if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });
     } else {

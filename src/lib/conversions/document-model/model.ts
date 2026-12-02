@@ -1,4 +1,5 @@
 import { ConversionFailedError } from '../../types';
+import type { PdfPatternPreset } from '../pdf-text-types';
 
 export type ListKind = 'bullet' | 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';
 
@@ -92,6 +93,33 @@ export interface PageLinearGradient {
   stops: PageGradientStop[];
 }
 
+export interface PageRadialGradient {
+  kind: 'radial';
+  fx: number;
+  fy: number;
+  stops: PageGradientStop[];
+}
+
+export type PageGradient = PageLinearGradient | PageRadialGradient;
+
+export interface PagePatternFill {
+  preset: PdfPatternPreset;
+  /** Foreground colour as six hex digits. */
+  fgColor: string;
+  /** Background colour as six hex digits; absent means transparent background. */
+  bgColor?: string;
+  fgAlpha?: number;
+}
+
+export interface PageDropShadow {
+  /** Shadow colour as six hex digits. */
+  color: string;
+  alpha: number;
+  distPt: number;
+  dirDeg: number;
+  blurPt: number;
+}
+
 export interface PageShape {
   kind: 'rect' | 'path';
   x: number;
@@ -100,8 +128,12 @@ export interface PageShape {
   height: number;
   /** Fill and stroke colour as six hex digits. */
   fill?: string;
-  /** Linear gradient fill as hex stops. */
-  gradient?: PageLinearGradient;
+  /** Linear or radial gradient fill as hex stops. */
+  gradient?: PageGradient;
+  /** Tiling pattern fill as DrawingML preset and hex colours. */
+  pattern?: PagePatternFill;
+  /** Outer drop shadow effect. */
+  shadow?: PageDropShadow;
   stroke?: string;
   strokeWidthPt?: number;
   /** Fill opacity below one. */
@@ -248,6 +280,8 @@ export interface ImageBlock {
   alt?: string;
   /** Where the page set the picture, in points from its top left corner (a document read with `pages`): it is set there and takes no room from the text. */
   position?: { x: number; y: number };
+  /** Outer drop shadow cast by this picture. */
+  shadow?: PageDropShadow;
 }
 
 /** Preformatted text, lines separated by "\n". */
@@ -290,6 +324,8 @@ export interface Section {
   pageHeightPt?: number;
   /** Gap between equal columns in points, where a multi-column section differs from Word's half-inch default. */
   columnGapPt?: number;
+  /** Full-page coloured, gradient, or patterned background carried for this section's page (`behindDoc="1"` or `<w:background>` when uniform). */
+  background?: PageShape;
 }
 
 export type ImageFormat = 'jpeg' | 'png' | 'gif' | 'bmp' | 'tiff' | 'svg';
@@ -337,11 +373,15 @@ export interface DocumentModel {
   pageStated?: boolean;
   /** Running header lines repeated at the top of the pages (as on the first page that has them). */
   pageHeader?: Inline[][];
+  /** Recurring vector shapes and divider rules anchored inside the running header (`header1.xml`). */
+  pageHeaderShapes?: PageShape[];
   /** Distance in points from the top edge of the page to the running header, and from the bottom edge to the running footer (default one half inch), when the source places them. */
   headerDistancePt?: number;
   footerDistancePt?: number;
   /** Running footer lines repeated at the bottom of the pages (as on the first page that has them). */
   pageFooter?: Inline[][];
+  /** Recurring vector shapes and divider rules anchored inside the running footer (`footer1.xml`). */
+  pageFooterShapes?: PageShape[];
   footnotes?: NoteDefinition[];
   endnotes?: NoteDefinition[];
   /** The endnotes follow the last text of the document below a separator rule, as Word and the office suite set a DOCX; without it they start a page of their own, the office suite's default for an ODF text (entry 464). */

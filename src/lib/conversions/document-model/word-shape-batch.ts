@@ -1,6 +1,7 @@
 import { CLOSE, COORDINATES_OF, CURVE_TO, extentOf, LINE_TO, MOVE_TO, QUADRATIC_TO } from '../pdf-content-shapes';
+import { isValidDropShadow, VALID_PATTERN_PRESETS } from '../pdf-text-pattern';
 import type { PageShape } from './model';
-import { NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shapeProperties, wordShapeAnchor } from './shape-xml';
+import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shapeProperties, wordShapeAnchor } from './shape-xml';
 
 /**
  * Dense DrawingML shape batching and grouping for WordprocessingML (`docx.ts`).
@@ -85,12 +86,24 @@ function isInEmuRange(points: number): boolean {
 }
 
 function isValidGradient(gradient: NonNullable<PageShape['gradient']>): boolean {
-  if (!Number.isFinite(gradient.angleDeg) || gradient.stops.length === 0) return false;
+  if (gradient.stops.length === 0) return false;
+  if (gradient.kind === 'linear') {
+    if (!Number.isFinite(gradient.angleDeg)) return false;
+  } else if (!Number.isFinite(gradient.fx) || !Number.isFinite(gradient.fy) || gradient.fx < 0 || gradient.fx > 1 || gradient.fy < 0 || gradient.fy > 1) {
+    return false;
+  }
   for (let i = 0; i < gradient.stops.length; i++) {
     const stop = gradient.stops[i];
     if (!Number.isFinite(stop.pos) || !HEX_COLOR_RE.test(stop.color)) return false;
     if (stop.alpha !== undefined && !Number.isFinite(stop.alpha)) return false;
   }
+  return true;
+}
+
+function isValidPattern(pattern: NonNullable<PageShape['pattern']>): boolean {
+  if (!VALID_PATTERN_PRESETS.has(pattern.preset) || !HEX_COLOR_RE.test(pattern.fgColor)) return false;
+  if (pattern.bgColor !== undefined && !HEX_COLOR_RE.test(pattern.bgColor)) return false;
+  if (pattern.fgAlpha !== undefined && (!Number.isFinite(pattern.fgAlpha) || pattern.fgAlpha < 0 || pattern.fgAlpha > 1)) return false;
   return true;
 }
 
@@ -103,6 +116,8 @@ function isValidShapeStyle(shape: PageShape): boolean {
   if (shape.alpha !== undefined && (!Number.isFinite(shape.alpha) || shape.alpha < 0 || shape.alpha > 1)) return false;
   if (shape.strokeAlpha !== undefined && (!Number.isFinite(shape.strokeAlpha) || shape.strokeAlpha < 0 || shape.strokeAlpha > 1)) return false;
   if (shape.gradient !== undefined && !isValidGradient(shape.gradient)) return false;
+  if (shape.pattern !== undefined && !isValidPattern(shape.pattern)) return false;
+  if (!isValidDropShadow(shape.shadow)) return false;
   return true;
 }
 
@@ -155,7 +170,9 @@ function batchOverlapsBox(batch: StyleBatch, box: PaddedBox): boolean {
 
 /** Uniform opaque colour of a shape when both fill and stroke (if present) paint the exact same solid colour, else null. */
 function uniformOpaqueColor(shape: PageShape): string | null {
-  if (shape.gradient !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) return null;
+  if (shape.gradient !== undefined || shape.pattern !== undefined || shape.shadow !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
+    return null;
+  }
   const fill = shape.fill?.toUpperCase();
   const stroke = shape.stroke?.toUpperCase();
   if (fill !== undefined && stroke === undefined) return fill;
@@ -165,7 +182,7 @@ function uniformOpaqueColor(shape: PageShape): string | null {
 }
 
 function styleKeyOf(shape: PageShape): string | null {
-  if (shape.gradient !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
+  if (shape.gradient !== undefined || shape.pattern !== undefined || shape.shadow !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
     return null;
   }
   const fill = shape.fill?.toUpperCase() ?? '';
@@ -460,15 +477,17 @@ interface AnchorSpec {
   pageRelative: boolean;
   graphicUri: string;
   graphicBody: string;
+  effectPad?: number;
 }
 
 function wrapAnchor(spec: AnchorSpec): string {
+  const pad = spec.effectPad ?? 0;
   return (
     `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${spec.drawingId}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">` +
     '<wp:simplePos x="0" y="0"/>' +
     `<wp:positionH relativeFrom="page"><wp:posOffset>${spec.xEmu}</wp:posOffset></wp:positionH>` +
     `<wp:positionV relativeFrom="${spec.pageRelative ? 'page' : 'paragraph'}"><wp:posOffset>${spec.yEmu}</wp:posOffset></wp:positionV>` +
-    `<wp:extent cx="${spec.cx}" cy="${spec.cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>` +
+    `<wp:extent cx="${spec.cx}" cy="${spec.cy}"/><wp:effectExtent l="${pad}" t="${pad}" r="${pad}" b="${pad}"/><wp:wrapNone/>` +
     `<wp:docPr id="${spec.drawingId}" name="${spec.name}"/><wp:cNvGraphicFramePr/>` +
     `<a:graphic><a:graphicData uri="${spec.graphicUri}">${spec.graphicBody}</a:graphicData></a:graphic>` +
     '</wp:anchor></w:drawing></w:r>'
@@ -478,6 +497,11 @@ function wrapAnchor(spec: AnchorSpec): string {
 function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDrawingId: () => number): string {
   const valid = run.filter(isValidShape);
   if (valid.length === 0) return '';
+  let maxEffectPad = 0;
+  for (let i = 0; i < valid.length; i++) {
+    const pad = effectExtentPadEmu(valid[i].shadow);
+    if (pad > maxEffectPad) maxEffectPad = pad;
+  }
   const batches = batchShapesByStyle(valid);
   if (batches.length === 1) {
     const id = nextDrawingId();
@@ -492,6 +516,7 @@ function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDraw
       pageRelative,
       graphicUri: NS_WPS,
       graphicBody: emitted.xml,
+      effectPad: maxEffectPad,
     });
   }
 
@@ -534,6 +559,7 @@ function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDraw
     pageRelative,
     graphicUri: NS_WPG,
     graphicBody: groupXml,
+    effectPad: maxEffectPad,
   });
 }
 

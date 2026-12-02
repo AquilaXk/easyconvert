@@ -12,6 +12,10 @@ import type { Box, DetectedTable } from './types';
 const HEX_RADIX = 16;
 /** A rule belongs to a table when it lies inside its box with this much room (points). */
 const RULE_SLACK = 2;
+/** Minimum share of page area covered by a coloured, gradient, or patterned backdrop to count as a per-page background. */
+const PAGE_BACKGROUND_MIN_SHARE = 0.85;
+/** Minimum fill opacity for a solid rectangle to count as a page background. */
+const PAGE_BACKGROUND_MIN_ALPHA = 0.9;
 
 export { hexOf, isLightColour };
 
@@ -48,15 +52,43 @@ export function dominantRuleInk(rules: readonly PdfContentRule[], box: Box): Rul
   return { color, width: thicknesses[Math.floor(thicknesses.length / 2)], share: total === 0 ? 1 : most / total };
 }
 
+function isPageBackgroundCandidate(shape: PdfContentShape, pageArea: number): boolean {
+  if (shape.kind !== 'rect' || shape.stroke !== undefined || pageArea <= 0) return false;
+  const area = Math.max(0, shape.x1 - shape.x0) * Math.max(0, shape.y1 - shape.y0);
+  if (area < PAGE_BACKGROUND_MIN_SHARE * pageArea) return false;
+  if (shape.gradient !== undefined || shape.pattern !== undefined) return true;
+  return shape.fill !== undefined && !isLightColour(shape.fill) && (shape.alpha ?? 1) >= PAGE_BACKGROUND_MIN_ALPHA;
+}
+
+function isDarkBackgroundShape(shape: PdfContentShape): boolean {
+  if (shape.fill !== undefined) return !isLightColour(shape.fill);
+  if (shape.gradient !== undefined) return shape.gradient.stops.some((stop) => !isLightColour(stop.color));
+  if (shape.pattern !== undefined) return shape.pattern.bgColor !== undefined ? !isLightColour(shape.pattern.bgColor) : !isLightColour(shape.pattern.fgColor);
+  return false;
+}
+
+function detectPageBackground(page: PdfPageContent): PdfContentShape | undefined {
+  const pageArea = page.width * page.height;
+  let found: PdfContentShape | undefined;
+  for (const shape of page.shapes ?? []) {
+    if (isPageBackgroundCandidate(shape, pageArea)) found = shape;
+  }
+  return found;
+}
+
 /** The fills and rules of every page of a document, by page number. A document read without colour has none, and nothing here applies. */
 export class PageInk {
   private readonly fills = new Map<number, FillIndex>();
   private readonly rules = new Map<number, readonly PdfContentRule[]>();
+  private readonly backgrounds = new Map<number, PdfContentShape>();
 
   constructor(pages: readonly PdfPageContent[]) {
     for (const page of pages) {
       if (page.shapes === undefined) continue;
-      const fills = new FillIndex(page.shapes);
+      const background = detectPageBackground(page);
+      if (background !== undefined) this.backgrounds.set(page.pageNumber, background);
+      const localShapes = background === undefined ? page.shapes : page.shapes.filter((shape) => shape !== background);
+      const fills = new FillIndex(localShapes);
       // A highlight a run carries as its own background is not drawn again as a shape.
       for (const item of page.items) if (item.fill !== undefined) fills.behind(itemBox(item));
       this.fills.set(page.pageNumber, fills);
@@ -67,6 +99,17 @@ export class PageInk {
   /** The page was read with colour. */
   get active(): boolean {
     return this.fills.size > 0;
+  }
+
+  /** Full-page coloured, gradient, or patterned background detected on `pageNumber`, if any. */
+  pageBackground(pageNumber: number): PdfContentShape | undefined {
+    return this.backgrounds.get(pageNumber);
+  }
+
+  /** Whether `pageNumber` carries a non-light full-page background behind its text. */
+  hasDarkPageBackground(pageNumber: number): boolean {
+    const bg = this.backgrounds.get(pageNumber);
+    return bg !== undefined && isDarkBackgroundShape(bg);
   }
 
   /** The fill (0xRRGGBB) behind a box of text that is not paper, so that it is carried with the text; undefined when there is none. */
@@ -86,10 +129,11 @@ export class PageInk {
     return ink !== null && ink.share < UNIFORM_RULE_SHARE;
   }
 
-  /** The shapes of a page that no paragraph or cell carries as its fill. */
+  /** The shapes of a page that no paragraph, cell, or per-page background carries as its fill. */
   uncarried(page: PdfPageContent): PdfContentShape[] {
     const used = this.fills.get(page.pageNumber)?.used;
-    return (page.shapes ?? []).filter((shape) => !used?.has(shape));
+    const background = this.backgrounds.get(page.pageNumber);
+    return (page.shapes ?? []).filter((shape) => shape !== background && !used?.has(shape));
   }
 }
 

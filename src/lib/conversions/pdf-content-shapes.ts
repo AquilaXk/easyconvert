@@ -305,25 +305,38 @@ function strokeWidthOf(state: ShapeState): number {
 /** Rectangles that touch with the same fill and height (a producer cuts a highlight at every font change) are one. */
 const TOUCH = 0.15;
 
+function mergePathInto(previous: PdfContentShape, shape: Omit<PdfContentShape, 'z'>): boolean {
+  if (previous.stroke === undefined && shape.stroke !== undefined && shape.fill === undefined) {
+    previous.stroke = shape.stroke;
+    previous.strokeWidth = shape.strokeWidth;
+    if (shape.strokeAlpha !== undefined) previous.strokeAlpha = shape.strokeAlpha;
+    if (shape.dashed) previous.dashed = true;
+    return true;
+  }
+  const hasNewPaint = shape.fill !== undefined || shape.gradient !== undefined || shape.pattern !== undefined;
+  const previousUnfilled = previous.fill === undefined && previous.gradient === undefined && previous.pattern === undefined;
+  if (previousUnfilled && hasNewPaint && shape.stroke === undefined) {
+    if (shape.fill !== undefined) previous.fill = shape.fill;
+    if (shape.gradient !== undefined) previous.gradient = shape.gradient;
+    if (shape.pattern !== undefined) previous.pattern = shape.pattern;
+    if (shape.alpha !== undefined) previous.alpha = shape.alpha;
+    return true;
+  }
+  return false;
+}
+
+function isPlainSolidRect(shape: Omit<PdfContentShape, 'z'>): boolean {
+  return shape.kind === 'rect' && shape.gradient === undefined && shape.pattern === undefined && shape.shadow === undefined;
+}
+
 /** Folds `shape` into the shape before it when they are one drawing: a path filled and then stroked, or two rectangles side by side. */
 function mergeInto(previous: PdfContentShape, shape: Omit<PdfContentShape, 'z'>): boolean {
   if (previous.kind === 'path' && shape.kind === 'path' && samePath(previous, shape)) {
-    if (previous.stroke === undefined && shape.stroke !== undefined && shape.fill === undefined) {
-      previous.stroke = shape.stroke;
-      previous.strokeWidth = shape.strokeWidth;
-      if (shape.strokeAlpha !== undefined) previous.strokeAlpha = shape.strokeAlpha;
-      if (shape.dashed) previous.dashed = true;
-      return true;
-    }
-    if (previous.fill === undefined && previous.gradient === undefined && (shape.fill !== undefined || shape.gradient !== undefined) && shape.stroke === undefined) {
-      if (shape.fill !== undefined) previous.fill = shape.fill;
-      if (shape.gradient !== undefined) previous.gradient = shape.gradient;
-      if (shape.alpha !== undefined) previous.alpha = shape.alpha;
-      return true;
-    }
+    return mergePathInto(previous, shape);
+  }
+  if (!isPlainSolidRect(previous) || !isPlainSolidRect(shape) || previous.fill !== shape.fill || previous.alpha !== shape.alpha) {
     return false;
   }
-  if (previous.kind !== 'rect' || shape.kind !== 'rect' || previous.fill !== shape.fill || previous.alpha !== shape.alpha) return false;
   if (Math.abs(previous.y0 - shape.y0) > TOUCH || Math.abs(previous.y1 - shape.y1) > TOUCH || shape.x0 > previous.x1 + TOUCH || shape.x1 < previous.x0 - TOUCH) return false;
   previous.x0 = Math.min(previous.x0, shape.x0);
   previous.x1 = Math.max(previous.x1, shape.x1);

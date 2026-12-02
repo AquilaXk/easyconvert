@@ -1,10 +1,12 @@
 import { hexOf } from '../pdf-content-colours';
 import { CLOSE, COORDINATES_OF, CURVE_TO, extentOf, LINE_TO, MOVE_TO, QUADRATIC_TO } from '../pdf-content-shapes';
-import type { PdfContentShape, PdfLinearGradient } from '../pdf-text-types';
+import { isValidDropShadow, MAX_SHADOW_BLUR_PT, MAX_SHADOW_DIST_PT, VALID_PATTERN_PRESETS } from '../pdf-text-pattern';
+import type { PdfContentShape, PdfDropShadow, PdfGradient, PdfPatternFill } from '../pdf-text-types';
 import type { PageShape } from './model';
 
 const ANGLE_UNITS_PER_DEGREE = 60_000;
 const FULL_CIRCLE_DEGREES = 360;
+const MAX_EFFECT_EXTENT_EMU = 1_000_000;
 
 /**
  * DrawingML for the painted shapes of a PDF page: a rectangle is a `rect` preset, any other outline a custom geometry of the same
@@ -29,7 +31,7 @@ function solidFill(color: number, alpha?: number): string {
   return `<a:solidFill>${colour}</a:solidFill>`;
 }
 
-function gradFill(gradient: PdfLinearGradient): string {
+function gradFill(gradient: PdfGradient): string {
   const stops = gradient.stops
     .map((stop) => {
       const pos = Math.min(ALPHA_UNITS, Math.max(0, Math.round(stop.pos * ALPHA_UNITS)));
@@ -38,9 +40,44 @@ function gradFill(gradient: PdfLinearGradient): string {
       return `<a:gs pos="${pos}">${colour}</a:gs>`;
     })
     .join('');
+  if (gradient.kind === 'radial') {
+    const fx = Math.min(1, Math.max(0, Number.isFinite(gradient.fx) ? gradient.fx : 0.5));
+    const fy = Math.min(1, Math.max(0, Number.isFinite(gradient.fy) ? gradient.fy : 0.5));
+    const l = Math.round(fx * ALPHA_UNITS);
+    const t = Math.round(fy * ALPHA_UNITS);
+    const r = ALPHA_UNITS - l;
+    const b = ALPHA_UNITS - t;
+    return `<a:gradFill flip="none" rotWithShape="1"><a:gsLst>${stops}</a:gsLst><a:path path="circle"><a:fillToRect l="${l}" t="${t}" r="${r}" b="${b}"/></a:path></a:gradFill>`;
+  }
   const normDeg = ((gradient.angleDeg % FULL_CIRCLE_DEGREES) + FULL_CIRCLE_DEGREES) % FULL_CIRCLE_DEGREES;
   const ang = Math.round(normDeg * ANGLE_UNITS_PER_DEGREE) % (FULL_CIRCLE_DEGREES * ANGLE_UNITS_PER_DEGREE);
   return `<a:gradFill flip="none" rotWithShape="1"><a:gsLst>${stops}</a:gsLst><a:lin ang="${ang}" scaled="0"/></a:gradFill>`;
+}
+
+function pattFill(pattern: PdfPatternFill): string {
+  const preset = VALID_PATTERN_PRESETS.has(pattern.preset) ? pattern.preset : 'pct25';
+  const fgAlpha = pattern.fgAlpha === undefined || pattern.fgAlpha >= 1 ? '' : `<a:alpha val="${Math.round(Math.max(0, pattern.fgAlpha) * ALPHA_UNITS)}"/>`;
+  const fgClr = fgAlpha ? `<a:srgbClr val="${hexOf(pattern.fgColor)}">${fgAlpha}</a:srgbClr>` : `<a:srgbClr val="${hexOf(pattern.fgColor)}"/>`;
+  const bgClr =
+    pattern.bgColor === undefined
+      ? '<a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr>'
+      : `<a:srgbClr val="${hexOf(pattern.bgColor)}"/>`;
+  return `<a:pattFill prst="${preset}"><a:fgClr>${fgClr}</a:fgClr><a:bgClr>${bgClr}</a:bgClr></a:pattFill>`;
+}
+
+/** DrawingML `<a:effectLst>` carrying an outer drop shadow (ECMA-376 §20.1.8.45), or empty string when absent/invalid. */
+export function shadowEffectXml(shadow: PdfDropShadow | undefined, scaleLength: (points: number) => number): string {
+  if (!shadow || !Number.isInteger(shadow.color) || shadow.color < 0 || shadow.color > 0xffffff) return '';
+  if (!Number.isFinite(shadow.distPt) || shadow.distPt < 0 || shadow.distPt > MAX_SHADOW_DIST_PT) return '';
+  if (!Number.isFinite(shadow.blurPt) || shadow.blurPt < 0 || shadow.blurPt > MAX_SHADOW_BLUR_PT) return '';
+  if (!Number.isFinite(shadow.dirDeg) || !Number.isFinite(shadow.alpha) || shadow.alpha <= 0 || shadow.alpha > 1) return '';
+  const blurRad = Math.max(0, scaleLength(shadow.blurPt));
+  const dist = Math.max(0, scaleLength(shadow.distPt));
+  const normDeg = ((shadow.dirDeg % FULL_CIRCLE_DEGREES) + FULL_CIRCLE_DEGREES) % FULL_CIRCLE_DEGREES;
+  const dir = Math.round(normDeg * ANGLE_UNITS_PER_DEGREE) % (FULL_CIRCLE_DEGREES * ANGLE_UNITS_PER_DEGREE);
+  const alphaVal = Math.round(shadow.alpha * ALPHA_UNITS);
+  const clr = alphaVal >= ALPHA_UNITS ? `<a:srgbClr val="${hexOf(shadow.color)}"/>` : `<a:srgbClr val="${hexOf(shadow.color)}"><a:alpha val="${alphaVal}"/></a:srgbClr>`;
+  return `<a:effectLst><a:outerShdw blurRad="${blurRad}" dist="${dist}" dir="${dir}" algn="tl" rotWithShape="0">${clr}</a:outerShdw></a:effectLst>`;
 }
 
 /** The segments of a path as DrawingML path commands, in EMU relative to the shape's corner. */
@@ -76,10 +113,11 @@ export { extentOf };
 
 function shapeFillXml(shape: PdfContentShape): string {
   if (shape.gradient) return gradFill(shape.gradient);
+  if (shape.pattern) return pattFill(shape.pattern);
   return shape.fill === undefined ? '<a:noFill/>' : solidFill(shape.fill, shape.alpha);
 }
 
-/** The children of a shape's `spPr`: its place, geometry, fill and outline. */
+/** The children of a shape's `spPr`: its place, geometry, fill, outline and optional outer shadow. */
 export function shapeProperties(shape: PdfContentShape, scale: SlideScale, tag = 'p:spPr'): string {
   const dash = shape.dashed ? '<a:prstDash val="dash"/>' : '';
   const line =
@@ -87,23 +125,24 @@ export function shapeProperties(shape: PdfContentShape, scale: SlideScale, tag =
       ? '<a:ln><a:noFill/></a:ln>'
       : `<a:ln w="${Math.max(scale.length(shape.strokeWidth ?? 0), 1)}">${solidFill(shape.stroke, shape.strokeAlpha)}${dash}</a:ln>`;
   const fill = shapeFillXml(shape);
+  const effect = shadowEffectXml(shape.shadow, (pts) => scale.length(pts));
   if (shape.kind === 'rect' || !shape.path) {
     const width = Math.max(scale.length(Math.max(0, shape.x1 - shape.x0)), 1);
     const height = Math.max(scale.length(Math.max(0, shape.y1 - shape.y0)), 1);
     return (
       `<${tag}><a:xfrm><a:off x="${scale.x(shape.x0)}" y="${scale.y(shape.y0)}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm>` +
-      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${line}</${tag}>`
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${line}${effect}</${tag}>`
     );
   }
   const box = extentOf(shape.path);
   const width = Math.max(scale.length(box.x1 - box.x0), 1);
   const height = Math.max(scale.length(box.y1 - box.y0), 1);
   const to = (x: number, y: number): string => `<a:pt x="${scale.length(x - box.x0)}" y="${scale.length(y - box.y0)}"/>`;
-  const unfilled = shape.fill === undefined && shape.gradient === undefined ? ' fill="none"' : '';
+  const unfilled = shape.fill === undefined && shape.gradient === undefined && shape.pattern === undefined ? ' fill="none"' : '';
   return (
     `<${tag}><a:xfrm><a:off x="${scale.x(box.x0)}" y="${scale.y(box.y0)}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm>` +
     `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst><a:path w="${width}" h="${height}"${unfilled}>${pathCommands(shape.path, to)}</a:path></a:pathLst></a:custGeom>` +
-    `${fill}${line}</${tag}>`
+    `${fill}${line}${effect}</${tag}>`
   );
 }
 
@@ -117,6 +156,16 @@ export const pointsToEmu = (points: number): number => Math.round(points * EMU_P
 /** A shape's own coordinates are relative to its corner, so the place in its `xfrm` is the origin. */
 const OWN_FRAME: SlideScale = { x: () => 0, y: () => 0, length: pointsToEmu };
 
+function gradientContent(gradient: NonNullable<PageShape['gradient']>): PdfGradient {
+  const stops = gradient.stops.map((stop) => ({
+    pos: stop.pos,
+    color: Number.parseInt(stop.color, HEX_RADIX),
+    ...(stop.alpha === undefined ? {} : { alpha: stop.alpha }),
+  }));
+  if (gradient.kind === 'radial') return { kind: 'radial', fx: gradient.fx, fy: gradient.fy, stops };
+  return { kind: 'linear', angleDeg: gradient.angleDeg, stops };
+}
+
 /** Converts a `PageShape` into the `PdfContentShape` structure `shapeProperties` expects. */
 export function pageShapeContent(shape: PageShape, z: number): PdfContentShape {
   return {
@@ -126,19 +175,28 @@ export function pageShapeContent(shape: PageShape, z: number): PdfContentShape {
     x1: shape.width,
     y1: shape.height,
     ...(shape.fill === undefined ? {} : { fill: Number.parseInt(shape.fill, HEX_RADIX) }),
-    ...(shape.gradient === undefined
+    ...(shape.gradient === undefined ? {} : { gradient: gradientContent(shape.gradient) }),
+    ...(shape.pattern === undefined
       ? {}
       : {
-          gradient: {
-            kind: 'linear' as const,
-            angleDeg: shape.gradient.angleDeg,
-            stops: shape.gradient.stops.map((stop) => ({
-              pos: stop.pos,
-              color: Number.parseInt(stop.color, HEX_RADIX),
-              ...(stop.alpha === undefined ? {} : { alpha: stop.alpha }),
-            })),
+          pattern: {
+            preset: shape.pattern.preset,
+            fgColor: Number.parseInt(shape.pattern.fgColor, HEX_RADIX),
+            ...(shape.pattern.bgColor === undefined ? {} : { bgColor: Number.parseInt(shape.pattern.bgColor, HEX_RADIX) }),
+            ...(shape.pattern.fgAlpha === undefined ? {} : { fgAlpha: shape.pattern.fgAlpha }),
           },
         }),
+    ...(shape.shadow !== undefined && isValidDropShadow(shape.shadow)
+      ? {
+          shadow: {
+            color: Number.parseInt(shape.shadow.color, HEX_RADIX),
+            alpha: shape.shadow.alpha,
+            distPt: shape.shadow.distPt,
+            dirDeg: shape.shadow.dirDeg,
+            blurPt: shape.shadow.blurPt,
+          },
+        }
+      : {}),
     ...(shape.stroke === undefined ? {} : { stroke: Number.parseInt(shape.stroke, HEX_RADIX), strokeWidth: shape.strokeWidthPt ?? 0 }),
     ...(shape.alpha === undefined ? {} : { alpha: shape.alpha }),
     ...(shape.strokeAlpha === undefined ? {} : { strokeAlpha: shape.strokeAlpha }),
@@ -146,6 +204,11 @@ export function pageShapeContent(shape: PageShape, z: number): PdfContentShape {
     ...(shape.path === undefined ? {} : { path: shape.path }),
     z,
   };
+}
+
+export function effectExtentPadEmu(shadow: PageShape['shadow'] | undefined): number {
+  if (!shadow || !isValidDropShadow(shadow)) return 0;
+  return Math.min(MAX_EFFECT_EXTENT_EMU, Math.max(0, pointsToEmu(shadow.distPt + shadow.blurPt)));
 }
 
 /**
@@ -156,12 +219,13 @@ export function wordShapeAnchor(shape: PageShape, drawingId: number): string {
   const content = pageShapeContent(shape, drawingId);
   const cx = Math.max(pointsToEmu(shape.width), 1);
   const cy = Math.max(pointsToEmu(shape.height), 1);
+  const pad = effectExtentPadEmu(shape.shadow);
   return (
     `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${drawingId}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">` +
     '<wp:simplePos x="0" y="0"/>' +
     `<wp:positionH relativeFrom="page"><wp:posOffset>${pointsToEmu(shape.x)}</wp:posOffset></wp:positionH>` +
     `<wp:positionV relativeFrom="${shape.pageRelative ? 'page' : 'paragraph'}"><wp:posOffset>${pointsToEmu(shape.y)}</wp:posOffset></wp:positionV>` +
-    `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>` +
+    `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="${pad}" t="${pad}" r="${pad}" b="${pad}"/><wp:wrapNone/>` +
     `<wp:docPr id="${drawingId}" name="Shape ${drawingId}"/><wp:cNvGraphicFramePr/>` +
     `<a:graphic><a:graphicData uri="${NS_WPS}"><wps:wsp><wps:cNvSpPr/>${shapeProperties(content, OWN_FRAME, 'wps:spPr')}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>` +
     '</wp:anchor></w:drawing></w:r>'

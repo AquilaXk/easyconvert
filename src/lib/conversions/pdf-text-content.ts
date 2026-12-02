@@ -4,7 +4,14 @@ import { hasUnmappedGlyphs, recoverUnmappedGlyphs, type RecoverableFont } from '
 import { mapOpenSymbolAccent } from './pdf-opensymbol-map';
 import { ImageExtractor, type ImageSource } from './pdf-text-images';
 import {
-  axialShadingGradient,
+  attachDropShadows,
+  resolveTilingPattern,
+  tilingPatternOperand,
+  type ResolvedTilingPattern,
+  type SoftMaskShadowCandidate,
+  type TilingPatternRef,
+} from './pdf-text-pattern';
+import {
   boxDisjointFromClip,
   boxFromList,
   clipBoxOfSubpaths,
@@ -12,6 +19,7 @@ import {
   intersectClip,
   isEmptyClip,
   matrixFromList,
+  resolveShadingGradient,
   shadingViewportBox,
   subpathHullBox,
   transformBBoxToClip,
@@ -533,6 +541,8 @@ interface GraphicsState {
   ruleStroke: Rgb | null;
   /** Active pattern-space shading fill when `setFillColorN` chose `Shading`, or null. */
   fillShading: ShadingRef | null;
+  /** Active pattern-space Type 1 tiling pattern fill when `setFillColorN` chose `TilingPattern`, or null. */
+  fillTiling: TilingPatternRef | null;
   /** Whether `setFillColorN` chose `Shading` (which never produces a rule). */
   fillPatternSuppressed: boolean;
   /** Whether `setStrokeColorN` chose `Shading` rather than a tiling pattern. */
@@ -552,6 +562,10 @@ interface GraphicsState {
   clip: ClipBox | null;
   /** Nesting depth inside soft-mask definition groups (`beginGroup` with `smask`). */
   smaskDepth: number;
+  /** Active soft mask enabled by `setGState([['SMask', true]])`. */
+  softMaskActive: boolean;
+  /** Inside a transparency group composited through an outer soft mask (`beginGroup` while `softMaskActive`). */
+  inSoftMaskGroup: boolean;
 }
 
 /** What a rule is painted with: its colour (left out for black) and, in a job that reads colour, its place in the paint order. */
@@ -689,8 +703,8 @@ function imageBox(viewport: Viewport, ctm: Matrix): { x: number; y: number; widt
   return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
 }
 
-function isAxialShadingIr(ir: unknown): boolean {
-  return Array.isArray(ir) && ir[0] === 'RadialAxial' && ir[1] === 'axial';
+function isSupportedShadingIr(ir: unknown): boolean {
+  return Array.isArray(ir) && ir[0] === 'RadialAxial' && (ir[1] === 'axial' || ir[1] === 'radial');
 }
 
 function shadingOperand(args: unknown[] | undefined): ShadingRef | null {
@@ -717,6 +731,8 @@ function applyGState(entries: unknown, state: GraphicsState): GraphicsState {
       next = { ...next, lineWidth: value };
     } else if (key === 'D' && Array.isArray(value)) {
       next = { ...next, dashed: isNumberList(value[0]) && value[0].length > 0 };
+    } else if (key === 'SMask') {
+      next = { ...next, softMaskActive: Boolean(value) };
     }
   }
   return next;
@@ -725,7 +741,7 @@ function applyGState(entries: unknown, state: GraphicsState): GraphicsState {
 function withPatternOrRgbColour(fn: number, args: unknown[] | undefined, ops: Record<string, number>, state: GraphicsState): GraphicsState | null {
   if (fn === ops.setFillRGBColor || fn === ops.setFillGray) {
     const rgb = parseColour(args?.[0]) ?? state.fill;
-    return { ...state, fill: rgb, ruleFill: rgb, fillShading: null, fillPatternSuppressed: false, fillTransparent: false };
+    return { ...state, fill: rgb, ruleFill: rgb, fillShading: null, fillTiling: null, fillPatternSuppressed: false, fillTransparent: false };
   }
   if (fn === ops.setStrokeRGBColor || fn === ops.setStrokeGray) {
     const rgb = parseColour(args?.[0]) ?? state.stroke;
@@ -737,6 +753,7 @@ function withPatternOrRgbColour(fn: number, args: unknown[] | undefined, ops: Re
       fill: null,
       ruleFill: uncoloredTilingRgb(args),
       fillShading: shadingOperand(args),
+      fillTiling: tilingPatternOperand(args),
       fillPatternSuppressed: args?.[0] === 'Shading',
       fillTransparent: false,
     };
@@ -758,7 +775,7 @@ function withColour(fn: number, args: unknown[] | undefined, ops: Record<string,
   const painted = withPatternOrRgbColour(fn, args, ops, state);
   if (painted !== null) return painted;
   if (fn === ops.setFillTransparent) {
-    return { ...state, fill: null, ruleFill: null, fillShading: null, fillPatternSuppressed: false, fillTransparent: true };
+    return { ...state, fill: null, ruleFill: null, fillShading: null, fillTiling: null, fillPatternSuppressed: false, fillTransparent: true };
   }
   if (fn === ops.setStrokeTransparent) {
     return { ...state, stroke: null, ruleStroke: null, strokeShading: false, strokeTransparent: true };
@@ -793,7 +810,9 @@ function beginGroupState(raw: unknown, state: GraphicsState, collector: RuleColl
     next = { ...next, fillAlpha: 1, strokeAlpha: 1 };
   }
   if (group.smask) {
-    next = { ...next, smaskDepth: next.smaskDepth + 1 };
+    next = { ...next, smaskDepth: next.smaskDepth + 1, softMaskActive: false };
+  } else if (state.softMaskActive) {
+    next = { ...next, inSoftMaskGroup: true };
   }
   return next;
 }
@@ -807,6 +826,7 @@ class OperatorScanner {
   private readonly showsText: ReadonlySet<number>;
   private readonly images: PdfContentImage[] = [];
   private readonly sources: ImageSource[] = [];
+  private readonly softMaskShadows: SoftMaskShadowCandidate[] = [];
   private readonly stack: GraphicsState[] = [];
   private overflowDepth = 0;
   private readonly overflowSmaskAtDepth: number[] = [];
@@ -820,6 +840,7 @@ class OperatorScanner {
     ruleFill: BLACK,
     ruleStroke: BLACK,
     fillShading: null,
+    fillTiling: null,
     fillPatternSuppressed: false,
     strokeShading: false,
     fillAlpha: 1,
@@ -830,6 +851,8 @@ class OperatorScanner {
     textMode: 0,
     clip: null,
     smaskDepth: 0,
+    softMaskActive: false,
+    inSoftMaskGroup: false,
   };
 
   constructor(
@@ -886,7 +909,57 @@ class OperatorScanner {
     if (!this.pageObjs?.has?.(shading.objId)) return null;
     const ir = this.pageObjs.get?.(shading.objId);
     const patternCtm = shading.matrix ? multiply(shading.matrix, this.state.baseTransform) : this.state.baseTransform;
-    return axialShadingGradient(ir, box, (pt) => this.collector.pagePoint(pt, patternCtm), this.state.fillAlpha);
+    return resolveShadingGradient(ir, box, (pt) => this.collector.pagePoint(pt, patternCtm), this.state.fillAlpha);
+  }
+
+  private resolveTiling(tiling: TilingPatternRef): ResolvedTilingPattern | null {
+    const patternCtm = multiply(tiling.matrix, this.state.baseTransform);
+    return resolveTilingPattern(tiling, this.ops, (pt) => this.collector.pagePoint(pt, patternCtm), this.state.fillAlpha);
+  }
+
+  private applyResolvedTiling(shape: PdfContentShape, resolved: ResolvedTilingPattern): boolean {
+    const box = shape.path ? extentOf(shape.path) : shape;
+    if (!Number.isFinite(box.x0)) return false;
+    // Thin axis-aligned tiling bars belong to RuleCollector so lattice tables keep exact rules without duplicate shapes.
+    if (shape.kind === 'rect' && Math.min(box.x1 - box.x0, box.y1 - box.y0) <= RULE_MAX_THICKNESS) return false;
+    if (resolved.kind === 'pattern') {
+      delete shape.fill;
+      delete shape.alpha;
+      shape.pattern = resolved.pattern;
+      return true;
+    }
+    shape.fill = resolved.color;
+    if (resolved.alpha < 1) shape.alpha = resolved.alpha;
+    else delete shape.alpha;
+    return true;
+  }
+
+  private finishTiledShapes(before: number, prevFillMissing: boolean, resolved: ResolvedTilingPattern): void {
+    if (!this.shapes) return;
+    const list = this.shapes.shapes;
+    if (prevFillMissing && before > 0) {
+      const prev = list[before - 1];
+      if (prev.fill !== undefined && !this.applyResolvedTiling(prev, resolved)) {
+        if (prev.stroke !== undefined) {
+          delete prev.fill;
+          delete prev.alpha;
+        } else {
+          list.splice(before - 1, 1);
+          before--;
+        }
+      }
+    }
+    for (let i = list.length - 1; i >= before; i--) {
+      const shape = list[i];
+      if (shape.fill !== undefined && !this.applyResolvedTiling(shape, resolved)) {
+        if (shape.stroke !== undefined) {
+          delete shape.fill;
+          delete shape.alpha;
+        } else {
+          list.splice(i, 1);
+        }
+      }
+    }
   }
 
   private applyResolvedShading(shape: PdfContentShape, shading: ShadingRef): boolean {
@@ -931,6 +1004,19 @@ class OperatorScanner {
     }
   }
 
+  private captureSoftMaskShadow(subpaths: readonly Subpath[], place: number): boolean {
+    if (!this.colour || (!this.state.softMaskActive && !this.state.inSoftMaskGroup)) return false;
+    if (this.state.fill === null || isLightColour(this.state.fill)) return false;
+    if (this.softMaskShadows.length >= PDF_CONTENT_MAX_SHAPES_PER_PAGE) return true;
+    for (const sp of subpaths) {
+      const box = this.subpathBox(sp);
+      if (box && box.x1 - box.x0 > RULE_MAX_THICKNESS && box.y1 - box.y0 > RULE_MAX_THICKNESS) {
+        this.softMaskShadows.push({ box, color: this.state.fill, alpha: this.state.fillAlpha, z: place });
+      }
+    }
+    return true;
+  }
+
   private paintSubpaths(subpaths: Subpath[], painted: Paint, place: number, z: number | undefined): void {
     const clip = this.state.clip;
     const visible = clip
@@ -940,19 +1026,29 @@ class OperatorScanner {
         })
       : subpaths;
     if (visible.length === 0) return;
+    if (painted.fill && !painted.stroke && this.captureSoftMaskShadow(visible, place)) return;
     const shadingRef = this.colour && painted.fill ? this.state.fillShading : null;
     const shadingIr = shadingRef && this.pageObjs?.has?.(shadingRef.objId) ? this.pageObjs.get?.(shadingRef.objId) : undefined;
-    const useShading = isAxialShadingIr(shadingIr);
-    const paintState = useShading ? { ...this.state, fill: BLACK, shading: true } : this.state;
+    const useShading = isSupportedShadingIr(shadingIr);
+    const tilingRef = this.colour && painted.fill && !useShading ? this.state.fillTiling : null;
+    const resolvedTiling = tilingRef ? this.resolveTiling(tilingRef) : null;
+    const useTiling = resolvedTiling !== null;
+    const paintState = useShading || useTiling ? { ...this.state, fill: BLACK, shading: true } : this.state;
     const before = this.shapes?.shapes.length ?? 0;
     const prevFillMissing = Boolean(
-      this.shapes && before > 0 && this.shapes.shapes[before - 1].fill === undefined && this.shapes.shapes[before - 1].gradient === undefined
+      this.shapes &&
+        before > 0 &&
+        this.shapes.shapes[before - 1].fill === undefined &&
+        this.shapes.shapes[before - 1].gradient === undefined &&
+        this.shapes.shapes[before - 1].pattern === undefined
     );
     const drawn = this.shapes?.paint(visible, painted, paintState, place);
     if (useShading && shadingRef) this.finishShadedShapes(before, prevFillMissing, shadingRef);
+    else if (useTiling && resolvedTiling) this.finishTiledShapes(before, prevFillMissing, resolvedTiling);
     this.collector.clip = this.state.clip;
     if (painted.stroke) this.collector.stroke(visible, this.state, z, drawn?.stroke);
-    if (painted.fill && !useShading) this.collector.fill(visible, this.state, z, drawn?.fill);
+    // Keep tiling rules unmarked (`inShape` omitted) so RuleCollector emits identical lattice rules across colour: false and colour: true.
+    if (painted.fill && !useShading) this.collector.fill(visible, this.state, z, useTiling ? undefined : drawn?.fill);
   }
 
   /** A painted path: its shapes and the rules its subpaths make. `place` is the operator's place in the paint order. */
@@ -987,7 +1083,7 @@ class OperatorScanner {
     const toPage = (pt: { x: number; y: number }): { x: number; y: number } => this.collector.pagePoint(pt, this.state.ctm);
     const box = shadingViewportBox(ir, this.state.clip, this.viewport.width, this.viewport.height, toPage);
     if (box === null) return;
-    const resolved = axialShadingGradient(ir, box, toPage, this.state.fillAlpha);
+    const resolved = resolveShadingGradient(ir, box, toPage, this.state.fillAlpha);
     if (resolved === null) return;
     this.shapes.shapes.push(
       resolved.kind === 'gradient'
@@ -1057,6 +1153,7 @@ class OperatorScanner {
       else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject) this.image(fn, args, i);
       else this.apply(fn, args);
     }
+    if (this.shapes) attachDropShadows(this.shapes.shapes, this.images, this.softMaskShadows);
     return {
       rules: this.collector.rules,
       images: this.images,

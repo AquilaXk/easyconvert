@@ -1,4 +1,4 @@
-import type { Block, DocumentMargins, ParagraphFormat, Section, TableBlock } from '../document-model/model';
+import type { Block, DocumentMargins, PageShape, ParagraphFormat, Section, TableBlock } from '../document-model/model';
 import type { BodyBlocks } from './figures';
 import type { Box, DetectedTable, LayoutLine, Paragraph } from './types';
 import { type WrapMetrics, singleLineIndent, wrappingFit, writtenSize } from './wrap-fit';
@@ -580,6 +580,7 @@ export interface PageSectionFurniture {
   documentSize?: { width: number; height: number };
   pageSizes?: ReadonlyMap<number, { width: number; height: number }>;
   columnGaps?: ReadonlyMap<number, number>;
+  pageBackgrounds?: ReadonlyMap<number, PageShape>;
 }
 
 export function pageSections(
@@ -592,7 +593,7 @@ export function pageSections(
 ): Section[] {
   const sections: Section[] = [];
   let at = 0;
-  const { documentSize: docSize, pageSizes, columnGaps } = furniture;
+  const { documentSize: docSize, pageSizes, columnGaps, pageBackgrounds } = furniture;
   pageNumbers.forEach((pageNumber, index) => {
     const start = sections.length;
     for (; at < blocks.length && pageOf[at] <= pageNumber; at++) {
@@ -606,6 +607,8 @@ export function pageSections(
     if (top !== undefined) sections[start].marginTopPt = top;
     if (furniture.headerPages.size > 0 && !furniture.headerPages.has(pageNumber)) sections[start].omitsHeader = true;
     if (furniture.footerPages.size > 0 && !furniture.footerPages.has(pageNumber)) sections[start].omitsFooter = true;
+    const background = pageBackgrounds?.get(pageNumber);
+    if (background !== undefined) sections[start].background = background;
     const size = pageSizes?.get(pageNumber);
     const customSize = size && docSize && (Math.abs(size.width - docSize.width) > 0.5 || Math.abs(size.height - docSize.height) > 0.5) ? size : undefined;
     const gap = columnGaps?.get(pageNumber);

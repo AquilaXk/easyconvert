@@ -743,7 +743,8 @@ describe('PDF vector operator fidelity in PPTX and DOCX', () => {
     expect(gradOval).toBeDefined();
     expect(gradOval?.y0).toBeCloseTo(220, 1);
     expect(gradOval?.y1).toBeCloseTo(380, 1);
-    expect(gradOval?.gradient?.angleDeg).toBeCloseTo(270, 1);
+    expect(gradOval?.gradient?.kind).toBe('linear');
+    if (gradOval?.gradient?.kind === 'linear') expect(gradOval.gradient.angleDeg).toBeCloseTo(270, 1);
     expect(gradOval?.gradient?.stops[0].color).toBe(0xff0000);
     expect(gradOval?.gradient?.stops.at(-1)?.color).toBe(0x0000ff);
 
@@ -913,7 +914,14 @@ describe('PDF vector operator fidelity in PPTX and DOCX', () => {
       ].join('\n');
     });
     const paintTypePage = (await analyzePdfPagesInProcess(paintTypePdf, { geometry: 'none', content: true, images: false, colour: true })).content[0];
-    expect(paintTypePage.shapes ?? []).toHaveLength(0);
+    const paintShapes = paintTypePage.shapes ?? [];
+    // Large PaintType 2 hatched rect becomes a pattern-filled shape (never a solid fill shape); thin rules and diagonal stroke emit 0 shapes.
+    expect(paintShapes.filter((s) => s.fill !== undefined)).toHaveLength(0);
+    expect(paintShapes).toHaveLength(1);
+    expect(paintShapes[0].pattern?.preset).toBe('pct25');
+    expect(paintShapes[0].pattern?.fgColor).toBe(0x3366cc);
+    expect(paintShapes[0].x0).toBeCloseTo(50, 1);
+    expect(paintShapes[0].x1).toBeCloseTo(250, 1);
     expect(paintTypePage.rules).toHaveLength(6);
     const pt1Rule = paintTypePage.rules.find((r) => Math.abs(r.y0 - 99.25) < 1);
     expect(pt1Rule?.color).toBeUndefined();

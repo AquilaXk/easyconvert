@@ -1,9 +1,9 @@
-import type { Block, HeadingBlock, PageShape, ParagraphBlock } from '../document-model/model';
+import type { Block, HeadingBlock, PageDropShadow, PageGradient, PageShape, ParagraphBlock } from '../document-model/model';
 import { extentOf } from '../document-model/shape-xml';
-import { COORDINATES_OF } from '../pdf-content-shapes';
-import type { PdfContentRule, PdfContentShape, PdfPageContent } from '../pdf-text-types';
+import { COORDINATES_OF, isLightColour } from '../pdf-content-shapes';
+import type { PdfContentRule, PdfContentShape, PdfDropShadow, PdfGradient, PdfPageContent } from '../pdf-text-types';
 import { hexOf, type PageInk, ruleInside } from './ink';
-import type { Box } from './types';
+import type { Box, Paragraph } from './types';
 
 /**
  * The shapes a page paints that no paragraph or cell carries as its fill (outlines, bars, rules, figures) hung on the document's
@@ -69,14 +69,40 @@ function ruleShape(rule: PdfContentRule): PdfContentShape {
 }
 
 /** The shapes of a page to hang on the document: the ones no text carries and the rules outside the tables, in paint order. */
-function decorationsOf(page: PdfPageContent, ink: PageInk, tables: readonly Box[]): PdfContentShape[] {
-  const rules = page.rules.filter((rule) => rule.inShape !== true && !tables.some((table) => ruleInside(rule, table)));
-  return [...ink.uncarried(page), ...rules.map(ruleShape)].sort((a, b) => a.z - b.z);
+function decorationsOf(
+  page: PdfPageContent,
+  ink: PageInk,
+  tables: readonly Box[],
+  excluded?: ReadonlySet<PdfContentShape | PdfContentRule>
+): PdfContentShape[] {
+  const rules = page.rules.filter((rule) => rule.inShape !== true && !excluded?.has(rule) && !tables.some((table) => ruleInside(rule, table)));
+  const shapes = excluded ? ink.uncarried(page).filter((shape) => !excluded.has(shape)) : ink.uncarried(page);
+  return [...shapes, ...rules.map(ruleShape)].sort((a, b) => a.z - b.z);
 }
 
 /** The hull of a shape: its box, or the box of all the coordinates of its path (control points included). */
 function hullOf(shape: PdfContentShape): Box {
   return shape.path ? extentOf(shape.path) : { x0: shape.x0, y0: shape.y0, x1: shape.x1, y1: shape.y1 };
+}
+
+function pageGradientOf(gradient: PdfGradient): PageGradient {
+  const stops = gradient.stops.map((stop) => ({
+    pos: stop.pos,
+    color: hexOf(stop.color),
+    ...(stop.alpha === undefined ? {} : { alpha: stop.alpha }),
+  }));
+  if (gradient.kind === 'radial') return { kind: 'radial', fx: gradient.fx, fy: gradient.fy, stops };
+  return { kind: 'linear', angleDeg: gradient.angleDeg, stops };
+}
+
+export function pageShadowOf(shadow: PdfDropShadow): PageDropShadow {
+  return {
+    color: hexOf(shadow.color),
+    alpha: shadow.alpha,
+    distPt: shadow.distPt,
+    dirDeg: shadow.dirDeg,
+    blurPt: shadow.blurPt,
+  };
 }
 
 /** The shape as a `PageShape` whose top is `top` points under the top of the paragraph it hangs on, or at its own place on the page when `top` is null. */
@@ -89,24 +115,204 @@ function pageShapeOf(shape: PdfContentShape, hull: Box, top: number | null): Pag
     width: hull.x1 - hull.x0,
     height: hull.y1 - hull.y0,
     ...(shape.fill === undefined ? {} : { fill: hexOf(shape.fill) }),
-    ...(shape.gradient === undefined
+    ...(shape.gradient === undefined ? {} : { gradient: pageGradientOf(shape.gradient) }),
+    ...(shape.pattern === undefined
       ? {}
       : {
-          gradient: {
-            kind: 'linear',
-            angleDeg: shape.gradient.angleDeg,
-            stops: shape.gradient.stops.map((stop) => ({
-              pos: stop.pos,
-              color: hexOf(stop.color),
-              ...(stop.alpha === undefined ? {} : { alpha: stop.alpha }),
-            })),
+          pattern: {
+            preset: shape.pattern.preset,
+            fgColor: hexOf(shape.pattern.fgColor),
+            ...(shape.pattern.bgColor === undefined ? {} : { bgColor: hexOf(shape.pattern.bgColor) }),
+            ...(shape.pattern.fgAlpha === undefined ? {} : { fgAlpha: shape.pattern.fgAlpha }),
           },
         }),
+    ...(shape.shadow === undefined ? {} : { shadow: pageShadowOf(shape.shadow) }),
     ...(shape.stroke === undefined ? {} : { stroke: hexOf(shape.stroke), strokeWidthPt: shape.strokeWidth ?? 0 }),
     ...(shape.alpha === undefined ? {} : { alpha: shape.alpha }),
     ...(shape.strokeAlpha === undefined ? {} : { strokeAlpha: shape.strokeAlpha }),
     ...(shape.dashed ? { dashed: true } : {}),
     ...(shape.path ? { path: relativePath(shape.path, hull) } : {}),
+  };
+}
+
+/** Clamps a full-page background shape to `[0, page.width] x [0, page.height]` for WordprocessingML page placement. */
+export function pageBackgroundShape(shape: PdfContentShape, page: PdfPageContent): PageShape {
+  const x0 = Math.max(0, Math.min(page.width, shape.x0));
+  const y0 = Math.max(0, Math.min(page.height, shape.y0));
+  const x1 = Math.max(x0, Math.min(page.width, shape.x1));
+  const y1 = Math.max(y0, Math.min(page.height, shape.y1));
+  return pageShapeOf(shape, { x0, y0, x1, y1 }, null);
+}
+
+const FURNITURE_BAND_SHARE = 0.08;
+const FURNITURE_BAND_MAX_SHARE = 0.14;
+const FURNITURE_TEXT_SLACK_PT = 10;
+const FURNITURE_KEY_QUANT_PT = 2;
+const FURNITURE_MAX_SHAPES = 64;
+
+interface FurnitureDecoration {
+  source: PdfContentShape | PdfContentRule;
+  shape: PdfContentShape;
+  hull: Box;
+  key: string;
+}
+
+function shapeStyleTag(shape: PdfContentShape): string {
+  if (shape.gradient) return `g:${shape.gradient.kind}`;
+  if (shape.pattern) return `p:${shape.pattern.preset}:${shape.pattern.fgColor}`;
+  return `f:${shape.fill ?? -1}`;
+}
+
+function decorationFingerprint(shape: PdfContentShape, hull: Box): string {
+  const q = (v: number): number => Math.round(v / FURNITURE_KEY_QUANT_PT);
+  return `${shape.kind}|${q(hull.x0)},${q(hull.y0)},${q(hull.x1)},${q(hull.y1)}|${shapeStyleTag(shape)}|s:${shape.stroke ?? -1}`;
+}
+
+function bandDecorationsOf(
+  page: PdfPageContent,
+  ink: PageInk,
+  tables: readonly Box[],
+  band: 'header' | 'footer',
+  bandLimitY: number
+): FurnitureDecoration[] {
+  const insideBand = (hull: Box): boolean =>
+    band === 'header' ? hull.y1 <= bandLimitY && hull.y1 - hull.y0 <= bandLimitY : hull.y0 >= bandLimitY && hull.y1 - hull.y0 <= page.height - bandLimitY;
+  const out: FurnitureDecoration[] = [];
+  for (const shape of ink.uncarried(page)) {
+    const hull = hullOf(shape);
+    if (insideBand(hull)) out.push({ source: shape, shape, hull, key: decorationFingerprint(shape, hull) });
+  }
+  for (const rule of page.rules) {
+    if (rule.inShape === true || tables.some((table) => ruleInside(rule, table))) continue;
+    const shape = ruleShape(rule);
+    const hull = hullOf(shape);
+    if (insideBand(hull)) out.push({ source: rule, shape, hull, key: decorationFingerprint(shape, hull) });
+  }
+  return out.sort((a, b) => a.shape.z - b.shape.z);
+}
+
+function bandCoveredByDarkFill(shapes: readonly PdfContentShape[], paragraphs: readonly Paragraph[]): boolean {
+  if (paragraphs.length === 0) return false;
+  return paragraphs.every((p) =>
+    shapes.some(
+      (s) =>
+        s.kind === 'rect' &&
+        s.fill !== undefined &&
+        !isLightColour(s.fill) &&
+        (s.alpha ?? 1) >= 0.9 &&
+        s.x0 <= p.box.x0 + 3 &&
+        s.x1 >= p.box.x1 - 3 &&
+        s.y0 <= p.box.y0 + 3 &&
+        s.y1 >= p.box.y1 - 3
+    )
+  );
+}
+
+export interface FurnitureShapesResult {
+  headerShapes: PageShape[];
+  footerShapes: PageShape[];
+  /** Source shapes and rules carried into `header1.xml` / `footer1.xml`, keyed by page number, so `hangShapes` does not duplicate them. */
+  carried: Map<number, Set<PdfContentShape | PdfContentRule>>;
+  headerFilled: boolean;
+  footerFilled: boolean;
+}
+
+interface BandCollectionContext {
+  band: 'header' | 'footer';
+  pages: readonly PdfPageContent[];
+  ink: PageInk;
+  grids: ReadonlyMap<number, readonly Box[]>;
+  bandPages: ReadonlySet<number>;
+  bandParagraphs: readonly Paragraph[];
+  carried: Map<number, Set<PdfContentShape | PdfContentRule>>;
+}
+
+function bandLimitYForPage(band: 'header' | 'footer', pageHeight: number, singlePage: boolean, textEdge: number): number {
+  const defaultEdge = band === 'header' ? pageHeight * FURNITURE_BAND_SHARE : pageHeight * (1 - FURNITURE_BAND_SHARE);
+  if (singlePage) return defaultEdge;
+  if (band === 'header') {
+    return Math.min(pageHeight * FURNITURE_BAND_MAX_SHARE, Math.max(defaultEdge, textEdge + FURNITURE_TEXT_SLACK_PT));
+  }
+  return Math.max(pageHeight * (1 - FURNITURE_BAND_MAX_SHARE), Math.min(defaultEdge, textEdge - FURNITURE_TEXT_SLACK_PT));
+}
+
+function collectBandShapes(ctx: BandCollectionContext): { shapes: PageShape[]; filled: boolean } {
+  const { band, pages, ink, grids, bandPages, bandParagraphs, carried } = ctx;
+  if (bandParagraphs.length === 0 || bandPages.size === 0) return { shapes: [], filled: false };
+  const byPage = new Map<number, FurnitureDecoration[]>();
+  const keyPages = new Map<string, Set<number>>();
+  const textEdge =
+    band === 'header' ? Math.max(...bandParagraphs.map((p) => p.box.y1)) : Math.min(...bandParagraphs.map((p) => p.box.y0));
+
+  for (const page of pages) {
+    if (!bandPages.has(page.pageNumber)) continue;
+    const limitY = bandLimitYForPage(band, page.height, pages.length === 1, textEdge);
+    const decs = bandDecorationsOf(page, ink, grids.get(page.pageNumber) ?? [], band, limitY);
+    byPage.set(page.pageNumber, decs);
+    for (const dec of decs) {
+      let seen = keyPages.get(dec.key);
+      if (!seen) {
+        seen = new Set();
+        keyPages.set(dec.key, seen);
+      }
+      seen.add(page.pageNumber);
+    }
+  }
+
+  const minPages = bandPages.size >= 2 ? 2 : 1;
+  const acceptedKeys = new Set<string>();
+  for (const [key, seen] of keyPages) {
+    if (seen.size >= minPages) acceptedKeys.add(key);
+  }
+  if (acceptedKeys.size === 0) return { shapes: [], filled: false };
+
+  const samplePage = Math.min(...bandPages);
+  const sampleDecs = (byPage.get(samplePage) ?? []).filter((dec) => acceptedKeys.has(dec.key)).slice(0, FURNITURE_MAX_SHAPES);
+  if (sampleDecs.length === 0) return { shapes: [], filled: false };
+  const emittedKeys = new Set(sampleDecs.map((dec) => dec.key));
+
+  for (const [pageNumber, decs] of byPage) {
+    let excluded = carried.get(pageNumber);
+    for (const dec of decs) {
+      if (!emittedKeys.has(dec.key)) continue;
+      if (!excluded) {
+        excluded = new Set();
+        carried.set(pageNumber, excluded);
+      }
+      excluded.add(dec.source);
+    }
+  }
+  const sourceShapes = sampleDecs.map((dec) => dec.shape);
+  return {
+    shapes: sampleDecs.map((dec) => pageShapeOf(dec.shape, dec.hull, null)),
+    filled: bandCoveredByDarkFill(sourceShapes, bandParagraphs),
+  };
+}
+
+/**
+ * Extracts recurring vector shapes and rules that sit inside the running header and footer bands
+ * so WordprocessingML carries them in `header1.xml` / `footer1.xml` instead of duplicating them in body paragraphs.
+ */
+export function extractFurnitureShapes(
+  pages: readonly PdfPageContent[],
+  ink: PageInk,
+  grids: ReadonlyMap<number, readonly Box[]>,
+  furniture: {
+    header: readonly Paragraph[];
+    footer: readonly Paragraph[];
+    headerPages: ReadonlySet<number>;
+    footerPages: ReadonlySet<number>;
+  }
+): FurnitureShapesResult {
+  const carried = new Map<number, Set<PdfContentShape | PdfContentRule>>();
+  const header = collectBandShapes({ band: 'header', pages, ink, grids, bandPages: furniture.headerPages, bandParagraphs: furniture.header, carried });
+  const footer = collectBandShapes({ band: 'footer', pages, ink, grids, bandPages: furniture.footerPages, bandParagraphs: furniture.footer, carried });
+  return {
+    headerShapes: header.shapes,
+    footerShapes: footer.shapes,
+    carried,
+    headerFilled: header.filled,
+    footerFilled: footer.filled,
   };
 }
 
@@ -187,12 +393,19 @@ function figureIndex(group: Group, pageNumber: number, origins: readonly (BlockO
  * anchoring every shape to the page itself on a non-framed paragraph of that page so no spacer alters the page's flow height).
  * Its arrays run in step, and stay in step. `grids` are the boxes of the tables each page draws (their rules are the tables' own).
  */
-export function hangShapes(body: BodyBlocks, pages: readonly PdfPageContent[], ink: PageInk, grids: ReadonlyMap<number, readonly Box[]>, keepPages = false): void {
+export function hangShapes(
+  body: BodyBlocks,
+  pages: readonly PdfPageContent[],
+  ink: PageInk,
+  grids: ReadonlyMap<number, readonly Box[]>,
+  keepPages = false,
+  carried?: ReadonlyMap<number, ReadonlySet<PdfContentShape | PdfContentRule>>
+): void {
   const { model, columnsOf, origins, pageOf } = body;
   const insertions: { index: number; order: number; block: ParagraphBlock; columns: number; page: number }[] = [];
   if (keepPages) {
     for (const page of pages) {
-      const decorations = decorationsOf(page, ink, grids.get(page.pageNumber) ?? []);
+      const decorations = decorationsOf(page, ink, grids.get(page.pageNumber) ?? [], carried?.get(page.pageNumber));
       if (decorations.length === 0) continue;
       const anchored = decorations.map((shape) => pageShapeOf(shape, hullOf(shape), null));
       const host = model.findIndex((block, index) => pageOf[index] === page.pageNumber && isHost(block) && !block.format?.frame);
@@ -208,7 +421,7 @@ export function hangShapes(body: BodyBlocks, pages: readonly PdfPageContent[], i
     }
   } else {
     for (const page of pages) {
-      for (const group of groupsOf(decorationsOf(page, ink, grids.get(page.pageNumber) ?? []))) {
+      for (const group of groupsOf(decorationsOf(page, ink, grids.get(page.pageNumber) ?? [], carried?.get(page.pageNumber)))) {
         const host = hostOf(group, page.pageNumber, model, origins);
         if (host >= 0) {
           const block = model[host] as ParagraphBlock;

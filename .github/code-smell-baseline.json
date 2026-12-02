@@ -215,7 +215,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 3850
+    "maxValue": 3847
   },
   {
     "file": "src/lib/conversions/archive.ts",
@@ -353,7 +353,7 @@
     "rule": "complexity",
     "function": "documentToDocx",
     "count": 1,
-    "maxValue": 48
+    "maxValue": 46
   },
   {
     "file": "src/lib/conversions/document.ts",
@@ -1688,7 +1688,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 2322
+    "maxValue": 2315
   },
   {
     "file": "src/worker/engines.ts",

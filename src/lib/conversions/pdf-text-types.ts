@@ -232,7 +232,7 @@ export interface PdfContentRule {
   inShape?: true;
 }
 
-/** One colour stop of a PDF axial shading gradient. */
+/** One colour stop of a PDF axial or radial shading gradient. */
 export interface PdfGradientStop {
   /** Normalized stop position in [0, 1]. */
   pos: number;
@@ -250,6 +250,66 @@ export interface PdfLinearGradient {
   stops: PdfGradientStop[];
 }
 
+/** Radial gradient extracted from a PDF Type 3 radial shading in shape-box coordinates. */
+export interface PdfRadialGradient {
+  kind: 'radial';
+  /** Normalized focal point inside the shape box (`0..1`, DrawingML `fillToRect`). */
+  fx: number;
+  fy: number;
+  stops: PdfGradientStop[];
+}
+
+export type PdfGradient = PdfLinearGradient | PdfRadialGradient;
+
+/** ECMA-376 §20.1.10.50 `ST_PresetPatternVal` presets emitted for PDF Type 1 tiling patterns. */
+export type PdfPatternPreset =
+  | 'horz'
+  | 'ltHorz'
+  | 'vert'
+  | 'ltVert'
+  | 'dnDiag'
+  | 'ltDnDiag'
+  | 'upDiag'
+  | 'ltUpDiag'
+  | 'cross'
+  | 'diagCross'
+  | 'smGrid'
+  | 'lgGrid'
+  | 'smCheck'
+  | 'lgCheck'
+  | 'pct10'
+  | 'pct20'
+  | 'pct25'
+  | 'pct30'
+  | 'pct50'
+  | 'pct75'
+  | 'dotGrid';
+
+/** Pattern fill extracted from a PDF Type 1 tiling pattern (`PaintType` 1 or 2). */
+export interface PdfPatternFill {
+  preset: PdfPatternPreset;
+  /** Foreground colour as 0xRRGGBB. */
+  fgColor: number;
+  /** Background colour as 0xRRGGBB; absent means transparent background. */
+  bgColor?: number;
+  /** Foreground opacity below one. */
+  fgAlpha?: number;
+}
+
+/** Outer drop shadow extracted from a soft-masked or offset shadow behind a shape or image (ECMA-376 §20.1.8.45). */
+export interface PdfDropShadow {
+  /** Shadow colour as 0xRRGGBB. */
+  color: number;
+  /** Shadow opacity in (0, 1]. */
+  alpha: number;
+  /** Offset distance in points. */
+  distPt: number;
+  /** Offset direction clockwise from +X right in degrees [0, 360). */
+  dirDeg: number;
+  /** Blur radius in points. */
+  blurPt: number;
+}
+
 /** A placed image: its box in the page viewport and what is needed to find its pixels. */
 export interface PdfContentImage {
   x: number;
@@ -262,6 +322,8 @@ export interface PdfContentImage {
   /** The image file: `jpeg` is the PDF's own JPEG stream byte for byte, `png` a PNG of the pixels pdfjs decoded. */
   data?: Uint8Array;
   format?: 'jpeg' | 'png';
+  /** Drop shadow cast by this image when extracted from a soft-mask or offset shadow group. */
+  shadow?: PdfDropShadow;
   /** In a job that reads colour: the place in the paint order of the page, shared with its rules and shapes. */
   z?: number;
 }
@@ -278,8 +340,12 @@ export interface PdfContentShape {
   y1: number;
   /** Fill colour as 0xRRGGBB; absent when the path is not filled. */
   fill?: number;
-  /** Linear gradient fill (takes precedence over solid `fill` when set). */
-  gradient?: PdfLinearGradient;
+  /** Linear or radial gradient fill (takes precedence over solid `fill` when set). */
+  gradient?: PdfGradient;
+  /** Tiling pattern fill (takes precedence over solid `fill` when set). */
+  pattern?: PdfPatternFill;
+  /** Outer drop shadow effect attached to this shape. */
+  shadow?: PdfDropShadow;
   /** Stroke colour as 0xRRGGBB and line width in points; absent when the path is not stroked (a stroked rectangle is four rules). */
   stroke?: number;
   strokeWidth?: number;
