@@ -13,9 +13,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { endOfRun, recordEngineOutput } from '../engine-output';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs, type JobDeadlined } from './job-time';
@@ -164,7 +164,7 @@ export async function renderMidiToWav(input: Buffer, options: MidiRenderOptions 
     const outputPath = path.join(sandboxDir, 'output.wav');
     fs.writeFileSync(inputPath, midi, { mode: 0o600 });
     try {
-      await executeSandboxedBinary(binary, ['-ni', '-q', '-r', String(RENDER_SAMPLE_RATE), '-T', 'wav', '-F', outputPath, soundFont, inputPath], {
+      await launchSandboxedBinary(binary, ['-ni', '-q', '-r', String(RENDER_SAMPLE_RATE), '-T', 'wav', '-F', outputPath, soundFont, inputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         // The SoundFont may be one the operator named, outside the system paths.
@@ -175,6 +175,8 @@ export async function renderMidiToWav(input: Buffer, options: MidiRenderOptions 
         memoryLimitMb: RENDER_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: options.signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
     } catch (error) {
       throw toRenderError(error, timeoutMs);

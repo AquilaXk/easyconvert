@@ -63,9 +63,10 @@ import { runFfmpegTranscode } from '../lib/conversions/media-ffmpeg-run';
 import { mediaReadDirs, openMediaInput, runFfmpeg } from '../lib/conversions/media-process';
 import { runTwoPass, TWO_PASS_LOG_PREFIX, twoPassBudgetMs } from '../lib/conversions/media-two-pass';
 import {
-  executeSandboxedBinary, libreOfficeSandboxPipeScope, rethrowSandboxUnavailable, SandboxedMemoryLimitError,
+  libreOfficeSandboxPipeScope, rethrowSandboxUnavailable, SandboxedMemoryLimitError,
   SandboxedProcessError, SandboxedTimeoutError, SandboxedBufferLimitError,
 } from './sandbox';
+import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { convertPostScript, type PostScriptJob } from './postscript-render';
 import { convertDjvu } from './djvu-render';
 import { convertXps, type XpsJob } from './xps-render';
@@ -327,14 +328,14 @@ async function runHeadlessOffice(
       await runWithDirectoryGrowthWatch(
         { root: tempDir, limits: { maxBytes: diskLimit, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'LibreOffice', callerSignal: options.signal },
         (watchSignal) =>
-          executeSandboxedBinary(
+          launchSandboxedBinary(
             sofficeBin,
             ['--headless', '--norestore', '--nofirststartwizard', '--nologo', ...standaloneProfileArguments(tempDir, options, src, inputPath), '--convert-to', filterSpec, '--outdir', tempDir, inputPath],
             {
               cwd: tempDir, workDir: tempDir, readDirs: [fs.realpathSync(inputPath), ...pipeScope.readDirs],
               timeoutMs: timeout, maxBuffer, maxFileSize: LIBREOFFICE_MAX_FILE_SIZE, memoryLimitMb: LIBREOFFICE_MEMORY_LIMIT_MB,
               rlimits: { asBytes: LIBREOFFICE_ADDRESS_SPACE_BYTES }, env: { HOME: tempDir, SAL_USE_VCLPLUGIN: 'svp', ...pipeScope.env },
-              networkIsolated: true, signal: watchSignal,
+              networkIsolated: true, signal: watchSignal, expectedOutputBytes: 0, autoStart: false,
             }
           )
       );
@@ -579,13 +580,14 @@ async function assertCreatedArchiveEncrypted(
 ): Promise<void> {
   let outcome: { listing?: string; failureOutput?: string };
   try {
-    const result = await executeSandboxedBinary(p7zBin, ['l', '-slt', archivePath], {
+    const result = await launchSandboxedBinary(p7zBin, ['l', '-slt', archivePath], {
       cwd: limits.cwd, workDir: limits.cwd, readDirs: [archivePath],
       timeoutMs: limits.timeoutMs,
       maxBuffer: MAX_ENCRYPTION_LISTING_BYTES,
       networkIsolated: true,
       stdin: sevenZipEncryptionCheckInput(),
       signal: limits.signal,
+      expectedOutputBytes: 4096,
     });
     outcome = { listing: result.stdout.toString('utf-8') };
   } catch (err) {
@@ -605,19 +607,21 @@ async function package7zArchive(params: Package7zArchiveParams): Promise<string 
 
   if (tarPlan) {
     const tarPath = path.join(tempDir, 'archive.tar');
-    await executeSandboxedBinary(p7zBin, ['a', '-y', '-ttar', tarPath, '.'], {
+    await launchSandboxedBinary(p7zBin, ['a', '-y', '-ttar', tarPath, '.'], {
       cwd: extractDir, workDir: tempDir,
       timeoutMs: timeout,
       maxBuffer,
       networkIsolated: true,
       signal: options?.signal,
+      expectedOutputBytes: 0,
     });
-    await executeSandboxedBinary(p7zBin, ['a', '-y', tarPlan.codecSwitch, ...levelArgs, tempOutputPath, tarPath], {
+    await launchSandboxedBinary(p7zBin, ['a', '-y', tarPlan.codecSwitch, ...levelArgs, tempOutputPath, tarPath], {
       cwd: tempDir, workDir: tempDir,
       timeoutMs: timeout,
       maxBuffer,
       networkIsolated: true,
       signal: options?.signal,
+      expectedOutputBytes: 0,
     });
     return tarPlan.outputFormat;
   }
@@ -641,13 +645,14 @@ async function package7zArchive(params: Package7zArchiveParams): Promise<string 
       ? sevenZipCreatePasswordInput(options.password)
       : undefined;
 
-  await executeSandboxedBinary(p7zBin, ['a', '-y', `-t${archiveType}`, ...(tgt === 'tar' ? [] : levelArgs), ...pwArgs, tempOutputPath, '.'], {
+  await launchSandboxedBinary(p7zBin, ['a', '-y', `-t${archiveType}`, ...(tgt === 'tar' ? [] : levelArgs), ...pwArgs, tempOutputPath, '.'], {
     cwd: extractDir, workDir: tempDir,
     timeoutMs: timeout,
     maxBuffer,
     networkIsolated: true,
     stdin: pwInput,
     signal: options?.signal,
+    expectedOutputBytes: 0,
   });
   if (options?.password && (tgt === 'zip' || tgt === '7z')) {
     await assertCreatedArchiveEncrypted(p7zBin, tempOutputPath, tgt, {
@@ -1017,7 +1022,7 @@ async function convertPdfToTextWithPoppler(
           try {
             const diskLimit = officeInputBytes(readablePath) * 2 + POPPLER_MAX_FILE_SIZE + 64 * 1024 * 1024;
             await runWithDirectoryGrowthWatch({ root: tempDir, limits: { maxBytes: diskLimit, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'pdftotext', callerSignal: options.signal }, (watchSignal) =>
-              executeSandboxedBinary(pdftotextBin, [...pdftotextArgs, ...pages.args, readablePath, tempOutputPath], {
+              launchSandboxedBinary(pdftotextBin, [...pdftotextArgs, ...pages.args, readablePath, tempOutputPath], {
                 cwd: tempDir, workDir: tempDir, readDirs: [readablePath],
                 timeoutMs: timeout,
                 maxBuffer,
@@ -1025,6 +1030,7 @@ async function convertPdfToTextWithPoppler(
                 maxFileSize: POPPLER_MAX_FILE_SIZE,
                 networkIsolated: true,
                 signal: watchSignal,
+                expectedOutputBytes: 0,
               })
             );
           } catch (err) {
@@ -1347,9 +1353,9 @@ async function renderPdfToSvgWithPoppler(
           pages.map((p) => async () => {
             const remaining = budget.remainingMs();
             const args = ['-svg', '-f', String(p), '-l', String(p), inputPath, path.join(tempDir, `page-${p}.svg`)];
-            await executeSandboxedBinary(pdftocairoBin, args, {
+            await launchSandboxedBinary(pdftocairoBin, args, {
               cwd: tempDir, workDir: tempDir, readDirs: [inputPath],
-              timeoutMs: remaining, maxBuffer, memoryLimitMb: POPPLER_MEMORY_LIMIT_MB, maxFileSize: POPPLER_MAX_FILE_SIZE, networkIsolated: true, signal: watchSignal ?? options.signal,
+              timeoutMs: remaining, maxBuffer, memoryLimitMb: POPPLER_MEMORY_LIMIT_MB, maxFileSize: POPPLER_MAX_FILE_SIZE, networkIsolated: true, signal: watchSignal ?? options.signal, expectedOutputBytes: 0,
             });
           }),
           lanes
@@ -1551,7 +1557,7 @@ async function convertPdfToPostScript(
   const maxBuffer = Math.min(options.maxBufferBytes || POPPLER_DEFAULT_MAX_BUFFER_BYTES, POPPLER_MAX_BUFFER_BYTES);
   const isEps = tgt === EPS_TARGET;
   const run = (tempDir: string, inputPath: string, args: string[], budget: PageLoopBudget, watchSignal?: AbortSignal) =>
-    executeSandboxedBinary(pdftopsBin, args, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: budget.remainingMs(), maxBuffer, memoryLimitMb: POPPLER_MEMORY_LIMIT_MB, maxFileSize: POPPLER_MAX_FILE_SIZE, networkIsolated: true, signal: watchSignal ?? options.signal });
+    launchSandboxedBinary(pdftopsBin, args, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: budget.remainingMs(), maxBuffer, memoryLimitMb: POPPLER_MEMORY_LIMIT_MB, maxFileSize: POPPLER_MAX_FILE_SIZE, networkIsolated: true, signal: watchSignal ?? options.signal, expectedOutputBytes: 0 });
 
   return executePopplerRender({
     sandboxPrefix: 'easyconvert-poppler-ps-',

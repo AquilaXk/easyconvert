@@ -62,11 +62,16 @@ vi.mock('../src/lib/security/sandbox-launcher', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/lib/security/sandbox-launcher')>();
   return {
     ...original,
-    // Ghostscript writes the document to the file it is given; here it writes one no smaller than the input.
-    launchSandboxedBinary: vi.fn(async (_binary: string, args: string[], options: SandboxedExecutionOptions) => {
+    // Ghostscript writes the document to the file it is given; other calls (e.g. qpdf --check) delegate to executeSandboxedBinary as when no helper is ready.
+    launchSandboxedBinary: vi.fn(async (binary: string, args: string[], options: SandboxedExecutionOptions) => {
+      const outputArg = args.find((arg) => arg.startsWith('-sOutputFile='));
+      if (!outputArg) {
+        const sandbox = await import('../src/lib/security/process-sandbox');
+        return sandbox.executeSandboxedBinary(binary, args, options);
+      }
       ghostscript.push({ args, options });
       if (options.signal?.aborted) throw options.signal.reason;
-      const output = args.find((arg) => arg.startsWith('-sOutputFile='))!.slice('-sOutputFile='.length);
+      const output = outputArg.slice('-sOutputFile='.length);
       fs.writeFileSync(output, STAND_IN_PDF);
       return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode: 0, durationMs: 0, sandboxed: true, sandboxType: 'host' };
     }),

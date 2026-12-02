@@ -16,9 +16,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs, type JobDeadlined } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
@@ -275,7 +275,7 @@ export async function convertDwgToDxf(input: Buffer, options: DwgReaderOptions =
     const outputPath = path.join(sandboxDir, OUTPUT_NAME);
     fs.writeFileSync(inputPath, input, { mode: 0o600 });
     try {
-      await executeSandboxedBinary(binary, ['-y', '-o', outputPath, inputPath], {
+      await launchSandboxedBinary(binary, ['-y', '-o', outputPath, inputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         timeoutMs,
@@ -284,6 +284,8 @@ export async function convertDwgToDxf(input: Buffer, options: DwgReaderOptions =
         memoryLimitMb: READER_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: options.signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
     } catch (error) {
       throw toReaderError(error, timeoutMs);

@@ -5,12 +5,12 @@ import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { ConversionFailedError, OcrEngineUnavailableError, PayloadLimitError, UnsupportedOptionError } from '../types';
 import {
-  executeSandboxedBinary,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { assertInputPixels } from './image-input-limits';
 import { OCR_DEFAULT_DPI, OCR_MAX_DPI, OCR_MIN_RENDER_DPI } from './ocr-dpi';
 import { checkOpenedPdfRasterPageBudget, openPdfForReading } from './pdf-access';
@@ -262,7 +262,7 @@ export async function openPdfPageRenderer(
       const outputBase = path.join(jobDir, `${RENDER_OUTPUT_BASE}-${pageNumber}`);
       const args = ['-gray', '-cropbox', '-singlefile', '-r', String(plan.dpi), '-f', String(pageNumber), '-l', String(pageNumber), inputPath, outputBase];
       try {
-        await executeSandboxedBinary(pdftoppm, args, {
+        await launchSandboxedBinary(pdftoppm, args, {
           cwd: jobDir,
           workDir: jobDir,
           timeoutMs: OCR_RENDER_TIMEOUT_MS,
@@ -271,6 +271,7 @@ export async function openPdfPageRenderer(
           memoryLimitMb: OCR_RENDER_MEMORY_LIMIT_MB,
           networkIsolated: true,
           signal,
+          expectedOutputBytes: 0,
         });
       } catch (err) {
         // A render stopped by the job's signal ends with the job's reason, not as a failed page.

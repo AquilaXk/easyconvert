@@ -9,9 +9,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
@@ -320,7 +320,7 @@ async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer
     const outputPath = path.join(sandboxDir, OUTPUT_NAME);
     fs.writeFileSync(inputPath, dxf, { mode: 0o600 });
     try {
-      await executeSandboxedBinary(binary, ['-y', '--as', WRITER_RELEASE, '-o', outputPath, inputPath], {
+      await launchSandboxedBinary(binary, ['-y', '--as', WRITER_RELEASE, '-o', outputPath, inputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         timeoutMs,
@@ -329,6 +329,7 @@ async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer
         memoryLimitMb: READER_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: options.signal,
+        expectedOutputBytes: 0,
       });
     } catch (error) {
       throw toWriterError(error, timeoutMs);

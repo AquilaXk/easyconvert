@@ -7,11 +7,11 @@ import {
   type ConversionResult,
 } from '../types';
 import {
-  executeSandboxedBinary,
   getSanitizedEnvironment,
   resolveSandboxedCommand,
   rethrowSandboxUnavailable,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { readSandboxOutput, readSandboxOutputAsync } from '../security/sandbox-output';
 import { quotedEntryName, UnsafeArchiveError } from './archive-extraction-safety';
 import { encryptedStagedName } from './archive-entry-path';
@@ -244,7 +244,7 @@ export async function assertCreatedArchiveEncryptedAsync(
 ): Promise<void> {
   let outcome: { listing?: string; failureOutput?: string };
   try {
-    const res = await executeSandboxedBinary(p7z, ['l', '-slt', archivePath], {
+    const res = await launchSandboxedBinary(p7z, ['l', '-slt', archivePath], {
       cwd,
       workDir,
       readDirs: [archivePath],
@@ -253,6 +253,7 @@ export async function assertCreatedArchiveEncryptedAsync(
       maxBuffer: MAX_ENCRYPTION_LISTING_BYTES,
       stdin: sevenZipEncryptionCheckInput(),
       signal,
+      expectedOutputBytes: 4096,
     });
     outcome = { listing: res.stdout.toString('utf-8') };
   } catch (err) {
@@ -433,13 +434,14 @@ export async function createEncryptedArchiveVia7zAsync(
     signal?.throwIfAborted();
     const outPath = path.join(workDir, archiveName);
     const extraArgs = encryptedArchiveArgs(archiveType);
-    await executeSandboxedBinary(p7z, ['a', '-y', ...extraArgs, outPath, '.'], {
+    await launchSandboxedBinary(p7z, ['a', '-y', ...extraArgs, outPath, '.'], {
       cwd: stagingDir,
       workDir,
       networkIsolated: true,
       timeoutMs: ENCRYPTED_ARCHIVE_CREATE_TIMEOUT_MS,
       stdin: sevenZipCreatePasswordInput(password),
       signal,
+      expectedOutputBytes: 0,
     });
     await assertCreatedArchiveEncryptedAsync(p7z, outPath, archiveType, stagingDir, workDir, signal);
     const content = await readSandboxOutputAsync(outPath);

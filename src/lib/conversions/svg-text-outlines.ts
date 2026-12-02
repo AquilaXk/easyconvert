@@ -1,11 +1,11 @@
 import {
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { ConversionFailedError, PayloadLimitError } from '../types';
 import { decoderUnavailable, findDecoderTool } from './image-decoder-tools';
 import { MAX_SVG_INPUT_CHARS } from './svg-xml';
@@ -54,13 +54,14 @@ export async function outlineSvgText(svg: Buffer, signal?: AbortSignal): Promise
   const renderer = findRsvgConvert();
   if (renderer === null) throw decoderUnavailable('rsvg-convert', 'librsvg2-bin');
   try {
-    const { stdout } = await executeSandboxedBinary(renderer, ['--format', 'svg'], {
+    const { stdout } = await launchSandboxedBinary(renderer, ['--format', 'svg'], {
       timeoutMs: RSVG_TIMEOUT_MS,
       maxBuffer: RSVG_MAX_OUTPUT_BYTES,
       memoryLimitMb: RSVG_MEMORY_LIMIT_MB,
       networkIsolated: true,
       signal,
       stdin: svg,
+      expectedOutputBytes: svg.length,
       // A filter on standard input and output: it touches no file.
       workDir: null,
     });

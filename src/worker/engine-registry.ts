@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import pkg from '../../package.json';
 import { FORMAT_REGISTRY } from '../lib/registry';
-import { executeSandboxedBinary, SandboxedProcessError } from '../lib/security/process-sandbox';
+import { SandboxedProcessError } from '../lib/security/process-sandbox';
+import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { isCalibreOnlyPair } from '../lib/conversions/calibre-ebook-targets';
 import { isPandocPair } from '../lib/conversions/pandoc-pairs';
 import { BUILT_IN_ENGINE, ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '../lib/conversions/engine-ids';
@@ -229,13 +230,14 @@ async function runVersionProbe(binary: string, probe: VersionProbe): Promise<str
   let output: string;
   try {
     probeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'easyconvert-probe-'));
-    const result = await executeSandboxedBinary(binary, [...probe.args], {
+    const result = await launchSandboxedBinary(binary, [...probe.args], {
       timeoutMs: PROBE_TIMEOUT_MS,
       maxBuffer: PROBE_MAX_BYTES,
       networkIsolated: true,
       cwd: probeDir,
       workDir: null,
       env: { HOME: probeDir, TMPDIR: probeDir, XDG_CACHE_HOME: probeDir, XDG_CONFIG_HOME: probeDir },
+      expectedOutputBytes: 4096,
     });
     output = `${result.stdout.toString('utf-8')}\n${result.stderr.toString('utf-8')}`;
   } catch (err) {

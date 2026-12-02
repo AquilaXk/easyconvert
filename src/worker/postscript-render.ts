@@ -11,7 +11,6 @@ import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-ou
 import { createConversionResult, handOffOutput, readDrawnPdfForImages, resolveInputContext, withSandboxDir, writeOutputSegments } from './worker-output';
 import { ghostscriptPdfArguments, ghostscriptRasterArguments, siblingGhostscript, skipsGarbageCollection } from './postscript-gs';
 import {
-  executeSandboxedBinary,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
@@ -115,7 +114,13 @@ async function writePdf(job: PostScriptJob, ghostscript: string | null, run: Run
       );
     } else {
       const flags = isEps ? [...INTERPRETER_FLAGS, EPS_CROP_FLAG] : INTERPRETER_FLAGS;
-      await executeSandboxedBinary(job.interpreter, [...flags, inputPath, pdfPath], { ...run.limits, cwd: run.tempDir, workDir: run.tempDir, readDirs: [inputPath] });
+      await launchSandboxedBinary(job.interpreter, [...flags, inputPath, pdfPath], {
+        ...run.limits,
+        cwd: run.tempDir,
+        workDir: run.tempDir,
+        readDirs: [inputPath],
+        expectedOutputBytes: NO_PIPED_OUTPUT_BYTES,
+      });
     }
   } catch (err) {
     throw toInterpreterError(err, job.src);

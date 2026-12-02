@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { executeSandboxedBinary, type SandboxedExecutionResult } from '../security/process-sandbox';
+import type { SandboxedExecutionResult } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { ConversionFailedError, EngineUnavailableError } from '../types';
 import {
   DECODER_INPUT_NAME,
@@ -167,7 +168,7 @@ interface MagickJob {
 async function runMagick(job: MagickJob, args: readonly string[], maxFileSize: number): Promise<SandboxedExecutionResult> {
   const { magick, policyDir, jobDir, source, signal } = job;
   try {
-    return await executeSandboxedBinary(magick, [...MAGICK_LIMITS, ...warningPolicy(source), ...args], {
+    return await launchSandboxedBinary(magick, [...MAGICK_LIMITS, ...warningPolicy(source), ...args], {
       cwd: jobDir,
       workDir: jobDir,
       readDirs: [policyDir],
@@ -178,6 +179,7 @@ async function runMagick(job: MagickJob, args: readonly string[], maxFileSize: n
       memoryLimitMb: DECODER_MEMORY_LIMIT_MB,
       networkIsolated: true,
       signal,
+      expectedOutputBytes: 4096,
     });
   } catch (err) {
     throw describeDecoderFailure(err, 'magick', source.label, DECODER_TIMEOUT_MS);

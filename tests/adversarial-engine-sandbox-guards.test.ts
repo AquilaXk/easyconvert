@@ -609,7 +609,7 @@ describe('P1-2: JBIG2 #XX escape & Flate chain & name cap, sandbox limits, anima
       'note.txt'
     );
     expect(officeRes).not.toBeNull();
-    const standaloneSofficeCall = sandboxSpies.executeCalls.find((c) => c.binary === fakeSoffice && c.args.includes('--convert-to'));
+    const standaloneSofficeCall = [...sandboxSpies.executeCalls, ...sandboxSpies.launchCalls].find((c) => c.binary === fakeSoffice && c.args.includes('--convert-to'));
     expect(standaloneSofficeCall?.options).toBeTruthy();
     expect(standaloneSofficeCall!.options!.memoryLimitMb).toBeGreaterThanOrEqual(1536);
     expect(standaloneSofficeCall!.options!.maxFileSize).toBe(ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE);
@@ -623,7 +623,7 @@ describe('P1-2: JBIG2 #XX escape & Flate chain & name cap, sandbox limits, anima
     plainDoc.addPage([200, 200]);
     const pdfaRes = await convertToPdfA(Buffer.from(await plainDoc.save()), { conformance: 'pdfa-1b' });
     expect(pdfaRes.pdfaValidated).toBe(true);
-    const pdfaSofficeCall = sandboxSpies.executeCalls.find((c) => c.binary === fakeSoffice && c.args.includes('--convert-to'));
+    const pdfaSofficeCall = [...sandboxSpies.executeCalls, ...sandboxSpies.launchCalls].find((c) => c.binary === fakeSoffice && c.args.includes('--convert-to'));
     expect(pdfaSofficeCall?.options).toBeTruthy();
     expect(pdfaSofficeCall!.options!.memoryLimitMb).toBeGreaterThanOrEqual(1536);
     expect(pdfaSofficeCall!.options!.maxFileSize).toBe(ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE);

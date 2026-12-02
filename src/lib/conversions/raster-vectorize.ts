@@ -17,9 +17,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { isSvg, MAX_GENERATED_SVG_CHARS, sanitizeGeneratedSvg } from '../security/svg-sanitizer';
 import { decodeBmp } from './bmp';
 import { decodeIco } from './ico';
@@ -250,7 +250,7 @@ async function trace(binary: string, picture: StagedPicture, args: string[], opt
     const inputPath = writeStaged(picture, sandboxDir);
     const outputPath = path.join(sandboxDir, OUTPUT_NAME);
     try {
-      await executeSandboxedBinary(binary, [...args, '--input', inputPath, '--output', outputPath], {
+      await launchSandboxedBinary(binary, [...args, '--input', inputPath, '--output', outputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         timeoutMs,
@@ -259,6 +259,7 @@ async function trace(binary: string, picture: StagedPicture, args: string[], opt
         memoryLimitMb: ENGINE_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: options.signal,
+        expectedOutputBytes: 0,
       });
     } catch (error) {
       throw toEngineError(error, sandboxDir, timeoutMs);

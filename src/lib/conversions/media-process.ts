@@ -14,6 +14,7 @@ import {
   type SandboxedExecutionResult,
   type SandboxedRlimitsOptions,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { EngineUnavailableError, RefusedMediaInputError, SandboxUnavailableError } from '../types';
 
 /**
@@ -307,7 +308,17 @@ export type FfmpegRunOptions = Omit<SandboxedExecutionOptions, 'networkIsolated'
 /** Runs ffmpeg in the sandbox (network namespace, sanitized environment) with guarded inputs. */
 export async function runFfmpeg(ffmpegBin: string, args: string[], options: FfmpegRunOptions): Promise<SandboxedExecutionResult> {
   assertGuardedInputs(args);
-  return executeSandboxedBinary(ffmpegBin, args, { ...options, networkIsolated: true });
+  if (options.stdin !== undefined && options.stdin !== null && !Buffer.isBuffer(options.stdin)) {
+    return executeSandboxedBinary(ffmpegBin, args, { ...options, networkIsolated: true });
+  }
+  const { stdin, ...rest } = options;
+  return launchSandboxedBinary(ffmpegBin, args, {
+    ...rest,
+    stdin: Buffer.isBuffer(stdin) ? stdin : undefined,
+    networkIsolated: true,
+    expectedOutputBytes: 0,
+    autoStart: false,
+  });
 }
 
 export interface ToolLimits {
@@ -378,7 +389,7 @@ export async function runFfprobeAsync(ffprobe: string, args: readonly string[], 
   const probeArgs = [...args, ...mediaInputArgs(input)];
   assertGuardedInputs(probeArgs);
   try {
-    const run = await executeSandboxedBinary(ffprobe, probeArgs, {
+    const run = await launchSandboxedBinary(ffprobe, probeArgs, {
       networkIsolated: true,
       // It reads the one file it is given and writes none.
       workDir: null,
@@ -387,6 +398,8 @@ export async function runFfprobeAsync(ffprobe: string, args: readonly string[], 
       maxBuffer: limits.maxBuffer,
       rlimits: ffprobeRlimits(limits.timeoutMs),
       signal: limits.signal,
+      expectedOutputBytes: 4096,
+      autoStart: false,
     });
     return { ok: true, stdout: run.stdout.toString('utf-8'), stderr: run.stderr.toString('utf-8') };
   } catch (error) {

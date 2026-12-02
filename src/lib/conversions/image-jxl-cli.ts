@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { executeSandboxedBinary, SandboxedProcessError } from '../security/process-sandbox';
+import { SandboxedProcessError } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { availableCpus } from '../workers/available-cpus';
 import { withCpuThreadBudget } from '../workers/cpu-thread-budget';
 import {
@@ -55,7 +56,7 @@ export { declaredJxlSize };
 function runDjxl(djxl: string, jobDir: string, output: string, maxOutputBytes: number, signal?: AbortSignal): Promise<unknown> {
   const desiredThreads = Math.max(1, Math.min(DJXL_MAX_THREADS, availableCpus()));
   return withCpuThreadBudget(desiredThreads, (threads) =>
-    executeSandboxedBinary(djxl, [INPUT_FILE, output, `--num_threads=${threads}`, '--quiet'], {
+    launchSandboxedBinary(djxl, [INPUT_FILE, output, `--num_threads=${threads}`, '--quiet'], {
       cwd: jobDir,
       workDir: jobDir,
       timeoutMs: DECODER_TIMEOUT_MS,
@@ -64,6 +65,7 @@ function runDjxl(djxl: string, jobDir: string, output: string, maxOutputBytes: n
       memoryLimitMb: DECODER_MEMORY_LIMIT_MB,
       networkIsolated: true,
       signal,
+      expectedOutputBytes: 0,
     })
   );
 }

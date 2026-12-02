@@ -10,7 +10,6 @@ import {
 } from '../../types';
 import { SandboxedBufferLimitError, SandboxedProcessError, SandboxedTimeoutError, rethrowSandboxUnavailable } from '../../security/process-sandbox';
 import { launchSandboxedBinary } from '../../security/sandbox-launcher';
-import { executeSandboxedBinary } from '../../../worker/sandbox';
 import { pdfFromHeader } from '../../format-signatures';
 import { assertPdfHeader } from '../pdf-text-document';
 import { openPdfForEditing, type PdfAccess } from '../pdf-access';
@@ -231,7 +230,7 @@ async function rewriteMendingPageTree(opened: Buffer, rewrite: Rewrite, clock: C
 async function isCleanPdf(pdf: Buffer, limits: QpdfRunLimits): Promise<boolean> {
   return withQpdfInputFile(pdf, async (workspace) => {
     try {
-      await executeSandboxedBinary(workspace.qpdf, ['--check', workspace.inputPath], {
+      await launchSandboxedBinary(workspace.qpdf, ['--check', workspace.inputPath], {
         cwd: workspace.dir,
         ...workspace.files,
         timeoutMs: limits.timeoutMs ?? QPDF_RUN_TIMEOUT_MS,
@@ -239,6 +238,8 @@ async function isCleanPdf(pdf: Buffer, limits: QpdfRunLimits): Promise<boolean> 
         memoryLimitMb: QPDF_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: limits.signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
       return true;
     } catch (error) {

@@ -24,6 +24,7 @@ import { startRetentionSweep } from '../lib/storage/retention-service';
 import { processNodeJob, nativeEngine } from '../lib/queue/node-processor';
 import { registerLiveWorkerHeartbeat, unregisterLiveWorkerHeartbeat } from '../lib/queue/worker-presence';
 import { killProcessGroup } from '../lib/security/process-sandbox';
+import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandbox-launcher';
 import { libreOfficePool, probeNativeEngines } from './engines';
 import { startWorkerSandboxSweep, stopWorkerSandboxSweep } from './sandbox-sweep';
 import { startQpdfRunner, stopQpdfRunner } from '../lib/conversions/pdf-postprocess/qpdf-runner';
@@ -291,6 +292,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
   const steps: Array<[string, () => void | Promise<void>]> = [
     ['LibreOffice pool', () => libreOfficePool.shutdown()],
     ['qpdf runner', () => stopQpdfRunner()],
+    ['sandbox launcher', () => stopSandboxLauncher()],
     ['PDF text threads', () => shutdownPdfTextThreads()],
   ];
   const stopped = Promise.all(
@@ -390,6 +392,8 @@ startHeartbeat();
 
 // Attach signal listeners in non-test environments
 if (process.env.NODE_ENV !== 'test') {
+  // Boot and pin the small sandbox-launcher helper while the worker RSS is low, before heavy jobs inflate memory.
+  void startSandboxLauncher({ idleMs: 0 }).catch(() => false);
   startRetentionSweep(ociStorage);
   startEndedRecordSweep();
   // What a worker killed without a clean exit left in the temporary directory, which a restart does not clear (policy entry 244).

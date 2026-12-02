@@ -1,5 +1,6 @@
 import zlib from 'node:zlib';
-import { executeSandboxedBinary, rethrowSandboxUnavailable } from '../security/process-sandbox';
+import { rethrowSandboxUnavailable } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { CPU_POOL_TASK_TIMEOUT_MS } from '../workers/cpu-pool';
 import { resolveBinaryPath } from './pdf-postprocess/utils';
 
@@ -99,9 +100,10 @@ export async function deflateRawWithLibdeflate(data: Uint8Array, productLevel: n
   if (binary === null) throw new NativeDeflateError('libdeflate-gzip is not installed.');
   let member: Buffer;
   try {
-    const run = await executeSandboxedBinary(binary, [`-${level}`], {
+    const run = await launchSandboxedBinary(binary, [`-${level}`], {
       stdin: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
       maxBuffer: worstCaseOutputBytes(data.length),
+      expectedOutputBytes: data.length,
       timeoutMs: runtime.timeoutMs ?? CPU_POOL_TASK_TIMEOUT_MS,
       networkIsolated: true,
       // A filter on standard input and output: it touches no file.

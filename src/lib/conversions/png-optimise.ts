@@ -1,4 +1,5 @@
-import { executeSandboxedBinary, rethrowSandboxUnavailable, SandboxedBufferLimitError, SandboxedProcessError } from '../security/process-sandbox';
+import { rethrowSandboxUnavailable, SandboxedBufferLimitError, SandboxedProcessError } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import type { ConversionOptions, ConversionResult } from '../types';
 import { availableCpus } from '../workers/available-cpus';
 import { withCpuThreadBudget } from '../workers/cpu-thread-budget';
@@ -143,7 +144,7 @@ export async function optimisePng(png: Buffer, options: OptimiseOptions = {}): P
   try {
     const desiredThreads = Math.max(1, Math.min(OXIPNG_MAX_THREADS, availableCpus()));
     const result = await withCpuThreadBudget(desiredThreads, (threads) =>
-      executeSandboxedBinary(
+      launchSandboxedBinary(
         program,
         ['-q', ...argumentsOf(header), '--threads', String(threads), '--timeout', String(OXIPNG_SOFT_TIMEOUT_SECONDS), '--stdout', '-'],
         {
@@ -154,6 +155,7 @@ export async function optimisePng(png: Buffer, options: OptimiseOptions = {}): P
           // The program writes the input back when it finds nothing smaller: one byte more than the input is the most a good run writes.
           maxBuffer: png.length + 1,
           spoolStdout: true,
+          expectedOutputBytes: png.length,
           memoryLimitMb: Math.min(MEMORY_LIMIT_MAX_MB, MEMORY_BASE_MB + Math.ceil(raw / BYTES_PER_MB) * MEMORY_PER_RAW_MB),
           networkIsolated: true,
           signal: options.signal,

@@ -4,12 +4,12 @@ import path from 'node:path';
 import { readSandboxOutputAsync, SandboxOutputKindError } from '../security/sandbox-output';
 import { OcrEngineUnavailableError, SandboxUnavailableError } from '../types';
 import {
-  executeSandboxedBinary,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { Semaphore, type SemaphoreQueue } from '../workers/semaphore';
 import { availableCpus } from '../workers/available-cpus';
 import { parseTesseractBlocks, type OcrResult } from './ocr-pdf-combiner';
@@ -438,7 +438,7 @@ async function runCli(request: CliOcrRequest): Promise<OcrResult> {
     try {
       // The timeout starts when the process does, not while the request waits for a slot.
       await cliSemaphore.run(() =>
-        executeSandboxedBinary(request.cliPath, args, {
+        launchSandboxedBinary(request.cliPath, args, {
           workDir: jobDir,
           readDirs: [request.tessdataDir],
           stdin: request.image,
@@ -448,6 +448,7 @@ async function runCli(request: CliOcrRequest): Promise<OcrResult> {
           maxBuffer: maxOutputBytes,
           maxFileSize: maxOutputBytes,
           memoryLimitMb,
+          expectedOutputBytes: 0,
         })
       );
     } catch (err) {
@@ -493,7 +494,7 @@ export async function runOsdWithCli(request: CliOsdRequest): Promise<string | nu
   const args = ['--tessdata-dir', request.tessdataDir, 'stdin', 'stdout', '-l', 'osd', '--psm', '0'];
   try {
     const { stdout } = await cliSemaphore.run(() =>
-      executeSandboxedBinary(request.cliPath, args, {
+      launchSandboxedBinary(request.cliPath, args, {
         // It prints its report on standard output and writes no file.
         workDir: null,
         readDirs: [request.tessdataDir],
@@ -503,6 +504,7 @@ export async function runOsdWithCli(request: CliOsdRequest): Promise<string | nu
         timeoutMs: timeoutMs + OCR_CLI_TIMER_BACKSTOP_MS,
         maxBuffer: OCR_CLI_OSD_MAX_OUTPUT_BYTES,
         memoryLimitMb,
+        expectedOutputBytes: 4096,
       })
     );
     return stdout.toString('utf-8');

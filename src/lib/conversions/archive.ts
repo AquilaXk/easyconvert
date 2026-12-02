@@ -108,11 +108,11 @@ import {
 } from './archive-split';
 import {
   SandboxedBufferLimitError,
-  executeSandboxedBinary,
   resolveSandboxedCommand,
   rethrowSandboxUnavailable, execFileSyncConfined,
   getSanitizedEnvironment,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { compressWithNativeXz, decompressWithNativeXz } from './xz-native';
 import {
   SEVEN_ZIP_ASK_PASSWORD_SWITCH,
@@ -2432,12 +2432,13 @@ async function createNative7zArchive(plan: SevenZipPlan, p7z: string, signal: Ab
     }
     const outPath = path.join(workDir, 'native.7z');
     const run = (args: string[], cwd: string) =>
-      executeSandboxedBinary(p7z, args, {
+      launchSandboxedBinary(p7z, args, {
         cwd, workDir,
         timeoutMs: CPU_POOL_TASK_TIMEOUT_MS,
         maxBuffer: MAX_ENCRYPTION_LISTING_BYTES,
         networkIsolated: true,
         signal,
+        expectedOutputBytes: 0,
       });
     try {
       // Timestamps would record when the staging files were written.
@@ -3094,7 +3095,7 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
     // The run is asynchronous: a listing may take seconds, and the web process serves other requests meanwhile.
     let stdoutStr = '';
     try {
-      const out = await executeSandboxedBinary(p7z, ['l', '-slt', '-ba', archivePath], {
+      const out = await launchSandboxedBinary(p7z, ['l', '-slt', '-ba', archivePath], {
         cwd: workDir,
         workDir,
         networkIsolated: true,
@@ -3102,6 +3103,8 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
         stdin: sevenZipReadPasswordInput(password),
         maxBuffer: listingBufferLimit(ARCHIVE_SECURITY_LIMITS),
         signal,
+        expectedOutputBytes: 4096,
+        autoStart: false,
       });
       stdoutStr = out.stdout.toString('utf-8');
     } catch (err: any) {

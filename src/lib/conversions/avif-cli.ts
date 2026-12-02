@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
@@ -194,7 +193,13 @@ export const AVIFENC_PROBE_RETRY_MS = 60_000;
 
 async function probeVersion(avifenc: string, key: string, state: ProbeState, timeoutMs: number): Promise<boolean> {
   try {
-    const result = await executeSandboxedBinary(avifenc, ['--version'], { timeoutMs, maxBuffer: AVIFENC_PROBE_MAX_BYTES, networkIsolated: true, workDir: null });
+    const result = await launchSandboxedBinary(avifenc, ['--version'], {
+      timeoutMs,
+      maxBuffer: AVIFENC_PROBE_MAX_BYTES,
+      networkIsolated: true,
+      workDir: null,
+      expectedOutputBytes: 4096,
+    });
     const version = parseAvifencVersion(result.stdout.toString('utf-8'));
     state.verdict = version !== null && isAtLeast(version, AVIFENC_MIN_VERSION);
     if (!state.verdict) {

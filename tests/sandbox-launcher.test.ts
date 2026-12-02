@@ -384,6 +384,74 @@ describe('sandbox launcher', () => {
     expect(after.direct - before.direct).toBe(1);
   });
 
+  it('respects autoStart: false when stopped yet still offloads when a helper is already ready', async () => {
+    const readyState = sandboxLauncherState();
+    expect(readyState.ready).toBe(true);
+    const viaHelper = await launchSandboxedBinary(SH, shell('echo $PPID'), { networkIsolated: false, expectedOutputBytes: 0, autoStart: false });
+    expect(Number.parseInt(viaHelper.stdout.toString('utf8').trim(), 10)).toBe(readyState.pid);
+
+    stopSandboxLauncher();
+    expect(sandboxLauncherState().ready).toBe(false);
+    const direct = await launchSandboxedBinary(SH, shell('echo $PPID'), { networkIsolated: false, expectedOutputBytes: 0, autoStart: false });
+    expect(Number.parseInt(direct.stdout.toString('utf8').trim(), 10)).toBe(process.pid);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(sandboxLauncherState().ready).toBe(false);
+  });
+
+  it('offloads pdf->txt (pdftotext) and engine version probes through the ready helper instead of forking the worker', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { convertWithNativePoppler, resetNativeBinaryCache } = await import('../src/worker/engines');
+    const { installedEngineVersion, resetEngineVersionProbes } = await import('../src/worker/engine-registry');
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 200]);
+    const pdf = Buffer.from(await doc.save());
+
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-poppler-'));
+    const pdftotextShim = path.join(scratch, 'pdftotext');
+    const pdftoppmShim = path.join(scratch, 'pdftoppm');
+    const probePpidFile = path.join(scratch, 'probe.ppid');
+    fs.writeFileSync(pdftotextShim, '#!/bin/sh\nlast=""; for a in "$@"; do last="$a"; done\nprintf "%s" "$PPID" > "$last"\n', { mode: 0o755 });
+    fs.writeFileSync(pdftoppmShim, `#!/bin/sh\nprintf "%s" "$PPID" > '${probePpidFile}'\necho "pdftoppm version 24.02.0" >&2\n`, { mode: 0o755 });
+    const prevText = process.env.PDFTOTEXT_PATH;
+    const prevPpm = process.env.PDFTOPPM_PATH;
+    vi.stubEnv('SANDBOX_CONFINE_FILES', 'false');
+    process.env.PDFTOTEXT_PATH = pdftotextShim;
+    process.env.PDFTOPPM_PATH = pdftoppmShim;
+    resetNativeBinaryCache();
+    resetEngineVersionProbes();
+    try {
+      const beforeText = sandboxLauncherState();
+      expect(beforeText.pid).toBeGreaterThan(0);
+
+      const res = await convertWithNativePoppler(pdf, 'pdf', 'txt', { throwOnUnavailable: true }, 'cc-6800518.pdf');
+      expect(res).not.toBeNull();
+      const afterText = sandboxLauncherState();
+      expect(afterText.launched).toBe(beforeText.launched + 1);
+      expect(afterText.direct).toBe(beforeText.direct);
+      const textPpid = Number.parseInt(res!.buffer.toString('utf8').trim(), 10);
+      expect(textPpid).not.toBe(process.pid);
+      if (process.platform !== 'linux') expect(textPpid).toBe(beforeText.pid);
+
+      const version = await installedEngineVersion('poppler');
+      expect(version).toBe('24.02.0');
+      const afterProbe = sandboxLauncherState();
+      expect(afterProbe.launched).toBe(afterText.launched + 1);
+      expect(afterProbe.direct).toBe(afterText.direct);
+      const probePpid = Number.parseInt(fs.readFileSync(probePpidFile, 'utf8').trim(), 10);
+      expect(probePpid).not.toBe(process.pid);
+      if (process.platform !== 'linux') expect(probePpid).toBe(beforeText.pid);
+    } finally {
+      vi.unstubAllEnvs();
+      if (prevText === undefined) delete process.env.PDFTOTEXT_PATH;
+      else process.env.PDFTOTEXT_PATH = prevText;
+      if (prevPpm === undefined) delete process.env.PDFTOPPM_PATH;
+      else process.env.PDFTOPPM_PATH = prevPpm;
+      resetNativeBinaryCache();
+      resetEngineVersionProbes();
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   describe('a helper that ends without its input closing', () => {
     /** The helper on its own, with a program running through it that would run for 30 seconds. */
     async function startHelperWithProgram(marker: string): Promise<{ child: ChildProcess; exited: Promise<number | null> }> {

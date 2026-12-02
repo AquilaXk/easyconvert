@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { executeSandboxedBinary } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { ConversionFailedError } from '../types';
 import {
   DECODER_MAX_DIAGNOSTIC_BYTES,
@@ -97,7 +97,7 @@ export async function decodeWithOpenJpeg(input: Buffer, signal?: AbortSignal): P
   const maxOutputBytes = width * height * OUTPUT_BYTES_PER_PIXEL + OUTPUT_OVERHEAD_BYTES;
   return withDecoderJob(input, kind.file, async (jobDir) => {
     try {
-      await executeSandboxedBinary(opj, ['-i', kind.file, '-o', `${DECODER_OUTPUT_NAME}.png`, '-threads', OPJ_THREADS], {
+      await launchSandboxedBinary(opj, ['-i', kind.file, '-o', `${DECODER_OUTPUT_NAME}.png`, '-threads', OPJ_THREADS], {
         cwd: jobDir,
         workDir: jobDir,
         timeoutMs: DECODER_TIMEOUT_MS,
@@ -106,6 +106,7 @@ export async function decodeWithOpenJpeg(input: Buffer, signal?: AbortSignal): P
         memoryLimitMb: DECODER_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal,
+        expectedOutputBytes: 0,
       });
     } catch (err) {
       throw describeDecoderFailure(err, 'opj_decompress', OPJ_LABEL, DECODER_TIMEOUT_MS);

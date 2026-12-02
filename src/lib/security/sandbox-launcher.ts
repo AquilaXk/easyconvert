@@ -86,6 +86,8 @@ export type LaunchedExecutionOptions = Pick<
   stdin?: Buffer | null;
   /** About how many bytes the program prints; what the helper has to copy back. Defaults to a quarter of `maxBuffer`. */
   expectedOutputBytes?: number;
+  /** Whether a call may lazily start a helper when none is running (default true). Pass false to only use an already-ready helper. */
+  autoStart?: boolean;
 };
 
 export function sandboxLauncherEnabled(): boolean {
@@ -332,6 +334,24 @@ async function runWithFiles(host: LauncherHost, binary: string, args: string[], 
   }
 }
 
+function isSpawnEnomem(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOMEM';
+}
+
+async function runViaHelper(
+  host: LauncherHost,
+  binary: string,
+  args: string[],
+  options: LaunchedExecutionOptions,
+  files: boolean
+): Promise<SandboxedExecutionResult | null> {
+  launchedCount++;
+  const result = files ? await runWithFiles(host, binary, args, options) : await host.run(binary, args, options);
+  if (result !== null) return result;
+  launchedCount--;
+  return null;
+}
+
 /**
  * Like executeSandboxedBinary, started from the helper when one is ready and it pays. The result and the errors are the same.
  * Standard input is a Buffer or nothing. A run that collects its output through a spool (`spoolStdout`, where the host can bound
@@ -340,17 +360,30 @@ async function runWithFiles(host: LauncherHost, binary: string, args: string[], 
  */
 export async function launchSandboxedBinary(binary: string, args: string[], options: LaunchedExecutionOptions = {}): Promise<SandboxedExecutionResult> {
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
-  const { expectedOutputBytes = maxBuffer / DEFAULT_OUTPUT_SHARE, ...forwarded } = options;
+  const { expectedOutputBytes = maxBuffer / DEFAULT_OUTPUT_SHARE, autoStart = true, ...forwarded } = options;
   const current = slot.ready;
-  if (!current) void slot.start();
+  if (!current && autoStart) void slot.start();
   const files = canSpoolStdout(options);
   const rooms = (options.stdoutHeadroomBytes ?? 0) > 0 || (options.stdoutTailroomBytes ?? 0) > 0;
-  if (current && !options.signal?.aborted && sandboxLauncherEnabled() && (files || !rooms) && launchPays(process.memoryUsage.rss(), files ? 0 : expectedOutputBytes)) {
-    launchedCount++;
-    const result = files ? await runWithFiles(current, binary, args, forwarded) : await current.run(binary, args, forwarded);
+  const helperEligible = !options.signal?.aborted && sandboxLauncherEnabled() && (files || !rooms);
+  if (current && helperEligible && launchPays(process.memoryUsage.rss(), files ? 0 : expectedOutputBytes)) {
+    const result = await runViaHelper(current, binary, args, forwarded, files);
     if (result !== null) return result;
-    launchedCount--;
   }
   directCount++;
-  return executeSandboxedBinary(binary, args, forwarded);
+  try {
+    return await executeSandboxedBinary(binary, args, forwarded);
+  } catch (error) {
+    // A direct parent fork() can fail with ENOMEM on Linux overcommit_memory=0 even when RSS is modest
+    // (large virtual mappings) or expectedOutputBytes exceeded the speed break-even; offload to the small helper.
+    if (isSpawnEnomem(error) && helperEligible) {
+      let helper = slot.ready;
+      if (!helper && autoStart && (await slot.start())) helper = slot.ready;
+      if (helper && !options.signal?.aborted) {
+        const retried = await runViaHelper(helper, binary, args, forwarded, files);
+        if (retried !== null) return retried;
+      }
+    }
+    throw error;
+  }
 }

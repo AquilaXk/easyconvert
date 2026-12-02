@@ -11,13 +11,13 @@ import {
 } from '../types';
 import type { ConversionRefusalCode } from '../refusal-codes';
 import {
-  executeSandboxedBinary,
   execFileSyncConfined,
   getSanitizedEnvironment,
   resolveSandboxedCommand,
   SandboxedBufferLimitError,
   SandboxedProcessError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { LIST_ALTERNATE_STREAMS, SKIP_ALTERNATE_STREAMS, separateAlternateStreams, type ArchiveListing } from './archive-alternate-streams';
 import { damagedEntryMessage, diskImageMessage, multiVolumeMessage, nextVolumeName, unsupportedMethodMessage } from './archive-refusal-reasons';
 import {
@@ -1185,7 +1185,7 @@ function requestTarget(request: ContainedExtractionRequest): ListTarget {
 
 async function listArchive(request: ContainedExtractionRequest, target: ListTarget, exclude: string[]): Promise<ArchiveListing> {
   const { args, stdin } = listArgs(request, target, exclude);
-  const result = await executeSandboxedBinary(request.p7zBin, args, {
+  const result = await launchSandboxedBinary(request.p7zBin, args, {
     cwd: request.cwd,
     ...confinementOf(request),
     timeoutMs: request.timeoutMs,
@@ -1193,6 +1193,7 @@ async function listArchive(request: ContainedExtractionRequest, target: ListTarg
     networkIsolated: true,
     stdin,
     signal: request.signal,
+    expectedOutputBytes: 4096,
   });
   return readListing(request, result.stdout.toString('utf-8'), target.archivePath);
 }
@@ -1308,7 +1309,7 @@ export async function extractArchiveContained(request: ContainedExtractionReques
 
   try {
     const { args, stdin } = extractArgs(request, exclude);
-    await executeSandboxedBinary(request.p7zBin, args, {
+    await launchSandboxedBinary(request.p7zBin, args, {
       cwd: request.cwd,
       ...confinementOf(request),
       timeoutMs: request.timeoutMs,
@@ -1318,6 +1319,7 @@ export async function extractArchiveContained(request: ContainedExtractionReques
       networkIsolated: true,
       stdin,
       signal: request.signal,
+      expectedOutputBytes: 0,
     });
   } catch (err) {
     throw toArchiveFailure(err, request.label, 'extract', request.limits, Boolean(request.password), failureContext(request, listing));

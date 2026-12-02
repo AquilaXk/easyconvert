@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { CorruptStreamError, CpuTaskTimeoutError, DecompressionLimitError, UnsupportedArchiveMethodError, type ConversionOptions } from '../types';
 import {
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
   SandboxedProcessError,
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { CPU_POOL_TASK_TIMEOUT_MS } from '../workers/cpu-pool';
 import { stageTimeoutMs } from './job-time';
 import { resolveBinaryPath } from './pdf-postprocess/utils';
@@ -77,9 +77,10 @@ type NativeXzRun = { stdout: Buffer } | { failure: unknown };
 async function runNativeXz(job: NativeXzJob, stdin: Buffer, options: ConversionOptions, maxBuffer: number): Promise<NativeXzRun> {
   const timeoutMs = stageTimeoutMs(options, CPU_POOL_TASK_TIMEOUT_MS);
   try {
-    const run = await executeSandboxedBinary(job.xzBin, job.args, {
+    const run = await launchSandboxedBinary(job.xzBin, job.args, {
       stdin,
       maxBuffer,
+      expectedOutputBytes: stdin.length,
       timeoutMs,
       networkIsolated: true,
       // A filter on standard input and output: it touches no file.

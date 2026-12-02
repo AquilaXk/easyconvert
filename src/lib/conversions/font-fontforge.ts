@@ -9,9 +9,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs, type JobDeadlined } from './job-time';
 import { resolveBinaryPath } from './pdf-postprocess/utils';
@@ -133,7 +133,7 @@ export async function type1ToOpenType(font: Type1Font, options: FontForgeOptions
     const outputPath = path.join(sandboxDir, 'output.otf');
     fs.writeFileSync(inputPath, font.fontFile, { mode: 0o600 });
     try {
-      await executeSandboxedBinary(binary, [SCRIPT_LANGUAGE, '-c', SCRIPT, inputPath, outputPath], {
+      await launchSandboxedBinary(binary, [SCRIPT_LANGUAGE, '-c', SCRIPT, inputPath, outputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         // The scratch directory is also where the program puts anything it writes to a temporary file, as the other sandboxed programs do.
@@ -144,6 +144,8 @@ export async function type1ToOpenType(font: Type1Font, options: FontForgeOptions
         memoryLimitMb: PROGRAM_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: options.signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
     } catch (error) {
       throw toProgramError(error, timeoutMs);

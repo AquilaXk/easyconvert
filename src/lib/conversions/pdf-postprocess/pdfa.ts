@@ -15,9 +15,9 @@ import {
 import {
   libreOfficeSandboxPipeScope,
   rethrowSandboxUnavailable,
-  executeSandboxedBinary,
   SandboxedProcessError,
 } from '../../security/process-sandbox';
+import { launchSandboxedBinary } from '../../security/sandbox-launcher';
 import { pdfFromHeader } from '../../format-signatures';
 import { loadPdfLibDocument } from '../pdf-lib-load';
 import { resolveBinaryPath } from './utils';
@@ -202,13 +202,14 @@ async function runVerapdf(
     file,
   ];
   try {
-    const result = await executeSandboxedBinary(verapdf, args, {
+    const result = await launchSandboxedBinary(verapdf, args, {
       timeoutMs,
       maxBuffer: VERAPDF_MAX_REPORT_BYTES,
       cwd: path.dirname(file),
       workDir: path.dirname(file),
       env: verapdfEnvironment(path.dirname(file)),
       networkIsolated: true,
+      expectedOutputBytes: 4096,
       // No PID namespace of its own, like calibre (entry 203): the JVM reads /proc/self for its container and thread setup, and /proc (which the
       // sandbox cannot remount) shows the host's processes; on the CI runners veraPDF then answered with something other than its JSON report.
       // pid-init still hides the /proc entries of the other runs from it (entry 208).
@@ -309,7 +310,7 @@ export async function convertToPdfA(
     writeOfficeProfile(profileDir);
     try {
       const pipeScope = libreOfficeSandboxPipeScope(workDir);
-      await executeSandboxedBinary(
+      await launchSandboxedBinary(
         soffice,
         [
           '--headless',
@@ -334,6 +335,8 @@ export async function convertToPdfA(
           rlimits: { asBytes: 16 * 1024 * 1024 * 1024 },
           env: { HOME: workDir, SAL_USE_VCLPLUGIN: 'svp', ...pipeScope.env },
           networkIsolated: true,
+          expectedOutputBytes: 0,
+          autoStart: false,
         }
       );
     } catch (err: unknown) {

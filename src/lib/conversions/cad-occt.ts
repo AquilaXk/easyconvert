@@ -16,9 +16,9 @@ import {
   SandboxedTimeoutError,
   cleanupWorkerSandboxDir,
   createWorkerSandboxDir,
-  executeSandboxedBinary,
   rethrowSandboxUnavailable,
 } from '../../worker/sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { prepareIgesForKernel } from './cad-iges-preflight';
 import { MAX_OUTPUT_NAME_CHARS } from './cad-output-name';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
@@ -215,7 +215,7 @@ async function runKernel(job: KernelJob): Promise<{ model: Buffer; materials: Bu
     const materialsPath = path.join(sandboxDir, `${stem}.mtl`);
     fs.writeFileSync(inputPath, job.input, { mode: 0o600 });
     try {
-      await executeSandboxedBinary(binary, ['--from', job.from, '--to', job.to, '--unit', job.unit, inputPath, outputPath], {
+      await launchSandboxedBinary(binary, ['--from', job.from, '--to', job.to, '--unit', job.unit, inputPath, outputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         timeoutMs,
@@ -224,6 +224,8 @@ async function runKernel(job: KernelJob): Promise<{ model: Buffer; materials: Bu
         memoryLimitMb: PROGRAM_MEMORY_LIMIT_MB,
         networkIsolated: true,
         signal: job.options.signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
     } catch (error) {
       throw toProgramError(error, timeoutMs);
