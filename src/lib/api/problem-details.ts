@@ -64,6 +64,10 @@ const DEFAULT_PROBLEM_TYPES: Record<number, { type: string; title: string }> = {
     type: `${PROBLEM_TYPE_BASE}method-not-allowed`,
     title: 'Method Not Allowed',
   },
+  409: {
+    type: `${PROBLEM_TYPE_BASE}conflict`,
+    title: 'Conflict',
+  },
   413: {
     type: `${PROBLEM_TYPE_BASE}payload-too-large`,
     title: 'Payload Too Large',

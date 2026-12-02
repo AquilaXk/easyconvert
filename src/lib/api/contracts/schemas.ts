@@ -425,6 +425,7 @@ export const ConversionOptionsSchema = {
     },
     audio: {
       type: 'object',
+      additionalProperties: false,
       description: 'Structured audio encoding, downmixing, and channel options.',
       properties: {
         codec: {
@@ -501,6 +502,7 @@ export const ConversionOptionsSchema = {
     // Video options
     video: {
       type: 'object',
+      additionalProperties: false,
       description: 'Structured video encoding and filter graph options.',
       properties: {
         codec: {
@@ -520,6 +522,7 @@ export const ConversionOptionsSchema = {
           oneOf: [
             {
               type: 'object',
+              additionalProperties: false,
               required: ['mode', 'crf'],
               properties: {
                 mode: { const: 'crf' },
@@ -533,6 +536,7 @@ export const ConversionOptionsSchema = {
             },
             {
               type: 'object',
+              additionalProperties: false,
               required: ['mode', 'bitrateK'],
               properties: {
                 mode: { const: 'vbr' },
@@ -548,6 +552,7 @@ export const ConversionOptionsSchema = {
             },
             {
               type: 'object',
+              additionalProperties: false,
               required: ['mode', 'bitrateK'],
               properties: {
                 mode: { const: 'cbr' },
@@ -570,6 +575,7 @@ export const ConversionOptionsSchema = {
         },
         crop: {
           type: 'object',
+          additionalProperties: false,
           required: ['w', 'h', 'x', 'y'],
           properties: {
             w: { type: 'integer', minimum: 1, description: 'Cropped width in pixels.' },
@@ -591,6 +597,7 @@ export const ConversionOptionsSchema = {
         },
         scale: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             width: { type: 'integer', minimum: 1 },
             height: { type: 'integer', minimum: 1 },
@@ -602,6 +609,7 @@ export const ConversionOptionsSchema = {
     },
     trim: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         start: { oneOf: [{ type: 'string' }, { type: 'number', minimum: 0 }], description: 'Start time offset (`HH:MM:SS.mmm` timestamp string or non-negative seconds as string or number).' },
         end: { oneOf: [{ type: 'string' }, { type: 'number', minimum: 0 }], description: 'End time offset (`HH:MM:SS.mmm` timestamp string or non-negative seconds as string or number).' },
@@ -610,6 +618,7 @@ export const ConversionOptionsSchema = {
     },
     subtitles: {
       type: 'object',
+      additionalProperties: false,
       required: ['mode'],
       description:
         'Subtitle rendering and stream management options. Subtitles come from a stream of the input, chosen with `streamIndex`; an external subtitle file is not accepted, and `input` answers 400.',
@@ -634,6 +643,7 @@ export const ConversionOptionsSchema = {
     },
     thumbnail: {
       type: 'object',
+      additionalProperties: false,
       description: 'Video frame thumbnail extraction options, and the size, fit and page of a thumbnail task.',
       properties: {
         at: {
@@ -678,6 +688,7 @@ export const ConversionOptionsSchema = {
     },
     packaging: {
       type: 'object',
+      additionalProperties: false,
       required: ['format'],
       description: 'Adaptive bitrate (ABR) packaging options for HLS and MPEG-DASH.',
       properties: {
@@ -706,6 +717,7 @@ export const ConversionOptionsSchema = {
           maxItems: 10,
           items: {
             type: 'object',
+            additionalProperties: false,
             required: ['height', 'bitrateK'],
             properties: {
               height: { type: 'integer', minimum: 144, maximum: 4320, description: 'Rung vertical resolution in pixels.' },
@@ -806,7 +818,8 @@ export const ConversionOptionsSchema = {
     pdfStandard: {
       type: 'string',
       enum: ['pdfa', 'pdfa-1b', 'pdfa-2b', 'pdfa-3b'],
-      description: "PDF archival standard conformance level. The bare value 'pdfa' means pdfa-2b.",
+      description:
+        "PDF archival standard conformance level (set targetFormat to 'pdf', not 'pdfa'). Applies to Office and non-Office sources converted to PDF. The bare value 'pdfa' means pdfa-2b.",
     },
     pdfVersion: {
       type: 'string',
@@ -837,11 +850,13 @@ export const ConversionOptionsSchema = {
     },
     watermark: {
       type: 'object',
-      description: 'PDF text or image watermarking options.',
+      additionalProperties: false,
+      description: 'PDF text or image watermarking options. Applies only to PDF outputs and PDF watermark graph tasks (non-PDF inputs answer 422).',
       properties: PdfWatermarkOptionsSchema.properties,
     },
     protect: {
       type: 'object',
+      additionalProperties: false,
       description: 'PDF AES-256 encryption and permission restriction options.',
       properties: PdfProtectOptionsSchema.properties,
     },
@@ -849,7 +864,8 @@ export const ConversionOptionsSchema = {
     metadata: MetadataWriteOptionsSchema,
     pdfa: {
       type: 'object',
-      description: 'PDF/A archival conversion options.',
+      additionalProperties: false,
+      description: "PDF/A archival conversion options (set targetFormat to 'pdf', not 'pdfa').",
       properties: PdfAOptionsSchema.properties,
     },
     split: PdfSplitOptionsSchema,

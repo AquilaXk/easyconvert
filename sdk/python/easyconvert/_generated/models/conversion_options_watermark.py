@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import Any, Self, TypeVar
 
 from attrs import define as _attrs_define
-from attrs import field as _attrs_field
 
 from ..models.image_type_of_watermark import ImageTypeOfWatermark
 from ..models.layer_of_watermark import LayerOfWatermark
@@ -18,22 +17,23 @@ T = TypeVar("T", bound="ConversionOptionsWatermark")
 
 @_attrs_define
 class ConversionOptionsWatermark:
-    """PDF text or image watermarking options.
+    """PDF text or image watermarking options. Applies only to PDF outputs and PDF watermark graph tasks (non-PDF inputs
+    answer 422).
 
-    Attributes:
-        type_ (TypeOfWatermark | Unset):
-        text (str | Unset): Watermark text.
-        font_size (float | Unset): Font size in points.
-        font_color (str | Unset): Text colour as `#rgb`, `#rrggbb` or `rgb(r,g,b)`. Any other value is a 400.
-        font_family (str | Unset): Font family name.
-        image (str | Unset): Base64 image data or URI.
-        image_type (ImageTypeOfWatermark | Unset): Image format type.
-        opacity (float | Unset): Watermark opacity (0.0 - 1.0).
-        rotation (float | Unset): Rotation in degrees.
-        position (PositionOfWatermark | Unset): Position on page or tile across entire page.
-        pages (str | Unset): Page ranges to watermark (e.g. 1-3,5).
-        layer (LayerOfWatermark | Unset): Draw on top of or beneath page content.
-        scale (float | Unset): Scaling factor.
+        Attributes:
+            type_ (TypeOfWatermark | Unset):
+            text (str | Unset): Watermark text.
+            font_size (float | Unset): Font size in points.
+            font_color (str | Unset): Text colour as `#rgb`, `#rrggbb` or `rgb(r,g,b)`. Any other value is a 400.
+            font_family (str | Unset): Font family name.
+            image (str | Unset): Base64 image data or URI.
+            image_type (ImageTypeOfWatermark | Unset): Image format type.
+            opacity (float | Unset): Watermark opacity (0.0 - 1.0).
+            rotation (float | Unset): Rotation in degrees.
+            position (PositionOfWatermark | Unset): Position on page or tile across entire page.
+            pages (str | Unset): Page ranges to watermark (e.g. 1-3,5).
+            layer (LayerOfWatermark | Unset): Draw on top of or beneath page content.
+            scale (float | Unset): Scaling factor.
     """
 
     type_: TypeOfWatermark | Unset = UNSET
@@ -49,7 +49,6 @@ class ConversionOptionsWatermark:
     pages: str | Unset = UNSET
     layer: LayerOfWatermark | Unset = UNSET
     scale: float | Unset = UNSET
-    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         type_: str | Unset = UNSET
@@ -87,7 +86,7 @@ class ConversionOptionsWatermark:
         scale = self.scale
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+
         field_dict.update({})
         if type_ is not UNSET:
             field_dict["type"] = type_
@@ -183,21 +182,4 @@ class ConversionOptionsWatermark:
             scale=scale,
         )
 
-        conversion_options_watermark.additional_properties = d
         return conversion_options_watermark
-
-    @property
-    def additional_keys(self) -> list[str]:
-        return list(self.additional_properties.keys())
-
-    def __getitem__(self, key: str) -> Any:
-        return self.additional_properties[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self.additional_properties[key] = value
-
-    def __delitem__(self, key: str) -> None:
-        del self.additional_properties[key]
-
-    def __contains__(self, key: str) -> bool:
-        return key in self.additional_properties

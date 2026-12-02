@@ -546,6 +546,7 @@ Security
 495. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#495-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
 496. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#496-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
 497. [Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives](#497-allow-optionspdfstandard-pdfa-post-processing-on-non-office-sources-and-support-zip-packaged-oeb-source-archives)
+498. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#498-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
 
 ---
 
@@ -14651,3 +14652,23 @@ Security
   - Allowing plain ZIP for `.oeb` means arbitrary non-OEB plain ZIPs pass the initial magic-byte gate and are rejected inside `readZippedOebText` with `ConversionFailedError` when no `.opf` or HTML content exists.
 - **Verified by**: `tests/dispatch-error-mapping.test.ts`, `tests/sandbox-signal-exit.test.ts`, `tests/pdf-export-options.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
 - **Revisit when**: PDF/A post-processing gains a native non-Draw PDF/A writer or standalone `.opf` multi-file uploads are added to the API.
+
+---
+
+## 498. Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC
+
+- **Status**: Implemented (QA request from production deep-test P2-7 and P3-1 through P3-3), decided 2026-12-02 (extends entries 139, 270, and 447).
+- **Decision**:
+  1. **Public API and graph contract alignment (`src/lib/registry.ts`, `src/app/api/v1/convert/route.ts`, `src/app/api/v1/jobs/route.ts`, `src/app/api/convert/route.ts`, `src/lib/jobs/graph.ts`, `src/lib/api/contracts/schemas.ts`, `ocr-option-schemas.ts`, `named-task-schemas.ts`)**: Keep `FORMAT_REGISTRY` targets aligned with the reference app (no direct `-> pdfa` or raster `-> txt` pairs), append `unsupportedPairGuidance` explaining `targetFormat: "pdf"` + `options.pdfStandard`/`options.pdfa` for PDF/A and `ocrEnabled: true` / `ocr -> convert(txt)` for image OCR text, and document the PDF-only `watermark` contract in the OpenAPI schema.
+  2. **Strict sub-object schemas (`src/lib/api/contracts/schemas.ts`, `pdf-operation-schemas.ts`, `task-option-schemas.ts`, `validate.ts`)**: Add `additionalProperties: false` to `audio`, `video`, all three `video.rateControl` branches, `video.crop`, `video.scale`, `trim`, `subtitles`, `thumbnail`, `packaging`, `packaging.ladder.items`, `watermark`, `protect`, `protect.permissions`, `pdfa`, `capture`, `capture.viewport`, `capture.pdf`, and `metadata`. Deduplicate `additionalProperties` errors against `x-easyconvert-server-only` in `validate.ts` so `subtitles.input` reports only `server_only_option`. Regenerate TypeScript and Python SDK models via `npm run sdk:generate`.
+  3. **Unified HTTP 409 problem type (`src/lib/api/problem-details.ts`, `src/lib/error-inventory.ts`, `messages/en.json`, `messages/ko.json`)**: Map `409` in `DEFAULT_PROBLEM_TYPES` to `${PROBLEM_TYPE_BASE}conflict` (`title: 'Conflict'`) and register `conflict: 409` in `PROBLEM_TYPE_STATUSES` and both locale files so `DELETE /api/v1/jobs/:id` and other generic 409 responses never emit `type: "about:blank"`.
+  4. **ID3v2-prefixed FLAC detection (`src/lib/format-signatures.ts`, `src/lib/registry.ts`)**: Extend `id3v2Payload` to detect `fLaC` (`'flac'`) and window-split `fLaC` prefixes (`'flac-partial'`, accepted only for `.flac`) after a leading ID3v2 tag, sniff `audio/flac` via `sniffFlacContainer`, and allow `beyond-window` ID3v2 cover-art tags on `.flac` while continuing to refuse MP3 files renamed to `.flac`.
+- **Why**:
+  - Callers trying `targetFormat: "pdfa"`, raster `-> txt`, or non-PDF `watermark` lacked explicit API guidance.
+  - Missing `additionalProperties: false` on option sub-objects silently accepted misspelled nested option keys.
+  - Missing `409` in `DEFAULT_PROBLEM_TYPES` caused `DELETE /api/v1/jobs/:id` conflict responses to fall back to `about:blank`.
+  - Real-world FLAC files tagged with a leading ID3v2 header were misclassified as `audio/mpeg` and rejected by the spoof check even though `ffmpeg -f flac` decodes them cleanly.
+- **Trade-offs**:
+  - Clients sending undocumented keys inside structured option sub-objects now receive HTTP 422 instead of silent acceptance.
+- **Verified by**: `tests/spoof-check-variants.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/error-inventory.test.ts`, `tests/web-font-licenses.test.ts`, `tests/job-lifecycle-safety.test.ts`, `tests/job-pipeline-chaining-and-cancellation.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run guard:policy-decisions`.
+- **Revisit when**: Direct raster-to-text OCR endpoints or image watermarking are explicitly added to the product scope.

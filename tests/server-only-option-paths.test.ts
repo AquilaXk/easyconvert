@@ -248,6 +248,34 @@ describe('the options schema refuses every server-only key', () => {
   it('accepts an embedded subtitle stream chosen by streamIndex', () => {
     expect(validateOrProblem(ConversionOptionsSchema, { subtitles: { mode: 'burn', streamIndex: 1 } }).ok).toBe(true);
   });
+
+  it.each([
+    ['audio', { audio: { codec: 'mp3', bogus: 1 } }, 'audio.bogus'],
+    ['video', { video: { codec: 'h264', bogus: 1 } }, 'video.bogus'],
+    ['video.rateControl (crf)', { video: { rateControl: { mode: 'crf', crf: 23, bogus: 1 } } }, 'video.rateControl.bogus'],
+    ['video.rateControl (vbr)', { video: { rateControl: { mode: 'vbr', bitrateK: 1000, bogus: 1 } } }, 'video.rateControl.bogus'],
+    ['video.rateControl (cbr)', { video: { rateControl: { mode: 'cbr', bitrateK: 1000, bogus: 1 } } }, 'video.rateControl.bogus'],
+    ['video.crop', { video: { crop: { w: 100, h: 100, x: 0, y: 0, bogus: 1 } } }, 'video.crop.bogus'],
+    ['video.scale', { video: { scale: { width: 320, bogus: 1 } } }, 'video.scale.bogus'],
+    ['trim', { trim: { start: 0, bogus: 1 } }, 'trim.bogus'],
+    ['subtitles', { subtitles: { mode: 'burn', bogus: 1 } }, 'subtitles.bogus'],
+    ['thumbnail', { thumbnail: { width: 320, bogus: 1 } }, 'thumbnail.bogus'],
+    ['packaging', { packaging: { format: 'hls', bogus: 1 } }, 'packaging.bogus'],
+    ['packaging.ladder item', { packaging: { format: 'hls', ladder: [{ height: 720, bitrateK: 2000, bogus: 1 }] } }, 'packaging.ladder.0.bogus'],
+    ['watermark', { watermark: { type: 'text', text: 'DRAFT', bogus: 1 } }, 'watermark.bogus'],
+    ['protect', { protect: { userPassword: 'pw', bogus: 1 } }, 'protect.bogus'],
+    ['protect.permissions', { protect: { permissions: { print: 'full', bogus: 1 } } }, 'protect.permissions.bogus'],
+    ['pdfa', { pdfa: { conformance: 'pdfa-2b', bogus: 1 } }, 'pdfa.bogus'],
+    ['capture', { capture: { fullPage: true, bogus: 1 } }, 'capture.bogus'],
+    ['capture.viewport', { capture: { viewport: { width: 1280, bogus: 1 } } }, 'capture.viewport.bogus'],
+    ['capture.pdf', { capture: { pdf: { paper: 'A4', bogus: 1 } } }, 'capture.pdf.bogus'],
+    ['metadata', { metadata: { set: { Title: 'Doc' }, bogus: 1 } }, 'metadata.bogus'],
+  ])('refuses unknown property in %s sub-object with additionalProperties: false', (_label, payload, expectedParam) => {
+    const result = validateOrProblem(ConversionOptionsSchema, payload);
+    expect(result.ok).toBe(false);
+    expect(result.problem?.status).toBe(422);
+    expect(result.problem?.invalidParams?.some((p) => p.name === expectedParam)).toBe(true);
+  });
 });
 
 /**

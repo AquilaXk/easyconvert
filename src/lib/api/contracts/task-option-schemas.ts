@@ -5,11 +5,13 @@
 
 export const CaptureOptionsSchema = {
   type: 'object',
+  additionalProperties: false,
   description:
     'How a `capture-website` task loads and draws its page (the page is the `url` of the task). The browser reaches the network only through a gate that refuses every address that is not a public web address, for the page and for each redirect, frame, image, script and request it makes; a hop to a private, loopback or link-local address ends the task with a 422 (`capture_target_blocked`).',
   properties: {
     viewport: {
       type: 'object',
+      additionalProperties: false,
       description: 'The browser window of a PNG or JPEG capture.',
       properties: {
         width: { type: 'integer', minimum: 200, maximum: 3840, description: 'Window width in pixels (1280).' },
@@ -24,6 +26,7 @@ export const CaptureOptionsSchema = {
     timeoutMs: { type: 'integer', minimum: 1000, maximum: 120000, description: 'The time the page has to load and be drawn, in milliseconds (60000). A page that is not done in time ends the task with the code `timeout`.' },
     pdf: {
       type: 'object',
+      additionalProperties: false,
       description: 'PDF output.',
       properties: {
         paper: { type: 'string', enum: ['A3', 'A4', 'A5', 'Letter', 'Legal', 'Tabloid'], description: 'Page size (A4).' },
@@ -40,6 +43,7 @@ export const CaptureOptionsSchema = {
 
 export const MetadataWriteOptionsSchema = {
   type: 'object',
+  additionalProperties: false,
   required: ['set'],
   description:
     'Fields a `metadata.write` task writes into its input (a JPEG, a PNG or a PDF) without changing anything else in the file. The names are those of ExifTool and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`).',

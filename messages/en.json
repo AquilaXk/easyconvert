@@ -1779,6 +1779,7 @@
       "forbidden": "This action is not allowed for your account.",
       "not-found": "This item no longer exists.",
       "method-not-allowed": "This request cannot be sent this way.",
+      "conflict": "The current state of this resource does not allow this action.",
       "payload-too-large": "The file is larger than this request can take.",
       "length-required": "The upload did not report its size. Try again.",
       "unsupported-media-type": "This file type cannot be sent here.",

@@ -79,6 +79,7 @@ export const PdfOptimizeOptionsSchema = {
 export const PdfWatermarkOptionsSchema = {
   $id: 'https://easyconvert.local/schemas/pdf-watermark-options.json',
   type: 'object',
+  additionalProperties: false,
   properties: {
     type: { type: 'string', enum: ['text', 'image'] },
     text: { type: 'string', description: 'Watermark text.' },
@@ -125,12 +126,14 @@ export const MAX_PASSWORD_LIST_ITEMS = 32;
 export const PdfProtectOptionsSchema = {
   $id: 'https://easyconvert.local/schemas/pdf-protect-options.json',
   type: 'object',
+  additionalProperties: false,
   properties: {
     userPassword: { type: 'string', maxLength: MAX_PASSWORD_LENGTH, description: 'Password required to open the PDF.' },
     ownerPassword: { type: 'string', maxLength: MAX_PASSWORD_LENGTH, description: 'Master password required to modify permissions.' },
     keyLength: { type: 'integer', enum: [128, 256], description: 'Encryption key bit length (default 256).' },
     permissions: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         print: { type: 'string', enum: ['none', 'low', 'full'], description: 'Allowed printing quality.' },
         modify: { type: 'string', enum: ['none', 'assembly', 'annotate', 'form', 'all'], description: 'Allowed modifications.' },
@@ -144,6 +147,7 @@ export const PdfProtectOptionsSchema = {
 export const PdfAOptionsSchema = {
   $id: 'https://easyconvert.local/schemas/pdfa-options.json',
   type: 'object',
+  additionalProperties: false,
   properties: {
     conformance: { type: 'string', enum: ['pdfa-1b', 'pdfa-2b', 'pdfa-3b'], description: 'PDF/A conformance level. Defaults to pdfa-2b.' },
     recalculate: { type: 'boolean', description: 'Trigger recalculation during conversion.' },
