@@ -645,7 +645,7 @@ const SCHEMA_ENTRIES = [
   boolSetting(
     'SANDBOX_HIDE_PROC',
     'security',
-    'Set to `false` to start sandboxed programs without the Landlock ruleset that refuses them the /proc entries (command line, status) of the other runs (on by default; `pid-init --keep-proc`). The PID namespace stays. A single call can opt out with `sandboxOptions.hideProc: false`.',
+    'Set to `false` to start sandboxed programs without the Landlock ruleset that refuses them the /proc entries (command line, status) of the other runs (on by default; `pid-init --keep-proc`). With `STRICT_SANDBOX=true` the process does not start while this is `false` (as with `SANDBOX_CONFINE_FILES=false` and `SANDBOX_PID_NAMESPACE=false`). The PID namespace stays. A single call can opt out with `sandboxOptions.hideProc: false`.',
     true
   ),
   boolSetting(

@@ -686,13 +686,14 @@ describe('loadConfig', () => {
     expect(failures({ NODE_ENV: 'test', STRICT_SANDBOX: 'yes' })).toEqual([{ variable: 'STRICT_SANDBOX', rule: 'must be true or false' }]);
   });
 
-  it('refuses to start a strict sandbox with the switches that let a program run without the PID namespace or without the confinement of its files', () => {
+  it('refuses to start a strict sandbox with the switches that let a program run without the PID namespace, /proc hiding, or the confinement of its files', () => {
     const rule = (variable: string) => ({ variable, rule: expect.stringContaining('must not be false while STRICT_SANDBOX is true') });
     expect(failures({ NODE_ENV: 'development', STRICT_SANDBOX: 'true', SANDBOX_CONFINE_FILES: 'false' })).toEqual([rule('SANDBOX_CONFINE_FILES')]);
     expect(failures({ NODE_ENV: 'development', STRICT_SANDBOX: 'true', SANDBOX_PID_NAMESPACE: 'false' })).toEqual([rule('SANDBOX_PID_NAMESPACE')]);
-    // Each switch alone is the operator's choice outside the strict sandbox, and `true` is the default of both.
-    expect(failures({ NODE_ENV: 'development', SANDBOX_CONFINE_FILES: 'false', SANDBOX_PID_NAMESPACE: 'false' })).toEqual([]);
-    expect(failures({ NODE_ENV: 'development', STRICT_SANDBOX: 'true', SANDBOX_CONFINE_FILES: 'true', SANDBOX_PID_NAMESPACE: 'true' })).toEqual([]);
+    expect(failures({ NODE_ENV: 'development', STRICT_SANDBOX: 'true', SANDBOX_HIDE_PROC: 'false' })).toEqual([rule('SANDBOX_HIDE_PROC')]);
+    // Each switch alone is the operator's choice outside the strict sandbox, and `true` is the default of all three.
+    expect(failures({ NODE_ENV: 'development', SANDBOX_CONFINE_FILES: 'false', SANDBOX_PID_NAMESPACE: 'false', SANDBOX_HIDE_PROC: 'false' })).toEqual([]);
+    expect(failures({ NODE_ENV: 'development', STRICT_SANDBOX: 'true', SANDBOX_CONFINE_FILES: 'true', SANDBOX_PID_NAMESPACE: 'true', SANDBOX_HIDE_PROC: 'true' })).toEqual([]);
   });
 
   it('collects every failing variable into one error', () => {

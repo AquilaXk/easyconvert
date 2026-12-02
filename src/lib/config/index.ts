@@ -133,12 +133,12 @@ function orderedThresholdFailures(values: ReadonlyMap<string, ParsedValue>): Con
 }
 
 /**
- * A strict sandbox refuses a program it cannot confine, so a switch that lets programs run without the PID namespace or without the confinement
+ * A strict sandbox refuses a program it cannot confine, so a switch that lets programs run without the PID namespace, without /proc hiding, or without the confinement
  * of their files would either be ignored or reopen the fail-open that STRICT_SANDBOX is there to close: the process does not start.
  */
 function strictSandboxFailures(values: ReadonlyMap<string, ParsedValue>): ConfigFailure[] {
   if (values.get('STRICT_SANDBOX') !== true) return [];
-  return ['SANDBOX_CONFINE_FILES', 'SANDBOX_PID_NAMESPACE']
+  return ['SANDBOX_CONFINE_FILES', 'SANDBOX_PID_NAMESPACE', 'SANDBOX_HIDE_PROC']
     .filter((name) => values.get(name) === false)
     .map((name) => ({ variable: name, rule: 'must not be false while STRICT_SANDBOX is true: a strict sandbox does not run a program without it' }));
 }

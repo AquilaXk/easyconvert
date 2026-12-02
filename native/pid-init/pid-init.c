@@ -53,7 +53,9 @@
 // serves, the directories of the other jobs, the application's own files. The ruleset handles every file right of Landlock version 3
 // (Linux 6.2: executing, reading, listing, writing, truncating, making and removing entries, moving between directories), because a
 // ruleset that handled the reading and writing of file contents alone would leave the other files of the same user free to be created,
-// removed and truncated (truncate(2) is not an open for writing). An older kernel cannot confine the files that way: with `--require` the
+// removed and truncated (truncate(2) is not an open for writing). On Linux 6.12 and later (Landlock ABI v6), the ruleset also enables
+// LANDLOCK_SCOPE_SIGNAL and LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET so `--no-pid-namespace` runs cannot signal sibling processes and
+// keep-network runs cannot connect to abstract UNIX sockets outside their Landlock domain. An older kernel cannot confine the files that way: with `--require` the
 // program is not started (125, and `pid-init: cannot confine: <reason>` on the standard error), without it the program runs under the
 // /proc ruleset above, after a line that starts `pid-init: files not confined:`. `--check --confine` exits 0 when this host can make and
 // enforce that ruleset and 3 when it cannot. `--sockets <dir>` (repeatable) also lets the program make and remove sockets below <dir> (and remove the
@@ -119,6 +121,10 @@
 #define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
 /* Every file right of Landlock version 3 (bits 0 to 14: execute, write, read, list, remove, make, refer, truncate). */
 #define LANDLOCK_ACCESS_FS_ALL_V3 ((1ULL << 15) - 1)
+/* Landlock ABI v6 (Linux 6.12+) IPC scope flags (include/uapi/linux/landlock.h). */
+#define LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)
+#define LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
+#define LANDLOCK_SCOPE_ALL_V6 (LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL)
 /* What a confined program may do below a --write directory: every right but making a symbolic link. The host reads and writes what the program
    left there, and a link at an output path would make it open another file of the host; no engine of the worker makes a link in its job
    directory. Hard links stay (REFER), and the rights to read, write and make files are untouched. */
@@ -182,6 +188,11 @@ static int pinned_count = 0;
 
 struct landlock_ruleset_attr_v1 {
   uint64_t handled_access_fs;
+};
+struct landlock_ruleset_attr_v6 {
+  uint64_t handled_access_fs;
+  uint64_t handled_access_net;
+  uint64_t scoped;
 };
 struct landlock_path_beneath_attr_v1 {
   uint64_t allowed_access;
@@ -264,8 +275,13 @@ static int make_ruleset(const struct confinement *confine, int keep_proc) {
   }
   uint64_t everything = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_REFER;
   if (confine != NULL) everything = LANDLOCK_ACCESS_FS_ALL_V3;
-  struct landlock_ruleset_attr_v1 handled = {.handled_access_fs = everything};
-  int ruleset = (int)syscall(__NR_landlock_create_ruleset, &handled, sizeof handled, 0);
+  struct landlock_ruleset_attr_v6 handled = {
+    .handled_access_fs = everything,
+    .handled_access_net = 0,
+    .scoped = abi >= 6 ? LANDLOCK_SCOPE_ALL_V6 : 0,
+  };
+  size_t attr_size = abi >= 6 ? sizeof handled : sizeof(struct landlock_ruleset_attr_v1);
+  int ruleset = (int)syscall(__NR_landlock_create_ruleset, &handled, attr_size, 0);
   if (ruleset < 0) {
     hide_failure = "landlock_create_ruleset was refused";
     return -1;
