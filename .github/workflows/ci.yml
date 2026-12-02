@@ -295,17 +295,20 @@ jobs:
 
       # The planner leaves out the registry conformance gate (its own jobs) and the timing suites (nightly). The JSON report
       # holds the wall time of every file; the upload below keeps it, so the plan's duration table is refreshed from real CI
-      # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one run).
+      # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one run). Each shard
+      # also writes V8 LCOV coverage (`lcov-tests-<shard>.info`) for the `coverage` merge job.
       - name: Run unit and integration tests
         env:
           ORACLE_STRICT_MODE: "1"
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
           TEST_REPORT: ${{ runner.temp }}/test-report-${{ matrix.shard }}.json
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-tests-${{ matrix.shard }}
         run: |
           mapfile -t files < <(node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT")
           echo "shard $SHARD/$SHARD_COUNT: ${#files[@]} files"
-          npx --no-install vitest run "${files[@]}" --reporter=default --reporter=json --outputFile.json="$TEST_REPORT"
+          npx --no-install vitest run "${files[@]}" --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"
 
       - name: Upload the per-file durations
         if: always()
@@ -315,6 +318,14 @@ jobs:
           path: ${{ runner.temp }}/test-report-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload shard LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/coverage-tests-${{ matrix.shard }}/lcov-tests-${{ matrix.shard }}.info
+          if-no-files-found: error
+          retention-days: 7
 
   conformance:
     name: conformance (${{ matrix.part }}/${{ strategy.job-total }})
@@ -360,9 +371,13 @@ jobs:
       - name: Run the registry conformance gate
         env:
           ORACLE_STRICT_MODE: "1"
+          PART: ${{ matrix.part }}
           CONFORMANCE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
           CONFORMANCE_DURATIONS_OUT: ${{ runner.temp }}/conformance-part-${{ matrix.part }}.json
-        run: npx --no-install vitest run tests/registry-engine-conformance.test.ts
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-conformance-${{ matrix.part }}
+        run: |
+          npx --no-install vitest run tests/registry-engine-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"
 
       - name: Upload the recorded durations
         if: always()
@@ -372,6 +387,14 @@ jobs:
           path: ${{ runner.temp }}/conformance-part-${{ matrix.part }}.json
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload conformance part LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-conformance-${{ matrix.part }}
+          path: ${{ runner.temp }}/coverage-conformance-${{ matrix.part }}/lcov-conformance-${{ matrix.part }}.info
+          if-no-files-found: error
+          retention-days: 7
 
   # The checks that need both the tools and Redis and are not part of the shards.
   integration:
@@ -828,11 +851,57 @@ jobs:
   sharp-libvips:
     uses: ./.github/workflows/sharp-libvips.yml
 
+  # Merges the per-shard V8 LCOV reports from the 6 test shards and 4 conformance parts into one
+  # repository-relative `coverage/lcov.info` artifact with fail-closed shard count and path validation
+  # (docs/policy-decisions.md, entry 507). SonarCloud CI-based scanning attaches here once `SONAR_TOKEN`
+  # is configured and SonarCloud Automatic Analysis is disabled.
+  coverage:
+    needs: [changes, tests, conformance]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Download shard LCOV reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-shard-*
+          path: ${{ runner.temp }}/coverage-shards
+          merge-multiple: true
+
+      - name: Merge and validate LCOV coverage
+        shell: bash
+        run: |
+          node scripts/ci-merge-lcov.mjs \
+            --input-dir "$RUNNER_TEMP/coverage-shards" \
+            --expected 10 \
+            --out coverage/lcov.info \
+            --summary-json coverage/coverage-summary.json \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload merged LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-lcov
+          path: |
+            coverage/lcov.info
+            coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 14
+
   # The required check. The heavy jobs may be skipped only when `changes` found documentation-only edits; any
   # other skipped, cancelled or failed job fails the gate. Parity quality runs when a conversion family changed.
   verify:
     if: always()
-    needs: [changes, sharp-libvips, checks, tests, conformance, integration, container, parity-quality]
+    needs: [changes, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -846,11 +915,12 @@ jobs:
           TESTS_RESULT: ${{ needs.tests.result }}
           CONFORMANCE_RESULT: ${{ needs.conformance.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
           CONTAINER_RESULT: ${{ needs.container.result }}
           PARITY_QUALITY_RESULT: ${{ needs.parity-quality.result }}
         run: |
           echo "code changed: $CODE_CHANGED, conversion family changed: $BENCH_CHANGED"
-          echo "changes: $CHANGES_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
+          echo "changes: $CHANGES_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
           failed=0
           if [ "$CHANGES_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
           # The expected result of the heavy jobs follows from the filter's verdict alone.
@@ -859,7 +929,7 @@ jobs:
             false) expected=skipped ;;
             *) expected=none; failed=1 ;;
           esac
-          for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$CONFORMANCE_RESULT" "$INTEGRATION_RESULT"; do
+          for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$CONFORMANCE_RESULT" "$INTEGRATION_RESULT" "$COVERAGE_RESULT"; do
             if [ "$result" != "$expected" ]; then failed=1; fi
           done
           # Parity quality runs when the push or pull request changes a conversion family, and on nothing else.

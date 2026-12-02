@@ -26,5 +26,13 @@ export default defineConfig({
     setupFiles: ['tests/helpers/isolated-retention-ledger.ts'],
     include: ['tests/**/*.test.ts'],
     exclude: ['**/node_modules/**', '**/.worktrees/**', 'ab-base/**'],
+    coverage: {
+      provider: 'v8',
+      enabled: false,
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.d.ts'],
+      reporter: ['json', 'lcovonly', 'text-summary'],
+      reportsDirectory: './coverage',
+    },
   },
 });

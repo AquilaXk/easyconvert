@@ -166,9 +166,37 @@ describe('the pull request workflow', () => {
     for (const name of ['checks', 'integration']) expect(ci.jobs[name].needs, name).toBe('changes');
     // The suites that convert pictures also wait for the libvips build of the worker image.
     for (const name of ['tests', 'conformance']) expect(ci.jobs[name].needs, name).toEqual(['changes', 'sharp-libvips']);
-    for (const name of ['checks', 'tests', 'conformance', 'integration']) {
+    expect(ci.jobs.coverage.needs).toEqual(['changes', 'tests', 'conformance']);
+    for (const name of ['checks', 'tests', 'conformance', 'integration', 'coverage']) {
       expect(ci.jobs[name].if, name).toBe("needs.changes.outputs.code == 'true'");
     }
+  });
+
+  it('collects V8 LCOV coverage in every test shard and conformance part and merges all 10 shards in the coverage job', () => {
+    const testRun = stepRun(ci, 'tests', 'Run unit and integration tests');
+    expect(testRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
+    expect(testRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"');
+    const testUpload = ci.jobs.tests.steps.find((step) => step.name === 'Upload shard LCOV coverage');
+    expect(testUpload?.with?.name).toBe('coverage-shard-tests-${{ matrix.shard }}');
+    expect(testUpload?.with?.['if-no-files-found']).toBe('error');
+
+    const confRun = stepRun(ci, 'conformance', 'Run the registry conformance gate');
+    expect(confRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
+    expect(confRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"');
+    const confUpload = ci.jobs.conformance.steps.find((step) => step.name === 'Upload conformance part LCOV coverage');
+    expect(confUpload?.with?.name).toBe('coverage-shard-conformance-${{ matrix.part }}');
+    expect(confUpload?.with?.['if-no-files-found']).toBe('error');
+
+    const download = ci.jobs.coverage.steps.find((step) => step.name === 'Download shard LCOV reports');
+    expect(download?.with?.pattern).toBe('coverage-shard-*');
+    expect(download?.with?.['merge-multiple']).toBe(true);
+    const mergeRun = stepRun(ci, 'coverage', 'Merge and validate LCOV coverage');
+    expect(mergeRun).toContain('node scripts/ci-merge-lcov.mjs');
+    expect(mergeRun).toContain('--expected 10');
+    expect(mergeRun).toContain('--out coverage/lcov.info');
+    const mergedUpload = ci.jobs.coverage.steps.find((step) => step.name === 'Upload merged LCOV coverage');
+    expect(mergedUpload?.with?.name).toBe('coverage-lcov');
+    expect(mergedUpload?.with?.['if-no-files-found']).toBe('error');
   });
 
   it('makes verify wait for every other job', () => {
@@ -425,9 +453,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 32 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(35);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(32);
+  it('reads every job of every workflow file: 33 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(36);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(33);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -741,12 +769,12 @@ describe('the verify gate of ci.yml', () => {
   const bash = spawnSync('bash', ['--version'], { encoding: 'utf-8' });
   const script = stepRun(ci, 'verify', 'Require every job to pass, or to be skipped for a documentation-only change');
 
-  type JobName = 'changes' | 'sharp-libvips' | 'checks' | 'tests' | 'conformance' | 'integration' | 'container';
+  type JobName = 'changes' | 'sharp-libvips' | 'checks' | 'tests' | 'conformance' | 'integration' | 'coverage' | 'container';
   /** A pull request that changes no conversion family: the parity jobs are skipped (quality) or say there is nothing to measure (speed). */
   const NO_BENCH = { EVENT_NAME: 'pull_request', BENCH_CHANGED: 'false', HAS_AUTOMERGE_LABEL: 'false', PARITY_QUALITY_RESULT: 'skipped', PARITY_SPEED_RESULT: 'success' };
 
   function gate(code: string, results: Partial<Record<JobName, string>>, parity: Record<string, string> = NO_BENCH): number {
-    const all = { changes: 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', container: 'success', ...results };
+    const all = { changes: 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', coverage: 'success', container: 'success', ...results };
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf-8',
       env: {
@@ -759,13 +787,14 @@ describe('the verify gate of ci.yml', () => {
         TESTS_RESULT: all.tests,
         CONFORMANCE_RESULT: all.conformance,
         INTEGRATION_RESULT: all.integration,
+        COVERAGE_RESULT: all.coverage,
         CONTAINER_RESULT: all.container,
       },
     });
     return result.status ?? -1;
   }
 
-  const skippedHeavy = { checks: 'skipped', tests: 'skipped', conformance: 'skipped', integration: 'skipped' };
+  const skippedHeavy = { checks: 'skipped', tests: 'skipped', conformance: 'skipped', integration: 'skipped', coverage: 'skipped' };
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes when every job succeeded', () => {
     expect(gate('true', {})).toBe(0);
@@ -777,16 +806,18 @@ describe('the verify gate of ci.yml', () => {
 
   it.skipIf(skipUnless('bash', bash.status === 0))('fails when a heavy job was skipped although code changed', () => {
     expect(gate('true', { tests: 'skipped' })).toBe(1);
+    expect(gate('true', { coverage: 'skipped' })).toBe(1);
     expect(gate('true', skippedHeavy)).toBe(1);
   });
 
   it.skipIf(skipUnless('bash', bash.status === 0))('fails when a heavy job ran after a documentation-only verdict', () => {
     expect(gate('false', { ...skippedHeavy, conformance: 'success' })).toBe(1);
+    expect(gate('false', { ...skippedHeavy, coverage: 'success' })).toBe(1);
   });
 
   it.skipIf(skipUnless('bash', bash.status === 0))('fails on any failed or cancelled job', () => {
     for (const result of ['failure', 'cancelled']) {
-      for (const job of ['checks', 'tests', 'conformance', 'integration', 'container', 'changes', 'sharp-libvips'] as const) {
+      for (const job of ['checks', 'tests', 'conformance', 'integration', 'coverage', 'container', 'changes', 'sharp-libvips'] as const) {
         expect(gate('true', { [job]: result }), `${job} ${result}`).toBe(1);
       }
     }

@@ -232,6 +232,7 @@
   "tests/ci-conformance-parts.test.ts": 0.7,
   "tests/ci-docs-only-filter.test.ts": 1,
   "tests/ci-install-apt-tools.test.ts": 0.4,
+  "tests/ci-merge-lcov.test.ts": 0.4,
   "tests/ci-parity-base-gate.test.ts": 0,
   "tests/ci-parity-families.test.ts": 0.4,
   "tests/ci-parity-policy.test.ts": 0,

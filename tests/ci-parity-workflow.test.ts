@@ -338,6 +338,7 @@ describe('the verify gate with the quality job', () => {
         TESTS_RESULT: situation.code === 'false' ? 'skipped' : 'success',
         CONFORMANCE_RESULT: situation.code === 'false' ? 'skipped' : 'success',
         INTEGRATION_RESULT: situation.code === 'false' ? 'skipped' : 'success',
+        COVERAGE_RESULT: situation.code === 'false' ? 'skipped' : 'success',
         CONTAINER_RESULT: 'success',
         PARITY_QUALITY_RESULT: situation.quality,
       },
