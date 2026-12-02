@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '../conversions/engine-ids';
+import { QueueUnavailableError } from '../types';
 
 /**
  * Live queue-worker presence registry and Web execution mode helper.
@@ -252,8 +253,15 @@ export async function hasLiveQueueWorker(now: number = Date.now()): Promise<bool
     return false;
   }
   const minScore = now - workerStaleWindowMs();
-  const count = await redis.zcount(liveWorkersKey(), String(minScore), '+inf');
-  return Number(count) > 0;
+  try {
+    const count = await redis.zcount(liveWorkersKey(), String(minScore), '+inf');
+    return Number(count) > 0;
+  } catch (error: unknown) {
+    throw new QueueUnavailableError(
+      'worker-presence',
+      error instanceof Error ? error.message : 'Redis worker presence check failed'
+    );
+  }
 }
 
 export function resetLocalLiveWorkersForTests(): void {

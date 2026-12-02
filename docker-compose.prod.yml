@@ -489,6 +489,7 @@ services:
         test -n "$$ALERTMANAGER_WEBHOOK_URL" || { echo "ALERTMANAGER_WEBHOOK_URL is empty: refusing to start Alertmanager without a webhook receiver" >&2; exit 1; };
         printf '%s' "$$ALERTMANAGER_WEBHOOK_URL" > /tmp/webhook_url;
         egress_dev="$$(ip route show default | awk '{print $$5; exit}')";
+        test -n "$$egress_dev" || { echo "Could not resolve egress default route interface for Alertmanager" >&2; exit 1; };
         backend_ip="$$(ip -o -4 addr show scope global | awk -v eg="$$egress_dev" '$$2 != eg { sub(/\/.*/, "", $$4); print $$4; exit }')";
         test -n "$$backend_ip" || { echo "Could not resolve internal backend IP for Alertmanager" >&2; exit 1; };
         exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address="" --web.listen-address="127.0.0.1:9093" --web.listen-address="$${backend_ip}:9093"

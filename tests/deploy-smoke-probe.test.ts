@@ -17,12 +17,13 @@ vi.mock('@/lib/queue/concurrency-limit', async (importOriginal) => {
 import { GET as smokeProbe } from '../src/app/api/health/conversion/route';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { resetSmokeVerdict } from '../src/lib/health/smoke-conversion';
-import { JobTimeoutError } from '../src/lib/types';
+import { JobTimeoutError, QueueUnavailableError } from '../src/lib/types';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { anonymousUserId } from '../src/lib/auth/anonymous-identity';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { getAnonymousDailyLimit } from '../src/lib/plan-limits';
 import { acquireSyncSlot, syncSlotsInUse } from '../src/lib/queue/concurrency-limit';
+import { hasLiveQueueWorker } from '../src/lib/queue/worker-presence';
 import { getUnshareCapability } from '../src/lib/security/process-sandbox';
 import { MAGICK_BINARY } from './helpers/imagemagick';
 import { skipUnless } from './helpers/strict-skip';
@@ -256,6 +257,25 @@ describe('the deploy smoke conversion in WEB_EXECUTION_MODE=queue-only', () => {
     const res = await smokeProbe(smokeRequest());
     expect(res.status).toBe(503);
     expect(res.headers.get('retry-after')).toBe('5');
+    expect(dispatchConversion).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 Retry-After instead of 500 when Redis fails during hasLiveQueueWorker()', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const brokenRedis = {
+      zcount: vi.fn().mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:6379')),
+    } as unknown as Redis;
+    redisKeyStore.setRedisClient(brokenRedis);
+
+    await expect(hasLiveQueueWorker()).rejects.toBeInstanceOf(QueueUnavailableError);
+
+    const res = await smokeProbe(smokeRequest());
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('5');
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    const body = await res.text();
+    expect(body).not.toContain('127.0.0.1:6379');
     expect(dispatchConversion).not.toHaveBeenCalled();
   });
 });

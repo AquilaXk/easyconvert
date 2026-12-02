@@ -11,6 +11,7 @@ import {
   resolveSandboxedCommand,
   rethrowSandboxUnavailable,
   sandboxUnavailable,
+  strictSandboxEnabled,
   withoutProcHideNotice,
 } from '../security/process-sandbox';
 import { EngineUnavailableError } from '../types';
@@ -70,6 +71,22 @@ const IDLE_MS = 5000;
 const MAX_CRASH_RESTARTS = 1;
 /** Bytes kept from child stderr to detect pid-init confinement refusals without unbounded buffering. */
 const MAX_STDERR_BYTES = 2048;
+/** Exit status pid-init uses when it refuses to start the child (namespace, rlimit, or confinement failure). */
+const PID_INIT_REFUSED_STATUS = 125;
+const PID_INIT_STDERR_PREFIX = 'pid-init: ';
+
+function fetcherSandboxRefusal(code: number | null, stderr: Buffer, strictIsolation: boolean): string | null {
+  const confinement = confinementRefusal(code, stderr);
+  if (confinement !== null) return confinement;
+  if (!strictIsolation || code !== PID_INIT_REFUSED_STATUS) return null;
+  if (stderr.length < PID_INIT_STDERR_PREFIX.length || stderr.toString('utf-8', 0, PID_INIT_STDERR_PREFIX.length) !== PID_INIT_STDERR_PREFIX) {
+    return null;
+  }
+  const end = stderr.indexOf(0x0a);
+  const detail = stderr.toString('utf-8', PID_INIT_STDERR_PREFIX.length, end === -1 ? stderr.length : end).trim().slice(0, 200);
+  if (!detail) return null;
+  return `Strict sandbox: pid-init refused to start the image fetcher (${detail}).`;
+}
 
 export type ImageFetchChildEntry = {
   binary: string;
@@ -198,8 +215,10 @@ class FetcherChild {
   private endError: Error | null = null;
 
   constructor(entry: ImageFetchChildEntry) {
+    const strictIsolation = strictSandboxEnabled();
     const command = resolveSandboxedCommand(entry.binary, entry.args, {
       networkIsolated: false,
+      strictIsolation,
       sandboxOptions: { keepNetwork: true },
       workDir: null,
       readDirs: entry.readDirs,
@@ -226,7 +245,7 @@ class FetcherChild {
     });
     this.process.once('close', (code) => {
       const stderr = withoutProcHideNotice(this.stderr);
-      const refusal = confinementRefusal(code, stderr);
+      const refusal = fetcherSandboxRefusal(code, stderr, strictIsolation);
       this.end(refusal !== null ? sandboxUnavailable(refusal) : new ChildCrashed('the fetcher ended'));
     });
     this.process.once('error', () => this.end(new ChildCrashed('the fetcher could not be started')));

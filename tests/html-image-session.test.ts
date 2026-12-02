@@ -459,4 +459,83 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
     expect(err.message).toContain('landlock_restrict_self was refused');
     expect(session.childrenStarted).toBe(1);
   });
+
+  it.each([
+    [
+      'PID namespace creation failure',
+      'pid-init: cannot make a PID namespace: Operation not permitted\n',
+      'cannot make a PID namespace: Operation not permitted',
+    ],
+    [
+      'rlimit failure after /proc notice',
+      'pid-init: /proc not hidden: ignored\npid-init: cannot set the cpu limit: Operation not permitted\n',
+      'cannot set the cpu limit: Operation not permitted',
+    ],
+  ])(
+    'maps non-confinement pid-init exit 125 startup refusal (%s) to SandboxUnavailableError under STRICT_SANDBOX without restarting',
+    async (_label, stderrText, expectedDetail) => {
+      vi.stubEnv('STRICT_SANDBOX', 'true');
+      const processSandbox = await import('../src/lib/security/process-sandbox');
+      const spy = vi.spyOn(processSandbox, 'resolveSandboxedCommand').mockReturnValue({
+        binary: process.execPath,
+        args: ['-e', `process.stderr.write(${JSON.stringify(stderrText)}); process.exit(125);`],
+        wrapped: true,
+        levelsAboveProgram: 1,
+      });
+      const session = new ImageFetchSession();
+      let caught: unknown;
+      try {
+        await session.fetch(at('/a.png'));
+      } catch (error) {
+        caught = error;
+      } finally {
+        session.close();
+        spy.mockRestore();
+      }
+      expect(caught).toBeInstanceOf(SandboxUnavailableError);
+      expect(caught).not.toBeInstanceOf(ImageFetchRefusal);
+      const err = caught as SandboxUnavailableError;
+      expect(err.name).toBe('SandboxUnavailableError');
+      expect(err.message).toContain(expectedDetail);
+      expect(session.childrenStarted).toBe(1);
+    }
+  );
+
+  it('does not treat unrelated exit 125 stderr or non-strict pid-init namespace exits as SandboxUnavailableError', async () => {
+    const processSandbox = await import('../src/lib/security/process-sandbox');
+
+    vi.stubEnv('STRICT_SANDBOX', 'true');
+    const unrelatedSpy = vi.spyOn(processSandbox, 'resolveSandboxedCommand').mockReturnValue({
+      binary: process.execPath,
+      args: ['-e', 'process.stderr.write("unrelated tool crash\\n"); process.exit(125);'],
+      wrapped: true,
+      levelsAboveProgram: 1,
+    });
+    const strictSession = new ImageFetchSession();
+    try {
+      const err = await refusal(strictSession.fetch(at('/a.png')));
+      expect(err.message).toBe('the image could not be loaded');
+      expect(strictSession.childrenStarted).toBe(2);
+    } finally {
+      strictSession.close();
+      unrelatedSpy.mockRestore();
+    }
+
+    vi.stubEnv('STRICT_SANDBOX', 'false');
+    const nonStrictSpy = vi.spyOn(processSandbox, 'resolveSandboxedCommand').mockReturnValue({
+      binary: process.execPath,
+      args: ['-e', 'process.stderr.write("pid-init: cannot make a PID namespace: Operation not permitted\\n"); process.exit(125);'],
+      wrapped: true,
+      levelsAboveProgram: 1,
+    });
+    const nonStrictSession = new ImageFetchSession();
+    try {
+      const err = await refusal(nonStrictSession.fetch(at('/a.png')));
+      expect(err.message).toBe('the image could not be loaded');
+      expect(nonStrictSession.childrenStarted).toBe(2);
+    } finally {
+      nonStrictSession.close();
+      nonStrictSpy.mockRestore();
+    }
+  });
 });
