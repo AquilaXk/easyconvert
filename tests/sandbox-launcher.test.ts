@@ -398,7 +398,7 @@ describe('sandbox launcher', () => {
     expect(sandboxLauncherState().ready).toBe(false);
   });
 
-  it('offloads pdf->txt (pdftotext) and engine version probes through the ready helper instead of forking the worker', async () => {
+  it('offloads pdf->txt (pdftotext) through the ready helper while keeping one-time version probes direct until ENOMEM', async () => {
     const { PDFDocument } = await import('pdf-lib');
     const { convertWithNativePoppler, resetNativeBinaryCache } = await import('../src/worker/engines');
     const { installedEngineVersion, resetEngineVersionProbes } = await import('../src/worker/engine-registry');
@@ -435,11 +435,10 @@ describe('sandbox launcher', () => {
       const version = await installedEngineVersion('poppler');
       expect(version).toBe('24.02.0');
       const afterProbe = sandboxLauncherState();
-      expect(afterProbe.launched).toBe(afterText.launched + 1);
-      expect(afterProbe.direct).toBe(afterText.direct);
+      expect(afterProbe.launched).toBe(afterText.launched);
+      expect(afterProbe.direct).toBe(afterText.direct + 1);
       const probePpid = Number.parseInt(fs.readFileSync(probePpidFile, 'utf8').trim(), 10);
-      expect(probePpid).not.toBe(process.pid);
-      if (process.platform !== 'linux') expect(probePpid).toBe(beforeText.pid);
+      if (process.platform !== 'linux') expect(probePpid).toBe(process.pid);
     } finally {
       vi.unstubAllEnvs();
       if (prevText === undefined) delete process.env.PDFTOTEXT_PATH;

@@ -260,6 +260,7 @@ async function trace(binary: string, picture: StagedPicture, args: string[], opt
         networkIsolated: true,
         signal: options.signal,
         expectedOutputBytes: 0,
+        autoStart: false,
       });
     } catch (error) {
       throw toEngineError(error, sandboxDir, timeoutMs);

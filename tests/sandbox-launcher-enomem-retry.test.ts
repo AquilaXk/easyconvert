@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const directSpy = vi.hoisted(() => ({
@@ -95,4 +98,72 @@ describe('sandbox launcher ENOMEM fallback', () => {
       await startSandboxLauncher({ idleMs: 0 });
     }
   });
+
+  it('recovers preferDirect engine and AVIF version probes through the ready helper when direct fork throws ENOMEM', async () => {
+    const { installedEngineVersion, resetEngineVersionProbes } = await import('../src/worker/engine-registry');
+    const { resetNativeBinaryCache } = await import('../src/worker/engines');
+    const { findAvifenc } = await import('../src/lib/conversions/avif-cli');
+
+    const helperPid = sandboxLauncherState().pid;
+    expect(helperPid).toBeGreaterThan(0);
+
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-probe-enomem-'));
+    const pdftoppmShim = path.join(scratch, 'pdftoppm');
+    const avifencShim = path.join(scratch, 'avifenc');
+    const popplerPpidFile = path.join(scratch, 'poppler.ppid');
+    const avifPpidFile = path.join(scratch, 'avif.ppid');
+    fs.writeFileSync(pdftoppmShim, `#!/bin/sh\nprintf "%s" "$PPID" > '${popplerPpidFile}'\necho "pdftoppm version 24.02.0" >&2\n`, { mode: 0o755 });
+    fs.writeFileSync(avifencShim, `#!/bin/sh\nprintf "%s" "$PPID" > '${avifPpidFile}'\necho "Version: 1.4.2 (dav1d [dec], aom [enc])"\n`, { mode: 0o755 });
+
+    const rssSpy = vi.spyOn(process.memoryUsage, 'rss').mockReturnValue(1024 * 1024 * 1024);
+    const prevPpm = process.env.PDFTOPPM_PATH;
+    vi.stubEnv('SANDBOX_CONFINE_FILES', 'false');
+    process.env.PDFTOPPM_PATH = pdftoppmShim;
+    resetNativeBinaryCache();
+    resetEngineVersionProbes();
+
+    try {
+      // Without ENOMEM, preferDirect runs in the parent and does not increment launched.
+      directSpy.failWithEnomem = false;
+      directSpy.directCalls = 0;
+      const beforeDirect = sandboxLauncherState().launched;
+      const directRes = await launchSandboxedBinary('/bin/sh', ['-c', 'echo $PPID'], {
+        networkIsolated: false,
+        expectedOutputBytes: 0,
+        autoStart: false,
+        preferDirect: true,
+      });
+      expect(directSpy.directCalls).toBe(1);
+      expect(sandboxLauncherState().launched).toBe(beforeDirect);
+      expect(Number.parseInt(directRes.stdout.toString('utf8').trim(), 10)).toBe(process.pid);
+
+      // With ENOMEM on direct fork, both version probes retry via the pre-warmed helper and succeed.
+      directSpy.failWithEnomem = true;
+      directSpy.directCalls = 0;
+      const beforeEnomem = sandboxLauncherState().launched;
+
+      expect(await installedEngineVersion('poppler')).toBe('24.02.0');
+      expect(await findAvifenc({ ...process.env, AVIFENC_PATH: avifencShim })).toBe(avifencShim);
+
+      expect(directSpy.directCalls).toBe(2);
+      expect(sandboxLauncherState().launched).toBe(beforeEnomem + 2);
+      const popplerPpid = Number.parseInt(fs.readFileSync(popplerPpidFile, 'utf8').trim(), 10);
+      const avifPpid = Number.parseInt(fs.readFileSync(avifPpidFile, 'utf8').trim(), 10);
+      expect(popplerPpid).not.toBe(process.pid);
+      expect(avifPpid).not.toBe(process.pid);
+      if (process.platform !== 'linux') {
+        expect(popplerPpid).toBe(helperPid);
+        expect(avifPpid).toBe(helperPid);
+      }
+    } finally {
+      directSpy.failWithEnomem = false;
+      rssSpy.mockRestore();
+      vi.unstubAllEnvs();
+      if (prevPpm === undefined) delete process.env.PDFTOPPM_PATH;
+      else process.env.PDFTOPPM_PATH = prevPpm;
+      resetNativeBinaryCache();
+      resetEngineVersionProbes();
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

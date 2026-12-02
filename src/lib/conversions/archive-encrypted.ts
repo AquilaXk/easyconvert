@@ -254,6 +254,7 @@ export async function assertCreatedArchiveEncryptedAsync(
       stdin: sevenZipEncryptionCheckInput(),
       signal,
       expectedOutputBytes: 4096,
+      autoStart: false,
     });
     outcome = { listing: res.stdout.toString('utf-8') };
   } catch (err) {
@@ -442,6 +443,7 @@ export async function createEncryptedArchiveVia7zAsync(
       stdin: sevenZipCreatePasswordInput(password),
       signal,
       expectedOutputBytes: 0,
+      autoStart: false,
     });
     await assertCreatedArchiveEncryptedAsync(p7z, outPath, archiveType, stagingDir, workDir, signal);
     const content = await readSandboxOutputAsync(outPath);

@@ -2436,7 +2436,7 @@ async function createNative7zArchive(plan: SevenZipPlan, p7z: string, signal: Ab
         cwd, workDir,
         timeoutMs: CPU_POOL_TASK_TIMEOUT_MS,
         maxBuffer: MAX_ENCRYPTION_LISTING_BYTES,
-        networkIsolated: true, signal, expectedOutputBytes: 0,
+        networkIsolated: true, signal, expectedOutputBytes: 0, autoStart: false,
       });
     try {
       // Timestamps would record when the staging files were written.

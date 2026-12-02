@@ -40,13 +40,13 @@ runWithoutFileConfinement();
 
 /** What each run of a program in the sandbox was given, recorded on the way to the real sandbox: its limits are what the sandbox enforces. */
 const sandboxRuns = vi.hoisted(() => [] as Array<{ options: Record<string, unknown> }>);
-vi.mock('../src/worker/sandbox', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/worker/sandbox')>();
+vi.mock('../src/lib/security/sandbox-launcher', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/security/sandbox-launcher')>();
   return {
     ...actual,
-    executeSandboxedBinary: (...call: Parameters<typeof actual.executeSandboxedBinary>) => {
+    launchSandboxedBinary: (...call: Parameters<typeof actual.launchSandboxedBinary>) => {
       sandboxRuns.push({ options: { ...call[2] } });
-      return actual.executeSandboxedBinary(...call);
+      return actual.launchSandboxedBinary(...call);
     },
   };
 });

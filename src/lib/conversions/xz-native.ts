@@ -87,6 +87,7 @@ async function runNativeXz(job: NativeXzJob, stdin: Buffer, options: ConversionO
       workDir: null,
       signal: options.signal,
       rlimits: { asBytes: job.addressSpaceBytes, cpuSeconds: Math.ceil(timeoutMs / 1000) },
+      autoStart: false,
     });
     return { stdout: run.stdout };
   } catch (failure) {

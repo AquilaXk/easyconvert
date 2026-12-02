@@ -587,7 +587,7 @@ async function assertCreatedArchiveEncrypted(
       networkIsolated: true,
       stdin: sevenZipEncryptionCheckInput(),
       signal: limits.signal,
-      expectedOutputBytes: 4096,
+      expectedOutputBytes: 4096, autoStart: false,
     });
     outcome = { listing: result.stdout.toString('utf-8') };
   } catch (err) {
@@ -609,11 +609,11 @@ async function package7zArchive(params: Package7zArchiveParams): Promise<string 
     const tarPath = path.join(tempDir, 'archive.tar');
     await launchSandboxedBinary(p7zBin, ['a', '-y', '-ttar', tarPath, '.'], {
       cwd: extractDir, workDir: tempDir, timeoutMs: timeout, maxBuffer, networkIsolated: true,
-      signal: options?.signal, expectedOutputBytes: 0,
+      signal: options?.signal, expectedOutputBytes: 0, autoStart: false,
     });
     await launchSandboxedBinary(p7zBin, ['a', '-y', tarPlan.codecSwitch, ...levelArgs, tempOutputPath, tarPath], {
       cwd: tempDir, workDir: tempDir, timeoutMs: timeout, maxBuffer, networkIsolated: true,
-      signal: options?.signal, expectedOutputBytes: 0,
+      signal: options?.signal, expectedOutputBytes: 0, autoStart: false,
     });
     return tarPlan.outputFormat;
   }
@@ -644,7 +644,7 @@ async function package7zArchive(params: Package7zArchiveParams): Promise<string 
     networkIsolated: true,
     stdin: pwInput,
     signal: options?.signal,
-    expectedOutputBytes: 0,
+    expectedOutputBytes: 0, autoStart: false,
   });
   if (options?.password && (tgt === 'zip' || tgt === '7z')) {
     await assertCreatedArchiveEncrypted(p7zBin, tempOutputPath, tgt, {

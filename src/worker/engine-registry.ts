@@ -238,6 +238,8 @@ async function runVersionProbe(binary: string, probe: VersionProbe): Promise<str
       workDir: null,
       env: { HOME: probeDir, TMPDIR: probeDir, XDG_CACHE_HOME: probeDir, XDG_CONFIG_HOME: probeDir },
       expectedOutputBytes: 4096,
+      autoStart: false,
+      preferDirect: true,
     });
     output = `${result.stdout.toString('utf-8')}\n${result.stderr.toString('utf-8')}`;
   } catch (err) {

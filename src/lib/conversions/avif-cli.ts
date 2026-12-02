@@ -199,6 +199,8 @@ async function probeVersion(avifenc: string, key: string, state: ProbeState, tim
       networkIsolated: true,
       workDir: null,
       expectedOutputBytes: 4096,
+      autoStart: false,
+      preferDirect: true,
     });
     const version = parseAvifencVersion(result.stdout.toString('utf-8'));
     state.verdict = version !== null && isAtLeast(version, AVIFENC_MIN_VERSION);

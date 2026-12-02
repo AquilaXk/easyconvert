@@ -88,6 +88,8 @@ export type LaunchedExecutionOptions = Pick<
   expectedOutputBytes?: number;
   /** Whether a call may lazily start a helper when none is running (default true). Pass false to only use an already-ready helper. */
   autoStart?: boolean;
+  /** Whether a call runs directly first and uses the helper only after a direct-fork ENOMEM (default false). */
+  preferDirect?: boolean;
 };
 
 export function sandboxLauncherEnabled(): boolean {
@@ -360,13 +362,13 @@ async function runViaHelper(
  */
 export async function launchSandboxedBinary(binary: string, args: string[], options: LaunchedExecutionOptions = {}): Promise<SandboxedExecutionResult> {
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
-  const { expectedOutputBytes = maxBuffer / DEFAULT_OUTPUT_SHARE, autoStart = true, ...forwarded } = options;
+  const { expectedOutputBytes = maxBuffer / DEFAULT_OUTPUT_SHARE, autoStart = true, preferDirect = false, ...forwarded } = options;
   const current = slot.ready;
   if (!current && autoStart) void slot.start();
   const files = canSpoolStdout(options);
   const rooms = (options.stdoutHeadroomBytes ?? 0) > 0 || (options.stdoutTailroomBytes ?? 0) > 0;
   const helperEligible = !options.signal?.aborted && sandboxLauncherEnabled() && (files || !rooms);
-  if (current && helperEligible && launchPays(process.memoryUsage.rss(), files ? 0 : expectedOutputBytes)) {
+  if (!preferDirect && current && helperEligible && launchPays(process.memoryUsage.rss(), files ? 0 : expectedOutputBytes)) {
     const result = await runViaHelper(current, binary, args, forwarded, files);
     if (result !== null) return result;
   }

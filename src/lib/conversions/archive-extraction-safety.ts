@@ -1194,6 +1194,7 @@ async function listArchive(request: ContainedExtractionRequest, target: ListTarg
     stdin,
     signal: request.signal,
     expectedOutputBytes: 4096,
+    autoStart: false,
   });
   return readListing(request, result.stdout.toString('utf-8'), target.archivePath);
 }
@@ -1320,6 +1321,7 @@ export async function extractArchiveContained(request: ContainedExtractionReques
       stdin,
       signal: request.signal,
       expectedOutputBytes: 0,
+      autoStart: false,
     });
   } catch (err) {
     throw toArchiveFailure(err, request.label, 'extract', request.limits, Boolean(request.password), failureContext(request, listing));
