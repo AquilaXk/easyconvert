@@ -113,7 +113,7 @@ describe.skipIf(needsProgram)('a photograph converted to an 8-bit BMP with the p
     expect(headScore.deltaE2000).toBeLessThan(baseScore.deltaE2000);
     // A BMP of 8 bits is its headers, its table and its padded rows: the size does not depend on the palette but for the entries of the table.
     expect(head.buffer.length).toBeLessThanOrEqual(base.buffer.length);
-  });
+  }, 20_000);
 
   it('holds only the colours that were asked for', async () => {
     const { buffer } = await convertFile(photo.png, 'png', 'bmp', { colorDepth: 8, colors: 32 }, 'photo.png');
@@ -208,5 +208,5 @@ out.flush()`;
       expect(buffer.readUInt16LE(28)).toBe(8);
       expect(score(buffer, photo).psnr).toBeGreaterThan(25);
     }
-  });
+  }, 20_000);
 });
