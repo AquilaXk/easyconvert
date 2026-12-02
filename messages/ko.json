@@ -563,7 +563,7 @@
         "target": "대상 URL",
         "error": "전송 오류",
         "payload": "페이로드 JSON",
-        "copyLabel": "웹훅 페이로드 JSON 복사",
+        "copyLabel": "웹훅 JSON 페이로드 복사",
         "copied": "복사됨",
         "copy": "페이로드 복사",
         "copiedAnnouncement": "웹훅 페이로드 JSON을 복사했습니다",

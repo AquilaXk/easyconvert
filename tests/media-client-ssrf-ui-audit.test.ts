@@ -335,5 +335,18 @@ describe('P1-3 Web UI accessibility, Tab traversal, and Korean copy-voice audit'
     );
     expect(popoverDismiss).toContain("event.key === 'Escape'");
     expect(popoverDismiss).toContain('closeToTrigger()');
+
+    // Every horizontally scrollable <pre> block must be keyboard-focusable (WCAG 2.1.1 / scrollable-region-focusable).
+    const preBlocksWithoutTabIndex: string[] = [];
+    for (const file of componentFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const match of src.matchAll(/<pre\b[^>]*>/g)) {
+        const tag = match[0];
+        if (tag.includes('overflow-x-auto') && !/tabIndex\s*=\s*\{0\}/.test(tag)) {
+          preBlocksWithoutTabIndex.push(`${path.relative(ROOT, file)}: ${tag}`);
+        }
+      }
+    }
+    expect(preBlocksWithoutTabIndex).toEqual([]);
   });
 });

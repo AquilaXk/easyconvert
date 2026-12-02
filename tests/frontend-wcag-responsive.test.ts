@@ -318,6 +318,10 @@ describe('Frontend Registry Truth, Domain Workbench & WCAG 2.1 AA Verification',
     const dlqDialogs = select(dlqModal, 'dialog');
     expect(dlqDialogs).toHaveLength(1);
     expect(attrOf(dlqDialogs[0], 'aria-labelledby')).toBe('dlq-payload-dialog-title');
+    expect(attrOf(select(dlqModal, 'pre')[0], 'tabindex')).toBe('0');
+    const dlqCopyBtn = select(dlqModal, 'button').find((b) => visibleText(b).includes('Copy payload'));
+    expect(dlqCopyBtn).toBeDefined();
+    expect((attrOf(dlqCopyBtn!, 'aria-label') ?? '').toLowerCase()).toContain('copy payload');
     expect(phrasesMissing(visibleText(dlqModal), ['Webhook payload', 'Upstream gateway timeout', 'Replay now'])).toEqual([]);
   });
 
@@ -591,6 +595,7 @@ describe('Frontend Registry Truth, Domain Workbench & WCAG 2.1 AA Verification',
     expect(guideTabs.map((t) => attrOf(t, 'tabindex'))).toEqual(['0', '-1', '-1']);
     expect(select(guideDom, 'div', 'id', 'sdk-guide-tabpanel')).toHaveLength(1);
     expect(attrOf(select(guideDom, 'div', 'id', 'sdk-guide-tabpanel')[0], 'role')).toBe('tabpanel');
+    expect(attrOf(select(guideDom, 'pre')[0], 'tabindex')).toBe('0');
   });
 
   it('guards clipboard writes against missing APIs and rejected permissions before reporting success', async () => {
