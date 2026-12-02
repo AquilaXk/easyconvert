@@ -24,8 +24,10 @@ interface FfprobeReport {
 
 let tempDir = '';
 let sampleMp4 = '';
+let sampleMp4VideoOnly = '';
 let sampleWav = '';
 let sampleRefAudioPcm = '';
+let sampleWavRefAudioPcm = '';
 
 function requireMediaTools(): void {
   for (const bin of ['ffmpeg', 'ffprobe']) {
@@ -98,8 +100,10 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
     requireMediaTools();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-webcodecs-e2e-'));
     sampleMp4 = path.join(tempDir, 'sample-h264.mp4');
+    sampleMp4VideoOnly = path.join(tempDir, 'sample-h264-video-only.mp4');
     sampleWav = path.join(tempDir, 'sample.wav');
     sampleRefAudioPcm = path.join(tempDir, 'sample-ref.f32');
+    sampleWavRefAudioPcm = path.join(tempDir, 'sample-wav-ref.f32');
 
     execFileSync(
       'ffmpeg',
@@ -118,6 +122,17 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
       'ffmpeg',
       [
         '-v', 'error', '-y',
+        '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=30:duration=1',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '15',
+        '-an', sampleMp4VideoOnly,
+      ],
+      { encoding: 'utf-8' }
+    );
+
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v', 'error', '-y',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1',
         '-ac', '2', '-c:a', 'pcm_s16le', sampleWav,
       ],
@@ -125,6 +140,7 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
     );
 
     fs.writeFileSync(sampleRefAudioPcm, Buffer.from(decodeAudioFloat32(sampleMp4).buffer));
+    fs.writeFileSync(sampleWavRefAudioPcm, Buffer.from(decodeAudioFloat32(sampleWav).buffer));
   });
 
   test.afterAll(() => {
@@ -168,7 +184,7 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
     tracker.assertClean();
   });
 
-  test('converts H.264 + AAC MP4 to MP4 with VP9 (vp09 + vpcC) and decodes cleanly with ffmpeg', async ({ page }) => {
+  test('converts H.264 MP4 to MP4 with VP9 (vp09 + vpcC) in browser and decodes cleanly with ffmpeg', async ({ page }) => {
     const tracker = trackRuntimeErrors(page);
     let serverConvertCalls = 0;
     await page.route('**/api/convert**', async (route) => {
@@ -177,7 +193,7 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
     });
 
     await page.goto('/mp4-to-mp4');
-    await uploadFileAndStartConvert(page, sampleMp4, { targetFormat: 'mp4', videoCodec: 'vp9' });
+    await uploadFileAndStartConvert(page, sampleMp4VideoOnly, { targetFormat: 'mp4', videoCodec: 'vp9' });
     const { bytes } = await captureAnchorDownload(page, page.locator('a[download]').first());
     expect(serverConvertCalls, 'MP4->MP4 (VP9) must run via browser WebCodecs without /api/convert fallback').toBe(0);
 
@@ -193,7 +209,7 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
     tracker.assertClean();
   });
 
-  test('converts WAV to M4A with ftyp M4A, esds box, and AAC in MP4 reported by ffprobe', async ({ page }) => {
+  test('converts WAV to Ogg Opus in browser with OggS, OpusHead, ffprobe opus, and audio SNR >= 20 dB', async ({ page }) => {
     const tracker = trackRuntimeErrors(page);
     let serverConvertCalls = 0;
     await page.route('**/api/convert**', async (route) => {
@@ -201,10 +217,71 @@ test.describe('Real Chromium WebCodecs L1 media conversions', () => {
       await route.abort();
     });
 
-    await page.goto('/wav-to-m4a');
+    await page.goto('/wav-to-opus');
     await uploadFileAndStartConvert(page, sampleWav);
     const { bytes } = await captureAnchorDownload(page, page.locator('a[download]').first());
-    expect(serverConvertCalls, 'WAV->M4A must run via browser WebCodecs without /api/convert fallback').toBe(0);
+    expect(serverConvertCalls, 'WAV->OPUS must run via browser WebCodecs without /api/convert fallback').toBe(0);
+
+    expect(bytes.subarray(0, 4).toString('ascii')).toBe('OggS');
+    expect(hasFourCc(bytes, 'OpusHead')).toBe(true);
+
+    const outPath = path.join(tempDir, 'out.opus');
+    fs.writeFileSync(outPath, bytes);
+    const report = readFfprobe(outPath);
+    expect(report.streams?.some((s) => s.codec_type === 'audio' && s.codec_name === 'opus')).toBe(true);
+
+    const refRaw = fs.readFileSync(sampleWavRefAudioPcm);
+    const refFloat = new Float32Array(refRaw.buffer, refRaw.byteOffset, Math.floor(refRaw.byteLength / 4));
+    const outFloat = decodeAudioFloat32(outPath);
+    const snrDb = measureAudioSnrDb(refFloat, outFloat);
+    expect(snrDb).toBeGreaterThanOrEqual(20);
+    tracker.assertClean();
+  });
+
+  test('converts WAV to M4A with ftyp M4A, esds box, and AAC in MP4 (WebCodecs L1 when AAC encoder exists, else live L4 fallback)', async ({ page }) => {
+    const tracker = trackRuntimeErrors(page);
+    await page.goto('/wav-to-m4a');
+
+    // Open-source Linux Chromium has no platform AAC AudioEncoder (unlike macOS/Windows), so tier-router fails closed to L4.
+    const aacEncoderSupported = await page.evaluate(async () => {
+      if (typeof AudioEncoder === 'undefined' || typeof AudioEncoder.isConfigSupported !== 'function') return false;
+      try {
+        const res = await AudioEncoder.isConfigSupported({
+          codec: 'mp4a.40.2',
+          sampleRate: 44100,
+          numberOfChannels: 2,
+          bitrate: 128_000,
+        });
+        return Boolean(res.supported);
+      } catch {
+        return false;
+      }
+    });
+
+    let serverConvertCalls = 0;
+    const serverStatuses: number[] = [];
+    if (aacEncoderSupported) {
+      await page.route('**/api/convert**', async (route) => {
+        serverConvertCalls += 1;
+        await route.abort();
+      });
+    } else {
+      page.on('response', (res) => {
+        if (res.request().method() === 'POST' && res.url().endsWith('/api/convert')) {
+          serverConvertCalls += 1;
+          serverStatuses.push(res.status());
+        }
+      });
+    }
+
+    await uploadFileAndStartConvert(page, sampleWav);
+    const { bytes } = await captureAnchorDownload(page, page.locator('a[download]').first());
+    if (aacEncoderSupported) {
+      expect(serverConvertCalls, 'WAV->M4A must run via browser WebCodecs when AAC AudioEncoder is supported').toBe(0);
+    } else {
+      expect(serverConvertCalls, 'WAV->M4A must fall back cleanly to live POST /api/convert when browser lacks AAC AudioEncoder').toBe(1);
+      expect(serverStatuses).toEqual([200]);
+    }
 
     expect(bytes.subarray(4, 12).toString('ascii')).toBe('ftypM4A ');
     expect(hasFourCc(bytes, 'esds')).toBe(true);

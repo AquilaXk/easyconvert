@@ -21,13 +21,13 @@ describe('Real-browser Chromium WebCodecs L1 harness contract', () => {
     ).toEqual([{ name: 'chromium', channel: 'chromium' }]);
   });
 
-  it('covers MP4->WebM (SSIM/SNR), MP4->MP4 VP9, and WAV->M4A in e2e/webcodecs.spec.ts without server fallback', () => {
+  it('covers MP4->WebM (SSIM/SNR), MP4->MP4 VP9, WAV->Opus (SNR), and WAV->M4A in e2e/webcodecs.spec.ts', () => {
     const spec = readRepoFile('e2e/webcodecs.spec.ts');
     const visitedRoutes = Array.from(spec.matchAll(/page\.goto\('([^']+)'\)/g), (m) => m[1]);
-    expect(visitedRoutes).toEqual(['/mp4-to-webm', '/mp4-to-mp4', '/wav-to-m4a']);
+    expect(visitedRoutes).toEqual(['/mp4-to-webm', '/mp4-to-mp4', '/wav-to-opus', '/wav-to-m4a']);
 
     const zeroServerFallbackChecks = spec.match(/expect\(serverConvertCalls,[^\n]+\)\.toBe\(0\)/g) ?? [];
-    expect(zeroServerFallbackChecks).toHaveLength(3);
+    expect(zeroServerFallbackChecks).toHaveLength(4);
     expect(spec).toContain("**/api/convert**");
     expect(spec).toContain('route.abort()');
 
@@ -36,6 +36,8 @@ describe('Real-browser Chromium WebCodecs L1 harness contract', () => {
     expect(spec).toContain("videoCodec: 'vp9'");
     expect(spec).toContain("'vp09'");
     expect(spec).toContain("'vpcC'");
+    expect(spec).toContain("'OggS'");
+    expect(spec).toContain("'OpusHead'");
     expect(spec).toContain("'ftypM4A '");
     expect(spec).toContain("'esds'");
     expect(spec).toContain('ffprobe');
