@@ -157,6 +157,7 @@ describe('the update that carries the map to pdf.js', () => {
 describe('hostile composite fonts with a ToUnicode map', () => {
   /** The hostile fonts take up to 0.7 s on a fast core (a 64-font document); the guard stops a map built per font, not a slow runner. */
   const HOSTILE_GUARD = { guardMs: 20_000, expectedLocalMs: 700 };
+  const HOSTILE_TEST_TIMEOUT_MS = HOSTILE_GUARD.guardMs + 5_000;
   const FONTS = 64;
   const readable = (pdf: Buffer) => withFontProgramToUnicode(pdf, assertPdfStreamsWithinLimits(pdf));
   const timed = <T>(read: () => T): { value: T; ms: number } => {
@@ -180,7 +181,7 @@ describe('hostile composite fonts with a ToUnicode map', () => {
     const text = await textOf(compositeFontPdf({ cids: SENTENCE_GLYPHS, toUnicode: wide }));
     expectWithinHangGuard('hostile composite font', performance.now() - started, HOSTILE_GUARD);
     expect(text).toBe('Qaçade déjà vu, 42 hélas!');
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('reads 100,000 bfranges that each span the whole code space within the bound, as one table of marks', () => {
     const ranges = '<0000> <FFFF> <0020>\n'.repeat(100_000);
@@ -188,14 +189,14 @@ describe('hostile composite fonts with a ToUnicode map', () => {
     const { value, ms } = timed(() => readable(pdf));
     expect(value).toBe(pdf);
     expectWithinHangGuard('hostile composite font', ms, HOSTILE_GUARD);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('gives a map to at most the fonts whose entries fit the 262,144 of the document, however many fonts name a 65,535-glyph program', () => {
     const pdf = sharedProgramPdf(FONTS, repeatedRecordsFont(0xfffe, true), (index) => `${toUnicodeCMap([[7, 'a']])}\n% font ${index}`);
     const { value, ms } = timed(() => readable(pdf));
     expect(mapsIn(pdf, value)).toBe(4);
     expectWithinHangGuard('hostile composite font', ms, HOSTILE_GUARD);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('gives fonts that share their program and their map one stream', () => {
     const pdf = sharedProgramPdf(FONTS, FONT_PROGRAM, toUnicodeCMap([[7, 'a']]));
@@ -213,7 +214,7 @@ describe('hostile composite fonts with a ToUnicode map', () => {
     expect(value.length - pdf.length).toBeLessThan(10 * 1024 * 1024);
     // 32 MiB of maps are read once: about 2 s on a CI runner, where a pass per copy would take minutes.
     expectWithinHangGuard('hostile composite font', ms, HOSTILE_GUARD);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('scans a map of 5 MiB of unterminated blocks once, within the bound', () => {
     const hostile = `begincmap\n${'beginbfchar '.repeat(400_000)}`;
@@ -221,5 +222,5 @@ describe('hostile composite fonts with a ToUnicode map', () => {
     const { value, ms } = timed(() => readable(pdf));
     expect(mapsIn(pdf, value)).toBe(FONTS);
     expectWithinHangGuard('hostile composite font', ms, HOSTILE_GUARD);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 });

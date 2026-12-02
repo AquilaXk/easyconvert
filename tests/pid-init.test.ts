@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { supportsLandlockSignalScope } from './helpers/landlock-abi';
 import { isProcessRunning, processesWithArgument, uniqueSleepInterval, waitUntilNoProcessWithArgument } from './helpers/process-state';
 import { skipUnless } from './helpers/strict-skip';
 
@@ -187,8 +188,13 @@ describe.skipIf(compilerMissing || namespacesMissing)('pid-init', () => {
     });
 
     it('hides them without a PID namespace too (--no-pid-namespace), and runs the program in place', () => {
+      expect(report(['--no-pid-namespace', '--keep-proc'])).toEqual({
+        status: 0,
+        lines: [`read /proc/${target()}/cmdline`, `read /proc/${target()}/status`, 'wrote oom_score_adj', 'own status', 'meminfo', 'sysctl', 'own tasks', 'can signal'],
+      });
+      const expectedSignal = supportsLandlockSignalScope() ? 'cannot signal' : 'can signal';
       const hidden = report(['--no-pid-namespace']);
-      expect(hidden.lines).toEqual([`denied /proc/${target()}/cmdline`, `denied /proc/${target()}/status`, 'denied oom_score_adj', 'own status', 'meminfo', 'sysctl', 'own tasks', 'can signal']);
+      expect(hidden.lines).toEqual([`denied /proc/${target()}/cmdline`, `denied /proc/${target()}/status`, 'denied oom_score_adj', 'own status', 'meminfo', 'sysctl', 'own tasks', expectedSignal]);
       // In place: no PID 1 stands between, so the parent of the program is the `unshare` it was started through, in the namespace of the caller.
       const parent = inNamespace(['sh', '-c', 'echo "$PPID"'], undefined, ['--no-pid-namespace']);
       expect(Number(parent.stdout.trim())).toBeGreaterThan(1);

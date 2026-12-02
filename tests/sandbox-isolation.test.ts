@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { promisify } from 'node:util';
 import { executeSandboxedBinary, getUnshareCapability, memoryWatchPid } from '../src/lib/security/process-sandbox';
+import { supportsLandlockSignalScope } from './helpers/landlock-abi';
 import { isProcessRunning } from './helpers/process-state';
 import { skipUnless } from './helpers/strict-skip';
 
@@ -231,14 +232,32 @@ describe.skipIf(skipUnless('unprivileged user, network and PID namespaces (unsha
       }
 
       it(
-        'control: a run that opts out of the PID namespace finds the sibling and can signal it',
+        'control: a run that opts out of the PID namespace and the Landlock ruleset finds the sibling and can signal it',
+        async () => {
+          const siblingPid = await startSibling();
+          const run = await executeSandboxedBinary(process.execPath, ['-e', SIBLING_SCRIPT, String(siblingPid)], {
+            timeoutMs: CHILD_TIMEOUT_MS,
+            sandboxOptions: { pidNamespace: false, hideProc: false },
+          });
+          expect(JSON.parse(run.stdout.toString('utf-8'))).toEqual({ probe: 'delivered', term: 'delivered' });
+        },
+        TEST_TIMEOUT_MS
+      );
+
+      it(
+        'a run without a PID namespace still cannot signal the sibling on Landlock ABI v6 kernels',
         async () => {
           const siblingPid = await startSibling();
           const run = await executeSandboxedBinary(process.execPath, ['-e', SIBLING_SCRIPT, String(siblingPid)], {
             timeoutMs: CHILD_TIMEOUT_MS,
             sandboxOptions: { pidNamespace: false },
           });
-          expect(JSON.parse(run.stdout.toString('utf-8'))).toEqual({ probe: 'delivered', term: 'delivered' });
+          if (supportsLandlockSignalScope()) {
+            expect(JSON.parse(run.stdout.toString('utf-8'))).toEqual({ probe: 'EPERM', term: 'EPERM' });
+            expect(isAlive(siblingPid)).toBe(true);
+          } else {
+            expect(JSON.parse(run.stdout.toString('utf-8'))).toEqual({ probe: 'delivered', term: 'delivered' });
+          }
         },
         TEST_TIMEOUT_MS
       );
