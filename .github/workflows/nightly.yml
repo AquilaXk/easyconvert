@@ -106,6 +106,9 @@ jobs:
           REGISTRY_CONFORMANCE_MEDIA: "1"
         run: npx --no-install vitest run tests/registry-engine-conformance.test.ts -t "audio and video sources routed through the media transcoder"
 
+      - name: Run security guard mutation tests
+        run: npx --no-install tsx scripts/run-mutation-check.ts
+
   # Output quality against reference encoders, gated on bench/baseline.json.
   bench:
     needs: sharp-libvips

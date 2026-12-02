@@ -25,7 +25,9 @@ vi.mock('../src/lib/security/process-sandbox', async (importOriginal) => {
 });
 
 import {
+  ENOMEM_RETRY_DELAYS_MS,
   launchSandboxedBinary,
+  retryTransientSpawnEnomem,
   sandboxLauncherState,
   startSandboxLauncher,
   stopSandboxLauncher,
@@ -163,6 +165,213 @@ describe('sandbox launcher ENOMEM fallback', () => {
       else process.env.PDFTOPPM_PATH = prevPpm;
       resetNativeBinaryCache();
       resetEngineVersionProbes();
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('retries transient helper ENOMEM with bounded backoff and fails closed on exhaustion, non-ENOMEM, abort, or tight timeout', async () => {
+    expect(ENOMEM_RETRY_DELAYS_MS).toEqual([150, 350, 700]);
+    const makeEnomem = (): NodeJS.ErrnoException => Object.assign(new Error('spawn ENOMEM'), { code: 'ENOMEM' });
+
+    // 1. Recovers after two transient ENOMEM errors with shrinking remaining timeout.
+    const seenTimeouts: number[] = [];
+    let calls = 0;
+    const recovered = await retryTransientSpawnEnomem(
+      async (remainingTimeoutMs) => {
+        seenTimeouts.push(remainingTimeoutMs);
+        calls++;
+        if (calls < 3) throw makeEnomem();
+        return 'ok';
+      },
+      { timeoutMs: 2_000, delaysMs: [5, 10, 20] }
+    );
+    expect(recovered).toBe('ok');
+    expect(calls).toBe(3);
+    expect(seenTimeouts[0]).toBe(2_000);
+    expect(seenTimeouts[2]).toBeLessThanOrEqual(2_000);
+
+    // 2. Fails closed once retries are exhausted.
+    let exhaustedCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          exhaustedCalls++;
+          throw makeEnomem();
+        },
+        { timeoutMs: 2_000, delaysMs: [2, 4] }
+      )
+    ).rejects.toMatchObject({ code: 'ENOMEM', message: 'spawn ENOMEM' });
+    expect(exhaustedCalls).toBe(3);
+
+    // 3. Does not retry non-ENOMEM errors.
+    let nonEnomemCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          nonEnomemCalls++;
+          throw Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
+        },
+        { timeoutMs: 2_000, delaysMs: [5, 10] }
+      )
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(nonEnomemCalls).toBe(1);
+
+    // 4. Aborts immediately during backoff when AbortSignal fires.
+    const ac = new AbortController();
+    const abortReason = new Error('job cancelled');
+    setTimeout(() => ac.abort(abortReason), 10);
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          throw makeEnomem();
+        },
+        { timeoutMs: 5_000, delaysMs: [500], signal: ac.signal }
+      )
+    ).rejects.toBe(abortReason);
+
+    // 5. Fails closed without sleeping when remaining timeout budget cannot cover the delay.
+    let tightCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          tightCalls++;
+          throw makeEnomem();
+        },
+        { timeoutMs: 10, delaysMs: [50] }
+      )
+    ).rejects.toMatchObject({ code: 'ENOMEM' });
+    expect(tightCalls).toBe(1);
+
+    // 6. Fails closed when beforeRetry reports no helper is available.
+    let unavailableCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          unavailableCalls++;
+          throw makeEnomem();
+        },
+        { timeoutMs: 2_000, delaysMs: [2], beforeRetry: async () => false }
+      )
+    ).rejects.toMatchObject({ code: 'ENOMEM' });
+    expect(unavailableCalls).toBe(1);
+
+    // 7. Fails closed without launching a doomed attempt when beforeRetry consumes the remaining timeout budget.
+    let slowBeforeRetryCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          slowBeforeRetryCalls++;
+          throw makeEnomem();
+        },
+        {
+          timeoutMs: 30,
+          delaysMs: [5],
+          beforeRetry: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 45));
+            return true;
+          },
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ENOMEM' });
+    expect(slowBeforeRetryCalls).toBe(1);
+
+    // 8. Aborts immediately if AbortSignal fires while beforeRetry is waiting.
+    const abortDuringBeforeRetry = new AbortController();
+    const beforeRetryReason = new Error('cancelled during restart');
+    let abortBeforeRetryCalls = 0;
+    await expect(
+      retryTransientSpawnEnomem(
+        async () => {
+          abortBeforeRetryCalls++;
+          throw makeEnomem();
+        },
+        {
+          timeoutMs: 2_000,
+          delaysMs: [2],
+          signal: abortDuringBeforeRetry.signal,
+          beforeRetry: async () => {
+            abortDuringBeforeRetry.abort(beforeRetryReason);
+            return true;
+          },
+        }
+      )
+    ).rejects.toBe(beforeRetryReason);
+    expect(abortBeforeRetryCalls).toBe(1);
+  });
+
+  it('retries helper-routed launchSandboxedBinary through real protocol frames on transient ENOMEM without inflating launchedCount', async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-helper-enomem-'));
+    const distDir = path.join(scratch, 'dist');
+    const helperPath = path.join(distDir, 'sandbox-launcher-child.js');
+    fs.mkdirSync(distDir, { recursive: true });
+    // Minimal protocol helper that returns ENOMEM twice per key and then succeeds, or always ENOMEM for "exhaust".
+    const helperCode = `
+      const counts = new Map();
+      function writeFrame(header, payload) {
+        const json = Buffer.from(JSON.stringify(header), 'utf8');
+        const body = payload || Buffer.alloc(0);
+        const prefix = Buffer.allocUnsafe(8 + json.length);
+        prefix.writeUInt32BE(json.length, 0);
+        prefix.writeUInt32BE(body.length, 4);
+        json.copy(prefix, 8);
+        process.stdout.write(prefix);
+        if (body.length > 0) process.stdout.write(body);
+      }
+      let buf = Buffer.alloc(0);
+      process.stdin.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 8) {
+          const hLen = buf.readUInt32BE(0);
+          const pLen = buf.readUInt32BE(4);
+          if (buf.length < 8 + hLen + pLen) break;
+          const req = JSON.parse(buf.subarray(8, 8 + hLen).toString('utf8'));
+          buf = buf.subarray(8 + hLen + pLen);
+          if (req.type !== 'run') continue;
+          const key = req.args[0] || 'default';
+          const n = (counts.get(key) || 0) + 1;
+          counts.set(key, n);
+          if (key === 'exhaust' || n < 3) {
+            writeFrame({ type: 'error', id: req.id, error: { kind: 'other', message: 'spawn ENOMEM', errorCode: 'ENOMEM' } });
+          } else {
+            const out = Buffer.from('ok:' + key + ':' + n, 'utf8');
+            writeFrame({ type: 'result', id: req.id, exitCode: 0, durationMs: 1, sandboxed: false, sandboxType: 'host', stdoutBytes: out.length }, out);
+          }
+        }
+      });
+      process.stdin.on('end', () => process.exit(0));
+      writeFrame({ type: 'ready' });
+    `;
+    fs.writeFileSync(helperPath, helperCode);
+    const future = new Date(Date.now() + 60_000);
+    fs.utimesSync(helperPath, future, future);
+
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(scratch);
+    const rssSpy = vi.spyOn(process.memoryUsage, 'rss').mockReturnValue(1024 * 1024 * 1024);
+    vi.resetModules();
+    let freshLauncher: typeof import('../src/lib/security/sandbox-launcher') | undefined;
+    try {
+      freshLauncher = await import('../src/lib/security/sandbox-launcher');
+      expect(await freshLauncher.startSandboxLauncher({ idleMs: 0 })).toBe(true);
+      const before = freshLauncher.sandboxLauncherState().launched;
+      const res = await freshLauncher.launchSandboxedBinary('/bin/echo', ['recover'], {
+        networkIsolated: false,
+        expectedOutputBytes: 0,
+      });
+      expect(res.stdout.toString('utf8')).toBe('ok:recover:3');
+      // Retries belong to a single helper-routed launch and must not inflate launchedCount by attempt count.
+      expect(freshLauncher.sandboxLauncherState().launched).toBe(before + 1);
+
+      await expect(
+        freshLauncher.launchSandboxedBinary('/bin/echo', ['exhaust'], {
+          networkIsolated: false,
+          expectedOutputBytes: 0,
+        })
+      ).rejects.toMatchObject({ code: 'ENOMEM', message: 'spawn ENOMEM' });
+    } finally {
+      freshLauncher?.stopSandboxLauncher();
+      cwdSpy.mockRestore();
+      rssSpy.mockRestore();
+      vi.resetModules();
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }, 30_000);

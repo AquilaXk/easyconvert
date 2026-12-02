@@ -529,6 +529,25 @@ describe('sandbox launcher', () => {
       expect(entry?.args).not.toContain(stale);
     });
 
+    it('prefers a fresh compiled dist bundle over the source beside the module so helper RSS stays minimal', () => {
+      const cwd = path.join(scratch, 'with-fresh-dist');
+      const fresh = place(`with-fresh-dist/dist/${CHILD}.js`, new Date(Date.now() + 60_000));
+      const entry = resolveLauncherChildEntry(SECURITY_DIR, cwd);
+      expect(entry?.args.at(-1)).toBe(fresh);
+      expect(bootstrapped(entry, path.join(SECURITY_DIR, `${CHILD}.ts`))).toBe(false);
+    });
+
+    it('skips a stale compiled bundle beside the module when a fresh dist bundle exists under cwd', () => {
+      const moduleDir = path.join(scratch, 'stale-beside-module');
+      const cwd = path.join(scratch, 'stale-beside-cwd');
+      place(`stale-beside-module/${CHILD}.ts`, new Date());
+      place(`stale-beside-module/${CHILD}.js`, new Date(2020, 0, 1));
+      const fresh = place(`stale-beside-cwd/dist/${CHILD}.js`, new Date(Date.now() + 60_000));
+      const entry = resolveLauncherChildEntry(moduleDir, cwd);
+      expect(entry?.args.at(-1)).toBe(fresh);
+      expect(bootstrapped(entry, path.join(moduleDir, `${CHILD}.ts`))).toBe(false);
+    });
+
     it('runs the build next to the module, or under dist, when there is no source beside it', () => {
       const moduleDir = path.join(scratch, 'bundle');
       const beside = place(`bundle/${CHILD}.js`, new Date());

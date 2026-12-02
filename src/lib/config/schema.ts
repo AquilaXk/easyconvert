@@ -1147,6 +1147,12 @@ const SCHEMA_ENTRIES = [
     INT32_MAX,
     'floor(CPUs / helper count), capped at 6'
   ),
+  computedIntLimit(
+    'EASYCONVERT_PDF_PAGE_CONCURRENCY',
+    'Upper bound on concurrent Poppler page-render processes per conversion request, capped at the built-in page render ceiling (8). Multi-worker corpus pools set it to floor(CPUs / workers) so sibling job servers do not oversubscribe CPU and RAM.',
+    INT32_MAX,
+    'min(available CPUs, 8)'
+  ),
   intLimit('JOB_DEADLINE_BASE_MS_FREE', `${deadlineBase('free')} Must not exceed JOB_DEADLINE_MAX_MS_FREE.`, JOB_DEADLINE_CEILING_MS, 60_000),
   intLimit('JOB_DEADLINE_BASE_MS_PAID', `${deadlineBase('paid')} Must not exceed JOB_DEADLINE_MAX_MS_PAID.`, JOB_DEADLINE_CEILING_MS, 120_000),
   intLimit('JOB_DEADLINE_MAX_MS_FREE', deadlineMax('free'), JOB_DEADLINE_CEILING_MS, PLAN_PROCESSING_MINUTES.free * 60_000),

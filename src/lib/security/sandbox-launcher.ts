@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { olderThanSource } from '../workers/compiled-worker';
 import { HelperHost, HelperSlot } from './helper-process';
 import {
   canSpoolStdout,
@@ -118,31 +119,24 @@ function sourceEntry(source: string, heap: string, searchFrom: readonly string[]
   return { binary: process.execPath, args: [heap, '-e', `require(${JSON.stringify(tsxApi)}).register(); require(${JSON.stringify(source)});`] };
 }
 
-const modifiedAt = (file: string): number => fs.statSync(file).mtimeMs;
-
 /**
  * How to start the helper, or null when it cannot be:
- *  1. the source beside this module, through tsx: whoever runs the source (development, tests) gets the helper of the
- *     source, never a build under `dist/` that may be older;
- *  2. the bundled file next to this module or under `dist/` of the working directory, unless the working directory also
- *     holds a newer source;
- *  3. the source under `src/` of the working directory, through tsx.
+ *  1. the bundled file next to this module or under `dist/` of the working directory, unless a source entry exists
+ *     and `olderThanSource` reports the bundle is stale against its entry or bundled imports;
+ *  2. the source beside this module or under `src/` of the working directory, through tsx.
  */
 export function resolveLauncherChildEntry(moduleDir: string, cwd: string): ChildEntry | null {
   const heap = `--max-old-space-size=${CHILD_HEAP_MB}`;
   const searchFrom = [cwd, moduleDir, __dirname];
-  const beside = path.join(moduleDir, `${CHILD_FILE}.ts`);
-  if (fs.existsSync(beside)) {
-    const entry = sourceEntry(beside, heap, searchFrom);
-    if (entry) return entry;
-  }
-  const cwdSource = path.join(cwd, 'src', 'lib', 'security', `${CHILD_FILE}.ts`);
-  const sourceTime = fs.existsSync(cwdSource) ? modifiedAt(cwdSource) : 0;
+  const source = [path.join(moduleDir, `${CHILD_FILE}.ts`), path.join(cwd, 'src', 'lib', 'security', `${CHILD_FILE}.ts`)].find((candidate) =>
+    fs.existsSync(candidate)
+  );
+  const tsxEntry = source ? sourceEntry(source, heap, searchFrom) : null;
   const compiled = [path.join(moduleDir, `${CHILD_FILE}.js`), path.join(cwd, 'dist', `${CHILD_FILE}.js`)].find(
-    (candidate) => fs.existsSync(candidate) && modifiedAt(candidate) >= sourceTime
+    (candidate) => fs.existsSync(candidate) && !(tsxEntry && olderThanSource(candidate, source))
   );
   if (compiled) return { binary: process.execPath, args: [heap, compiled] };
-  return fs.existsSync(cwdSource) ? sourceEntry(cwdSource, heap, searchFrom) : null;
+  return tsxEntry;
 }
 
 function resolveChildEntry(): ChildEntry | null {
@@ -337,22 +331,99 @@ async function runWithFiles(host: LauncherHost, binary: string, args: string[], 
   }
 }
 
+/** Backoff steps (ms) when a launcher helper spawn hits transient Linux overcommit ENOMEM during concurrent jobs. */
+export const ENOMEM_RETRY_DELAYS_MS: readonly number[] = [150, 350, 700];
+
 function isSpawnEnomem(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOMEM';
 }
 
-async function runViaHelper(
-  host: LauncherHost,
+function waitForEnomemRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason || new Error('The operation was aborted'));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason || new Error('The operation was aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    timer.unref?.();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Retries a helper spawn on transient `ENOMEM` with bounded backoff while honoring `signal` and `timeoutMs`.
+ * Fails closed with the last `ENOMEM` error once delays or remaining timeout budget are exhausted.
+ */
+export async function retryTransientSpawnEnomem<T>(
+  attemptRun: (remainingTimeoutMs: number, attempt: number) => Promise<T>,
+  options: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    delaysMs?: readonly number[];
+    beforeRetry?: () => Promise<boolean>;
+  } = {}
+): Promise<T> {
+  const startedAt = Date.now();
+  const baseTimeoutMs = options.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
+  const delays = options.delaysMs ?? ENOMEM_RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt++) {
+    const remainingMs = Math.max(1, baseTimeoutMs - (Date.now() - startedAt));
+    try {
+      return await attemptRun(attempt === 0 ? baseTimeoutMs : remainingMs, attempt);
+    } catch (error) {
+      if (!isSpawnEnomem(error) || attempt >= delays.length || options.signal?.aborted) {
+        throw error;
+      }
+      const delayMs = delays[attempt];
+      if (baseTimeoutMs - (Date.now() - startedAt) - delayMs <= 0) {
+        throw error;
+      }
+      await waitForEnomemRetry(delayMs, options.signal);
+      if (options.signal?.aborted) throw options.signal.reason || new Error('The operation was aborted');
+      if (options.beforeRetry && !(await options.beforeRetry())) {
+        throw error;
+      }
+      if (options.signal?.aborted) throw options.signal.reason || new Error('The operation was aborted');
+      if (baseTimeoutMs - (Date.now() - startedAt) <= 0) {
+        throw error;
+      }
+    }
+  }
+}
+
+async function runViaHelperWithRetry(
+  initialHost: LauncherHost,
   binary: string,
   args: string[],
   options: LaunchedExecutionOptions,
-  files: boolean
+  files: boolean,
+  autoStart: boolean
 ): Promise<SandboxedExecutionResult | null> {
+  let host: LauncherHost = initialHost;
   launchedCount++;
-  const result = files ? await runWithFiles(host, binary, args, options) : await host.run(binary, args, options);
-  if (result !== null) return result;
-  launchedCount--;
-  return null;
+  const result = await retryTransientSpawnEnomem(
+    (remainingTimeoutMs, attempt) => {
+      const attemptOptions = attempt === 0 ? options : { ...options, timeoutMs: remainingTimeoutMs };
+      return files ? runWithFiles(host, binary, args, attemptOptions) : host.run(binary, args, attemptOptions);
+    },
+    {
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+      beforeRetry: async () => {
+        let next = slot.ready;
+        if (!next && autoStart && (await slot.start())) next = slot.ready;
+        if (!next) return false;
+        host = next;
+        return true;
+      },
+    }
+  );
+  if (result === null) launchedCount--;
+  return result;
 }
 
 /**
@@ -387,7 +458,7 @@ export async function launchSandboxedBinary(binary: string, args: string[], opti
   const rooms = (options.stdoutHeadroomBytes ?? 0) > 0 || (options.stdoutTailroomBytes ?? 0) > 0;
   const helperEligible = !options.signal?.aborted && sandboxLauncherEnabled() && (files || !rooms);
   if (!preferDirect && current && helperEligible && launchPays(process.memoryUsage.rss(), files ? 0 : expectedOutputBytes)) {
-    const result = await runViaHelper(current, binary, args, forwarded, files);
+    const result = await runViaHelperWithRetry(current, binary, args, forwarded, files, autoStart);
     if (result !== null) return result;
   }
   directCount++;
@@ -400,7 +471,7 @@ export async function launchSandboxedBinary(binary: string, args: string[], opti
       let helper = slot.ready;
       if (!helper && autoStart && (await slot.start())) helper = slot.ready;
       if (helper && !options.signal?.aborted) {
-        const retried = await runViaHelper(helper, binary, args, forwarded, files);
+        const retried = await runViaHelperWithRetry(helper, binary, args, forwarded, files, autoStart);
         if (retried !== null) return retried;
       }
     }

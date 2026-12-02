@@ -204,4 +204,78 @@ print(json.dumps({"tus": tus["storageKey"], "reads": s.reads, "arc": arc["format
       ok: true,
     });
   }, 60_000);
+
+  it('lists and cancels jobs, rotates webhook secrets, and handles wait_for_job timeout/terminal states and 429 errors', async () => {
+    const lifecycleScript = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import httpx2
+from easyconvert import EasyConvertApiError, EasyConvertClient
+
+def handler(req: httpx2.Request) -> httpx2.Response:
+    if req.method == "GET" and req.url.path == "/api/v1/jobs":
+        assert req.url.params.get("status") == "waiting,active"
+        assert req.url.params.get("limit") == "10"
+        return httpx2.Response(200, json={"jobs": [{"jobId": "job_a", "status": "waiting"}], "count": 1})
+    if req.method == "DELETE" and req.url.path == "/api/v1/jobs/job_a":
+        return httpx2.Response(200, json={"jobId": "job_a", "status": "cancelled", "message": "Job cancelled"})
+    if req.method == "POST" and req.url.path == "/api/v1/webhooks/secrets/rotate":
+        body = json.loads(req.content.decode())
+        assert body["apiKeyId"] == "key_1"
+        assert body["graceSeconds"] == 3600
+        return httpx2.Response(200, json={
+            "success": True,
+            "secret": "whsec_new_123",
+            "graceSeconds": 3600,
+            "expiresAt": 1799999999000,
+        })
+    if req.method == "GET" and req.url.path == "/api/v1/jobs/job_failed":
+        return httpx2.Response(200, json={"jobId": "job_failed", "status": "failed", "error": "corrupt"})
+    if req.method == "GET" and req.url.path == "/api/v1/jobs/job_slow":
+        return httpx2.Response(200, json={"jobId": "job_slow", "status": "active"})
+    if req.method == "GET" and req.url.path == "/api/v1/jobs/job_rate":
+        return httpx2.Response(
+            429,
+            headers={"content-type": "application/problem+json", "retry-after": "5"},
+            json={"type": "https://convert.aquilaxk.site/api-docs/errors#rate-limited", "title": "Too Many Requests", "status": 429, "detail": "Slow down", "instance": "/api/v1/jobs/job_rate"},
+        )
+    return httpx2.Response(404)
+
+client = EasyConvertClient(api_key="ec_live_test", base_url="https://convert.aquilaxk.site")
+client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquilaxk.site", transport=httpx2.MockTransport(handler)))
+
+listed = client.list_jobs(status="waiting,active", limit=10)
+cancelled = client.cancel_job("job_a")
+rotated = client.rotate_webhook_secret(api_key_id="key_1", grace_seconds=3600)
+failed_job = client.wait_for_job("job_failed", interval=0.01, timeout=1.0)
+timed_out = False
+try:
+    client.wait_for_job("job_slow", interval=0.05, timeout=0.02)
+except TimeoutError:
+    timed_out = True
+rate_err = None
+try:
+    client.get_job("job_rate")
+except EasyConvertApiError as err:
+    rate_err = [err.status_code, err.problem.detail if err.problem else None]
+
+print(json.dumps({
+    "listed_count": len(listed.jobs) if listed.jobs else 0,
+    "cancelled_status": cancelled.status,
+    "rotated_secret": rotated.secret,
+    "failed_status": failed_job.status.value,
+    "timed_out": timed_out,
+    "rate_err": rate_err,
+}))
+`;
+    const { stdout } = await promisify(execFile)(python!, ['-I', '-B', '-c', lifecycleScript, SDK_PYTHON_DIR]);
+    expect(JSON.parse(stdout)).toEqual({
+      listed_count: 1,
+      cancelled_status: 'cancelled',
+      rotated_secret: 'whsec_new_123',
+      failed_status: 'failed',
+      timed_out: true,
+      rate_err: [429, 'Slow down'],
+    });
+  }, 60_000);
 });

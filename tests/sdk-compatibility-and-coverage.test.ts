@@ -1,0 +1,333 @@
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EasyConvertApiError, EasyConvertClient } from '../sdk/typescript/src/client';
+import { POST as postV1Convert } from '../src/app/api/v1/convert/route';
+import { GET as getV1Jobs, POST as postV1Jobs } from '../src/app/api/v1/jobs/route';
+import { DELETE as deleteV1JobById, GET as getV1JobById } from '../src/app/api/v1/jobs/[id]/route';
+import { POST as postV1WebhookRotate } from '../src/app/api/v1/webhooks/secrets/rotate/route';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { userStore } from '../src/lib/auth/user-store';
+
+const ROOT = path.resolve(__dirname, '..');
+const TS_SDK_DIR = path.join(ROOT, 'sdk', 'typescript');
+const PY_SDK_DIR = path.join(ROOT, 'sdk', 'python');
+
+/** Routes fetch calls from EasyConvertClient directly into live Next.js App Router handlers. */
+function makeLiveRouteFetch(): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    const method = req.method.toUpperCase();
+    const bodyBytes = req.body ? Buffer.from(await req.arrayBuffer()) : undefined;
+    const nextReq = new NextRequest(req.url, {
+      method,
+      headers: req.headers,
+      body: bodyBytes,
+    });
+
+    if (url.pathname === '/api/v1/convert' && method === 'POST') {
+      return postV1Convert(nextReq);
+    }
+    if (url.pathname === '/api/v1/jobs' && method === 'POST') {
+      return postV1Jobs(nextReq);
+    }
+    if (url.pathname === '/api/v1/jobs' && method === 'GET') {
+      return getV1Jobs(nextReq);
+    }
+    const jobMatch = /^\/api\/v1\/jobs\/([^/]+)$/.exec(url.pathname);
+    if (jobMatch && method === 'GET') {
+      return getV1JobById(nextReq, { params: Promise.resolve({ id: decodeURIComponent(jobMatch[1]) }) });
+    }
+    if (jobMatch && method === 'DELETE') {
+      return deleteV1JobById(nextReq, { params: Promise.resolve({ id: decodeURIComponent(jobMatch[1]) }) });
+    }
+    if (url.pathname === '/api/v1/webhooks/secrets/rotate' && method === 'POST') {
+      return postV1WebhookRotate(nextReq);
+    }
+    return new Response(
+      JSON.stringify({
+        type: 'https://convert.aquilaxk.site/api-docs/errors#not-found',
+        title: 'Not Found',
+        status: 404,
+        detail: `No route for ${method} ${url.pathname}`,
+        instance: url.pathname,
+      }),
+      { status: 404, headers: { 'content-type': 'application/problem+json' } }
+    );
+  }) as typeof fetch;
+}
+
+describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python metadata & parity)', () => {
+  it('builds sdk/typescript cleanly and loads identically from real CommonJS and ESM Node consumers', async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-sdk-pkg-'));
+    const sdkCopy = path.join(scratch, 'sdk-ts');
+    fs.cpSync(TS_SDK_DIR, sdkCopy, { recursive: true });
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(sdkCopy, 'node_modules'));
+
+    const server = http.createServer((req, res) => {
+      if (req.url === '/api/v1/jobs?limit=5' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ jobs: [{ jobId: 'pkg_job_1', status: 'completed' }], count: 1 }));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/problem+json' });
+      res.end(JSON.stringify({ type: 'about:blank', title: 'Not Found', status: 404, detail: 'Missing', instance: req.url }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    try {
+      const tscBin = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+      const esbuildBin = path.join(ROOT, 'node_modules', '.bin', 'esbuild');
+      execFileSync(tscBin, ['-p', 'tsconfig.json'], { cwd: sdkCopy, stdio: 'pipe' });
+      execFileSync(
+        esbuildBin,
+        [
+          'src/index.ts',
+          '--bundle',
+          '--format=esm',
+          '--platform=neutral',
+          '--packages=external',
+          '--outfile=dist/index.mjs',
+        ],
+        { cwd: sdkCopy, stdio: 'pipe' }
+      );
+      fs.cpSync(path.join(sdkCopy, 'src', 'generated'), path.join(sdkCopy, 'dist', 'generated'), { recursive: true });
+
+      // Verify every declared package.json entrypoint exists after build.
+      const pkg = JSON.parse(fs.readFileSync(path.join(sdkCopy, 'package.json'), 'utf8')) as {
+        main: string;
+        module: string;
+        types: string;
+        files?: string[];
+        exports?: { '.': { import: { default: string; types: string }; require: { default: string; types: string } } };
+      };
+      expect(pkg.files).toEqual(expect.arrayContaining(['dist']));
+      for (const rel of [
+        pkg.main,
+        pkg.module,
+        pkg.types,
+        pkg.exports?.['.'].import.default,
+        pkg.exports?.['.'].import.types,
+        pkg.exports?.['.'].require.default,
+        pkg.exports?.['.'].require.types,
+      ]) {
+        expect(rel, 'missing package.json export path').toBeTruthy();
+        expect(fs.existsSync(path.join(sdkCopy, rel!)), `built artifact missing: ${rel}`).toBe(true);
+      }
+
+      const execFileAsync = promisify(execFile);
+
+      // Real CommonJS consumer via require().
+      const { stdout: cjsOut } = await execFileAsync(
+        process.execPath,
+        [
+          '-e',
+          `
+          const mod = require(${JSON.stringify(path.join(sdkCopy, pkg.main))});
+          const client = new mod.EasyConvertClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
+          client.listJobs({ limit: 5 }).then((res) => {
+            console.log(JSON.stringify({ defaultMatches: mod.default === mod.EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
+          });
+          `,
+        ],
+        { cwd: sdkCopy, encoding: 'utf8' }
+      );
+      expect(JSON.parse(cjsOut)).toEqual({ defaultMatches: true, count: 1, id: 'pkg_job_1' });
+
+      // Real ESM consumer via import().
+      const { stdout: esmOut } = await execFileAsync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+          import DefaultClient, { EasyConvertClient } from ${JSON.stringify(path.join(sdkCopy, pkg.module))};
+          const client = new DefaultClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
+          const res = await client.listJobs({ limit: 5 });
+          console.log(JSON.stringify({ defaultMatches: DefaultClient === EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
+          `,
+        ],
+        { cwd: sdkCopy, encoding: 'utf8' }
+      );
+      expect(JSON.parse(esmOut)).toEqual({ defaultMatches: true, count: 1, id: 'pkg_job_1' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('maintains ergonomic method parity between TypeScript and Python SDKs and valid pyproject.toml metadata', () => {
+    const tsSource = fs.readFileSync(path.join(TS_SDK_DIR, 'src', 'client.ts'), 'utf8');
+    const pySource = fs.readFileSync(path.join(PY_SDK_DIR, 'easyconvert', 'client.py'), 'utf8');
+    const pyproject = fs.readFileSync(path.join(PY_SDK_DIR, 'pyproject.toml'), 'utf8');
+
+    const parityPairs: ReadonlyArray<[string, string]> = [
+      ['convert(', 'def convert('],
+      ['createJob(', 'def create_job('],
+      ['getJob(', 'def get_job('],
+      ['listJobs(', 'def list_jobs('],
+      ['cancelJob(', 'def cancel_job('],
+      ['waitForJob(', 'def wait_for_job('],
+      ['rotateWebhookSecret(', 'def rotate_webhook_secret('],
+      ['download(', 'def download('],
+      ['downloadStream(', 'def download_stream('],
+      ['createGraphJob(', 'def create_graph_job('],
+      ['uploadTus(', 'def upload_tus('],
+      ['uploadMultipart(', 'def upload_multipart('],
+      ['inspectArchive(', 'def inspect_archive('],
+      ['createCredential(', 'def create_credential('],
+      ['listCredentials(', 'def list_credentials('],
+      ['deleteCredential(', 'def delete_credential('],
+      ['verifyWebhookSignature(', 'def verify_webhook_signature('],
+    ];
+    for (const [tsMethod, pyMethod] of parityPairs) {
+      expect(tsSource, `TS SDK missing ${tsMethod}`).toContain(tsMethod);
+      expect(pySource, `Python SDK missing ${pyMethod}`).toContain(pyMethod);
+    }
+
+    expect(pyproject).toContain('requires-python = ">=3.11"');
+    expect(pyproject).toContain('Apache Software License');
+    expect(pyproject).toContain('httpx2>=');
+    expect(pyproject).toContain('attrs>=');
+  });
+});
+
+describe('TypeScript SDK live route-handler compatibility coverage', () => {
+  let savedRedis: ReturnType<typeof redisKeyStore.getRedisClient>;
+  let savedUserRedis: ReturnType<typeof userStore.getRedisClient>;
+  let apiKey: string;
+  let apiKeyId: string;
+
+  beforeEach(async () => {
+    savedRedis = redisKeyStore.getRedisClient();
+    savedUserRedis = userStore.getRedisClient();
+    redisKeyStore.setRedisClient(null);
+    redisKeyStore.resetStore();
+    userStore.setRedisClient(null);
+    userStore.resetStore();
+    vi.stubEnv('TRUSTED_PROXIES', '127.0.0.1/32');
+    vi.stubEnv('WEBHOOK_SECRET_KEK', 'a'.repeat(64));
+
+    const user = await userStore.createUser({
+      email: `sdk-compat-${Date.now()}-${Math.random()}@example.test`,
+      name: 'SDK Compat User',
+      tier: 'free',
+      emailVerified: true,
+    });
+    const generated = await redisKeyStore.generateApiKey(user.id, 'sdk-compat-key', {
+      scopes: ['*'],
+    });
+    apiKey = generated.secretKey;
+    apiKeyId = generated.key.id;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    redisKeyStore.setRedisClient(savedRedis);
+    userStore.setRedisClient(savedUserRedis);
+  });
+
+  it('completes live convert, job create/list/get/cancel, and webhook secret rotation against real route handlers', async () => {
+    const client = new EasyConvertClient({
+      apiKey,
+      baseUrl: 'http://127.0.0.1:3000',
+      fetch: makeLiveRouteFetch(),
+    });
+
+    // 1. Sync JSON convert
+    const syncRes = await client.convert({
+      file: new Blob(['name,age\nAda,36\n'], { type: 'text/csv' }),
+      filename: 'people.csv',
+      targetFormat: 'json',
+    });
+    expect(syncRes).toMatchObject({ success: true, targetFormat: 'json' });
+
+    // 2. Sync raw binary convert
+    const rawRes = await client.convert({
+      file: new Blob(['name,age\nAda,36\n'], { type: 'text/csv' }),
+      filename: 'people.csv',
+      targetFormat: 'json',
+      raw: true,
+    });
+    expect(rawRes).toBeInstanceOf(ArrayBuffer);
+    const parsedJson = JSON.parse(new TextDecoder().decode(rawRes as ArrayBuffer)) as Array<{ name: string }>;
+    expect(parsedJson[0]?.name).toBe('Ada');
+
+    // 3. Async job lifecycle: create -> list -> get -> cancel
+    const queued = await client.createJob({
+      file: new Blob(['k,v\n1,2\n'], { type: 'text/csv' }),
+      filename: 'queued.csv',
+      targetFormat: 'json',
+    });
+    expect(queued.jobId).toBeTruthy();
+
+    const listed = await client.listJobs({ limit: 10 });
+    expect(listed.jobs?.some((job) => job.jobId === queued.jobId)).toBe(true);
+
+    const details = await client.getJob(queued.jobId);
+    expect(details.jobId).toBe(queued.jobId);
+
+    const cancelled = await client.cancelJob(queued.jobId);
+    expect(cancelled.status).toBe('cancelled');
+
+    const afterCancel = await client.waitForJob(queued.jobId, { intervalMs: 5, timeoutMs: 1_000 });
+    expect(afterCancel.status).toBe('cancelled');
+
+    // 4. Webhook signing secret rotation against real route
+    const rotated = await client.rotateWebhookSecret({ apiKeyId, graceSeconds: 3600 });
+    expect(rotated.success).toBe(true);
+    expect(rotated.secret).toBeTruthy();
+    expect(rotated.graceSeconds).toBe(3600);
+
+    // 5. RFC 7807 error propagation (404 missing job)
+    await expect(client.getJob('job-nonexistent-999')).rejects.toMatchObject({
+      name: 'EasyConvertApiError',
+      status: 404,
+      problem: expect.objectContaining({ status: 404 }),
+    });
+  });
+
+  it('rejects waitForJob on timeout and parses 429 rate-limit ProblemDetails cleanly', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/v1/jobs/job_slow')) {
+        return new Response(JSON.stringify({ jobId: 'job_slow', status: 'active' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#rate-limited',
+          title: 'Too Many Requests',
+          status: 429,
+          detail: 'Rate limit exceeded',
+          instance: '/api/v1/jobs/job_rate',
+        }),
+        { status: 429, headers: { 'content-type': 'application/problem+json', 'retry-after': '5' } }
+      );
+    });
+    const client = new EasyConvertClient({ apiKey, baseUrl: 'http://127.0.0.1:3000', fetch: mockFetch });
+
+    await expect(client.waitForJob('job_slow', { intervalMs: 25, timeoutMs: 10 })).rejects.toThrow(/did not finish/);
+
+    let caught: unknown;
+    try {
+      await client.getJob('job_rate');
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(EasyConvertApiError);
+    expect((caught as EasyConvertApiError).status).toBe(429);
+    expect((caught as EasyConvertApiError).problem?.detail).toBe('Rate limit exceeded');
+  });
+});

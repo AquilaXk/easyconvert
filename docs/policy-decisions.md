@@ -543,10 +543,17 @@ Security
 492. [Restore nightly ZIP64 and media conformance gates, expand Redis suite registration scanning, and complete CI shard durations](#492-restore-nightly-zip64-and-media-conformance-gates-expand-redis-suite-registration-scanning-and-complete-ci-shard-durations)
 493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
-495. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#495-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
-496. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#496-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
-497. [Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives](#497-allow-optionspdfstandard-pdfa-post-processing-on-non-office-sources-and-support-zip-packaged-oeb-source-archives)
-498. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#498-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
+495. [Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI](#495-run-two-tier-playwright-e2e-real-browser-axe-core-wcag-22-aa-audits-and-chromium-webcodecs-transcode-verification-in-ci)
+496. [Use fresh compiled sandbox-launcher bundles, bound transient helper ENOMEM retries, and partition Poppler page concurrency across corpus pool workers](#496-use-fresh-compiled-sandbox-launcher-bundles-bound-transient-helper-enomem-retries-and-partition-poppler-page-concurrency-across-corpus-pool-workers)
+497. [Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults](#497-validate-live-api-responses-against-openapi-31-schemas-gate-security-guards-with-ast-mutation-checks-and-test-mid-flight-chaos-faults)
+498. [Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility](#498-ship-dual-cjs-and-esm-typescript-sdk-entrypoints-align-job-and-webhook-rotation-helpers-across-sdks-and-verify-live-route-compatibility)
+499. [Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants](#499-reject-ipv6-zone-scoped-addresses-and-embedded-url-credentials-on-outbound-fetches-guard-webcodecs-abort-cleanup-and-codify-ui-audit-invariants)
+500. [Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests](#500-enforce-fail-closed-lockfile-supply-chain-integrity-dev-dependency-licence-policy-and-digest-pins-across-npm-python-cargo-dockerfiles-and-sdk-manifests)
+501. [Run automated synthetic public and internal canary probes with latency bounds and zero-secret scheduling](#501-run-automated-synthetic-public-and-internal-canary-probes-with-latency-bounds-and-zero-secret-scheduling)
+502. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#502-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
+503. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#503-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
+504. [Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives](#504-allow-optionspdfstandard-pdfa-post-processing-on-non-office-sources-and-support-zip-packaged-oeb-source-archives)
+505. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#505-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
 
 ---
 
@@ -14598,7 +14605,159 @@ Security
 
 ---
 
-## 495. Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable
+## 495. Run two-tier Playwright E2E, real-browser axe-core WCAG 2.2 AA audits, and Chromium WebCodecs transcode verification in CI
+
+- **Status**: Implemented (QA request from the test-suite audit P0-4), decided 2026-12-02 (extends entries 124 and 494).
+- **Decision**:
+  1. **Browser project configuration (`playwright.config.ts`)**: Run `@playwright/test` with full Chrome for Testing (`channel: 'chromium'`, headless-new) rather than `chromium-headless-shell`. Full `chromium` resolves `VideoDecoder.isConfigSupported` cleanly in `probeEdgeCapabilities()`, whereas `chromium-headless-shell` deadlocks on WebCodecs probing.
+  2. **Two-tier browser E2E (`e2e/stubbed.spec.ts`, `e2e/live.spec.ts`)**: Verify fast deterministic locale/theme switching and stubbed `/api/convert` success/RFC 7807 error handling without external Redis in tier 1, and unmocked browser Canvas (`png -> webp`), server-worker queue (`png -> ico`), CSP `nonce-`, and register/confirm/login/dashboard API key lifecycle against real `next start` + `worker` + `redis-server` in tier 2.
+  3. **Real-browser accessibility audit (`e2e/a11y.spec.ts`, `src/components/workbench/HomeEditorialSections.tsx`)**: Run `@axe-core/playwright` across `/`, `/png-to-webp`, `/pricing`, `/api-docs`, `/auth`, and `/ko` at `1440x900`, `1024x768`, `768x1024`, and `390x844` in both light and dark modes with WCAG 2.2 AA tags and `color-contrast`, `target-size`, and `scrollable-region-focusable` enabled, plus keyboard `Tab` focus movement checks. Add `tabIndex={0}` to the horizontally scrollable REST API `<pre>` block in `src/components/workbench/HomeEditorialSections.tsx` (matching `src/components/api-docs/CodeBlock.tsx`) so mobile viewports satisfy `scrollable-region-focusable`.
+  4. **Real Chromium WebCodecs L1 media suite (`e2e/webcodecs.spec.ts`, `tests/edge-webcodecs-browser-harness.test.ts`)**: Block `/api/convert` to enforce pure in-browser WebCodecs execution for synthetic H.264+AAC MP4 to WebM (VP9+Opus, `ffprobe` duration within 1 frame, `ffmpeg` SSIM >= 0.95, aligned audio SNR >= 20 dB), H.264 video-only MP4 to VP9 MP4 (`vp09` + `vpcC`, `ffmpeg` decode), and WAV to Ogg Opus (`OggS` + `OpusHead` + `ffprobe` Opus + audio SNR >= 20 dB). For WAV to M4A (`ftyp M4A ` + `esds` + `ffprobe` AAC in MP4), assert zero server calls when the browser supports `AudioEncoder('mp4a.40.2')` (macOS/Windows) and verify live L4 `POST /api/convert` fallback when open-source Linux Chromium lacks a platform AAC encoder. Replaces the `it.todo` placeholders in `tests/edge-webcodecs-browser-harness.test.ts` with harness contract checks.
+  5. **Browser E2E workflow (`.github/workflows/e2e-browser.yml`)**: Run all four Playwright suites on `ubuntu-24.04` against pinned `redis:7.4-alpine` and built `next start` + `dist/worker.js`, and regenerate `THIRD_PARTY_NOTICES.md` for Playwright packages.
+- **Why**:
+  - Jsdom accessibility tests (`tests/a11y-axe.test.ts`) skip layout-dependent rules (`color-contrast`, `target-size`, `scrollable-region-focusable`), and Node tests stub WebCodecs encoders and browser DOM state transitions.
+- **Trade-offs**:
+  - Adds `@playwright/test`, `@axe-core/playwright`, and an `ubuntu-24.04` Chromium E2E workflow job.
+- **Verified by**: `npm run build`, `npm run build:worker`, `npm run test:e2e:stubbed`, `npm run test:e2e:a11y`, `npm run test:e2e:live`, `npm run test:e2e:webcodecs`, `tests/edge-webcodecs-browser-harness.test.ts`, `tests/ci-workflows.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Browser WebGPU image filters gain hardware GPU runners in CI.
+
+---
+
+## 496. Use fresh compiled sandbox-launcher bundles, bound transient helper ENOMEM retries, and partition Poppler page concurrency across corpus pool workers
+
+- **Status**: Implemented (QA request investigating `Regression corpus` run `46827159196` crash on `cc-6800572.pdf` `pdf->wmf`: `Error: spawn ENOMEM`), decided 2026-12-02 (extends entries 488 and 492).
+- **Decision**:
+  1. **Compiled helper freshness resolution (`src/lib/security/sandbox-launcher.ts`, `tests/compiled-worker-entry.test.ts`)**: Resolve `sandbox-launcher-child` with `olderThanSource()` from `src/lib/workers/compiled-worker.ts`, matching `cpu-pool.ts`, `pdf-text-host.ts`, `raw-decode-host.ts`, `html-image-fetch.ts`, and `ocr-onnx-helper.ts`. Prefer a fresh compiled `dist/sandbox-launcher-child.js` over the adjacent `.ts` source through `tsx`, and fall back to `tsx` when the bundle is missing or stale against its `.meta.json` inputs.
+  2. **Bounded transient `ENOMEM` backoff retry (`src/lib/security/sandbox-launcher.ts`)**: When a helper-routed spawn (or direct-fork `ENOMEM` fallback through the helper) fails with `ENOMEM`, retry up to three times with bounded backoff (`150 ms`, `350 ms`, `700 ms`, `ENOMEM_RETRY_DELAYS_MS`), shrinking the per-attempt `timeoutMs` and honoring `AbortSignal`. Fail closed immediately on non-`ENOMEM` errors, exhausted retries, exhausted timeout budget, disabled launcher (`SANDBOX_LAUNCHER=off`), or unavailable helper.
+  3. **Per-worker Poppler page-render concurrency cap (`src/worker/poppler-ppm.ts`, `bench/realworld/pool.ts`, `src/lib/config/schema.ts`, `docs/configuration.md`, `docs/configuration.example.env`)**: Support `EASYCONVERT_PDF_PAGE_CONCURRENCY` (positive integer clamped to `[1, PAGE_RENDER_MAX_PROCESSES]`) in `pageRenderProcesses()`, register it in `CONFIG_SCHEMA`, and regenerate the configuration docs. Partition corpus pool job servers in `poolChildEnv()` with `childPdfPageConcurrency(workers) = max(1, floor(cpus / workers))`, matching `imgproxy/imgproxy` (`workers/workers.go:30-56`, MIT) and the existing OCR concurrency partition. Production single-worker containers leave the variable unset and retain full core concurrency.
+- **Why**:
+  - In `Regression corpus` full run `46827159196` (`ed7fabf8`, 19,996 jobs), shard 9 had the sole crash (`cc-6800572.pdf`, 19 pages, `pdf->wmf`, `3385 ms`, `Error: spawn ENOMEM`).
+  - Three factors combined on the 4-vCPU, 16 GB `ubuntu-24.04` runner (`overcommit_memory=0`): (a) `resolveLauncherChildEntry()` ignored `dist/sandbox-launcher-child.js` built by `regression-corpus.yml` and spawned a heavier `tsx` helper; (b) three concurrent corpus job servers each defaulted to 4 Poppler/raster lanes (`3 x 4 = 12` concurrent `pdftocairo`/`pdftoppm`/`sharp` pipelines plus sibling LibreOffice/Calibre jobs), spiking `cc-6800572.pdf` `pdf->wmf` worker RSS by +310 MB across 43 subprocess spawns (`pageRaster` passes `throwOnUnavailable: true`); (c) `runViaHelper()` had zero retry backoff on transient Linux overcommit `ENOMEM`.
+- **Trade-offs**:
+  - A genuinely exhausted host delays the final `ENOMEM` error on helper-routed spawns by up to 1.2 s (three backoff intervals) while staying inside the caller's timeout and abort signal.
+  - Multi-worker corpus shards run fewer parallel Poppler pages per individual PDF job so three sibling workers share 4 cores and 16 GB RAM cleanly without oversubscription.
+- **Verified by**: `npm run build:worker`, `tests/sandbox-launcher.test.ts`, `tests/sandbox-launcher-enomem-retry.test.ts`, `tests/sandbox-launcher-files.test.ts`, `tests/sandbox-launcher-protocol.test.ts`, `tests/render-launcher.test.ts`, `tests/compiled-worker-entry.test.ts`, `tests/poppler-ppm-png.test.ts`, `tests/realworld-corpus.test.ts`, `tests/config-schema.test.ts`, `tests/config-docs-drift.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Production runs multiple worker processes inside one cgroup without external CPU partitioning, or Linux `posix_spawn` with `POSIX_SPAWN_SETSID` and `chdir` avoids parent `fork()` accounting in Node.js `libuv`.
+
+---
+
+## 497. Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-1), decided 2026-12-02 (extends entries 141 and 492).
+- **Decision**:
+  1. **Live OpenAPI 3.1 response contract validation (`tests/api-response-openapi-contract.test.ts`)**: Compile response schemas from `GET /api/openapi.json` with `Ajv2020` and `ajv-formats` and validate real JSON and RFC 7807 `ProblemDetails` responses returned by `/api/health`, `/api/health/live`, `/api/formats`, `/api/v1/ocr/languages`, `/api/convert`, `/api/v1/convert`, `/api/v1/jobs`, `/api/v1/jobs/{id}`, `/api/v1/storage/credentials`, and `/api/v1/webhooks/secrets/rotate`, with a negative self-check proving schema violations fail.
+  2. **Deterministic AST mutation runner (`scripts/run-mutation-check.ts`, `tests/mutation-check-runner.test.ts`, `.github/workflows/nightly.yml`)**: Enumerate bounded equality, boundary, logical, and boolean AST mutants via the TypeScript compiler API and run each mutant through an isolated Vite `load()` overlay in `os.tmpdir()` without touching tracked repository files. Gate `src/lib/billing/webhook-signature.ts` (`>= 90%`), `src/lib/security/http-headers.ts` (`>= 85%`), and `src/lib/security/own-page.ts` (`>= 80%`) in `nightly-suites` (`npm run test:mutation`), and strengthen `tests/http-header-guards.test.ts` to close the seven boundary, container, and issue-formatting gaps exposed by mutation testing (raising its kill rate from `56.3%` to `100.0%`).
+  3. **Mid-flight chaos fault-injection suite (`tests/chaos-fault-injection.test.ts`)**: Verify fail-closed HTTP 503 with zero dispatched work on Redis `ECONNRESET` during quota reservation, quota rollback and zero leaked concurrency slots on mid-flight client abort (`499`) and Redis `READONLY` rollback failure (`500`), temporary output file removal on storage `ENOSPC`, and `deleteObjectIfUnchanged` cleanup when `AbortSignal` races with storage persistence in `processNodeJob`.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Permissive OSS surveyed**: `stryker-mutator/stryker-js` (~2.8k stars, Apache-2.0) defines the standard equality/boundary/logical/boolean mutant operator set; rejected adding `@stryker-mutator/*` as a heavy multi-package devDependency tree for a focused security-guard check.
+  2. **Existing dependency reuse**: Reused `ajv` (`Ajv2020`), `ajv-formats`, `typescript` compiler AST API, and `vitest` Vite plugin `load()` hooks already installed in `package.json`.
+  3. **Custom bounded implementation**: Built `scripts/run-mutation-check.ts` with zero working-tree edits, explicit `maxMutants` and `timeoutMs` caps, and fail-closed baseline and kill-rate checks.
+- **Why**:
+  - Prior OpenAPI checks verified the specification document and route parity statically without validating real runtime handler JSON responses against declared response schemas.
+  - Running real AST mutation checks immediately caught seven missing boundary and container assertions in `tests/http-header-guards.test.ts`.
+  - Mid-flight fault injection confirms concurrency slots, reserved credits, and temporary sandbox files never leak when Redis or storage fails mid-request.
+- **Trade-offs**:
+  - Mutation checks run in `nightly.yml` (`nightly-suites`) and via `npm run test:mutation` rather than on every push shard to keep push CI duration fast.
+- **Verified by**: `tests/api-response-openapi-contract.test.ts`, `tests/mutation-check-runner.test.ts`, `tests/chaos-fault-injection.test.ts`, `tests/http-header-guards.test.ts`, `npm run test:mutation`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Additional critical security or billing guard modules merit inclusion in `DEFAULT_MUTATION_TARGETS`.
+
+---
+
+## 498. Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-2), decided 2026-12-02 (extends entries 141 and 497).
+- **Decision**:
+  1. **Dual CJS + ESM packaging (`sdk/typescript/package.json`)**: Add a conditional `exports` map (`import` pointing at `./dist/index.mjs`, `require` pointing at `./dist/index.js`, both typed via `./dist/index.d.ts`) and a `files` publish whitelist (`dist`, `README.md`). Emit `./dist/index.mjs` in the SDK `build` script using existing `esbuild` alongside `tsc -p tsconfig.json` so `module` and `exports.import` resolve to a real ESM artifact where default and named imports match identically (`Default === EasyConvertClient`).
+  2. **Cross-SDK job and webhook rotation helpers (`sdk/typescript/src/client.ts`, `sdk/python/easyconvert/client.py`)**: Add `listJobs`/`list_jobs`, `cancelJob`/`cancel_job`, and `rotateWebhookSecret`/`rotate_webhook_secret` over the generated OpenAPI operations in both SDKs, keeping generated files untouched (`npm run sdk:check`).
+  3. **Packaging and live-route compatibility suite (`tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`)**: Build `sdk/typescript` into a temporary copy, verify every `package.json` entrypoint exists, execute real CommonJS `require()` and ESM `import()` Node subprocesses against a local HTTP server, test TypeScript SDK calls directly against live Next.js App Router handlers (`convert`, raw binary `convert`, `createJob`, `listJobs`, `getJob`, `cancelJob`, `waitForJob`, `rotateWebhookSecret`, `404`/`429` RFC 7807 errors), verify TypeScript-to-Python method parity and `pyproject.toml` metadata, and extend `tests/sdk-python-roundtrip.test.ts` (run in CI `checks` with `EASYCONVERT_SDK_PYTHON_REQUIRED=1`) for `list_jobs`, `cancel_job`, `rotate_webhook_secret`, `wait_for_job` timeout/terminal states, and `429` errors.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Permissive OSS & standards checked**: Node.js conditional `exports` specification and `openapi-ts/openapi-typescript` (`openapi-fetch`, MIT, already in `package.json`) dual-module conventions.
+  2. **Existing dependency reuse**: Reused `typescript`, `esbuild`, `openapi-fetch`, `openapi-typescript`, and `openapi-python-client` already installed in the repository with zero new dependencies.
+  3. **Custom bounded implementation**: Added three thin convenience wrappers per SDK over existing generated operations and an isolated build/import verification test.
+- **Why**:
+  - `sdk/typescript/package.json` previously pointed `"module"` at `./dist/index.mjs`, which `npm run build` never produced, and ESM consumers importing default from the CommonJS `./dist/index.js` received the module namespace wrapper rather than the `EasyConvertClient` class.
+  - Job listing, cancellation, and webhook secret rotation required dropping down to raw generated operations instead of matching the ergonomic client surface.
+- **Trade-offs**:
+  - `sdk/typescript`'s build invokes `esbuild` alongside `tsc`; consumers installing from npm still receive zero runtime dependencies beyond `openapi-fetch`.
+- **Verified by**: `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts` (`EASYCONVERT_SDK_PYTHON_REQUIRED=1`), `tests/sdk-convert-async.test.ts`, `tests/sdk-ergonomic-helpers.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `npm run sdk:check`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: SDK packages are published to npm and PyPI under their final package names (tracked in `TODO.md`).
+
+---
+
+## 499. Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-3), decided 2026-12-02 (extends entries 182 and 495).
+- **Decision**:
+  1. **Zone-scoped IPv6 refusal (`src/lib/conversions/public-address.ts`, `src/lib/security/ssrf.ts`)**: Reject any IPv6 string carrying an RFC 6874/4007 interface zone separator (`%`) fail-closed in `parseIpv6` and `isBlockedIpv6`, even when its address prefix sits inside global unicast (`2000::/3`).
+  2. **Embedded URL credentials refusal (`src/lib/security/safe-fetch.ts`, `src/app/api/fetch-url/route.ts`)**: Refuse URLs carrying `username` or `password` on both initial requests and redirect `Location` hops in `safeFetch` (`OutboundRequestBlockedError`, redacting userinfo via origin+pathname) and `POST /api/fetch-url` (`400 invalid_url`), aligning outbound link import with `validateWebhookUrl` and website capture.
+  3. **WebCodecs abort cleanup (`src/lib/edge/pipelines/webcodecs-pipeline.ts`)**: Check `signal?.aborted` after `file.arrayBuffer()` before starting `processWebCodecsConversion` in the in-process fallback path and before creating a `blob:` object URL in the worker `COMPLETED` handler so aborted media conversions neither run wasted encodes nor leak unrevoked blob URLs.
+  4. **Automated media-client, SSRF, and Web UI audit (`tests/media-client-ssrf-ui-audit.test.ts`)**: Cover scoped IPv6, octal/hex/decimal/short IPv4, CGNAT, IPv4-mapped IPv6, DNS rebinding, embedded credentials, WebCodecs abort/worker termination, `en.json`/`ko.json` key parity, zero Korean 해요체 or UI HTTP-code leaks, hidden file input `tabIndex={-1}`, and primary Tab/Escape override invariants without changing visual UI components.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Standards checked**: RFC 6874 (IPv6 zone identifiers in URIs), RFC 3986 §3.2.1 (deprecated userinfo credentials in HTTP URIs), WHATWG Fetch specification, and WAI-ARIA Authoring Practices 1.2 for modal/popover focus return.
+  2. **Existing dependency reuse**: Extended existing `public-address.ts`, `ssrf.ts`, `safe-fetch.ts`, `fetch-url/route.ts`, and `webcodecs-pipeline.ts` with zero new dependencies.
+  3. **Custom bounded implementation**: Applied targeted fail-closed guards and added `tests/media-client-ssrf-ui-audit.test.ts`.
+- **Why**:
+  - Previously, `parseIpv6` and `isBlockedIpv6` stripped `%<zone>` before prefix checking, allowing interface-scoped global-prefix addresses such as `2606:4700:4700::1111%lo0`.
+  - `safeFetch` and `POST /api/fetch-url` accepted URLs with embedded `user:pass@` userinfo even though webhook and website-capture routes already refused them.
+  - WebCodecs in-process fallback could still invoke `processWebCodecsConversion` if `AbortSignal` fired while reading the `Blob` buffer.
+- **Trade-offs**:
+  - Callers needing authenticated link imports must send explicit `Authorization` custom headers on `POST /api/fetch-url` rather than `https://user:pass@` URLs (which are stripped on cross-origin redirects).
+- **Verified by**: `tests/media-client-ssrf-ui-audit.test.ts`, `tests/public-address.test.ts`, `tests/safe-fetch-ssrf.test.ts`, `tests/ssrf-safe-lookup.test.ts`, `tests/capture-gate-ssrf.test.ts`, `tests/a11y-axe.test.ts`, `tests/web-font-licenses.test.ts`, `tests/queue-row-a11y.test.ts`, `tests/website-capture-web-ui.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Browser-level media client E2E covers additional WebGPU or OPFS streaming edge paths.
+
+---
+
+## 500. Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-4), decided 2026-12-02 (extends `licenses.allow.json` and `scripts/third-party-notices.mjs`).
+- **Decision**:
+  1. **Shared SPDX policy module (`scripts/lib/spdx-policy.mjs`)**: Extract the bounded SPDX recursive-descent parser and bounded JSON reader from `scripts/third-party-notices.mjs` so production notices generation and lockfile/dev-licence auditing share one parser with zero duplicated logic.
+  2. **Fail-closed lockfile and supply-chain guard (`scripts/guard-lockfile-and-licenses.mjs`, `npm run guard:lockfile`)**:
+     - Verify `package-lock.json` (`lockfileVersion: 3`) stays synchronized with root `package.json` `dependencies` and `devDependencies`.
+     - Require every non-root, non-link package in `package-lock.json` to resolve over `https://registry.npmjs.org/` with no embedded credentials and carry a `sha512-` integrity hash.
+     - Audit every `dev: true` package licence against `licenses.allow.json` (`allowed` plus `devAllowed` and exact `name@version` `devExceptions`), blocking network/strong copyleft (`GPL`, `AGPL`, `SSPL`, `BUSL`, `EUPL`, `CPAL`), unparseable SPDX strings, undeclared missing licences, and stale `devExceptions`.
+     - Require exact `==` pins and `--hash=sha256:<64-hex>` digests with zero URLs or editable installs in `sdk/python/generator-requirements.txt` and `docker/sharp-libvips/requirements.txt`.
+     - Require `crates.io` registry sources and 64-hex SHA-256 checksums for every external crate in `scripts/vtracer-pixels/Cargo.lock` and `scripts/quantizr-pixels/Cargo.lock`.
+     - Require `@sha256:<64-hex>` digests on every base image `ARG *_IMAGE` default and literal `FROM` reference in `Dockerfile.web` and `Dockerfile.worker`.
+     - Require `Apache-2.0` licensing and exact lockfile-matched dependency pins in `sdk/typescript/package.json`, plus Apache classifier and `requires-python` pin in `sdk/python/pyproject.toml`.
+  3. **CI enforcement (`.github/workflows/ci.yml`)**: Run `npm run guard:lockfile` in the `checks` job on every code change, and include `scripts/lib/spdx-policy.mjs` in `DEPENDENCY_PATHS` for `npm run licenses:check`.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Candidate packages checked**: `lockfile-lint` (Apache-2.0, ~800 stars, npm-only), `spdx-satisfies` (MIT, extra runtime dep). Neither covers EasyConvert's multi-ecosystem pins (npm + Python `--hash` + Cargo.lock + Dockerfile digests + SDK manifests).
+  2. **Existing dependency reuse**: Reused EasyConvert's zero-dependency SPDX evaluator and `licenses.allow.json` allowlist format via `scripts/lib/spdx-policy.mjs`.
+  3. **Custom bounded implementation**: Added `scripts/guard-lockfile-and-licenses.mjs` with explicit file-size, package-count, and SPDX-depth bounds plus isolated fixture reverse-verification tests in `tests/lockfile-and-license-guard.test.ts`.
+- **Why**:
+  - `scripts/third-party-notices.mjs` skipped `dev: true` entries and did not verify tarball host/scheme, `sha512-` integrity digests, root manifest drift, Python hash pins, Cargo checksums, Dockerfile image digests, or SDK manifest pins.
+- **Trade-offs**:
+  - Adding a new dev dependency whose npm manifest omits `license` (such as legacy `licenses` arrays) or uses a non-listed permissive licence requires an explicit review entry in `licenses.allow.json`, and bumping its version trips the stale-exception check until re-verified.
+- **Verified by**: `tests/lockfile-and-license-guard.test.ts`, `tests/third-party-notices.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:lockfile`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/ci.yml`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Additional ecosystems or workspace lockfiles are added to the repository.
+
+---
+
+## 501. Run automated synthetic public and internal canary probes with latency bounds and zero-secret scheduling
+
+- **Status**: Implemented (QA request from the test-suite roadmap P2-1), decided 2026-12-02 (extends entry 173).
+- **Decision**:
+  1. **Zero-dependency synthetic canary runner (`scripts/run-canary-probe.mjs`, `npm run canary:public`)**:
+     - `--mode public` (default, HTTPS-only unless `--allow-http` is explicitly set): verifies `GET /api/health` (`200`, `status: "healthy"`), `GET /api/formats` (`200`, `>= 300` formats), `GET /` (`200`, HTML + per-request CSP `nonce-`), `POST /api/convert` with explicit-length multipart 1x1 PPM and `options=not-json` (`400`, `code: "invalid_options"`, zero quota spent), `POST /api/v1/convert` without `x-api-key` (`401`, `application/problem+json`), and `GET /api/health/conversion` (`404`, confirming external edge isolation).
+     - `--mode internal`: validates the loopback `/api/health/conversion` smoke conversion (`200`, `image/png`, exact 8-byte PNG signature, `IHDR` `1x1` dimensions) alongside health, formats, convert guard, and auth fail-closed checks.
+     - Optional `--api-key-env <VAR>` adds an authenticated `POST /api/v1/convert` CSV-to-JSON conversion check and scrubs the secret value from every error diagnostic before output.
+     - Enforces bounded retries (`1..5`), per-request timeout, per-probe `--max-latency-ms` ceiling, and an 8 MiB response byte cap.
+  2. **Scheduled production canary (`.github/workflows/uptime.yml`)**: Keep the 15-minute schedule, read-only permissions, single `probe` job, zero `secrets.`, and existing HTTPS readiness check, and run `scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public` via a single-file sparse checkout (`actions/checkout` pinned by full 40-char SHA).
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Candidate packages checked**: `checkly/checkly-cli` (MIT, SaaS-coupled) and `upptime/upptime` (MIT, separate repo workflow). Neither fits a zero-secret, zero-dependency, single-script probe enforcing EasyConvert's exact CSP nonce, `invalid_options` zero-credit route check, and edge isolation contract.
+  2. **Existing dependency reuse**: Reused Node built-in `fetch`, `AbortSignal.timeout`, and the zero-credit `invalid_options` pattern established in `deploy/oci/deploy.sh` and `scripts/verify-fullstack-http.mjs`.
+  3. **Custom bounded implementation**: Added `scripts/run-canary-probe.mjs` and local mock-server tests in `tests/canary-probe.test.ts`.
+- **Why**:
+  - Previously `.github/workflows/uptime.yml` checked only `GET /api/health`, which cannot detect broken format catalogue responses, missing CSP nonces, broken `/api/convert` multipart parsing, auth middleware fail-open regressions, or accidentally exposed internal health probes.
+- **Trade-offs**:
+  - Public scheduled runs never hold an API key secret (`tests/ci-workflows.test.ts`), so authenticated conversion canaries run on demand via `--api-key-env` rather than from the public uptime workflow.
+- **Verified by**: `tests/canary-probe.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, live public probe run `node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 1`, `npm run guard:lockfile`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/uptime.yml`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Multi-region external probes or dedicated canary API accounts with automated rotation are introduced.
+
+---
+
+## 502. Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable
 
 - **Status**: Implemented (QA request from production deep-test P1-1 through P1-5), decided 2026-12-02 (extends entries 42, 439, and 466).
 - **Decision**:
@@ -14618,7 +14777,7 @@ Security
 
 ---
 
-## 496. Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects
+## 503. Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects
 
 - **Status**: Implemented (QA request from production deep-test P2-1 through P2-4), decided 2026-12-02 (extends entries 169, 447, and 450).
 - **Decision**:
@@ -14639,7 +14798,7 @@ Security
 
 ---
 
-## 497. Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives
+## 504. Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives
 
 - **Status**: Implemented (QA request from production deep-test P2-5 and P2-6), decided 2026-12-02 (extends entries 167, 254, and 397).
 - **Decision**:
@@ -14655,7 +14814,7 @@ Security
 
 ---
 
-## 498. Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC
+## 505. Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC
 
 - **Status**: Implemented (QA request from production deep-test P2-7 and P3-1 through P3-3), decided 2026-12-02 (extends entries 139, 270, and 447).
 - **Decision**:
@@ -14672,3 +14831,4 @@ Security
   - Clients sending undocumented keys inside structured option sub-objects now receive HTTP 422 instead of silent acceptance.
 - **Verified by**: `tests/spoof-check-variants.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/error-inventory.test.ts`, `tests/web-font-licenses.test.ts`, `tests/job-lifecycle-safety.test.ts`, `tests/job-pipeline-chaining-and-cancellation.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run guard:policy-decisions`.
 - **Revisit when**: Direct raster-to-text OCR endpoints or image watermarking are explicitly added to the product scope.
+

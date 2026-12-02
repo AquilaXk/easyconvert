@@ -11,8 +11,6 @@ import { resolveCpuWorkerEntry } from '../src/lib/workers/cpu-pool';
  */
 
 const SRC_ROOT = path.resolve(__dirname, '..', 'src');
-/** The launcher compares the build with the source by modification time in its own code. */
-const OWN_FRESHNESS_CHECK = path.join('lib', 'security', 'sandbox-launcher.ts');
 const DIST_WORKER_PATH = /path\.join\([^)]*'dist'[^)]*\.js`?\)/;
 const HOUR_SECONDS = 3600;
 
@@ -97,7 +95,6 @@ describe('the worker hosts', () => {
 
   it('compare a build under dist/ with its source in every host', () => {
     const unchecked = sourceFiles(SRC_ROOT)
-      .filter((file) => path.relative(SRC_ROOT, file) !== OWN_FRESHNESS_CHECK)
       .filter((file) => DIST_WORKER_PATH.test(readFileSync(file, 'utf-8')) && !readFileSync(file, 'utf-8').includes('olderThanSource('))
       .map((file) => path.relative(SRC_ROOT, file));
     expect(unchecked).toEqual([]);

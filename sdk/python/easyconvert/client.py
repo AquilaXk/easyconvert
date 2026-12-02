@@ -15,15 +15,26 @@ from typing import Any, BinaryIO
 
 import httpx2
 
-from ._generated.api.default import convert_file_v1, create_job_v1, get_job_status_v1
+from ._generated.api.default import (
+    cancel_job_v1,
+    convert_file_v1,
+    create_job_v1,
+    get_job_status_v1,
+    list_jobs_v1,
+    rotate_webhook_secret_v1,
+)
 from ._generated.client import AuthenticatedClient
+from ._generated.models.cancel_job_v1_response_200 import CancelJobV1Response200
 from ._generated.models.conversion_response import ConversionResponse
 from ._generated.models.convert_file_v1_body import ConvertFileV1Body
 from ._generated.models.convert_file_v1_response_202 import ConvertFileV1Response202
 from ._generated.models.create_job_v1_files_body import CreateJobV1FilesBody
 from ._generated.models.create_job_v1_response_202 import CreateJobV1Response202
 from ._generated.models.job_details import JobDetails
+from ._generated.models.list_jobs_v1_response_200 import ListJobsV1Response200
 from ._generated.models.problem_details import ProblemDetails
+from ._generated.models.webhook_secret_rotate_request import WebhookSecretRotateRequest
+from ._generated.models.webhook_secret_rotate_response import WebhookSecretRotateResponse
 from ._generated.types import UNSET, File, Response
 
 DEFAULT_BASE_URL = "https://convert.aquilaxk.site"
@@ -274,6 +285,35 @@ class EasyConvertClient:
 
     def get_job(self, job_id: str) -> JobDetails:
         return _checked(get_job_status_v1.sync_detailed(job_id, client=self.generated))
+
+    def list_jobs(self, *, status: str | None = None, limit: int | None = None) -> ListJobsV1Response200:
+        """Lists asynchronous conversion jobs and graphs of the authenticated user."""
+        return _checked(
+            list_jobs_v1.sync_detailed(
+                client=self.generated,
+                status=status if status is not None else UNSET,
+                limit=limit if limit is not None else UNSET,
+            )
+        )
+
+    def cancel_job(self, job_id: str) -> CancelJobV1Response200:
+        """Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units."""
+        return _checked(cancel_job_v1.sync_detailed(job_id, client=self.generated))
+
+    def rotate_webhook_secret(
+        self,
+        *,
+        endpoint_id: str | None = None,
+        api_key_id: str | None = None,
+        grace_seconds: int | None = None,
+    ) -> WebhookSecretRotateResponse:
+        """Rotates the webhook signing secret for an endpoint or API key with dual-signature grace period support."""
+        body = WebhookSecretRotateRequest(
+            endpoint_id=endpoint_id if endpoint_id is not None else UNSET,
+            api_key_id=api_key_id if api_key_id is not None else UNSET,
+            grace_seconds=grace_seconds if grace_seconds is not None else UNSET,
+        )
+        return _checked(rotate_webhook_secret_v1.sync_detailed(client=self.generated, body=body))
 
     def wait_for_job(self, job_id: str, interval: float = 1.0, timeout: float = 300.0) -> JobDetails:
         """Polls until the job completed, failed or was cancelled and returns its last state; check ``status``."""

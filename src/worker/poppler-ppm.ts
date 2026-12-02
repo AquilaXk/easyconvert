@@ -69,9 +69,31 @@ export interface PageBatch {
   end: number;
 }
 
-/** Processes one request may draw pages with: the cores this process may use, at most `PAGE_RENDER_MAX_PROCESSES`. */
-export function pageRenderProcesses(cores: number = availableCpus()): number {
-  return Math.max(1, Math.min(cores, PAGE_RENDER_MAX_PROCESSES));
+/** Environment variable that caps concurrent Poppler page-render processes per worker (clamped to `[1, PAGE_RENDER_MAX_PROCESSES]`). */
+export const PDF_PAGE_CONCURRENCY_ENV = 'EASYCONVERT_PDF_PAGE_CONCURRENCY';
+
+const POSITIVE_INTEGER_TEXT = /^\d+$/;
+
+/** Parses `EASYCONVERT_PDF_PAGE_CONCURRENCY` when it holds a positive integer, clamped to `[1, PAGE_RENDER_MAX_PROCESSES]`. */
+export function pdfPageConcurrencyLimit(raw: string | undefined = process.env[PDF_PAGE_CONCURRENCY_ENV]): number | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!POSITIVE_INTEGER_TEXT.test(trimmed)) return undefined;
+  const value = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(value) || value < 1) return undefined;
+  return Math.min(value, PAGE_RENDER_MAX_PROCESSES);
+}
+
+/** Processes one request may draw pages with: the cores this process may use, capped by `PAGE_RENDER_MAX_PROCESSES` and any valid env cap. */
+export function pageRenderProcesses(
+  cores: number = availableCpus(),
+  envCap: number | undefined = pdfPageConcurrencyLimit()
+): number {
+  const limit =
+    envCap !== undefined && Number.isFinite(envCap)
+      ? Math.max(1, Math.min(PAGE_RENDER_MAX_PROCESSES, Math.floor(envCap)))
+      : PAGE_RENDER_MAX_PROCESSES;
+  return Math.max(1, Math.min(cores, limit));
 }
 
 export function withPageRenderLanes<T>(fn: (lanes: number) => Promise<T>): Promise<T> {

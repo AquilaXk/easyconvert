@@ -196,7 +196,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
-          DEPENDENCY_PATHS: '^(package\.json|package-lock\.json|licenses\.allow\.json|THIRD_PARTY_NOTICES\.md|scripts/third-party-notices\.mjs)$'
+          DEPENDENCY_PATHS: '^(package\.json|package-lock\.json|licenses\.allow\.json|THIRD_PARTY_NOTICES\.md|scripts/third-party-notices\.mjs|scripts/lib/spdx-policy\.mjs)$'
         run: |
           # Fail open: when the base commit cannot be compared, run the gate.
           zero_sha=0000000000000000000000000000000000000000
@@ -213,6 +213,9 @@ jobs:
       - name: Verify third-party notices and dependency licences
         if: steps.deps.outputs.changed == 'true'
         run: npm run licenses:check
+
+      - name: Verify lockfile integrity, pin digests, and dev dependency licences
+        run: npm run guard:lockfile
 
       - name: Run linter
         run: npm run lint

@@ -10,6 +10,7 @@ import { OCR_MAX_INFLIGHT_PAGES, OCR_PAGE_CONCURRENCY_ENV } from '../../src/lib/
 import { ONNX_MAX_HELPER_THREADS, ONNX_OCR_THREADS_ENV } from '../../src/lib/conversions/ocr-onnx-helper';
 import { OCR_PAGE_BUDGET_ENV, ocrPageBudgetMs } from '../../src/lib/conversions/ocr-work-budget';
 import { availableCpus } from '../../src/lib/workers/available-cpus';
+import { PDF_PAGE_CONCURRENCY_ENV } from '../../src/worker/poppler-ppm';
 import { crashDetail, isTypedRefusal, type Verdict } from './verdict';
 
 const CHILD_SCRIPT = path.join(__dirname, 'child.ts');
@@ -177,6 +178,11 @@ function poolPageBudgetMs(options: PoolOptions): number {
   return Number.isInteger(override) && override > 0 ? override : childOcrPageBudgetMs(options.workers);
 }
 
+/** Poppler page-render lanes allotted to each job server so concurrent corpus servers do not oversubscribe CPU and RAM. */
+export function childPdfPageConcurrency(workers: number, cpus: number = availableCpus()): number {
+  return Math.max(1, Math.floor(cpus / Math.max(1, workers)));
+}
+
 /**
  * Effective child environment overrides passed to each job server: valid positive integer caller overrides are preserved,
  * empty or invalid strings fall back to per-worker CPU shares, and OCR page budget scales proportionally.
@@ -187,6 +193,7 @@ export function poolChildEnv(options: PoolOptions): NodeJS.ProcessEnv {
     [OCR_PAGE_CONCURRENCY_ENV]: positiveIntEnv(options.env[OCR_PAGE_CONCURRENCY_ENV]) ?? String(childOcrPageConcurrency(options.workers)),
     [ONNX_OCR_THREADS_ENV]: positiveIntEnv(options.env[ONNX_OCR_THREADS_ENV]) ?? String(childOcrOnnxThreads(options.workers)),
     [OCR_PAGE_BUDGET_ENV]: String(poolPageBudgetMs(options)),
+    [PDF_PAGE_CONCURRENCY_ENV]: positiveIntEnv(options.env[PDF_PAGE_CONCURRENCY_ENV]) ?? String(childPdfPageConcurrency(options.workers)),
   };
 }
 
