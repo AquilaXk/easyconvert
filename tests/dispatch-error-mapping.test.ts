@@ -94,7 +94,7 @@ describe('a PDF standard on a source no native engine renders directly', () => {
     await expect(nonPdfTarget).rejects.toBeInstanceOf(UnsupportedOptionError);
     await expect(nonPdfTarget).rejects.toThrow(/Fallback to pure TypeScript engine is forbidden when pdfStandard \('pdfa-1b'\)/);
 
-    const nonPdfAStandard = dispatchConversion(Buffer.from('plain text'), 'txt', 'pdf', { pdfStandard: 'pdfx-1a' }, 'in.txt');
+    const nonPdfAStandard = dispatchConversion(Buffer.from('plain text'), 'txt', 'pdf', { pdfStandard: 'pdfx-1a' as never }, 'in.txt');
     await expect(nonPdfAStandard).rejects.toBeInstanceOf(UnsupportedOptionError);
     await expect(nonPdfAStandard).rejects.toThrow(/Fallback to pure TypeScript engine is forbidden when pdfStandard \('pdfx-1a'\)/);
   });

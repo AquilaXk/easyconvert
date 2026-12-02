@@ -148,8 +148,8 @@ describe('the fixed office profile', () => {
   it('withFlatOdfEmbeddedObjectRetry retries safe embedded-chart Flat ODF load failures once and never retries hostile or non-Flat-ODF inputs', async () => {
     const safeChart = Buffer.from('<office:document><draw:object><office:document office:mimetype="application/vnd.oasis.opendocument.chart"/></draw:object></office:document>');
     const hostileOle = Buffer.from('<office:document><draw:object><office:document/><draw:object-ole/></draw:object></office:document>');
-    const loadErr = new SandboxedProcessError('Error: source file could not be loaded', 1, 'Error: source file could not be loaded', '', 'soffice');
-    const ok = { buffer: Buffer.from('ok'), mimeType: 'application/pdf', filename: 'out.pdf', size: 2, engineUsed: 'native-soffice' as const };
+    const loadErr = new SandboxedProcessError('Error: source file could not be loaded', 1, 'Error: source file could not be loaded', null, 'soffice');
+    const ok = { buffer: Buffer.from('ok'), mimeType: 'application/pdf', filename: 'out.pdf', size: 2, engineUsed: 'native-soffice' as const, executionTimeMs: 1 };
 
     const seenOpts: Array<Record<string, unknown>> = [];
     const run: OfficeSuiteRun = async (_input, _src, _tgt, opts) => {

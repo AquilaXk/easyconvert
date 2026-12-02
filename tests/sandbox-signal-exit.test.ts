@@ -185,7 +185,7 @@ describe('PR 0-A: Sandbox Signal Exits & Fail-Closed Guardrails', () => {
       ).rejects.toThrow(/pdfStandard/);
       await expect(
         executeWorkerConversion(dummyText, 'txt', 'pdf', {
-          pdfStandard: 'pdfx-1a',
+          pdfStandard: 'pdfx-1a' as never,
         })
       ).rejects.toThrow(/pdfStandard/);
     });
