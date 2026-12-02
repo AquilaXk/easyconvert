@@ -12,10 +12,13 @@ const FORMATS_CACHE_HEADERS = { 'Cache-Control': 'public, max-age=60, s-maxage=3
 
 /** The engines of one pair, each with its installed version and whether its program is installed here. */
 async function pairEntry(source: string, target: string) {
+  const formatAvailable =
+    getFormatByExtension(source)?.available !== false &&
+    getFormatByExtension(target)?.available !== false;
   const engines = await Promise.all(
     enginesForPair(source, target).map(async ({ id, default: isDefault }) => {
       const version = await installedEngineVersion(id);
-      return { id, name: ENGINE_NAMES[id], ...(version === undefined ? {} : { version }), default: isDefault, available: isEngineInstalled(id) };
+      return { id, name: ENGINE_NAMES[id], ...(version === undefined ? {} : { version }), default: isDefault, available: formatAvailable && isEngineInstalled(id) };
     })
   );
   return { source, target, engines };

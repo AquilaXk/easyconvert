@@ -100,7 +100,7 @@ describe('CorelDRAW files', () => {
  * a comic book archive is a renamed RAR or 7z file.
  */
 const ZIP_PACKAGE_EXTENSIONS = [
-  'docm', 'xlsm', 'pptm', 'ppsx', 'ott', 'ots', 'otp', 'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et',
+  'docm', 'xlsm', 'pptm', 'ppsx', 'ott', 'ots', 'otp', 'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'cbc',
 ];
 // A Visio file (.vsd) is a compound file too, but its directory must name the VisioDocument stream: tests/office-source-signatures.test.ts.
 const COMPOUND_FILE_EXTENSIONS = ['dot', 'xlt', 'pot', 'pps', 'msg', 'pub', 'et', 'wps', 'dps'];
@@ -162,5 +162,24 @@ describe('compressed tar archives and bzip2 streams under their registry names',
 
   it('a gzip stream under a bzip2 name is still refused', () => {
     expect(isFormatCompatibleWithMagicBytes(GZIP_HEADER, 'tar.bz2')).toBe(false);
+  });
+});
+
+describe('Ogg container extensions including Speex (.spx)', () => {
+  const OGG_HEADER = Buffer.from([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+  it.each(['ogg', 'oga', 'ogv', 'opus', 'spx'])('an OggS container passes the gate under the .%s name', (extension) => {
+    expect(FORMAT_REGISTRY[extension]?.extension).toBe(extension);
+    expect(isFormatCompatibleWithMagicBytes(OGG_HEADER, extension)).toBe(true);
+  });
+
+  it.each(['spx', 'cbc'])('a PNG image under the .%s name is refused', (extension) => {
+    expect(isFormatCompatibleWithMagicBytes(PNG_HEADER, extension)).toBe(false);
+  });
+
+  it('plain text under the .spx or .cbc name is refused', () => {
+    const text = Buffer.from('not an ogg stream or zip archive');
+    expect(isFormatCompatibleWithMagicBytes(text, 'spx')).toBe(false);
+    expect(isFormatCompatibleWithMagicBytes(text, 'cbc')).toBe(false);
   });
 });

@@ -232,6 +232,8 @@ describe('Presigned Direct Multipart Upload (WP-22)', () => {
 
         const etagHeader = partRes.headers.get('ETag');
         expect(etagHeader).toBeTruthy();
+        expect(etagHeader!.startsWith('W/')).toBe(false);
+        expect(partRes.headers.get('Cache-Control')).toBe('no-store, no-transform');
 
         const partJson = await partRes.json();
         expect(partJson.success).toBe(true);

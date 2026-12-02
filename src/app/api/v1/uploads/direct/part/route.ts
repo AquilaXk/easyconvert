@@ -210,6 +210,9 @@ export async function PUT(req: NextRequest) {
     const headers = new Headers();
     headers.set('ETag', part.etag);
     headers.set('Content-Type', 'application/json');
+    // Prevent reverse proxies (e.g. CDN on-the-fly Brotli/gzip) from compressing the JSON receipt
+    // and weakening the strong part ETag into W/"...", which /complete rejects fail-closed.
+    headers.set('Cache-Control', 'no-store, no-transform');
 
     return new NextResponse(
       JSON.stringify({

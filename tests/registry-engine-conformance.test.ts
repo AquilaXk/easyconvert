@@ -1876,8 +1876,7 @@ describe('native-engine pairs route through the dispatcher', () => {
       case 'azw4':
         return buildAzw4([await textPdf(['Probe page'])]);
       case 'cbc':
-        // A ZIP is refused by the spoof check of the worker (the signature table lists no `cbc` among the ZIP formats), which runs before the engine is looked for.
-        return Buffer.from('comics.txt\n');
+        return buildProbeCbc();
       case 'htmlz':
         return zipOf({ 'index.html': '<html><body><p>Probe paragraph.</p></body></html>' });
       case 'txtz':

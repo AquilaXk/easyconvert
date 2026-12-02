@@ -543,6 +543,7 @@ Security
 492. [Restore nightly ZIP64 and media conformance gates, expand Redis suite registration scanning, and complete CI shard durations](#492-restore-nightly-zip64-and-media-conformance-gates-expand-redis-suite-registration-scanning-and-complete-ci-shard-durations)
 493. [Run full worker container hardening and native runtime smoke verification on linux/arm64 before pushing images](#493-run-full-worker-container-hardening-and-native-runtime-smoke-verification-on-linuxarm64-before-pushing-images)
 494. [Verify full-stack HTTP, middleware, Redis queue, and separate worker container wiring before pushing linux/arm64 images](#494-verify-full-stack-http-middleware-redis-queue-and-separate-worker-container-wiring-before-pushing-linuxarm64-images)
+495. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#495-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
 
 ---
 
@@ -14591,3 +14592,23 @@ Security
   - Adds one live multi-container boot and two conversion round-trips to the `deploy-oci.yml` `build` job.
 - **Verified by**: `bash -n scripts/verify-fullstack-stack.sh`, `tests/verify-fullstack-stack.test.ts` (mock `http.Server` pass/fail + stand-in `docker`/`curl`), `tests/oci-deploy.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `npm run guard:code-smells`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Pull-request CI runs a multi-container Compose integration job on both `x86_64` and `arm64`.
+
+---
+
+## 495. Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable
+
+- **Status**: Implemented (QA request from production deep-test P1-1 through P1-5), decided 2026-12-02 (extends entries 42, 439, and 466).
+- **Decision**:
+  1. **Ultra HDR MPF primary slicing and Apple gain maps (`src/lib/conversions/raw-hdr.ts`)**: Slice the primary JPEG to `firstOffset`, not `img[0].size`. Accept legacy Apple `primarySize > firstOffset` only when `primarySize <= buf.length` and an EOI (`FF D9`) sits directly before `firstOffset`. Reject all other out-of-range sizes with the existing MPF error. Recognize Apple `ns.apple.com/HDRGainMap/1.0/` and `urn:com:apple:photo:2020:aux:hdrgainmap` XMP, convert linear `HDRGainMapHeadroom` via `Math.log2(headroom)`, and default Apple offsets to `0`. Matches `google/libultrahdr` (`lib/src/jpegr.cpp:2008-2011`).
+  2. **SPX and CBC magic-byte allowlists (`src/lib/registry.ts`)**: Add `'spx'` to `OGG_EXTENSIONS` and `'cbc'` to `ZIP_EXTENSIONS`. Update the conformance probe for `cbc` in `tests/registry-engine-conformance.test.ts` to use `buildProbeCbc()`.
+  3. **Strong ETag preservation on direct part uploads (`src/app/api/v1/uploads/direct/part/route.ts`)**: Send `Cache-Control: no-store, no-transform` on every `200` response. This stops edge compression from weakening the `ETag` header to `W/"..."` while keeping the strict strong-ETag contract in `src/lib/storage/etag.ts`.
+  4. **Readerless format availability (`src/lib/registry.ts`, `src/app/api/formats/route.ts`)**: Set `available: false` on `dwf`, `sk`, `sk1`, `ace`, `alz`, `arc`, and `rz`. Propagate `formatAvailable` in `pairEntry` so `/api/formats` and `/api/formats?source=<fmt>` report `available: false` for those seven formats while keeping their typed refusals intact.
+- **Why**:
+  - Real Pixel cameras write `img[0].size` shorter than `firstOffset`, which previously truncated the primary JPEG before EOI. Real iOS cameras write legacy `primarySize > firstOffset` and Apple `HDRGainMap` XMP, which previously failed with HTTP 400.
+  - Genuine Ogg Speex (`.spx`) and Calibre CBC (`.cbc`) files were blocked by the spoof check before reaching `ffmpeg` and the CBC reader.
+  - Edge proxies weakened `ETag` on `PUT /api/v1/uploads/direct/part` without `no-transform`, causing `/complete` to reject client receipts with HTTP 400.
+  - Advertising seven readerless formats as available in `/api/formats` misled API callers even though the worker has no permissive readers for them.
+- **Trade-offs**:
+  - Keeping the seven readerless formats in `FORMAT_REGISTRY` with `available: false` preserves stable format slugs and explicit refusal reasons rather than returning generic unknown-format errors.
+- **Verified by**: `tests/hdr-source-conversion.test.ts`, `tests/magic-byte-container-families.test.ts`, `tests/presigned-direct-upload.test.ts`, `tests/upload-completion-receipt.test.ts`, `tests/engine-choice-api.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/archive-unreadable-sources.test.ts`, `tests/vector-sources-real-samples.test.ts`, `tests/parity-audit.test.ts`, `tests/frontend-wcag-responsive.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: A production-ready permissive reader is added for any of `dwf`, `sk`, `sk1`, `ace`, `alz`, `arc`, or `rz`.

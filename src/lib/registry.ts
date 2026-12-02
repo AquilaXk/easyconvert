@@ -2237,6 +2237,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'WinAce compressed data archive container.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   alz: {
     id: 'alz',
@@ -2247,6 +2248,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'ALZip proprietary compressed archive file format.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   arc: {
     id: 'arc',
@@ -2257,6 +2259,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Standard lossless data compression and archive format by SEA.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   arj: {
     id: 'arj',
@@ -2347,6 +2350,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Long-distance redundancy compression archive file.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   'tar.7z': {
     id: 'tar.7z',
@@ -2598,6 +2602,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Autodesk compact vector format for distributing CAD engineering data.',
     targetFormats: ['dxf', 'pdf', 'bmp', 'eps', 'gif', 'jpg', 'png', 'tiff', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   emf: {
     id: 'emf',
@@ -2629,6 +2634,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Vector graphic document format used by Sketch and open vector tools.',
     targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   sk1: {
     id: 'sk1',
@@ -2639,6 +2645,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Open-source sK1 multi-page vector graphics illustration format.',
     targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   svgz: {
     id: 'svgz',
@@ -3093,7 +3100,7 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
 // OpenOffice 1.x predecessors, iWork, Open XPS, comic and Java archives, and the Kingsoft OOXML workbook.
 const ZIP_EXTENSIONS: ReadonlySet<string> = new Set([
   'zip', 'docx', 'xlsx', 'pptx', 'epub', 'odt', 'ods', 'odp', 'hwpx',
-  'dotx', 'xltx', 'potx', 'cbz', 'htmlz', 'txtz', 'jar', 'odg', 'odd', 'key',
+  'dotx', 'xltx', 'potx', 'cbz', 'cbc', 'htmlz', 'txtz', 'jar', 'odg', 'odd', 'key',
   'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppsx', 'ppsm', 'ott', 'ots', 'otp',
   'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'wps', 'dps',
 ]);
@@ -3116,7 +3123,7 @@ const AAC_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts', 'm4a']);
 const ADTS_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts']);
 const WAV_EXTENSIONS: ReadonlySet<string> = new Set(['wav']);
 const FLAC_EXTENSIONS: ReadonlySet<string> = new Set(['flac']);
-const OGG_EXTENSIONS: ReadonlySet<string> = new Set(['ogg', 'oga', 'ogv', 'opus']);
+const OGG_EXTENSIONS: ReadonlySet<string> = new Set(['ogg', 'oga', 'ogv', 'opus', 'spx']);
 const MP4_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'm4a', 'm4b', 'm4v', 'mov', '3gp', '3gpp', '3g2', 'f4v', 'cr3']);
 const MKV_EXTENSIONS: ReadonlySet<string> = new Set(['mkv', 'mk3d', 'mka', 'mks']);
 const WEBM_EXTENSIONS: ReadonlySet<string> = new Set(['webm', 'weba']);

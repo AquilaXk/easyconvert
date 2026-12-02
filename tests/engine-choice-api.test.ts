@@ -292,6 +292,27 @@ describe('GET /api/formats with engines', () => {
     expect(unknown.status).toBe(400);
     expect((await unknown.json()).engines).toContain('libreoffice');
   });
+
+  it('marks readerless formats as available: false in both the catalogue and pair listings', async () => {
+    const readerless = ['dwf', 'sk', 'sk1', 'ace', 'alz', 'arc', 'rz'];
+    const catalogue = await (await get()).json();
+    for (const id of readerless) {
+      const def = catalogue.formats.find((f: { id: string }) => f.id === id);
+      expect(def, `catalogue entry for ${id}`).toBeDefined();
+      expect(def.available).toBe(false);
+    }
+    for (const id of ['pdf', 'zip', 'docx']) {
+      const def = catalogue.formats.find((f: { id: string }) => f.id === id);
+      expect(def?.available).not.toBe(false);
+    }
+    for (const id of readerless) {
+      const { pairs } = await (await get(`?source=${id}`)).json();
+      expect(pairs.length).toBeGreaterThan(0);
+      for (const pair of pairs) {
+        expect(pair.engines.every((e: { available: boolean }) => e.available === false)).toBe(true);
+      }
+    }
+  });
 });
 
 describe('the OpenAPI document', () => {

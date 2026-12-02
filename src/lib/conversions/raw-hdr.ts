@@ -1073,8 +1073,7 @@ function readMpfCandidates(
   reader: MpfFieldReader,
   table: MpfEntryTable,
   tiffStart: number,
-  mpfSegmentEnd: number,
-  primarySize: number
+  mpfSegmentEnd: number
 ): MpfCandidate[] {
   const candidates: MpfCandidate[] = [];
   let previousEnd = mpfSegmentEnd;
@@ -1085,7 +1084,7 @@ function readMpfCandidates(
     const size = reader.u32(entryAt + MPF_MP_ENTRY_SIZE_FIELD);
     const offset = tiffStart + relativeOffset;
     const carriesGainMap = validateMpfSecondary(buf, i, offset, size, previousEnd);
-    candidates.push({ offset, length: size, primaryEnd: primarySize, carriesGainMap });
+    candidates.push({ offset, length: size, primaryEnd: 0, carriesGainMap });
     previousEnd = offset + size;
   }
   return candidates;
@@ -1099,9 +1098,23 @@ function findMpfSegment(buf: Buffer, segments: readonly JpegHeaderSegment[]): Jp
   });
 }
 
+/** True when the primary JPEG terminates with an EOI marker directly ahead of `firstOffset`. */
+function hasPrimaryEoiBefore(buf: Buffer, segmentEnd: number, firstOffset: number): boolean {
+  return (
+    firstOffset >= segmentEnd + JPEG_MARKER_BYTES &&
+    buf[firstOffset - JPEG_MARKER_BYTES] === JPEG_MARKER_PREFIX &&
+    buf[firstOffset - 1] === JPEG_EOI
+  );
+}
+
 /**
  * Resolves the gain map from the MPF index of the primary image. Returns null when the primary has
  * no MPF segment; any index that is present but inconsistent with the file throws.
+ *
+ * The primary JPEG always runs up to the first secondary offset (`firstOffset`): Pixel cameras can
+ * record `img[0].size` shorter than the primary EOI, and Apple cameras can record legacy primary
+ * bookkeeping slightly larger than `firstOffset` while still bounded by `buf.length` with an EOI
+ * directly ahead of `firstOffset` (google/libultrahdr `jpegr.cpp:2008-2011`).
  */
 function locateGainMapFromMpf(buf: Buffer, segments: readonly JpegHeaderSegment[]): GainMapLocation | null {
   const segment = findMpfSegment(buf, segments);
@@ -1112,17 +1125,18 @@ function locateGainMapFromMpf(buf: Buffer, segments: readonly JpegHeaderSegment[
   const primarySize = reader.u32(table.offset + MPF_MP_ENTRY_SIZE_FIELD);
   if (reader.u32(table.offset + MPF_MP_ENTRY_OFFSET_FIELD) !== 0) throw invalidMpf('primary image entry has a non-zero offset');
 
-  const candidates = readMpfCandidates(buf, reader, table, tiffStart, segment.end, primarySize);
+  const candidates = readMpfCandidates(buf, reader, table, tiffStart, segment.end);
   if (candidates.length === 0) throw invalidMpf('index lists no secondary image with a non-zero offset');
   const firstOffset = candidates[0].offset;
-  if (primarySize < segment.end || primarySize > firstOffset) {
+  const primaryExceedsOffset = primarySize > firstOffset;
+  const appleBookkeepingValid = primarySize <= buf.length && hasPrimaryEoiBefore(buf, segment.end, firstOffset);
+  if (primarySize < segment.end || (primaryExceedsOffset && !appleBookkeepingValid)) {
     throw invalidMpf(`primary image size ${primarySize} is inconsistent with the first secondary offset ${firstOffset}`);
   }
   // The gain map is the secondary whose own XMP carries the gain map metadata. A file with a single
   // secondary may omit it; with several, guessing could hand an unrelated image to the decoder.
-  const gainMap = candidates.find((candidate) => candidate.carriesGainMap);
-  if (gainMap) return gainMap;
-  if (table.imageCount === MPF_MIN_IMAGES) return candidates[0];
+  const selected = candidates.find((candidate) => candidate.carriesGainMap) ?? (table.imageCount === MPF_MIN_IMAGES ? candidates[0] : undefined);
+  if (selected) return { offset: selected.offset, length: selected.length, primaryEnd: firstOffset };
   throw invalidMpf(`index lists ${table.imageCount} images but no secondary image carries gain map metadata`);
 }
 
@@ -1186,9 +1200,12 @@ function locateGainMapByScan(buf: Buffer): GainMapLocation {
 }
 
 /**
- * Namespaces of gain map metadata, without their URI scheme: the ISO 21496-1 one this engine writes and
- * the earlier Adobe one. XMP namespace names are identifiers, never fetched.
+ * Namespaces of gain map metadata, without their URI scheme: the ISO 21496-1 one this engine writes,
+ * the earlier Adobe one, and Apple's HDRGainMap namespace. XMP namespace names are identifiers, never fetched.
  */
+const APPLE_GAIN_MAP_NAMESPACE = 'ns.apple.com/HDRGainMap/1.0/';
+const APPLE_GAIN_MAP_AUX_TYPE = 'urn:com:apple:photo:2020:aux:hdrgainmap';
+const DEFAULT_APPLE_GAIN_MAP_PREFIX = 'HDRGainMap';
 const GAIN_MAP_NAMESPACES: ReadonlySet<string> = new Set([ISO_21496_NAMESPACE_NAME, 'ns.adobe.com/hdr-gain-map/1.0/']);
 const URI_SCHEME = /^[a-z]+:\/\//i;
 const DEFAULT_GAIN_MAP_PREFIX = 'hdrgm';
@@ -1207,9 +1224,10 @@ function escapeRegExp(text: string): string {
 /** True when an image's XMP binds a gain map namespace or declares a gain map `Version`. */
 function carriesGainMapXmp(xmp: string): boolean {
   for (const match of xmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
-    if (GAIN_MAP_NAMESPACES.has(match[3].replace(URI_SCHEME, ''))) return true;
+    const uri = match[3].replace(URI_SCHEME, '');
+    if (GAIN_MAP_NAMESPACES.has(uri) || uri === APPLE_GAIN_MAP_NAMESPACE) return true;
   }
-  return readGainMapProperty(xmp, 'Version') !== null;
+  return xmp.includes(APPLE_GAIN_MAP_AUX_TYPE) || readGainMapProperty(xmp, 'Version') !== null;
 }
 
 /** Prefixes bound to a gain map namespace in `xmp`, plus the conventional `hdrgm`. */
@@ -1221,9 +1239,18 @@ function gainMapPrefixes(xmp: string): string[] {
   return [...prefixes];
 }
 
-/** Raw text of a gain map property, written as an attribute (either quote) or a simple element. */
-function readGainMapProperty(xmp: string, name: string): string | null {
-  for (const prefix of gainMapPrefixes(xmp)) {
+/** Prefixes bound to Apple's HDRGainMap namespace in `xmp`, plus the conventional `HDRGainMap`. */
+function appleGainMapPrefixes(xmp: string): string[] {
+  const prefixes = new Set([DEFAULT_APPLE_GAIN_MAP_PREFIX]);
+  for (const match of xmp.matchAll(/xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])(.*?)\2/g)) {
+    if (match[3].replace(URI_SCHEME, '') === APPLE_GAIN_MAP_NAMESPACE) prefixes.add(match[1]);
+  }
+  return [...prefixes];
+}
+
+/** Raw text of an XMP property under any of `prefixes`, written as an attribute or a simple element. */
+function readPrefixedXmpProperty(xmp: string, prefixes: readonly string[], name: string): string | null {
+  for (const prefix of prefixes) {
     const qualified = escapeRegExp(`${prefix}:${name}`);
     const attribute = new RegExp(`${qualified}\\s*=\\s*(["'])(.*?)\\1`).exec(xmp);
     if (attribute) return attribute[2].trim();
@@ -1236,6 +1263,22 @@ function readGainMapProperty(xmp: string, name: string): string | null {
     }
   }
   return null;
+}
+
+/** Raw text of a gain map property, written as an attribute (either quote) or a simple element. */
+function readGainMapProperty(xmp: string, name: string): string | null {
+  return readPrefixedXmpProperty(xmp, gainMapPrefixes(xmp), name);
+}
+
+/** Linear Apple `HDRGainMapHeadroom` converted to log2 GainMapMax, or null when absent. */
+function readAppleGainMapMax(xmp: string): number | null {
+  const raw = readPrefixedXmpProperty(xmp, appleGainMapPrefixes(xmp), 'HDRGainMapHeadroom');
+  if (raw === null) return null;
+  const headroom = Number(raw);
+  if (!XMP_NUMBER.test(raw) || !Number.isFinite(headroom) || headroom <= 0) {
+    throw new ConversionFailedError(`Invalid Ultra HDR JPEG: HDRGainMapHeadroom "${raw}" is not a positive finite number.`);
+  }
+  return Math.log2(headroom);
 }
 
 function readGainMapNumber(xmp: string, name: string): number | null {
@@ -1266,12 +1309,18 @@ function resolveGainMapParams(gainMapXmp: string, primaryXmp: string): UltraHdrG
   if (baseIsHdr !== null && baseIsHdr.toLowerCase() === 'true') {
     throw new ConversionFailedError('Unsupported Ultra HDR JPEG: BaseRenditionIsHDR="True" (an HDR base rendition) is not supported.');
   }
+  const appleMax = readAppleGainMapMax(gainMapXmp) ?? readAppleGainMapMax(primaryXmp);
+  const isAppleGainMap =
+    appleMax !== null ||
+    gainMapXmp.includes(APPLE_GAIN_MAP_NAMESPACE) ||
+    gainMapXmp.includes(APPLE_GAIN_MAP_AUX_TYPE);
+  const defaultOffset = isAppleGainMap ? 0 : ULTRA_HDR_DEFAULT_OFFSET;
   const params: UltraHdrGainMapParams = {
     gainMapMin: read('GainMapMin', 0),
-    gainMapMax: read('GainMapMax', ULTRA_HDR_DEFAULT_GAIN_MAP_MAX),
+    gainMapMax: read('GainMapMax', appleMax ?? ULTRA_HDR_DEFAULT_GAIN_MAP_MAX),
     gamma: read('Gamma', 1),
-    offsetSdr: read('OffsetSDR', ULTRA_HDR_DEFAULT_OFFSET),
-    offsetHdr: read('OffsetHDR', ULTRA_HDR_DEFAULT_OFFSET),
+    offsetSdr: read('OffsetSDR', defaultOffset),
+    offsetHdr: read('OffsetHDR', defaultOffset),
   };
   requireRange('GainMapMin', params.gainMapMin, -GAIN_MAP_MAX_ABS_LOG2, GAIN_MAP_MAX_ABS_LOG2);
   requireRange('GainMapMax', params.gainMapMax, -GAIN_MAP_MAX_ABS_LOG2, GAIN_MAP_MAX_ABS_LOG2);
