@@ -140,7 +140,8 @@ class ConversionOptions:
             metadata of EPUB output. Left out, the language of the source is used, or recognised from the text when the
             script or common words make it clear; otherwise it is recorded as undetermined (`und`). A value that is not a
             language tag is a 400.
-        ocr_enabled (bool | Unset): Enable optical character recognition for raster inputs.
+        ocr_enabled (bool | Unset): Enable optical character recognition for raster and scanned PDF inputs (supported
+            OCR targets are pdf, hocr, and alto; for plain text from an image, run an ocr task followed by convert to txt).
         ocr_language (str | Unset): OCR language: `auto` (English), or a language by traineddata name, ISO 639-1 code or
             BCP 47 tag (`kor`, `ko`, `zh-Hans`, `sr-Latn`). Join up to 4 with `+` (`eng+kor`). An unknown code or too many
             languages is a 400; a known language whose data is not installed is a 503. GET /api/v1/ocr/languages lists the
@@ -230,8 +231,8 @@ class ConversionOptions:
             "crop" removes picture, both reshaping the frame to the ratio with even sizes. Terms are whole numbers up to
             10000 and the ratio at most 10:1; anything else answers 400.
         disable_hwaccel (bool | Unset): Disable GPU hardware acceleration.
-        pdf_standard (PdfStandard | Unset): PDF archival standard conformance level. The bare value 'pdfa' means
-            pdfa-2b.
+        pdf_standard (PdfStandard | Unset): PDF archival standard conformance level (set targetFormat to 'pdf', not
+            'pdfa'). Applies to Office and non-Office sources converted to PDF. The bare value 'pdfa' means pdfa-2b.
         pdf_version (str | Unset): Target PDF specification version.
         libre_office_filter (LibreOfficeFilter | Unset): Explicit LibreOffice export filter name.
         lossless_image_compression (bool | Unset): Preserve lossless pixel compression during document export.
@@ -239,7 +240,8 @@ class ConversionOptions:
             keeping images at their source resolution.
         jpeg_quality (int | Unset): Office to PDF: re-encode embedded JPEG images at this quality (1-100). Defaults to
             keeping the source JPEG stream byte for byte.
-        watermark (ConversionOptionsWatermark | Unset): PDF text or image watermarking options.
+        watermark (ConversionOptionsWatermark | Unset): PDF text or image watermarking options. Applies only to PDF
+            outputs and PDF watermark graph tasks (non-PDF inputs answer 422).
         protect (ConversionOptionsProtect | Unset): PDF AES-256 encryption and permission restriction options.
         capture (ConversionOptionsCapture | Unset): How a `capture-website` task loads and draws its page (the page is
             the `url` of the task). The browser reaches the network only through a gate that refuses every address that is
@@ -248,7 +250,7 @@ class ConversionOptions:
         metadata (ConversionOptionsMetadata | Unset): Fields a `metadata.write` task writes into its input (a JPEG, a
             PNG or a PDF) without changing anything else in the file. The names are those of ExifTool and may carry their
             group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`).
-        pdfa (ConversionOptionsPdfa | Unset): PDF/A archival conversion options.
+        pdfa (ConversionOptionsPdfa | Unset): PDF/A archival conversion options (set targetFormat to 'pdf', not 'pdfa').
         split (ConversionOptionsSplit | Unset): pdf.split-pages node: cuts the PDF into parts and returns one ZIP of
             PDFs. Give `ranges` or `everyNPages`; with neither, every page becomes a file of its own.
         rotate (ConversionOptionsRotate | Unset): pdf.rotate-pages node. Give `rotation` (for `pages`, every page when

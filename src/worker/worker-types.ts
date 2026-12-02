@@ -35,6 +35,12 @@ export interface WorkerEngineOptions extends ConversionOptions {
    */
   keepEmbeddedExcelObjects?: boolean;
   /**
+   * Runs the office suite in a standalone profile that omits `DisableActiveContent` so Flat ODF files
+   * containing safe inline `<draw:object><office:document>` charts can be imported while macro execution,
+   * untrusted links, and external update locks remain enabled. Server-only; never set from client requests.
+   */
+  allowFlatOdfEmbeddedObjects?: boolean;
+  /**
    * The PNG pages of a PDF are an intermediate that an image encoder reads and drops (the pages of a PDF written as BMP, GIF, WebP or AVIF),
    * so they are written with the cheap setting. Set by the worker's chain; the request schema has no such field.
    */

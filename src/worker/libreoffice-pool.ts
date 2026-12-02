@@ -286,7 +286,10 @@ export function resolveLibreOfficeFilter(
  * leaves nothing in the shared temporary directory.
  */
 export function standaloneProfileArguments(tempDir: string, options: WorkerEngineOptions, sourceFormat: string, inputPath: string): string[] {
-  writeOfficeProfile(`${tempDir}/user`, { keepEmbeddedExcelObjects: options.keepEmbeddedExcelObjects });
+  writeOfficeProfile(`${tempDir}/user`, {
+    keepEmbeddedExcelObjects: options.keepEmbeddedExcelObjects,
+    allowFlatOdfEmbeddedObjects: options.allowFlatOdfEmbeddedObjects,
+  });
   return [`-env:UserInstallation=file://${tempDir}/user`, ...officeInputFilterArgs(sourceFormat, inputPath, options.officeImportFilter)];
 }
 

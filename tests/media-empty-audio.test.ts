@@ -5,10 +5,10 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { convertWithNativeFfmpeg } from '../src/worker/engines';
-import { audioPacketsAtStart, emptyOutputError } from '../src/lib/conversions/media-empty-output';
+import { audioPacketsAtStart, emptyOutputError, outputSizeError } from '../src/lib/conversions/media-empty-output';
 import { resolveFfprobeBinary } from '../src/lib/conversions/media-ffprobe';
-import { openMediaInput } from '../src/lib/conversions/media-process';
-import { EmptyAudioInputError, UnprocessableMediaInputError, isUnprocessableInputError } from '../src/lib/types';
+import { MEDIA_INPUT_DEMUXERS, openMediaInput } from '../src/lib/conversions/media-process';
+import { ConversionFailedError, EmptyAudioInputError, UnprocessableMediaInputError, isUnprocessableInputError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { requireEncoders } from './helpers/ffmpeg-media-fixtures';
@@ -253,5 +253,53 @@ describe.skipIf(skip)('the probe that tells an empty input from another cause of
     const emptyFile = path.join(workDir, 'empty.wav');
     fs.writeFileSync(emptyFile, wav(new Int16Array(0)));
     expect(await audioPacketsAtStart(openMediaInput(emptyFile, 'wav'), ffprobe)).toBe(0);
+  });
+
+  it('refuses a small container output with zero streams and allows a small container with a stream', async () => {
+    expect(MEDIA_INPUT_DEMUXERS.cavs).toEqual(['cavsvideo', 'mpeg', 'mpegts']);
+    // Build a valid trackless MP4 (ftyp + moov with mvhd only, 0 tracks) and a tiny valid 1-stream MP4.
+    const sourceFile = generate('tiny.wav', ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=8000:duration=0.1', '-c:a', 'pcm_s16le']);
+    const validMp4 = generate('valid-tiny.mp4', ['-i', sourceFile, '-c:a', 'aac', '-b:a', '32k']);
+    const validErr = await outputSizeError(fs.statSync(validMp4).size, openMediaInput(sourceFile, 'wav'), requireOracleTool('ffmpeg'), 'mp4', validMp4);
+    expect(validErr).toBeUndefined();
+
+    const zeroTrackMp4 = path.join(workDir, 'zero-track.mp4');
+    // Minimal ISO BMFF container (ftyp + moov/mvhd) with zero trak boxes: ffprobe exits 0 with streams: [].
+    const ftyp = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+      0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+      0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31,
+    ]);
+    const mvhd = Buffer.alloc(108);
+    mvhd.writeUInt32BE(108, 0);
+    mvhd.write('mvhd', 4, 'ascii');
+    mvhd.writeUInt32BE(1000, 20);
+    mvhd.writeUInt32BE(0x00010000, 28);
+    mvhd.writeUInt16BE(0x0100, 32);
+    mvhd.writeUInt32BE(0x00010000, 44);
+    mvhd.writeUInt32BE(0x00010000, 60);
+    mvhd.writeUInt32BE(0x40000000, 76);
+    mvhd.writeUInt32BE(1, 104);
+    const moov = Buffer.alloc(8 + mvhd.length);
+    moov.writeUInt32BE(moov.length, 0);
+    moov.write('moov', 4, 'ascii');
+    mvhd.copy(moov, 8);
+    const stub = Buffer.concat([ftyp, moov]);
+    fs.writeFileSync(zeroTrackMp4, stub);
+
+    const stubErr = await outputSizeError(stub.length, openMediaInput(sourceFile, 'wav'), requireOracleTool('ffmpeg'), 'mp4', zeroTrackMp4);
+    expect(stubErr).toBeInstanceOf(ConversionFailedError);
+    expect(stubErr?.message).toMatch(/no media streams/);
+
+    // Seek past EOF so FFmpeg writes unreadable MKV/WebM/FLV stubs (ffprobe non-zero exit) and a 0-packet AVI header stub.
+    const pastEofMkv = generate('past-eof.mkv', ['-ss', '60', '-i', validMp4]);
+    const mkvErr = await outputSizeError(fs.statSync(pastEofMkv).size, openMediaInput(validMp4, 'mp4'), requireOracleTool('ffmpeg'), 'mkv', pastEofMkv);
+    expect(mkvErr).toBeInstanceOf(ConversionFailedError);
+    expect(mkvErr?.message).toMatch(/unreadable|no media/);
+
+    const pastEofAvi = generate('past-eof.avi', ['-ss', '60', '-i', validMp4]);
+    const aviErr = await outputSizeError(fs.statSync(pastEofAvi).size, openMediaInput(validMp4, 'mp4'), requireOracleTool('ffmpeg'), 'avi', pastEofAvi);
+    expect(aviErr).toBeInstanceOf(ConversionFailedError);
+    expect(aviErr?.message).toMatch(/no media packets|no media streams|unreadable/);
   });
 });

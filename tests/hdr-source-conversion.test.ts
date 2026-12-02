@@ -673,3 +673,99 @@ describe('Ultra HDR parser limits and XMP container property matching', () => {
     expect(decoded.secondaryJpeg.equals(parsed.gainMapJpeg)).toBe(true);
   });
 });
+
+describe('Ultra HDR real-camera MPF bookkeeping (Pixel and Apple iOS)', () => {
+  it('decodes Pixel-style MPF files where img[0].size is shorter than firstOffset without truncating the primary JPEG', async () => {
+    const plain = await buildPatchUltraHdr();
+    const parsed = parseUltraHdrStructure(plain);
+    const layout = locateMpf(plain);
+    const shortPrimarySize = parsed.primary.end - 256;
+    expect(shortPrimarySize).toBeGreaterThan(layout.tiff);
+
+    const pixelStyle = Buffer.from(plain);
+    writeU32(pixelStyle, layout, layout.firstMpEntry + 4, shortPrimarySize);
+
+    const decoded = decodeUltraHdrJpeg(pixelStyle);
+    expect(decoded.primaryJpeg).toHaveLength(parsed.primary.end);
+    expect(decoded.primaryJpeg[decoded.primaryJpeg.length - 2]).toBe(0xff);
+    expect(decoded.primaryJpeg[decoded.primaryJpeg.length - 1]).toBe(0xd9);
+    const png = await convertFile(pixelStyle, 'ultrahdr', 'png', {}, 'pixel.jpg');
+    expect(png.buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+  });
+
+  it('decodes Apple-style MPF files where primarySize slightly exceeds firstOffset and reads linear HDRGainMapHeadroom', async () => {
+    const plain = await buildPatchUltraHdr();
+    const parsed = parseUltraHdrStructure(plain);
+    const layout = locateMpf(plain);
+    const applePrimarySize = Math.min(plain.length, parsed.primary.end + 70);
+    expect(applePrimarySize).toBeGreaterThan(parsed.primary.end);
+
+    const appleXmp =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+      '<rdf:Description xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" ' +
+      'xHDRGainMap:HDRGainMapHeadroom="99.0" HDRGainMap:HDRGainMapVersion="131072" HDRGainMap:HDRGainMapHeadroom="4.0"/>' +
+      '</rdf:RDF></x:xmpmeta>';
+    const app1Payload = Buffer.concat([Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'ascii'), Buffer.from(appleXmp, 'utf-8')]);
+    const app1 = Buffer.alloc(4 + app1Payload.length);
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    app1.writeUInt16BE(app1Payload.length + 2, 2);
+    app1Payload.copy(app1, 4);
+
+    // Strip the existing ISO/Adobe hdrgm XMP by replacing the secondary with a JPEG carrying Apple HDRGainMap XMP.
+    const gainMapNoXmp = Buffer.from(parsed.gainMapJpeg.toString('latin1').replaceAll('hdr-gain-map/1.0', 'hdr-gain-mop/1.0').replaceAll('hdrgm:', 'other:'), 'latin1');
+    const appleGainMap = Buffer.concat([gainMapNoXmp.subarray(0, 2), app1, gainMapNoXmp.subarray(2)]);
+    const rebuilt = Buffer.concat([plain.subarray(0, parsed.primary.end), appleGainMap]);
+    const rebuiltLayout = locateMpf(rebuilt);
+    writeU32(rebuilt, rebuiltLayout, rebuiltLayout.firstMpEntry + 4, applePrimarySize);
+    writeU32(rebuilt, rebuiltLayout, rebuiltLayout.firstMpEntry + MP_ENTRY_BYTES + 4, appleGainMap.length);
+
+    const decoded = decodeUltraHdrJpeg(rebuilt);
+    expect(decoded.primaryJpeg).toHaveLength(parsed.primary.end);
+    expect(decoded.gainMapParams.gainMapMax).toBeCloseTo(2, 6);
+    expect(decoded.gainMapParams.offsetSdr).toBe(0);
+    expect(decoded.gainMapParams.offsetHdr).toBe(0);
+    const png = await convertFile(rebuilt, 'ultrahdr', 'png', {}, 'iphone.jpg');
+    expect(png.buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+  });
+
+  it('still rejects primarySize > firstOffset when no primary EOI sits directly before firstOffset', async () => {
+    const plain = await buildPatchUltraHdr();
+    const parsed = parseUltraHdrStructure(plain);
+    const layout = locateMpf(plain);
+    const corrupt = Buffer.from(plain);
+    writeU32(corrupt, layout, layout.firstMpEntry + 4, parsed.primary.end + 16);
+    corrupt[parsed.primary.end - 1] = 0x00;
+    expect(() => decodeUltraHdrJpeg(corrupt)).toThrow(/MPF primary image size \d+ is inconsistent with the first secondary offset \d+/);
+  });
+
+  it('rejects primarySize smaller than the MPF segment end', async () => {
+    const plain = await buildPatchUltraHdr();
+    const layout = locateMpf(plain);
+    const corrupt = Buffer.from(plain);
+    writeU32(corrupt, layout, layout.firstMpEntry + 4, 16);
+    expect(() => decodeUltraHdrJpeg(corrupt)).toThrow(/MPF primary image size 16 is inconsistent with the first secondary offset \d+/);
+  });
+
+  it.each(['0', '-2', 'NaN'])('rejects invalid Apple HDRGainMapHeadroom %j', async (badHeadroom) => {
+    const plain = await buildPatchUltraHdr();
+    const parsed = parseUltraHdrStructure(plain);
+    const appleXmp =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+      `<rdf:Description xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" HDRGainMap:HDRGainMapHeadroom="${badHeadroom}"/>` +
+      '</rdf:RDF></x:xmpmeta>';
+    const app1Payload = Buffer.concat([Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'ascii'), Buffer.from(appleXmp, 'utf-8')]);
+    const app1 = Buffer.alloc(4 + app1Payload.length);
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    app1.writeUInt16BE(app1Payload.length + 2, 2);
+    app1Payload.copy(app1, 4);
+    const badGainMap = Buffer.concat([parsed.gainMapJpeg.subarray(0, 2), app1, parsed.gainMapJpeg.subarray(2)]);
+    const rebuilt = Buffer.concat([plain.subarray(0, parsed.primary.end), badGainMap]);
+    const rebuiltLayout = locateMpf(rebuilt);
+    writeU32(rebuilt, rebuiltLayout, rebuiltLayout.firstMpEntry + MP_ENTRY_BYTES + 4, badGainMap.length);
+    expect(() => decodeUltraHdrJpeg(rebuilt)).toThrow(/HDRGainMapHeadroom/);
+  });
+});

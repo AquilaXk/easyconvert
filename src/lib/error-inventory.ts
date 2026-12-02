@@ -20,6 +20,7 @@ export const PROBLEM_TYPE_STATUSES = {
   forbidden: 403,
   'not-found': 404,
   'method-not-allowed': 405,
+  conflict: 409,
   'length-required': 411,
   'payload-too-large': 413,
   'unsupported-media-type': 415,

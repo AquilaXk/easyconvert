@@ -7,7 +7,8 @@ const OCR_LANGUAGE_PATTERN = `^[A-Za-z0-9_-]+(\\+[A-Za-z0-9_-]+){0,${OCR_MAX_LAN
 export const OcrOptionProperties = {
   ocrEnabled: {
     type: 'boolean',
-    description: 'Enable optical character recognition for raster inputs.',
+    description:
+      'Enable optical character recognition for raster and scanned PDF inputs (supported OCR targets are pdf, hocr, and alto; for plain text from an image, run an ocr task followed by convert to txt).',
   },
   ocrLanguage: {
     type: 'string',

@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from attrs import define as _attrs_define
-from attrs import field as _attrs_field
 
 from ..models.pdf_protect_options_key_length import PdfProtectOptionsKeyLength
 from ..types import UNSET, Unset
@@ -31,7 +30,6 @@ class PdfProtectOptions:
     owner_password: str | Unset = UNSET
     key_length: PdfProtectOptionsKeyLength | Unset = UNSET
     permissions: PdfProtectOptionsPermissions | Unset = UNSET
-    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         user_password = self.user_password
@@ -47,7 +45,7 @@ class PdfProtectOptions:
             permissions = self.permissions.to_dict()
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+
         field_dict.update({})
         if user_password is not UNSET:
             field_dict["userPassword"] = user_password
@@ -92,21 +90,4 @@ class PdfProtectOptions:
             permissions=permissions,
         )
 
-        pdf_protect_options.additional_properties = d
         return pdf_protect_options
-
-    @property
-    def additional_keys(self) -> list[str]:
-        return list(self.additional_properties.keys())
-
-    def __getitem__(self, key: str) -> Any:
-        return self.additional_properties[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self.additional_properties[key] = value
-
-    def __delitem__(self, key: str) -> None:
-        del self.additional_properties[key]
-
-    def __contains__(self, key: str) -> bool:
-        return key in self.additional_properties

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { getFormatByExtension } from '@/lib/registry';
+import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { assertAllowedLibreOfficeFilter } from '@/lib/conversions/pdf-export-options';
 import { validatePdfProtectOptions } from '@/lib/conversions/pdf-postprocess/protect';
@@ -1025,7 +1025,7 @@ function checkConversion(
   if (!isSupported) {
     errors.push({
       path: `nodes.${nodeId}`,
-      message: `Incompatible conversion from "${sourceFmt}" to "${target}" between node "${inputId}" and node "${nodeId}".`,
+      message: `Incompatible conversion from "${sourceFmt}" to "${target}" between node "${inputId}" and node "${nodeId}".${unsupportedPairGuidance(sourceDef, target)}`,
       code: 'INCOMPATIBLE_FORMAT_CONVERSION',
     });
   }

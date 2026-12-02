@@ -137,6 +137,26 @@ function withoutUnionNoise(errors: readonly ErrorObject[]): ErrorObject[] {
   return errors.filter((e) => !noise.has(e));
 }
 
+/**
+ * Drops duplicate `additionalProperties` errors for keys already refused by `x-easyconvert-server-only`
+ * at the same instance path so `invalidParams` reports the specific `server_only_option` reason once.
+ */
+function withoutDuplicateServerOnlyErrors(errors: readonly ErrorObject[]): ErrorObject[] {
+  const serverOnlyKeys = new Set<string>();
+  for (const err of errors) {
+    if (err.keyword === SERVER_ONLY_KEYWORD) {
+      const prop = (err.params as { serverOnlyProperty?: string }).serverOnlyProperty;
+      if (prop) serverOnlyKeys.add(`${err.instancePath}\0${prop}`);
+    }
+  }
+  if (serverOnlyKeys.size === 0) return [...errors];
+  return errors.filter((err) => {
+    if (err.keyword !== 'additionalProperties') return true;
+    const prop = (err.params as { additionalProperty?: string }).additionalProperty;
+    return !prop || !serverOnlyKeys.has(`${err.instancePath}\0${prop}`);
+  });
+}
+
 export type ValidateResult<T> =
   | { ok: true; data: T; problem?: never; response?: never }
   | { ok: false; data?: never; problem: ProblemDetails; response: NextResponse };
@@ -192,7 +212,7 @@ export function validateOrProblem<T = unknown>(
     return { ok: true, data: data as T };
   }
 
-  const errors = withoutUnionNoise(validator.errors || []);
+  const errors = withoutDuplicateServerOnlyErrors(withoutUnionNoise(validator.errors || []));
   let isPlannedOption = false;
 
   const invalidParams: Array<{ name: string; reason: string }> = errors.map((err) => {

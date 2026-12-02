@@ -26,7 +26,7 @@ import { deleteResult } from '@/lib/storage/retention-service';
 import { CredentialsVaultPersistenceError } from '@/lib/storage/credentials-vault';
 import { storeUploadedBuffer } from '@/lib/api/completed-upload';
 import { OBJECT_HEADER_BYTES, readObjectRange } from '@/lib/storage/object-header';
-import { getFormatByExtension } from '@/lib/registry';
+import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
 import { assertNotSpoofedFile, assertNotSpoofedFilePath, assertNotSpoofedObject, spoofCheckRefusal } from '@/lib/security/file-guard';
@@ -796,7 +796,7 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       if (!sourceDef.targetFormats.includes(cleanTarget) && !sourceDef.targetFormats.includes(targetDef.id)) {
         return await fail(
           400,
-          `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.`
+          `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`
         );
       }
     }

@@ -570,6 +570,55 @@ describe('where the raw AAC check can and cannot see the frame behind an ID3v2 t
   });
 });
 
+describe('ID3v2-prefixed FLAC streams', () => {
+  const FLAC_MAGIC = Buffer.from('fLaC', 'ascii');
+  const MP3_SYNC = Buffer.from([0xff, 0xfb, 0x90, 0x00]);
+  const ID3_TAG = (payloadOffset: number, version: 3 | 4 = 3): Buffer => {
+    const size = payloadOffset - 10;
+    const header = Buffer.alloc(payloadOffset);
+    header.write('ID3', 0, 'ascii');
+    header[3] = version;
+    header[4] = 0;
+    header[5] = 0;
+    header[6] = (size >> 21) & 0x7f;
+    header[7] = (size >> 14) & 0x7f;
+    header[8] = (size >> 7) & 0x7f;
+    header[9] = size & 0x7f;
+    return header;
+  };
+
+  it.each([3, 4] as const)('sniffs and accepts an ID3v2.%i-prefixed FLAC stream under .flac', (version) => {
+    const buf = Buffer.concat([ID3_TAG(64, version), FLAC_MAGIC, Buffer.alloc(64)]);
+    expect(sniffMimeTypeFromMagicBytes(buf)).toBe('audio/flac');
+    expect(isFormatCompatibleWithMagicBytes(buf, 'flac')).toBe(true);
+    expect(isFormatCompatibleWithMagicBytes(buf, 'mp3')).toBe(false);
+  });
+
+  it('refuses an MP3 (ID3v2 + MPEG frame) or non-FLAC bytes renamed to .flac', () => {
+    const mp3 = Buffer.concat([ID3_TAG(64), MP3_SYNC, Buffer.alloc(64)]);
+    expect(sniffMimeTypeFromMagicBytes(mp3)).toBe('audio/mpeg');
+    expect(isFormatCompatibleWithMagicBytes(mp3, 'flac')).toBe(false);
+    expect(() => assertNotSpoofedFile(mp3, 'flac', 'fake.flac')).toThrow(FileExtensionSpoofError);
+  });
+
+  it('accepts an ID3v2 tag past the 4 KiB header window or splitting fLaC at the window edge under .flac, while keeping .aac strict', () => {
+    const beyond = Buffer.alloc(OBJECT_HEADER_BYTES);
+    ID3_TAG(OBJECT_HEADER_BYTES + 1024).subarray(0, 10).copy(beyond, 0);
+    expect(isFormatCompatibleWithMagicBytes(beyond, 'flac')).toBe(true);
+
+    const splitFlac = Buffer.alloc(OBJECT_HEADER_BYTES);
+    ID3_TAG(OBJECT_HEADER_BYTES - 2).subarray(0, 10).copy(splitFlac, 0);
+    splitFlac.write('fL', OBJECT_HEADER_BYTES - 2, 'ascii');
+    expect(isFormatCompatibleWithMagicBytes(splitFlac, 'flac')).toBe(true);
+    expect(isFormatCompatibleWithMagicBytes(splitFlac, 'aac')).toBe(false);
+
+    const splitMp3 = Buffer.alloc(OBJECT_HEADER_BYTES);
+    ID3_TAG(OBJECT_HEADER_BYTES - 2).subarray(0, 10).copy(splitMp3, 0);
+    MP3_SYNC.subarray(0, 2).copy(splitMp3, OBJECT_HEADER_BYTES - 2);
+    expect(isFormatCompatibleWithMagicBytes(splitMp3, 'flac')).toBe(false);
+  });
+});
+
 describe('ADIF', () => {
   it.each(['csv', 'txt', 'adi'])('does not turn a text file that opens with the word into AAC (.%s)', (ext) => {
     const log = Buffer.from('ADIF Export from a station logger\n<EOH>\n<CALL:5>W1AW <EOR>\n');

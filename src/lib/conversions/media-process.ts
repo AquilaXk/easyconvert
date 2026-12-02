@@ -97,7 +97,7 @@ export const MEDIA_INPUT_DEMUXERS: Readonly<Record<string, readonly string[]>> =
   h265: ['hevc'],
   hevc: ['hevc'],
   av1: ['obu', 'ivf', 'av1'],
-  cavs: ['cavsvideo'],
+  cavs: ['cavsvideo', 'mpeg', 'mpegts'],
   dv: ['dv'],
   mxf: ['mxf'],
   swf: ['swf'],

@@ -209,16 +209,28 @@ export function isAdtsFrameAt(buf: Uint8Array, offset: number): boolean {
   return buf[offset] === ADTS_SYNC_BYTE && (buf[offset + 1] & ADTS_SYNC_MASK) === ADTS_SYNC_VALUE;
 }
 
+/** FLAC stream marker (`fLaC`) that may follow a non-standard leading ID3v2 tag. */
+const FLAC_STREAM_MAGIC = [0x66, 0x4c, 0x61, 0x43];
+
 /**
- * What follows the ID3v2 tag at the start of the buffer: an ADTS frame, bytes of another kind, or nothing to see because the
- * tag (cover art makes it large) runs past a full header window. A buffer shorter than the window is the whole file, so a tag
- * that ends with no frame behind it leaves nothing: 'other'. Undefined when the buffer does not open with an ID3v2 tag.
+ * What follows the ID3v2 tag at the start of the buffer: an ADTS frame, a FLAC `fLaC` marker, bytes of another kind,
+ * or nothing to see because the tag (cover art makes it large) runs past a full header window. A buffer shorter than
+ * the window is the whole file, so a tag that ends with no frame behind it leaves nothing: 'other'. Undefined when the
+ * buffer does not open with an ID3v2 tag.
  */
-export function id3v2Payload(buf: Uint8Array): 'adts' | 'other' | 'beyond-window' | undefined {
+export function id3v2Payload(buf: Uint8Array): 'adts' | 'flac' | 'flac-partial' | 'other' | 'beyond-window' | undefined {
   const offset = id3v2PayloadOffset(buf);
   if (offset === undefined) return undefined;
   if (offset + 1 >= buf.length) return buf.length >= HEADER_WINDOW_BYTES ? 'beyond-window' : 'other';
-  return isAdtsFrameAt(buf, offset) ? 'adts' : 'other';
+  if (isAdtsFrameAt(buf, offset)) return 'adts';
+  if (offset + FLAC_STREAM_MAGIC.length <= buf.length) {
+    return startsWithBytes(buf, FLAC_STREAM_MAGIC, offset) ? 'flac' : 'other';
+  }
+  const remaining = buf.length - offset;
+  if (buf.length >= HEADER_WINDOW_BYTES && startsWithBytes(buf, FLAC_STREAM_MAGIC.slice(0, remaining), offset)) {
+    return 'flac-partial';
+  }
+  return 'other';
 }
 
 /**
@@ -246,6 +258,11 @@ export const CFBF_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /** AAC in ADTS frames behind an ID3v2 tag. */
 export function sniffAacContainer(buf: Uint8Array): 'audio/aac' | undefined {
   return id3v2Payload(buf) === 'adts' ? 'audio/aac' : undefined;
+}
+
+/** FLAC stream behind a leading ID3v2 tag. */
+export function sniffFlacContainer(buf: Uint8Array): 'audio/flac' | undefined {
+  return id3v2Payload(buf) === 'flac' ? 'audio/flac' : undefined;
 }
 
 /** `AT&TFORM`, the magic of a DjVu file (libdjvu/IFFByteStream.cpp `get_chunk`, lines 221 to 226, then the `FORM` chunk; shared-mime-info `image/vnd.djvu` and libmagic `djvu` match the same bytes). */

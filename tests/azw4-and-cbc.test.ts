@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { convertFile } from '../src/lib/conversions';
 import { isCalibreEbookTarget } from '../src/lib/conversions/calibre-ebook-targets';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
+import { isFormatCompatibleWithMagicBytes } from '../src/lib/registry';
 import { ConversionFailedError } from '../src/lib/types';
 import { EncryptedOfficeDocumentError } from '../src/lib/conversions/office/legacy-office-errors';
 import { textOfCalibreTarget } from './helpers/calibre-books';
@@ -236,5 +237,79 @@ describe('CBC comic collections', () => {
     await expect(run).rejects.toThrow(/CBC volume bad\.cbz/);
     const noPages = await cbz({ 'readme.txt': Buffer.from('no pictures') });
     await expect(convertFile(await collection(null, { 'v.cbz': noPages }), 'cbc', 'pdf', {}, 'x.cbc')).rejects.toThrow(/holds no page images/);
+  });
+});
+
+describe('OEB source packages (ZIP-packaged and single-file XML)', () => {
+  it('accepts ZIP-packaged OEB archives with .opf spine order and converts them to epub and pdf', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'content.opf',
+      '<?xml version="1.0"?><package><manifest>' +
+        '<item id="ch1" href="text/first.xhtml" media-type="application/xhtml+xml"/>' +
+        '<item id="ch2" href="text/second.xhtml" media-type="application/xhtml+xml"/>' +
+        '</manifest><spine><itemref idref="ch2"/><itemref idref="ch1"/></spine></package>'
+    );
+    zip.file('text/first.xhtml', '<html><body><p>Alpha Section</p></body></html>');
+    zip.file('text/second.xhtml', '<html><body><p>Beta Section</p></body></html>');
+    const oebZip = await zip.generateAsync({ type: 'nodebuffer' });
+
+    expect(isFormatCompatibleWithMagicBytes(oebZip, 'oeb')).toBe(true);
+    const epubRes = await dispatchConversion(oebZip, 'oeb', 'epub', {}, 'book.oeb');
+    const epubZip = await JSZip.loadAsync(epubRes.buffer);
+    const chapter = await epubZip.file('OEBPS/chapter1.xhtml')!.async('string');
+    expect(chapter.indexOf('Beta Section')).toBeGreaterThanOrEqual(0);
+    expect(chapter.indexOf('Alpha Section')).toBeGreaterThan(chapter.indexOf('Beta Section'));
+
+    const pdfRes = await dispatchConversion(oebZip, 'oeb', 'pdf', {}, 'book.oeb');
+    expect(pdfRes.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  });
+
+  it('rejects renamed OOXML/EPUB/PNG files under .oeb while accepting plain OEB ZIP and inline XML', async () => {
+    const fakeEpub = new JSZip();
+    fakeEpub.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+    const fakeEpubBytes = await fakeEpub.generateAsync({ type: 'nodebuffer' });
+    expect(isFormatCompatibleWithMagicBytes(fakeEpubBytes, 'oeb')).toBe(false);
+    expect(isFormatCompatibleWithMagicBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 'oeb')).toBe(false);
+
+    const inlineXml = Buffer.from('<?xml version="1.0"?><package><text>Inline OEB body</text></package>');
+    expect(isFormatCompatibleWithMagicBytes(inlineXml, 'oeb')).toBe(true);
+    const res = await dispatchConversion(inlineXml, 'oeb', 'epub', {}, 'inline.oeb');
+    const epubZip = await JSZip.loadAsync(res.buffer);
+    expect(await epubZip.file('OEBPS/chapter1.xhtml')!.async('string')).toContain('Inline OEB body');
+
+    const structuredBody = Buffer.from('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Heading</h1><p>Structured OEB paragraph.</p></body></html>');
+    const bodyRes = await dispatchConversion(structuredBody, 'oeb', 'epub', {}, 'body.oeb');
+    const bodyZip = await JSZip.loadAsync(bodyRes.buffer);
+    const bodyChapter = await bodyZip.file('OEBPS/chapter1.xhtml')!.async('string');
+    expect(bodyChapter).toContain('Heading');
+    expect(bodyChapter).toContain('Structured OEB paragraph.');
+
+    const nestedText = Buffer.from('<?xml version="1.0"?><oeb><text><p>First nested line</p><p>Second nested line</p></text></oeb>');
+    const nestedRes = await dispatchConversion(nestedText, 'oeb', 'epub', {}, 'nested.oeb');
+    const nestedZip = await JSZip.loadAsync(nestedRes.buffer);
+    const nestedChapter = await nestedZip.file('OEBPS/chapter1.xhtml')!.async('string');
+    expect(nestedChapter).toContain('First nested line');
+    expect(nestedChapter).toContain('Second nested line');
+
+    const emptyZip = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Array(18).fill(0)]);
+    await expect(dispatchConversion(emptyZip, 'oeb', 'epub', {}, 'empty.oeb')).rejects.toThrow(/no readable content documents/);
+  });
+
+  it('refuses standalone external-only .opf XML and hostile ZIP path traversal with typed errors', async () => {
+    const standaloneOpf = Buffer.from(
+      '<?xml version="1.0"?><package><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>'
+    );
+    await expect(dispatchConversion(standaloneOpf, 'oeb', 'epub', {}, 'standalone.oeb')).rejects.toThrow(/ZIP-packaged \.oeb archive/);
+
+    const traversal = new JSZip();
+    traversal.file(
+      'content.opf',
+      '<?xml version="1.0"?><package><manifest><item id="c1" href="../etc/passwd" media-type="text/plain"/></manifest><spine><itemref idref="c1"/></spine></package>'
+    );
+    const traversalZip = await traversal.generateAsync({ type: 'nodebuffer' });
+    const run = dispatchConversion(traversalZip, 'oeb', 'epub', {}, 'evil.oeb');
+    await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
+    await expect(run).rejects.toThrow(/points outside the package/);
   });
 });

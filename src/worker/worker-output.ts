@@ -69,6 +69,9 @@ export function readRawInputBuffer(input: Buffer | WorkerVfsPayload): Buffer {
 
 /**
  * Resolves disk input path and ownership from Buffer or WorkerVfsPayload.
+ * When `inputPath` comes from VFS storage without the declared extension (for example `<sha256>.bin`),
+ * links it into `tempDir` as `input.<ext>` so native tools and refusal diagnostics see the declared extension
+ * without copying the file bytes.
  */
 export function resolveInputContext(
   input: Buffer | WorkerVfsPayload,
@@ -82,7 +85,25 @@ export function resolveInputContext(
   }
   if (typeof input === 'object' && input !== null) {
     if (input.inputPath && fs.existsSync(input.inputPath)) {
-      return { inputPath: input.inputPath, isTemporary: false };
+      const cleanExt = ext.trim().replace(/^\.+/, '');
+      const safeExt = /^[a-z0-9][a-z0-9._-]*$/i.test(cleanExt) ? cleanExt : '';
+      const hasMatchingExt =
+        safeExt.length === 0 ||
+        input.inputPath.toLowerCase().endsWith(`.${safeExt.toLowerCase()}`);
+      if (hasMatchingExt) {
+        return { inputPath: input.inputPath, isTemporary: false };
+      }
+      const targetPath = path.resolve(input.inputPath);
+      const linkPath = path.join(tempDir, `input.${safeExt}`);
+      const existing = fs.lstatSync(linkPath, { throwIfNoEntry: false });
+      if (existing) {
+        if (existing.isSymbolicLink() && fs.readlinkSync(linkPath) === targetPath) {
+          return { inputPath: linkPath, isTemporary: true };
+        }
+        fs.unlinkSync(linkPath);
+      }
+      fs.symlinkSync(targetPath, linkPath);
+      return { inputPath: linkPath, isTemporary: true };
     }
     if (input.inputBuffer) {
       const p = path.join(tempDir, `input.${ext}`);

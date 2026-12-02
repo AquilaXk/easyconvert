@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from attrs import define as _attrs_define
-from attrs import field as _attrs_field
 
 from ..models.wait_until_of_capture import WaitUntilOfCapture
 from ..types import UNSET, Unset
@@ -49,7 +48,6 @@ class ConversionOptionsCapture:
     user_agent: str | Unset = UNSET
     timeout_ms: int | Unset = UNSET
     pdf: ConversionOptionsCapturePdf | Unset = UNSET
-    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         viewport: dict[str, Any] | Unset = UNSET
@@ -75,7 +73,7 @@ class ConversionOptionsCapture:
             pdf = self.pdf.to_dict()
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+
         field_dict.update({})
         if viewport is not UNSET:
             field_dict["viewport"] = viewport
@@ -146,21 +144,4 @@ class ConversionOptionsCapture:
             pdf=pdf,
         )
 
-        conversion_options_capture.additional_properties = d
         return conversion_options_capture
-
-    @property
-    def additional_keys(self) -> list[str]:
-        return list(self.additional_properties.keys())
-
-    def __getitem__(self, key: str) -> Any:
-        return self.additional_properties[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self.additional_properties[key] = value
-
-    def __delitem__(self, key: str) -> None:
-        del self.additional_properties[key]
-
-    def __contains__(self, key: str) -> bool:
-        return key in self.additional_properties

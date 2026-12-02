@@ -32,10 +32,12 @@ const PROFILE_DIRECTORY_MODE = 0o700;
  *    a place on a network, never reaches the output through a link. The schema's own default is "on request", which a headless run
  *    answers by itself.
  */
-const SECURITY_SETTINGS = `<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+const SECURITY_SETTINGS_BEFORE_ACTIVE_CONTENT = `<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+`;
+const DISABLE_ACTIVE_CONTENT_SETTING = `<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
+`;
+const SECURITY_SETTINGS_AFTER_ACTIVE_CONTENT = `<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
 <item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
 `;
@@ -53,6 +55,12 @@ const KEEP_EXCEL_OBJECTS_SETTING = `<item oor:path="/org.openoffice.Office.Commo
 export interface OfficeProfileOptions {
   /** Leave the Excel objects of a Microsoft document as they are (`KEEP_EXCEL_OBJECTS_SETTING`). */
   keepEmbeddedExcelObjects?: boolean;
+  /**
+   * Omit `DisableActiveContent` for a standalone retry on verified Flat ODF files with inline `<draw:object><office:document>`
+   * sub-documents (LibreOffice `embeddedobj/source/commonembedding/xfactory.cxx` refuses `createInstanceInitNew` when active content
+   * is disabled, aborting Flat ODF SAX import of embedded charts). Macro execution, untrusted referer, and link update locks stay set.
+   */
+  allowFlatOdfEmbeddedObjects?: boolean;
 }
 
 /**
@@ -60,7 +68,11 @@ export interface OfficeProfileOptions {
  * ones the options ask for. Written before the suite starts, over whatever the root holds.
  */
 export function writeOfficeProfile(profileRoot: string, options: OfficeProfileOptions = {}): void {
-  const items = SECURITY_SETTINGS + (options.keepEmbeddedExcelObjects ? KEEP_EXCEL_OBJECTS_SETTING : '');
+  const securitySettings =
+    SECURITY_SETTINGS_BEFORE_ACTIVE_CONTENT +
+    (options.allowFlatOdfEmbeddedObjects ? '' : DISABLE_ACTIVE_CONTENT_SETTING) +
+    SECURITY_SETTINGS_AFTER_ACTIVE_CONTENT;
+  const items = securitySettings + (options.keepEmbeddedExcelObjects ? KEEP_EXCEL_OBJECTS_SETTING : '');
   const settings = `<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 ${items}</oor:items>

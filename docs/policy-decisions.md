@@ -550,6 +550,10 @@ Security
 499. [Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants](#499-reject-ipv6-zone-scoped-addresses-and-embedded-url-credentials-on-outbound-fetches-guard-webcodecs-abort-cleanup-and-codify-ui-audit-invariants)
 500. [Enforce fail-closed lockfile supply-chain integrity, dev dependency licence policy, and digest pins across npm, Python, Cargo, Dockerfiles, and SDK manifests](#500-enforce-fail-closed-lockfile-supply-chain-integrity-dev-dependency-licence-policy-and-digest-pins-across-npm-python-cargo-dockerfiles-and-sdk-manifests)
 501. [Run automated synthetic public and internal canary probes with latency bounds and zero-secret scheduling](#501-run-automated-synthetic-public-and-internal-canary-probes-with-latency-bounds-and-zero-secret-scheduling)
+502. [Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable](#502-accept-real-camera-ultra-hdr-mpf-layouts-allow-spx-and-cbc-magic-bytes-keep-direct-upload-etags-strong-with-no-transform-and-mark-readerless-formats-unavailable)
+503. [Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects](#503-allow-mpeg-ps-cavs-demuxing-and-reject-0-stream-containers-route-dbf-in-process-symlink-vfs-extensions-and-retry-safe-flat-odf-embedded-objects)
+504. [Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives](#504-allow-optionspdfstandard-pdfa-post-processing-on-non-office-sources-and-support-zip-packaged-oeb-source-archives)
+505. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#505-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
 
 ---
 
@@ -14750,3 +14754,81 @@ Security
   - Public scheduled runs never hold an API key secret (`tests/ci-workflows.test.ts`), so authenticated conversion canaries run on demand via `--api-key-env` rather than from the public uptime workflow.
 - **Verified by**: `tests/canary-probe.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, live public probe run `node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 1`, `npm run guard:lockfile`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, `actionlint .github/workflows/uptime.yml`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: Multi-region external probes or dedicated canary API accounts with automated rotation are introduced.
+
+---
+
+## 502. Accept real-camera Ultra HDR MPF layouts, allow SPX and CBC magic bytes, keep direct-upload ETags strong with no-transform, and mark readerless formats unavailable
+
+- **Status**: Implemented (QA request from production deep-test P1-1 through P1-5), decided 2026-12-02 (extends entries 42, 439, and 466).
+- **Decision**:
+  1. **Ultra HDR MPF primary slicing and Apple gain maps (`src/lib/conversions/raw-hdr.ts`)**: Slice the primary JPEG to `firstOffset`, not `img[0].size`. Accept legacy Apple `primarySize > firstOffset` only when `primarySize <= buf.length` and an EOI (`FF D9`) sits directly before `firstOffset`. Reject all other out-of-range sizes with the existing MPF error. Recognize Apple `ns.apple.com/HDRGainMap/1.0/` and `urn:com:apple:photo:2020:aux:hdrgainmap` XMP, convert linear `HDRGainMapHeadroom` via `Math.log2(headroom)`, and default Apple offsets to `0`. Matches `google/libultrahdr` (`lib/src/jpegr.cpp:2008-2011`).
+  2. **SPX and CBC magic-byte allowlists (`src/lib/registry.ts`)**: Add `'spx'` to `OGG_EXTENSIONS` and `'cbc'` to `ZIP_EXTENSIONS`. Update the conformance probe for `cbc` in `tests/registry-engine-conformance.test.ts` to use `buildProbeCbc()`.
+  3. **Strong ETag preservation on direct part uploads (`src/app/api/v1/uploads/direct/part/route.ts`)**: Send `Cache-Control: no-store, no-transform` on every `200` response. This stops edge compression from weakening the `ETag` header to `W/"..."` while keeping the strict strong-ETag contract in `src/lib/storage/etag.ts`.
+  4. **Readerless format availability (`src/lib/registry.ts`, `src/app/api/formats/route.ts`)**: Set `available: false` on `dwf`, `sk`, `sk1`, `ace`, `alz`, `arc`, and `rz`. Propagate `formatAvailable` in `pairEntry` so `/api/formats` and `/api/formats?source=<fmt>` report `available: false` for those seven formats while keeping their typed refusals intact.
+- **Why**:
+  - Real Pixel cameras write `img[0].size` shorter than `firstOffset`, which previously truncated the primary JPEG before EOI. Real iOS cameras write legacy `primarySize > firstOffset` and Apple `HDRGainMap` XMP, which previously failed with HTTP 400.
+  - Genuine Ogg Speex (`.spx`) and Calibre CBC (`.cbc`) files were blocked by the spoof check before reaching `ffmpeg` and the CBC reader.
+  - Edge proxies weakened `ETag` on `PUT /api/v1/uploads/direct/part` without `no-transform`, causing `/complete` to reject client receipts with HTTP 400.
+  - Advertising seven readerless formats as available in `/api/formats` misled API callers even though the worker has no permissive readers for them.
+- **Trade-offs**:
+  - Keeping the seven readerless formats in `FORMAT_REGISTRY` with `available: false` preserves stable format slugs and explicit refusal reasons rather than returning generic unknown-format errors.
+- **Verified by**: `tests/hdr-source-conversion.test.ts`, `tests/magic-byte-container-families.test.ts`, `tests/presigned-direct-upload.test.ts`, `tests/upload-completion-receipt.test.ts`, `tests/engine-choice-api.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/archive-unreadable-sources.test.ts`, `tests/vector-sources-real-samples.test.ts`, `tests/parity-audit.test.ts`, `tests/frontend-wcag-responsive.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: A production-ready permissive reader is added for any of `dwf`, `sk`, `sk1`, `ace`, `alz`, `arc`, or `rz`.
+
+---
+
+## 503. Allow MPEG-PS CAVS demuxing and reject 0-stream containers, route DBF in-process, symlink VFS extensions, and retry safe Flat ODF embedded objects
+
+- **Status**: Implemented (QA request from production deep-test P2-1 through P2-4), decided 2026-12-02 (extends entries 169, 447, and 450).
+- **Decision**:
+  1. **CAVS container whitelist and empty-container refusal (`src/lib/conversions/media-process.ts`, `src/lib/conversions/media-empty-output.ts`, `src/lib/conversions/media.ts`)**: Expand `MEDIA_INPUT_DEMUXERS.cavs` to `['cavsvideo', 'mpeg', 'mpegts']` so MPEG-PS CAVS inputs (`fate-cavs.mpg`) and raw bitstreams both decode cleanly. Probe container outputs smaller than 8 KiB with sandboxed `ffprobe` (`-read_intervals %+#1 -show_entries stream=index:packet=stream_index`) and fail with `ConversionFailedError` when `streams.length === 0`, `packets.length === 0`, or `ffprobe` rejects the container header as unreadable.
+  2. **In-process DBF routing (`src/worker/office-suite-route.ts`)**: Remove `'dbf'` from `OFFICE_NATIVE_SOURCES` so `dbf -> xlsx` and `dbf -> csv` use the in-process DBF reader (`src/lib/conversions/office/sheet-legacy.ts`) by default without needing `libreoffice-base-drivers` in the worker container.
+  3. **VFS input extension preservation (`src/worker/worker-output.ts`)**: In `resolveInputContext`, when a VFS `inputPath` lacks the declared extension (for example `<sha256>.bin`), create or replace a symlink `input.<ext>` inside `tempDir` pointing to the stored file (handling stale or dangling links via `lstatSync`). Native `7z` and `diskImageMessage` read the declared extension with zero file copies and full Landlock compatibility (`native/pid-init/pid-init.c:196`).
+  4. **Safe Flat ODF embedded-object retry (`src/worker/libreoffice-profile.ts`, `src/worker/libreoffice-pool.ts`, `src/worker/office-suite-route.ts`, `src/worker/engines.ts`, `src/worker/worker-types.ts`, `src/lib/api/contracts/server-only-options.ts`)**: Keep `DisableActiveContent=true` in every default and pooled profile. Add server-only `allowFlatOdfEmbeddedObjects` and `withFlatOdfEmbeddedObjectRetry`, which retries a Flat ODF (`fods`, `fodt`, `fodp`) load failure once in a standalone sandboxed profile omitting only `DisableActiveContent` when bounded streaming `XmlSaxParser` inspection (<= 16 MB, depth <= 256, <= 1,000,000 elements, no `DOCTYPE`) resolves XML namespaces and entities, verifies an inline `<draw:object><office:document>` sub-document, and finds zero OLE/applet/plugin/floating-frame objects, DDE or external data sources, script code/modules, event listeners, forms, linked objects, or external `xlink:href` URLs regardless of namespace prefix. Matches LibreOffice `embeddedobj/source/commonembedding/xfactory.cxx` (`createInstanceInitNew` throws `NoSupportException` under `DisableActiveContent=true`).
+- **Why**:
+  - Forcing `-f cavsvideo` on MPEG-PS CAVS inputs previously wrote a 261-byte trackless MP4 with HTTP 200 and charged 1 credit.
+  - Default `dbf -> xlsx` failed in the hardened worker container because `libreoffice-base-drivers` is absent, while the in-process reader handles UTF-8, LDID code pages, and FoxPro binary fields in under 50 ms.
+  - Passing `<sha256>.bin` to `7z` broke gzip files with `FEXTRA|FCOMMENT` flags (`cc-grafana-9.2.9.tgz`) and disabled `diskImageMessage` diagnostics on `.img`/`.dmg`.
+  - `DisableActiveContent=true` aborted Flat ODF SAX import on safe embedded charts (`tika-testfods_embeddedchart.fods`).
+- **Trade-offs**:
+  - Small (< 8 KiB) container outputs incur one bounded `ffprobe` call; larger media outputs incur zero overhead.
+  - Flat ODF files with embedded charts run one standalone retry after the pooled attempt fails; normal Flat ODF files keep pooled speed and full `DisableActiveContent=true`.
+- **Verified by**: `tests/media-empty-audio.test.ts`, `tests/media-container-named-otherwise.test.ts`, `tests/dbf-code-pages.test.ts`, `tests/worker-vfs-streaming.test.ts`, `tests/libreoffice-fixed-profile.test.ts`, `tests/libreoffice-no-unpooled-fallback.test.ts`, `tests/office-suite-route.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: Upstream LibreOffice exempts inline OpenDocument chart sub-documents from `DisableActiveContent` during Flat ODF import.
+
+---
+
+## 504. Allow options.pdfStandard PDF/A post-processing on non-Office sources and support ZIP-packaged OEB source archives
+
+- **Status**: Implemented (QA request from production deep-test P2-5 and P2-6), decided 2026-12-02 (extends entries 167, 254, and 397).
+- **Decision**:
+  1. **Non-Office `options.pdfStandard` PDF/A post-processing (`src/worker/engines.ts`)**: Keep the in-process fallback guard for `options.pdfStandard` only when `tgt !== 'pdf'` or `resolvePdfAConformance(options) === null`. When `tgt === 'pdf'` and `pdfStandard` names a supported PDF/A conformance level (`pdfa`, `pdfa-1b`, `pdfa-2b`, `pdfa-3b`), proceed into `convertFile`, whose `applyPdfPostProcessing` runs `convertToPdfA` (LibreOffice Draw + veraPDF validation, failing closed with `EngineUnavailableError` when either binary is absent).
+  2. **ZIP-packaged and XML OEB source support (`src/lib/registry.ts`, `src/lib/conversions/office/convert-generic.ts`)**: Accept plain `application/zip` magic bytes for `.oeb` (matching `packOebFolder` in `src/worker/ebook-calibre.ts:597`) without adding `oeb` to `STRICT_SNIFFED_ONLY_EXTENSIONS`, so inline XML OEB inputs keep passing while renamed OOXML, EPUB, and binary files stay refused. Read ZIP-packaged OEB archives via `openPackage`, `parseXmlTree`, `resolvePackagePath`, `readPackageEntry`, `InflateBudget`, `EPUB_MAX_SPINE_ITEMS`, `EPUB_MAX_CHAPTER_BYTES`, and `EPUB_MAX_TEXT_CHARS` (following `.opf` manifest + spine order, with sorted HTML fallback). For single-file XML OEB inputs, extract `<text><![CDATA[...]]></text>`, `<text>`, or `<body>`, and fail closed on standalone external-only `.opf` manifests with an actionable `ConversionFailedError`.
+- **Why**:
+  - `options.pdfa` already converted `pdf -> pdf`, `png -> pdf`, and `txt -> pdf` into validated PDF/A, whereas the alias `options.pdfStandard` was rejected by a stale pre-PDF/A fallback check in `src/worker/engines.ts:2290`.
+  - EasyConvert emits `.oeb` as a ZIP package via Calibre, yet re-uploading that `.oeb` ZIP failed with `spoofed_file` 400 and the generic OEB reader only parsed `<text><![CDATA[...]]>`.
+- **Trade-offs**:
+  - Allowing plain ZIP for `.oeb` means arbitrary non-OEB plain ZIPs pass the initial magic-byte gate and are rejected inside `readZippedOebText` with `ConversionFailedError` when no `.opf` or HTML content exists.
+- **Verified by**: `tests/dispatch-error-mapping.test.ts`, `tests/sandbox-signal-exit.test.ts`, `tests/pdf-export-options.test.ts`, `tests/azw4-and-cbc.test.ts`, `tests/policy-decisions-numbering.test.ts`, and `npm run guard:policy-decisions`.
+- **Revisit when**: PDF/A post-processing gains a native non-Draw PDF/A writer or standalone `.opf` multi-file uploads are added to the API.
+
+---
+
+## 505. Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC
+
+- **Status**: Implemented (QA request from production deep-test P2-7 and P3-1 through P3-3), decided 2026-12-02 (extends entries 139, 270, and 447).
+- **Decision**:
+  1. **Public API and graph contract alignment (`src/lib/registry.ts`, `src/app/api/v1/convert/route.ts`, `src/app/api/v1/jobs/route.ts`, `src/app/api/convert/route.ts`, `src/lib/jobs/graph.ts`, `src/lib/api/contracts/schemas.ts`, `ocr-option-schemas.ts`, `named-task-schemas.ts`)**: Keep `FORMAT_REGISTRY` targets aligned with the reference app (no direct `-> pdfa` or raster `-> txt` pairs), append `unsupportedPairGuidance` explaining `targetFormat: "pdf"` + `options.pdfStandard`/`options.pdfa` for PDF/A and `ocrEnabled: true` / `ocr -> convert(txt)` for image OCR text, and document the PDF-only `watermark` contract in the OpenAPI schema.
+  2. **Strict sub-object schemas (`src/lib/api/contracts/schemas.ts`, `pdf-operation-schemas.ts`, `task-option-schemas.ts`, `validate.ts`)**: Add `additionalProperties: false` to `audio`, `video`, all three `video.rateControl` branches, `video.crop`, `video.scale`, `trim`, `subtitles`, `thumbnail`, `packaging`, `packaging.ladder.items`, `watermark`, `protect`, `protect.permissions`, `pdfa`, `capture`, `capture.viewport`, `capture.pdf`, and `metadata`. Deduplicate `additionalProperties` errors against `x-easyconvert-server-only` in `validate.ts` so `subtitles.input` reports only `server_only_option`. Regenerate TypeScript and Python SDK models via `npm run sdk:generate`.
+  3. **Unified HTTP 409 problem type (`src/lib/api/problem-details.ts`, `src/lib/error-inventory.ts`, `messages/en.json`, `messages/ko.json`)**: Map `409` in `DEFAULT_PROBLEM_TYPES` to `${PROBLEM_TYPE_BASE}conflict` (`title: 'Conflict'`) and register `conflict: 409` in `PROBLEM_TYPE_STATUSES` and both locale files so `DELETE /api/v1/jobs/:id` and other generic 409 responses never emit `type: "about:blank"`.
+  4. **ID3v2-prefixed FLAC detection (`src/lib/format-signatures.ts`, `src/lib/registry.ts`)**: Extend `id3v2Payload` to detect `fLaC` (`'flac'`) and window-split `fLaC` prefixes (`'flac-partial'`, accepted only for `.flac`) after a leading ID3v2 tag, sniff `audio/flac` via `sniffFlacContainer`, and allow `beyond-window` ID3v2 cover-art tags on `.flac` while continuing to refuse MP3 files renamed to `.flac`.
+- **Why**:
+  - Callers trying `targetFormat: "pdfa"`, raster `-> txt`, or non-PDF `watermark` lacked explicit API guidance.
+  - Missing `additionalProperties: false` on option sub-objects silently accepted misspelled nested option keys.
+  - Missing `409` in `DEFAULT_PROBLEM_TYPES` caused `DELETE /api/v1/jobs/:id` conflict responses to fall back to `about:blank`.
+  - Real-world FLAC files tagged with a leading ID3v2 header were misclassified as `audio/mpeg` and rejected by the spoof check even though `ffmpeg -f flac` decodes them cleanly.
+- **Trade-offs**:
+  - Clients sending undocumented keys inside structured option sub-objects now receive HTTP 422 instead of silent acceptance.
+- **Verified by**: `tests/spoof-check-variants.test.ts`, `tests/server-only-option-paths.test.ts`, `tests/error-inventory.test.ts`, `tests/web-font-licenses.test.ts`, `tests/job-lifecycle-safety.test.ts`, `tests/job-pipeline-chaining-and-cancellation.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run guard:policy-decisions`.
+- **Revisit when**: Direct raster-to-text OCR endpoints or image watermarking are explicitly added to the product scope.
+

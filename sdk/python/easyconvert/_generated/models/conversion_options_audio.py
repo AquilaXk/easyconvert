@@ -12,7 +12,6 @@ from typing import (
 )
 
 from attrs import define as _attrs_define
-from attrs import field as _attrs_field
 
 from ..models.channels_of_audio import ChannelsOfAudio
 from ..models.codec_of_audio import CodecOfAudio
@@ -62,7 +61,6 @@ class ConversionOptionsAudio:
     resampler: ResamplerOfAudio | Unset = UNSET
     dither: DitherOfAudio | Unset = UNSET
     track: int | Literal["all"] | Unset = UNSET
-    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         codec: str | Unset = UNSET
@@ -102,7 +100,7 @@ class ConversionOptionsAudio:
             track = self.track
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+
         field_dict.update({})
         if codec is not UNSET:
             field_dict["codec"] = codec
@@ -208,21 +206,4 @@ class ConversionOptionsAudio:
             track=track,
         )
 
-        conversion_options_audio.additional_properties = d
         return conversion_options_audio
-
-    @property
-    def additional_keys(self) -> list[str]:
-        return list(self.additional_properties.keys())
-
-    def __getitem__(self, key: str) -> Any:
-        return self.additional_properties[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self.additional_properties[key] = value
-
-    def __delitem__(self, key: str) -> None:
-        del self.additional_properties[key]
-
-    def __contains__(self, key: str) -> bool:
-        return key in self.additional_properties

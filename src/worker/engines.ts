@@ -14,7 +14,7 @@ import { convertFile, convertImage } from '../lib/conversions';
 import { wantsPngOptimiser, withOptimisedPng } from '../lib/conversions/png-optimise';
 import { wordsPastEdgeOfOfficePdf } from './office-pdf-page-edge';
 import { assertDrawingPackage, assertLegacyCompoundFileReadable, assertOfficeEmbeddedImagesWithinLimit, officeInputWithoutMacros } from './office-input-checks';
-import { BIFF8_TARGET, asUnreadableDocument, convertBridgedTarget, convertMarkupPageImages, convertThroughInterchange, convertXlsTarget, interchangeFor, retryRefusedLegacyDocument, withEmbeddedWorkbookRetry, withLegacyOfficeRecovery, withMemoryRefusal, withMetafileFrame, withMetafileInk, withOfficePageChainLimits, withWordAnchoredLayoutRetry, type OfficeSuiteRouteDeps } from './office-suite-route';
+import { BIFF8_TARGET, asUnreadableDocument, convertBridgedTarget, convertMarkupPageImages, convertThroughInterchange, convertXlsTarget, interchangeFor, retryRefusedLegacyDocument, withEmbeddedWorkbookRetry, withFlatOdfEmbeddedObjectRetry, withLegacyOfficeRecovery, withMemoryRefusal, withMetafileFrame, withMetafileInk, withOfficePageChainLimits, withWordAnchoredLayoutRetry, type OfficeSuiteRouteDeps } from './office-suite-route';
 import { writeEpsPages } from './postscript-page-limit';
 import { RAW_CAMERA_FORMATS } from '../lib/conversions/raw-formats';
 import { isMediaRoutePair } from '../lib/conversions/route-formats';
@@ -62,6 +62,7 @@ import { assertOutputWritten } from '../lib/conversions/media-empty-output';
 import { runFfmpegTranscode } from '../lib/conversions/media-ffmpeg-run';
 import { mediaReadDirs, openMediaInput, runFfmpeg } from '../lib/conversions/media-process';
 import { runTwoPass, TWO_PASS_LOG_PREFIX, twoPassBudgetMs } from '../lib/conversions/media-two-pass';
+import { resolvePdfAConformance } from '../lib/conversions/pdf-export-options';
 import {
   libreOfficeSandboxPipeScope, rethrowSandboxUnavailable, SandboxedMemoryLimitError,
   SandboxedProcessError, SandboxedTimeoutError, SandboxedBufferLimitError,
@@ -299,7 +300,7 @@ async function runHeadlessOffice(
   await assertOfficeEmbeddedImagesWithinLimit(input).catch((err: unknown) => { throw asUnreadableDocument(err, src); });
   libreOfficePool.setSofficePath(sofficeBin);
 
-  if (libreOfficePool.isEnabled() && !options.keepEmbeddedExcelObjects) {
+  if (libreOfficePool.isEnabled() && !options.keepEmbeddedExcelObjects && !options.allowFlatOdfEmbeddedObjects) {
     try {
       return await libreOfficePool.convert(input, src, tgt, options, originalFilename);
     } catch (poolErr) {
@@ -360,7 +361,7 @@ async function runHeadlessOffice(
     return null;
   }
 }
-export const convertWithHeadlessOffice = withMemoryRefusal(withMetafileInk(withMetafileFrame(withLegacyOfficeRecovery(withEmbeddedWorkbookRetry(withWordAnchoredLayoutRetry(runHeadlessOffice)))), () => resolveBinary(BINARY_PATHS.pdftoppm, process.env.PDFTOPPM_PATH), discardPersistedOutput));
+export const convertWithHeadlessOffice = withMemoryRefusal(withMetafileInk(withMetafileFrame(withLegacyOfficeRecovery(withFlatOdfEmbeddedObjectRetry(withEmbeddedWorkbookRetry(withWordAnchoredLayoutRetry(runHeadlessOffice))))), () => resolveBinary(BINARY_PATHS.pdftoppm, process.env.PDFTOPPM_PATH), discardPersistedOutput));
 
 /**
  * Transcodes media using native FFmpeg with strict argument boundaries.
@@ -2287,7 +2288,7 @@ async function convertWithinImageSession(
     // The in-process engine ignores PDF passwords, so it must not run for a request a native engine could not serve.
     throw lastUnavailable;
   }
-  if (options.pdfStandard) {
+  if (options.pdfStandard && (tgt !== 'pdf' || resolvePdfAConformance(options) === null)) {
     throw new UnsupportedOptionError(
       `Fallback to pure TypeScript engine is forbidden when pdfStandard ('${options.pdfStandard}') is specified`
     );

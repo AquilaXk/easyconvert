@@ -4,6 +4,7 @@ import { validateGraph as queueValidateGraph } from '@/lib/queue/graph';
 import { GRAPH_OPERATIONS } from '@/lib/jobs/graph-operations';
 import { JobGraphSchema } from '@/lib/api/contracts/schemas';
 import { processGraphNodeJob } from '@/lib/queue/graph/node-executor';
+import { FORMAT_REGISTRY, unsupportedPairGuidance } from '@/lib/registry';
 import type { Job } from '@/lib/queue/bullmq-engine';
 import type { ConversionJobData, ConversionJobResult } from '@/lib/types';
 
@@ -203,5 +204,43 @@ describe('executor conformance', () => {
     await expect(processGraphNodeJob(nodeJob({ op: 'archive/create', input: ['missing'] }))).rejects.toThrow(
       /Unsupported graph node operation: archive\/create/
     );
+  });
+});
+
+describe('public API and graph contract guidance (pdfa, image OCR txt, PDF-only watermark)', () => {
+  it('explains options.pdfStandard when targetFormat is pdfa on a PDF-capable source', () => {
+    expect(unsupportedPairGuidance(FORMAT_REGISTRY.pdf, 'pdfa')).toContain('options.pdfStandard');
+    expect(unsupportedPairGuidance(FORMAT_REGISTRY.png, 'pdfa')).toContain('targetFormat to "pdf"');
+    const result = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/doc.pdf' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'pdfa' },
+        out: exportOf('conv'),
+      })
+    );
+    expect(result.valid).toBe(false);
+    expect(result.errors[0]?.message).toContain('options.pdfStandard');
+  });
+
+  it('explains OCR workflow when an image targets txt and keeps non-PDF watermark refused', () => {
+    expect(unsupportedPairGuidance(FORMAT_REGISTRY.png, 'txt')).toContain('ocrEnabled: true');
+    const imgTxt = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/scan.png' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'txt' },
+        out: exportOf('conv'),
+      })
+    );
+    expect(imgTxt.valid).toBe(false);
+    expect(imgTxt.errors[0]?.message).toContain('ocrEnabled: true');
+
+    const imgWatermark = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/scan.png' },
+        wm: { op: 'watermark', input: 'src', options: { watermark: { type: 'text', text: 'DRAFT' } } },
+        out: exportOf('wm'),
+      })
+    );
+    expect(imgWatermark.valid).toBe(false);
   });
 });

@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { s3Storage, storageProvider, globalSharedObjects } from '../src/lib/storage';
 import { executeWorkerConversion, assertNotSpoofedFileVfs } from '../src/worker/engines';
 import { resolveInputContext, preserveOutput, createConversionResult } from '../src/worker/worker-output';
+import { diskImageMessage } from '../src/lib/conversions/archive-refusal-reasons';
 import { FileExtensionSpoofError } from '../src/lib/types';
 
 /** Node refuses to read a file into one Buffer past this size (ERR_FS_FILE_TOO_LARGE). */
@@ -212,6 +213,39 @@ describe('Phase 2: Zero-Heap VFS Streaming Pipeline for 2GB+ Payloads', () => {
       expect(resolved.isTemporary).toBe(false);
       // No extra file created in subtemp
       expect(fs.readdirSync(subTemp)).toHaveLength(0);
+    });
+
+    it('symlinks VFS .bin paths to input.<ext> without copying so 7-Zip and diskImageMessage see the declared extension', () => {
+      const binPath = path.join(tempDir, 'deadbeef.bin');
+      const hfsImage = Buffer.alloc(2048);
+      // Classic HFS signature "BD" at offset 1024
+      hfsImage[1024] = 0x42;
+      hfsImage[1025] = 0x44;
+      fs.writeFileSync(binPath, hfsImage);
+
+      const tgzTemp = path.join(tempDir, 'tgz-sub');
+      fs.mkdirSync(tgzTemp);
+      const tgzResolved = resolveInputContext({ inputPath: binPath }, 'tgz', tgzTemp);
+      expect(tgzResolved.inputPath).toBe(path.join(tgzTemp, 'input.tgz'));
+      expect(tgzResolved.isTemporary).toBe(true);
+      expect(fs.lstatSync(tgzResolved.inputPath).isSymbolicLink()).toBe(true);
+      expect(fs.realpathSync(tgzResolved.inputPath)).toBe(fs.realpathSync(binPath));
+
+      const imgTemp = path.join(tempDir, 'img-sub');
+      fs.mkdirSync(imgTemp);
+      const imgResolved = resolveInputContext({ inputPath: binPath }, 'img', imgTemp);
+      expect(imgResolved.inputPath).toBe(path.join(imgTemp, 'input.img'));
+      expect(diskImageMessage(binPath)).toBeNull();
+      expect(diskImageMessage(imgResolved.inputPath)).toMatch(/classic HFS volume/);
+
+      // Reusing tempDir with a different inputPath or a dangling symlink must replace the link instead of serving stale bytes or throwing EEXIST.
+      const secondBin = path.join(tempDir, 'cafebabe.bin');
+      fs.writeFileSync(secondBin, Buffer.from('second-payload'));
+      const replaced = resolveInputContext({ inputPath: secondBin }, 'tgz', tgzTemp);
+      expect(fs.readFileSync(replaced.inputPath, 'utf-8')).toBe('second-payload');
+      fs.unlinkSync(secondBin);
+      const afterDangling = resolveInputContext({ inputPath: binPath }, 'tgz', tgzTemp);
+      expect(fs.realpathSync(afterDangling.inputPath)).toBe(fs.realpathSync(binPath));
     });
 
     it('preserves output outside ephemeral sandbox before teardown cleanup', () => {

@@ -28,7 +28,7 @@ import { engineTraceFields, engineTraceHeaders } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
 import { droppedStreamsFields, droppedStreamsHeaders } from '@/lib/api/dropped-streams';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
-import { getFormatByExtension } from '@/lib/registry';
+import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
 import { assertNotSpoofedFile } from '@/lib/security/file-guard';
@@ -152,7 +152,9 @@ async function parseConvertFormData(formData: FormData, instanceUri: string, hea
   facts.target = targetDef.id;
 
   if (!sourceDef.targetFormats.includes(tgt) && !sourceDef.targetFormats.includes(targetDef.id)) {
-    return badRequest(`Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.`);
+    return badRequest(
+      `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`
+    );
   }
 
   let options: ConversionOptions = {};

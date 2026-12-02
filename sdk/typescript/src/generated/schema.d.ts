@@ -781,7 +781,7 @@ export interface components {
             preserveTables?: boolean;
             /** @description BCP 47 language of the document content (`en`, `ko`, `zh-Hant`), written to the language metadata of EPUB output. Left out, the language of the source is used, or recognised from the text when the script or common words make it clear; otherwise it is recorded as undetermined (`und`). A value that is not a language tag is a 400. */
             language?: string;
-            /** @description Enable optical character recognition for raster inputs. */
+            /** @description Enable optical character recognition for raster and scanned PDF inputs (supported OCR targets are pdf, hocr, and alto; for plain text from an image, run an ocr task followed by convert to txt). */
             ocrEnabled?: boolean;
             /** @description OCR language: `auto` (English), or a language by traineddata name, ISO 639-1 code or BCP 47 tag (`kor`, `ko`, `zh-Hans`, `sr-Latn`). Join up to 4 with `+` (`eng+kor`). An unknown code or too many languages is a 400; a known language whose data is not installed is a 503. GET /api/v1/ocr/languages lists the languages and which are installed. */
             ocrLanguage?: string;
@@ -1021,7 +1021,7 @@ export interface components {
             imageDpi?: number;
             /** @description Office to PDF: re-encode embedded JPEG images at this quality (1-100). Defaults to keeping the source JPEG stream byte for byte. */
             jpegQuality?: number;
-            /** @description PDF text or image watermarking options. */
+            /** @description PDF text or image watermarking options. Applies only to PDF outputs and PDF watermark graph tasks (non-PDF inputs answer 422). */
             watermark?: {
                 type?: components["schemas"]["TypeOfWatermark"];
                 /** @description Watermark text. */
@@ -1106,7 +1106,7 @@ export interface components {
                     [key: string]: string | number | null | string[];
                 };
             };
-            /** @description PDF/A archival conversion options. */
+            /** @description PDF/A archival conversion options (set targetFormat to 'pdf', not 'pdfa'). */
             pdfa?: {
                 conformance?: components["schemas"]["ConformanceOfPdfa"];
                 /** @description Trigger recalculation during conversion. */
@@ -1170,7 +1170,7 @@ export interface components {
         /** @description One task of a job made of named tasks. Each operation takes only its own fields: a field that does not belong to it answers 422. */
         NamedTask: {
             /**
-             * @description `import/url` and `import/upload` bring a file in; `convert`, `ocr`, `optimize`, `thumbnail`, `media.package`, `watermark`, `merge`, `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into a JPEG, a PNG or a PDF), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion), `archive/create`, `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav}` bring files in from the customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav}` write files there and list where each went in the task result; they take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
+             * @description `import/url` and `import/upload` bring a file in; `convert`, `ocr` (produces searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from images), `optimize`, `thumbnail`, `media.package`, `watermark` (PDF-only watermark task; non-PDF inputs answer 422), `merge`, `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into a JPEG, a PNG or a PDF), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion), `archive/create`, `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav}` bring files in from the customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav}` write files there and list where each went in the task result; they take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
              * @enum {string}
              */
             operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "merge" | "metadata" | "export/url";
@@ -2270,7 +2270,7 @@ export interface components {
          */
         VideoCodec: "h264" | "hevc" | "vp9" | "av1";
         /**
-         * @description PDF archival standard conformance level. The bare value 'pdfa' means pdfa-2b.
+         * @description PDF archival standard conformance level (set targetFormat to 'pdf', not 'pdfa'). Applies to Office and non-Office sources converted to PDF. The bare value 'pdfa' means pdfa-2b.
          * @enum {string}
          */
         PdfStandard: "pdfa" | "pdfa-1b" | "pdfa-2b" | "pdfa-3b";

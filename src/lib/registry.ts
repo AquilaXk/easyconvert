@@ -1,7 +1,7 @@
 import { FormatCategory, FormatDefinition, ConversionFailedError, FileExtensionSpoofError } from './types';
 import { LOTUS_RELEASE3_DEFINITIONS } from './registry-lotus';
 import { SUBTITLE_DEFINITIONS } from './registry-subtitles';
-import { CFBF_MAGIC, COMPOUND_FILE_ONLY_EXTENSIONS, GZIP_EXTENSIONS, ID3_MAGIC, id3v2Payload, isGzipFamilyCompatible, isMpegAudioSync, isPostScriptCompatible, lacksOwnSignature, ownSignatureVerdict, refusedWithoutSignature, sniffAacContainer, sniffFixedSignature, sniffZipPackage, startsWithBytes, signatureFormatOf } from './format-signatures';
+import { CFBF_MAGIC, COMPOUND_FILE_ONLY_EXTENSIONS, GZIP_EXTENSIONS, ID3_MAGIC, id3v2Payload, isGzipFamilyCompatible, isMpegAudioSync, isPostScriptCompatible, lacksOwnSignature, ownSignatureVerdict, refusedWithoutSignature, sniffAacContainer, sniffFixedSignature, sniffFlacContainer, sniffZipPackage, startsWithBytes, signatureFormatOf } from './format-signatures';
 
 export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(Object.create(null) as Record<string, FormatDefinition>, {
   // 1. AUDIO (24 formats)
@@ -2237,6 +2237,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'WinAce compressed data archive container.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   alz: {
     id: 'alz',
@@ -2247,6 +2248,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'ALZip proprietary compressed archive file format.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   arc: {
     id: 'arc',
@@ -2257,6 +2259,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Standard lossless data compression and archive format by SEA.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   arj: {
     id: 'arj',
@@ -2347,6 +2350,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Long-distance redundancy compression archive file.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
+    available: false,
   },
   'tar.7z': {
     id: 'tar.7z',
@@ -2598,6 +2602,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Autodesk compact vector format for distributing CAD engineering data.',
     targetFormats: ['dxf', 'pdf', 'bmp', 'eps', 'gif', 'jpg', 'png', 'tiff', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   emf: {
     id: 'emf',
@@ -2629,6 +2634,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Vector graphic document format used by Sketch and open vector tools.',
     targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   sk1: {
     id: 'sk1',
@@ -2639,6 +2645,7 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     description: 'Open-source sK1 multi-page vector graphics illustration format.',
     targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
     optionsSchema: {},
+    available: false,
   },
   svgz: {
     id: 'svgz',
@@ -2917,6 +2924,22 @@ export function getAvailableTargetFormats(sourceFormatId: string): FormatDefinit
     .filter((def): def is FormatDefinition => def !== undefined && def.available !== false);
 }
 
+/**
+ * Actionable hint appended to unsupported-pair refusals when the requested target corresponds to an
+ * option or multi-step workflow (for example, PDF/A via `targetFormat: "pdf"` + `options.pdfStandard`,
+ * or image OCR text via `targetFormat: "pdf"` with `options.ocrEnabled: true` / an `ocr` task).
+ */
+export function unsupportedPairGuidance(sourceDef: FormatDefinition, targetId: string): string {
+  const cleanTarget = targetId.toLowerCase().replace(/^\./, '').trim();
+  if (cleanTarget === 'pdfa' && sourceDef.targetFormats.includes('pdf')) {
+    return ' To produce PDF/A, set targetFormat to "pdf" with options.pdfStandard (for example "pdfa-2b") or options.pdfa.';
+  }
+  if (cleanTarget === 'txt' && sourceDef.category === 'image' && sourceDef.targetFormats.includes('pdf')) {
+    return ' For OCR text extraction from images, convert to "pdf" with options.ocrEnabled: true (or run an "ocr" task followed by "convert" to "txt").';
+  }
+  return '';
+}
+
 /** ISO base media `ftyp` box layout (ISO/IEC 14496-12 section 4.3): size, type, major brand, minor version, compatible brands. */
 const FTYP_MAJOR_BRAND_OFFSET = 8;
 const FTYP_COMPATIBLE_BRANDS_OFFSET = 16;
@@ -3047,8 +3070,9 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
   if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
     return 'audio/aac';
   }
-  // ADTS frames behind an ID3v2 tag (the tag is the same in MP3 and AAC files).
+  // ADTS or FLAC stream behind a leading ID3v2 tag (the tag header is identical to MP3 ID3v2).
   if (sniffAacContainer(buf)) return 'audio/aac';
+  if (sniffFlacContainer(buf)) return 'audio/flac';
   // MP3: ID3 header or sync word FF FB/F3/F2 (with valid layer != 00)
   if (startsWithBytes(buf, ID3_MAGIC)) {
     return 'audio/mpeg';
@@ -3093,7 +3117,7 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
 // OpenOffice 1.x predecessors, iWork, Open XPS, comic and Java archives, and the Kingsoft OOXML workbook.
 const ZIP_EXTENSIONS: ReadonlySet<string> = new Set([
   'zip', 'docx', 'xlsx', 'pptx', 'epub', 'odt', 'ods', 'odp', 'hwpx',
-  'dotx', 'xltx', 'potx', 'cbz', 'htmlz', 'txtz', 'jar', 'odg', 'odd', 'key',
+  'dotx', 'xltx', 'potx', 'cbz', 'cbc', 'htmlz', 'txtz', 'jar', 'odg', 'odd', 'key',
   'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppsx', 'ppsm', 'ott', 'ots', 'otp',
   'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'wps', 'dps',
 ]);
@@ -3116,7 +3140,7 @@ const AAC_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts', 'm4a']);
 const ADTS_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts']);
 const WAV_EXTENSIONS: ReadonlySet<string> = new Set(['wav']);
 const FLAC_EXTENSIONS: ReadonlySet<string> = new Set(['flac']);
-const OGG_EXTENSIONS: ReadonlySet<string> = new Set(['ogg', 'oga', 'ogv', 'opus']);
+const OGG_EXTENSIONS: ReadonlySet<string> = new Set(['ogg', 'oga', 'ogv', 'opus', 'spx']);
 const MP4_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'm4a', 'm4b', 'm4v', 'mov', '3gp', '3gpp', '3g2', 'f4v', 'cr3']);
 const MKV_EXTENSIONS: ReadonlySet<string> = new Set(['mkv', 'mk3d', 'mka', 'mks']);
 const WEBM_EXTENSIONS: ReadonlySet<string> = new Set(['webm', 'weba']);
@@ -3200,7 +3224,7 @@ export function isFormatCompatibleWithMagicBytes(
     sniffed === 'application/hwp+zip'
   ) {
     if (Object.hasOwn(ZIP_PACKAGE_MIME_OF_EXTENSION, cleanExt)) return sniffed === ZIP_PACKAGE_MIME_OF_EXTENSION[cleanExt] || sniffed === 'application/zip';
-    return ZIP_EXTENSIONS.has(cleanExt);
+    return ZIP_EXTENSIONS.has(cleanExt) || (cleanExt === 'oeb' && sniffed === 'application/zip');
   }
 
   if (
@@ -3213,7 +3237,14 @@ export function isFormatCompatibleWithMagicBytes(
     return CFBF_EXTENSIONS.has(cleanExt);
   }
 
-  if (sniffed === 'audio/mpeg') return MP3_EXTENSIONS.has(cleanExt) || (ADTS_FILE_EXTENSIONS.has(cleanExt) && id3v2Payload(buffer) === 'beyond-window');
+  if (sniffed === 'audio/mpeg') {
+    const payload = id3v2Payload(buffer);
+    return (
+      MP3_EXTENSIONS.has(cleanExt) ||
+      (ADTS_FILE_EXTENSIONS.has(cleanExt) && payload === 'beyond-window') ||
+      (FLAC_EXTENSIONS.has(cleanExt) && (payload === 'beyond-window' || payload === 'flac-partial'))
+    );
+  }
   if (sniffed === 'audio/aac') return AAC_EXTENSIONS.has(cleanExt);
   if (sniffed === 'audio/wav') return WAV_EXTENSIONS.has(cleanExt);
   if (sniffed === 'audio/flac') return FLAC_EXTENSIONS.has(cleanExt);

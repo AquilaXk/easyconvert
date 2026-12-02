@@ -253,6 +253,8 @@ describe('Phase 3: Job Pipeline Chaining, Cancellation, and API DX', () => {
       const res = await cancelJobHandler(req, { params: Promise.resolve({ id: job.id }) });
       expect(res.status).toBe(409);
       const json = await res.json();
+      expect(json.type).toBe('https://convert.aquilaxk.site/api-docs/errors#conflict');
+      expect(json.title).toBe('Conflict');
       expect(json.detail).toContain('already completed');
     });
   });
