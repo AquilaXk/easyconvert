@@ -1061,7 +1061,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 1570
+    "maxValue": 1528
   },
   {
     "file": "src/lib/conversions/raw-x3f.ts",
@@ -1575,21 +1575,21 @@
     "rule": "complexity",
     "function": "isFormatCompatibleWithMagicBytes",
     "count": 1,
-    "maxValue": 62
+    "maxValue": 32
   },
   {
     "file": "src/lib/registry.ts",
     "rule": "complexity",
     "function": "sniffMimeTypeFromMagicBytes",
     "count": 1,
-    "maxValue": 51
+    "maxValue": 43
   },
   {
     "file": "src/lib/registry.ts",
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 3272
+    "maxValue": 3243
   },
   {
     "file": "src/lib/security/memory-shredder.ts",
@@ -1674,21 +1674,14 @@
     "rule": "complexity",
     "function": "convertWithinImageSession",
     "count": 1,
-    "maxValue": 97
-  },
-  {
-    "file": "src/worker/engines.ts",
-    "rule": "max-lines-per-function",
-    "function": "convertWithinImageSession",
-    "count": 1,
-    "maxValue": 288
+    "maxValue": 86
   },
   {
     "file": "src/worker/engines.ts",
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 2315
+    "maxValue": 2285
   },
   {
     "file": "src/worker/engines.ts",

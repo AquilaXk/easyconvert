@@ -404,7 +404,7 @@ describe('other e-book containers', () => {
 
   it.each([
     ['pml', Buffer.from('\\p  \n'), /The PML book holds no text/],
-    ['oeb', Buffer.from('<package/>'), /holds no text: its content documents are separate files/],
+    ['oeb', Buffer.from('<package/>'), /Standalone OEB \.opf package files reference external content documents that are not included/],
   ])('%s without readable text is a typed 400 error', async (src, bytes, message) => {
     const run = convertFile(bytes, src, src === 'oeb' ? 'epub' : 'txt', {}, `book.${src}`);
     await expect(run).rejects.toBeInstanceOf(ConversionFailedError);

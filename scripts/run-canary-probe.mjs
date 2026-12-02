@@ -310,21 +310,23 @@ async function probeHomepageCsp(config, secret) {
 }
 
 async function probeConvertRouteGuard(config, secret) {
-  const origin = new URL(config.baseUrl).origin;
   const { body, contentType } = buildMultipartBody(
     { filename: 'canary.ppm', contentType: 'image/x-portable-pixmap', bytes: PPM_1X1_BYTES },
     { targetFormat: 'png', options: 'not-json' }
   );
+  const headers = {
+    'content-type': contentType,
+    'content-length': String(body.length),
+  };
+  if (config.mode === 'public') {
+    headers.origin = new URL(config.baseUrl).origin;
+  }
   const res = await timedRequest(
     'convert-route-guard',
     `${config.baseUrl}/api/convert`,
     {
       method: 'POST',
-      headers: {
-        origin,
-        'content-type': contentType,
-        'content-length': String(body.length),
-      },
+      headers,
       body,
     },
     config,

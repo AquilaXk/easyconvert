@@ -67,6 +67,8 @@ interface MockCanaryBehavior {
   expectedApiKey?: string;
   authConvertStatus?: number;
   authConvertBody?: string;
+  allowedConvertOrigin?: string;
+  onConvertOrigin?: (origin: string | undefined) => void;
 }
 
 async function startCanaryServer(behavior: MockCanaryBehavior = {}): Promise<{ baseUrl: string; getHealthHits: () => number }> {
@@ -105,6 +107,13 @@ async function startCanaryServer(behavior: MockCanaryBehavior = {}): Promise<{ b
           return;
         }
         if (urlPath === '/api/convert' && req.method === 'POST') {
+          const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+          behavior.onConvertOrigin?.(originHeader);
+          if (behavior.allowedConvertOrigin && originHeader && originHeader !== behavior.allowedConvertOrigin) {
+            res.writeHead(403, { 'content-type': 'application/problem+json' });
+            res.end(JSON.stringify({ status: 403, title: 'Forbidden', detail: `untrusted origin "${originHeader}"` }));
+            return;
+          }
           res.writeHead(behavior.convertStatus ?? 400, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ code: behavior.convertCode ?? 'invalid_options', error: 'Invalid options JSON' }));
           return;
@@ -180,8 +189,12 @@ async function runCli(args: string[], env: Record<string, string> = {}): Promise
 }
 
 describe('P2-1 automated synthetic canary probes', () => {
-  it('passes all 6 public probes in --mode public and emits structured JSON with --json', async () => {
-    const { baseUrl } = await startCanaryServer({ internalConversionStatus: 404 });
+  it('passes all 6 public probes in --mode public, sends matching Origin, and emits structured JSON with --json', async () => {
+    const seenOrigins: Array<string | undefined> = [];
+    const { baseUrl } = await startCanaryServer({
+      internalConversionStatus: 404,
+      onConvertOrigin: (origin) => seenOrigins.push(origin),
+    });
     const res = await runCli([
       '--base-url',
       baseUrl,
@@ -194,6 +207,7 @@ describe('P2-1 automated synthetic canary probes', () => {
     ]);
     expect(res.code).toBe(0);
     expect(res.stderr).toBe('');
+    expect(seenOrigins).toEqual([new URL(baseUrl).origin]);
     const summary = JSON.parse(res.stdout) as {
       ok: boolean;
       mode: string;
@@ -215,15 +229,19 @@ describe('P2-1 automated synthetic canary probes', () => {
     ]);
   });
 
-  it('validates real 1x1 PNG signature and IHDR dimensions in --mode internal', async () => {
+  it('validates real 1x1 PNG signature and IHDR dimensions in --mode internal and omits loopback Origin', async () => {
+    const seenOrigins: Array<string | undefined> = [];
     const { baseUrl } = await startCanaryServer({
       internalConversionStatus: 200,
       internalConversionBody: makePng(1, 1),
+      allowedConvertOrigin: 'https://convert.aquilaxk.site',
+      onConvertOrigin: (origin) => seenOrigins.push(origin),
     });
     const res = await runCli(['--base-url', baseUrl, '--mode', 'internal', '--retries', '1']);
     expect(res.code).toBe(0);
     expect(res.stdout).toContain('[canary] PASS mode=internal attempt=1/1');
     expect(res.stdout).toContain('internal-smoke-conversion=200(');
+    expect(seenOrigins).toEqual([undefined]);
   });
 
   it('fails closed on invalid PNG magic or non-1x1 IHDR dimensions in --mode internal', async () => {

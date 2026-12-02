@@ -209,7 +209,7 @@ describe('Bounded FFmpeg image header reads (PICTURE_HEADER_READ_BYTES & picture
     );
     writeSpyBinary(
       'ffprobe',
-      `#!/bin/sh\necho "ffprobe" >> "${spyLog}"\nprintf '%s\\n' '{"streams":[{"index":0,"codec_type":"video","codec_name":"bmp","width":64,"height":64}],"format":{"start_time":"0.0","duration":"1.0"},"chapters":[]}'\nexit 0\n`
+      `#!/bin/sh\necho "ffprobe" >> "${spyLog}"\nprintf '%s\\n' '{"streams":[{"index":0,"codec_type":"video","codec_name":"bmp","width":64,"height":64}],"packets":[{"stream_index":0}],"format":{"start_time":"0.0","duration":"1.0"},"chapters":[]}'\nexit 0\n`
     );
   });
 

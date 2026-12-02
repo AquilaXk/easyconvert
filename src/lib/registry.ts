@@ -3017,6 +3017,21 @@ function sniffIsoBaseMediaBrands(buf: Buffer): string {
   return 'video/mp4';
 }
 
+const FONT_TAG_MIME: Readonly<Record<string, string>> = {
+  wOFF: 'font/woff',
+  wOF2: 'font/woff2',
+  OTTO: 'font/otf',
+  true: 'font/ttf',
+};
+
+function sniffFontMime(buf: Buffer): string | undefined {
+  if (buf.length < 4) return undefined;
+  const tag = buf.toString('ascii', 0, 4);
+  if (Object.hasOwn(FONT_TAG_MIME, tag)) return FONT_TAG_MIME[tag];
+  if (buf[0] === 0x00 && buf[1] === 0x01 && buf[2] === 0x00 && buf[3] === 0x00) return 'font/ttf';
+  return undefined;
+}
+
 /**
  * Authentic initial-byte MIME magic sniffing for common binary formats.
  * Analyzes magic byte signatures to detect format families accurately,
@@ -3029,13 +3044,8 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
   const fixed = sniffFixedSignature(buf);
   if (fixed) return fixed;
 
-  // BMP (BM)
-  if (buf.length >= 14 && buf[0] === 0x42 && buf[1] === 0x4d) {
-    const reserved = buf.readUInt32LE(6);
-    if (reserved === 0) return 'image/bmp';
-  }
+  if (buf.length >= 14 && buf[0] === 0x42 && buf[1] === 0x4d && buf.readUInt32LE(6) === 0) return 'image/bmp';
 
-  // RIFF containers (WEBP, WAVE, AVI)
   if (buf.length >= 12 && startsWithBytes(buf, RIFF_MAGIC)) {
     const riffType = buf.toString('ascii', 8, 12);
     if (riffType === 'WEBP') return 'image/webp';
@@ -3043,21 +3053,17 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
     if (riffType === 'AVI ') return 'video/x-msvideo';
   }
 
-  // ZIP and Office Open Packaging Convention containers (PK\x03\x04, PK\x05\x06, PK\x07\x08)
-  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b) {
-    if (
-      (buf[2] === 0x03 && buf[3] === 0x04) ||
-      (buf[2] === 0x05 && buf[3] === 0x06) ||
-      (buf[2] === 0x07 && buf[3] === 0x08)
-    ) {
-      return sniffZipPackage(buf);
-    }
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x50 &&
+    buf[1] === 0x4b &&
+    ((buf[2] === 0x03 && buf[3] === 0x04) || (buf[2] === 0x05 && buf[3] === 0x06) || (buf[2] === 0x07 && buf[3] === 0x08))
+  ) {
+    return sniffZipPackage(buf);
   }
 
-  // Compound File Binary Format (CFBF / OLE2)
   if (startsWithBytes(buf, CFBF_MAGIC)) {
-    const scanLimit = Math.min(buf.length, 4096);
-    const headerSnippet = buf.toString('latin1', 0, scanLimit);
+    const headerSnippet = buf.toString('latin1', 0, Math.min(buf.length, 4096));
     if (headerSnippet.includes('HWP Document File')) return 'application/x-hwp';
     if (headerSnippet.includes('Workbook') || headerSnippet.includes('Book')) return 'application/vnd.ms-excel';
     if (headerSnippet.includes('WordDocument')) return 'application/msword';
@@ -3065,46 +3071,20 @@ export function sniffMimeTypeFromMagicBytes(buffer: Buffer | Uint8Array): string
     return 'application/x-cfbf';
   }
 
-  // Audio: AAC & MP3
-  // AAC ADTS: sync word 0xFFF (12 bits) or 0xFF followed by (buf[1] & 0xF6 === 0xF0)
-  if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
-    return 'audio/aac';
-  }
-  // ADTS or FLAC stream behind a leading ID3v2 tag (the tag header is identical to MP3 ID3v2).
-  if (sniffAacContainer(buf)) return 'audio/aac';
+  // Audio: AAC ADTS, ID3v2-prefixed ADTS/FLAC, and MP3
+  if ((buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) || sniffAacContainer(buf)) return 'audio/aac';
   if (sniffFlacContainer(buf)) return 'audio/flac';
-  // MP3: ID3 header or sync word FF FB/F3/F2 (with valid layer != 00)
-  if (startsWithBytes(buf, ID3_MAGIC)) {
-    return 'audio/mpeg';
-  }
-  if (isMpegAudioSync(buf)) {
-    return 'audio/mpeg';
-  }
+  if (startsWithBytes(buf, ID3_MAGIC) || isMpegAudioSync(buf)) return 'audio/mpeg';
 
-  // ISO base media (ftyp): AVIF / HEIF images, MP4 / MOV / M4A
-  if (buf.length >= 12 && startsWithBytes(buf, FTYP_BOX_TYPE, FTYP_TYPE_OFFSET)) {
-    return sniffIsoBaseMediaBrands(buf);
-  }
+  if (buf.length >= 12 && startsWithBytes(buf, FTYP_BOX_TYPE, FTYP_TYPE_OFFSET)) return sniffIsoBaseMediaBrands(buf);
 
-  // Fonts
-  if (buf.length >= 4) {
-    const tag = buf.toString('ascii', 0, 4);
-    if (tag === 'wOFF') return 'font/woff';
-    if (tag === 'wOF2') return 'font/woff2';
-    if (tag === 'OTTO') return 'font/otf';
-    if (buf[0] === 0x00 && buf[1] === 0x01 && buf[2] === 0x00 && buf[3] === 0x00) return 'font/ttf';
-    if (tag === 'true') return 'font/ttf';
-  }
+  const fontMime = sniffFontMime(buf);
+  if (fontMime) return fontMime;
 
-  // STEP (ISO-10303-21;)
-  if (buf.length >= 12 && buf.toString('ascii', 0, 12) === 'ISO-10303-21') {
-    return 'model/step';
-  }
+  if (buf.length >= 12 && buf.toString('ascii', 0, 12) === 'ISO-10303-21') return 'model/step';
 
-  // Matroska / WebM (EBML: 1A 45 DF A3)
   if (startsWithBytes(buf, EBML_MAGIC)) {
-    const scanLimit = Math.min(buf.length, 4096);
-    const headerSnippet = buf.toString('latin1', 0, scanLimit);
+    const headerSnippet = buf.toString('latin1', 0, Math.min(buf.length, 4096));
     if (headerSnippet.includes('webm')) return 'video/webm';
     if (headerSnippet.includes('mka')) return 'audio/x-matroska';
     return 'video/x-matroska';
@@ -3174,6 +3154,25 @@ const ZIP_PACKAGE_MIME_OF_EXTENSION: Readonly<Record<string, string>> = {
   hwpx: 'application/hwp+zip',
 };
 
+const ZIP_SNIFFED_MIMES: ReadonlySet<string> = new Set([
+  'application/zip',
+  ...Object.values(ZIP_PACKAGE_MIME_OF_EXTENSION),
+]);
+const CFBF_SNIFFED_MIMES: ReadonlySet<string> = new Set([
+  'application/x-cfbf', 'application/x-hwp', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
+]);
+const DIRECT_MIME_EXTENSIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'application/pdf': PDF_EXTENSIONS, 'image/png': PNG_EXTENSIONS, 'image/jpeg': JPEG_EXTENSIONS,
+  'image/gif': GIF_EXTENSIONS, 'image/tiff': TIFF_EXTENSIONS, 'image/webp': WEBP_EXTENSIONS,
+  'image/bmp': BMP_EXTENSIONS, 'audio/aac': AAC_EXTENSIONS, 'audio/wav': WAV_EXTENSIONS,
+  'audio/flac': FLAC_EXTENSIONS, 'audio/ogg': OGG_EXTENSIONS, 'video/mp4': MP4_EXTENSIONS,
+  'image/avif': AVIF_EXTENSIONS, 'image/heic': HEIF_EXTENSIONS, 'image/heif': HEIF_EXTENSIONS,
+  'video/x-msvideo': AVI_EXTENSIONS, 'application/x-7z-compressed': SEVEN_ZIP_EXTENSIONS,
+  'application/x-bzip2': BZIP_EXTENSIONS, 'application/zstd': ZSTD_EXTENSIONS,
+  'application/vnd.rar': RAR_EXTENSIONS, 'model/step': new Set(['step', 'stp']),
+  'application/vnd.apache.parquet': new Set(['parquet']),
+};
+
 /**
  * Verifies whether the buffer's initial magic bytes are compatible with the declared format.
  * Rejects spoofed files (e.g. PDF masquerading as PNG, or PNG masquerading as DOCX) fail-closed.
@@ -3185,88 +3184,29 @@ export function isFormatCompatibleWithMagicBytes(
   if (!buffer || buffer.length === 0) return true;
   const cleanExt = signatureFormatOf(declaredExtensionOrFormatId);
   const sniffed = sniffMimeTypeFromMagicBytes(buffer);
-
-  // Reject executable binaries immediately (Security Gate)
-  if (sniffed === 'application/x-elf' || sniffed === 'application/x-dosexec') {
-    return false;
-  }
+  if (sniffed === 'application/x-elf' || sniffed === 'application/x-dosexec') return false;
 
   const ownSignature = ownSignatureVerdict(cleanExt, buffer, sniffed);
   if (ownSignature !== undefined) return ownSignature;
-
-  // A format that exists only as a compound file or as a gzip member of XML has no other signature to fall back on.
   if (lacksOwnSignature(cleanExt, sniffed)) return false;
+  if (!sniffed) return !(refusedWithoutSignature(cleanExt, buffer) || STRICT_SNIFFED_ONLY_EXTENSIONS.has(cleanExt));
 
-  if (!sniffed) {
-    if (refusedWithoutSignature(cleanExt, buffer) || STRICT_SNIFFED_ONLY_EXTENSIONS.has(cleanExt)) {
-      return false;
-    }
-    return true;
-  }
-
-  if (sniffed === 'application/pdf') return PDF_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/png') return PNG_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/jpeg') return JPEG_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/gif') return GIF_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/tiff') return TIFF_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/webp') return WEBP_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/bmp') return BMP_EXTENSIONS.has(cleanExt);
-
-  if (
-    sniffed === 'application/zip' ||
-    sniffed === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    sniffed === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    sniffed === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
-    sniffed === 'application/epub+zip' ||
-    sniffed === 'application/vnd.oasis.opendocument.text' ||
-    sniffed === 'application/vnd.oasis.opendocument.spreadsheet' ||
-    sniffed === 'application/vnd.oasis.opendocument.presentation' ||
-    sniffed === 'application/hwp+zip'
-  ) {
+  if (Object.hasOwn(DIRECT_MIME_EXTENSIONS, sniffed)) return DIRECT_MIME_EXTENSIONS[sniffed].has(cleanExt);
+  if (ZIP_SNIFFED_MIMES.has(sniffed)) {
     if (Object.hasOwn(ZIP_PACKAGE_MIME_OF_EXTENSION, cleanExt)) return sniffed === ZIP_PACKAGE_MIME_OF_EXTENSION[cleanExt] || sniffed === 'application/zip';
     return ZIP_EXTENSIONS.has(cleanExt) || (cleanExt === 'oeb' && sniffed === 'application/zip');
   }
-
-  if (
-    sniffed === 'application/x-cfbf' ||
-    sniffed === 'application/x-hwp' ||
-    sniffed === 'application/msword' ||
-    sniffed === 'application/vnd.ms-excel' ||
-    sniffed === 'application/vnd.ms-powerpoint'
-  ) {
-    return CFBF_EXTENSIONS.has(cleanExt);
-  }
-
+  if (CFBF_SNIFFED_MIMES.has(sniffed)) return CFBF_EXTENSIONS.has(cleanExt);
   if (sniffed === 'audio/mpeg') {
     const payload = id3v2Payload(buffer);
-    return (
-      MP3_EXTENSIONS.has(cleanExt) ||
-      (ADTS_FILE_EXTENSIONS.has(cleanExt) && payload === 'beyond-window') ||
-      (FLAC_EXTENSIONS.has(cleanExt) && (payload === 'beyond-window' || payload === 'flac-partial'))
-    );
+    return MP3_EXTENSIONS.has(cleanExt) || (ADTS_FILE_EXTENSIONS.has(cleanExt) && payload === 'beyond-window') || (FLAC_EXTENSIONS.has(cleanExt) && (payload === 'beyond-window' || payload === 'flac-partial'));
   }
-  if (sniffed === 'audio/aac') return AAC_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'audio/wav') return WAV_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'audio/flac') return FLAC_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'audio/ogg') return OGG_EXTENSIONS.has(cleanExt);
-  // An audio ISO base media file (M4A, M4B) is AAC in an MP4 box structure, which is also saved as `.aac`.
   if (sniffed === 'audio/mp4') return MP4_EXTENSIONS.has(cleanExt) || ADTS_FILE_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'video/mp4') return MP4_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/avif') return AVIF_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'image/heic' || sniffed === 'image/heif') return HEIF_EXTENSIONS.has(cleanExt);
   if (sniffed === 'video/webm') return WEBM_EXTENSIONS.has(cleanExt) || cleanExt === 'mkv';
   if (sniffed === 'video/x-matroska') return MKV_EXTENSIONS.has(cleanExt) || cleanExt === 'webm';
   if (sniffed === 'audio/x-matroska') return cleanExt === 'mka' || MKV_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'video/x-msvideo') return AVI_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'application/x-7z-compressed') return SEVEN_ZIP_EXTENSIONS.has(cleanExt);
   if (sniffed === 'application/gzip') return isGzipFamilyCompatible(cleanExt, buffer);
-  if (sniffed === 'application/x-bzip2') return BZIP_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'application/zstd') return ZSTD_EXTENSIONS.has(cleanExt);
-  if (sniffed === 'application/vnd.rar') return RAR_EXTENSIONS.has(cleanExt);
   if (sniffed === 'application/postscript') return isPostScriptCompatible(cleanExt, buffer);
-  if (sniffed === 'model/step') return cleanExt === 'step' || cleanExt === 'stp';
-  if (sniffed === 'application/vnd.apache.parquet') return cleanExt === 'parquet';
-
   return false;
 }
 

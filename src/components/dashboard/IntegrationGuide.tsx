@@ -160,13 +160,13 @@ export function IntegrationGuide({ sampleKeyDisplay, apiOrigin }: Readonly<Integ
         aria-labelledby={activeTabId}
         className="relative mt-4 min-w-0"
       >
-        <pre className="p-4 pr-24 rounded-md bg-sunken text-ink-2 font-mono text-xs overflow-x-auto max-w-full leading-relaxed border border-rule">
+        <pre tabIndex={0} className="p-4 pr-24 rounded-md bg-sunken text-ink-2 font-mono text-xs overflow-x-auto max-w-full leading-relaxed border border-rule">
           <code>{codeSnippets[codeTab]}</code>
         </pre>
         <button
           type="button"
           onClick={handleCopySnippet}
-          aria-label={t('copyLabel', { language: TAB_LABELS[codeTab] })}
+          aria-label={copiedSnippet ? undefined : t('copyLabel', { language: TAB_LABELS[codeTab] })}
           className="min-w-[44px] min-h-[44px] absolute top-2 right-2 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-sm bg-surface hover:bg-canvas border border-rule text-ink-2 hover:text-ink text-xs font-medium transition-colors"
         >
           {copiedSnippet ? (

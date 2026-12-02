@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { waitUntilStopped } from './helpers/process-state';
 import {
   applyMutant,
   collectMutants,
@@ -158,8 +159,7 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
       expect(report.timedOut).toBe(1);
       expect(report.passed).toBe(true);
 
-      // Give the kernel a short slice to finish reaping the killed process group, then confirm the mutated worker PID is gone.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Confirm the killed process group is no longer running (zombie-aware via helpers/process-state).
       const pids = fs
         .readFileSync(pidFile, 'utf8')
         .trim()
@@ -168,14 +168,7 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
         .filter((pid) => Number.isInteger(pid) && pid > 0);
       expect(pids).toHaveLength(2);
       const mutatedWorkerPid = pids[1];
-      let alive = false;
-      try {
-        process.kill(mutatedWorkerPid, 0);
-        alive = true;
-      } catch {
-        alive = false;
-      }
-      expect(alive).toBe(false);
+      expect(await waitUntilStopped(mutatedWorkerPid, 2_000)).toBe(true);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

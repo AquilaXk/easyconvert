@@ -30,6 +30,7 @@ describe.skipIf(!REDIS_URL)('daily activity HyperLogLog tracking on real Redis',
   let keyPrefix: string;
   const createdUsers: string[] = [];
   const createdOwners: string[] = [];
+  const cleanedDefaultDailyKeys: string[] = [];
 
   beforeEach(() => {
     keyPrefix = `dau-redis-${crypto.randomBytes(6).toString('hex')}:`;
@@ -48,6 +49,7 @@ describe.skipIf(!REDIS_URL)('daily activity HyperLogLog tracking on real Redis',
     const keysToDelete = [
       ...(await admin.keys(`${keyPrefix}*`)),
       ...(await Promise.all(createdOwners.splice(0).map((owner) => admin.keys(`*${owner}*`)))).flat(),
+      ...cleanedDefaultDailyKeys.splice(0),
     ];
     if (keysToDelete.length > 0) await admin.del(...keysToDelete);
     await admin.quit();
@@ -112,8 +114,17 @@ describe.skipIf(!REDIS_URL)('daily activity HyperLogLog tracking on real Redis',
     const token = createSessionToken(redisUserStore.sanitizeUser(user));
 
     const prefix = redisKeyStore.getPrefix();
+    const today = recentUtcDayKeys(1)[0]!;
+    const defaultDailyKeys = Object.values(dailyActivityKeys(prefix, today));
+    // Prior test:redis suites share the default prefix and leave actors in today's HLL sketches;
+    // a single PFADD into a populated HLL can collide on an occupied register and leave PFCOUNT unchanged.
+    await admin.del(...defaultDailyKeys);
+    cleanedDefaultDailyKeys.push(...defaultDailyKeys);
     const before = await readDailyActivity({ days: 1, client: admin, keyPrefix: prefix });
     const beforeDay = before.days[0]!;
+    expect(beforeDay.browserDau).toEqual({ all: 0, signedIn: 0, anonymous: 0 });
+    expect(beforeDay.conversionDau).toEqual({ all: 0, signedIn: 0, anonymous: 0 });
+    expect(beforeDay.conversions).toBe(0);
 
     // 1. Browser visits on GET /api/auth/me (1 signed-in user twice + 1 anonymous visitor)
     expect(
@@ -175,22 +186,22 @@ describe.skipIf(!REDIS_URL)('daily activity HyperLogLog tracking on real Redis',
     expect(unit.allowed).toBe(true);
     expect(await isolatedStore.commitQuota(unit.reservationId as string)).toBe(true);
 
-    await vi.waitFor(async () => {
-      const after = await readDailyActivity({ days: 1, client: admin, keyPrefix: prefix });
-      const afterDay = after.days[0]!;
-      expect(afterDay.browserDau!.all - beforeDay.browserDau!.all).toBeGreaterThanOrEqual(2);
-      expect(afterDay.browserDau!.signedIn - beforeDay.browserDau!.signedIn).toBeGreaterThanOrEqual(1);
-      expect(afterDay.browserDau!.anonymous - beforeDay.browserDau!.anonymous).toBeGreaterThanOrEqual(1);
-      expect(afterDay.conversionDau!.all - beforeDay.conversionDau!.all).toBeGreaterThanOrEqual(1);
-      expect(afterDay.conversionDau!.anonymous - beforeDay.conversionDau!.anonymous).toBeGreaterThanOrEqual(1);
-      expect(afterDay.conversions! - beforeDay.conversions!).toBeGreaterThanOrEqual(1);
+    await vi.waitFor(
+      async () => {
+        const after = await readDailyActivity({ days: 1, client: admin, keyPrefix: prefix });
+        const afterDay = after.days[0]!;
+        expect(afterDay.browserDau).toEqual({ all: 2, signedIn: 1, anonymous: 1 });
+        expect(afterDay.conversionDau).toEqual({ all: 1, signedIn: 0, anonymous: 1 });
+        expect(afterDay.conversions).toBe(1);
 
-      const isolatedActivity = await countAccountsAndActivity({ days: 3, client: admin, keyPrefix });
-      expect(isolatedActivity.activityTrackingAvailable).toBe(true);
-      expect(isolatedActivity.days).toBe(3);
-      expect(isolatedActivity.daily).toHaveLength(3);
-      expect(isolatedActivity.daily[2]!.conversionDau).toEqual({ all: 1, signedIn: 1, anonymous: 0 });
-      expect(isolatedActivity.daily[2]!.conversions).toBe(1);
-    });
+        const isolatedActivity = await countAccountsAndActivity({ days: 3, client: admin, keyPrefix });
+        expect(isolatedActivity.activityTrackingAvailable).toBe(true);
+        expect(isolatedActivity.days).toBe(3);
+        expect(isolatedActivity.daily).toHaveLength(3);
+        expect(isolatedActivity.daily[2]!.conversionDau).toEqual({ all: 1, signedIn: 1, anonymous: 0 });
+        expect(isolatedActivity.daily[2]!.conversions).toBe(1);
+      },
+      { timeout: 5_000 }
+    );
   });
 });
