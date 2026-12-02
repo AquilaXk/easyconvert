@@ -189,8 +189,12 @@ async function runCli(args: string[], env: Record<string, string> = {}): Promise
 }
 
 describe('P2-1 automated synthetic canary probes', () => {
-  it('passes all 6 public probes in --mode public and emits structured JSON with --json', async () => {
-    const { baseUrl } = await startCanaryServer({ internalConversionStatus: 404 });
+  it('passes all 6 public probes in --mode public, sends matching Origin, and emits structured JSON with --json', async () => {
+    const seenOrigins: Array<string | undefined> = [];
+    const { baseUrl } = await startCanaryServer({
+      internalConversionStatus: 404,
+      onConvertOrigin: (origin) => seenOrigins.push(origin),
+    });
     const res = await runCli([
       '--base-url',
       baseUrl,
@@ -203,6 +207,7 @@ describe('P2-1 automated synthetic canary probes', () => {
     ]);
     expect(res.code).toBe(0);
     expect(res.stderr).toBe('');
+    expect(seenOrigins).toEqual([new URL(baseUrl).origin]);
     const summary = JSON.parse(res.stdout) as {
       ok: boolean;
       mode: string;

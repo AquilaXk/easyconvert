@@ -220,6 +220,8 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
     ['newline in userAgent', { url: 'https://example.com/', targetFormat: 'png', options: { userAgent: 'Bad\r\nAgent' } }, 422, undefined],
     ['escape control char in userAgent', { url: 'https://example.com/', targetFormat: 'png', options: { userAgent: 'Bad\x1bAgent' } }, 422, undefined],
     ['unknown capture option key', { url: 'https://example.com/', targetFormat: 'png', options: { proxySocket: '/evil' } }, 422, 'option_not_supported'],
+    ['unknown nested viewport option key', { url: 'https://example.com/', targetFormat: 'png', options: { viewport: { width: 1280, bogus: 1 } } }, 422, 'option_not_supported'],
+    ['unknown nested pdf option key', { url: 'https://example.com/', targetFormat: 'pdf', options: { pdf: { paper: 'A4', bogus: 1 } } }, 422, 'option_not_supported'],
   ])('rejects %s before reserving quota', async (_label, payload, expectedStatus, expectedCode) => {
     const ip = nextAnonIp();
     const anonId = anonBucketId(ip);
@@ -377,6 +379,14 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
     expect(protoRes.status).toBe(422);
     const protoJson = (await protoRes.json()) as { invalidParams?: Array<{ name: string; reason: string }> };
     expect(protoJson.invalidParams).toEqual([{ name: 'options.__proto__', reason: 'prototype_key' }]);
+
+    const nestedProtoRes = await captureJobsRoute(
+      anonPost(ip, '{"url":"https://example.com","targetFormat":"png","options":{"proxySocket":{"__proto__":{"polluted":true}}}}')
+    );
+    expect(nestedProtoRes.status).toBe(422);
+    const nestedProtoJson = (await nestedProtoRes.json()) as { code?: string; invalidParams?: Array<{ name: string; reason: string }> };
+    expect(nestedProtoJson.invalidParams).toEqual([{ name: 'options.proxySocket.__proto__', reason: 'prototype_key' }]);
+    expect(nestedProtoJson.code).toBeUndefined();
 
     vi.spyOn(retentionService, 'admitsNewFiles').mockResolvedValue(false);
     const diskFull = await captureJobsRoute(anonPost(ip, { url: 'https://example.com/', targetFormat: 'pdf' }));
