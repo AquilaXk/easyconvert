@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, useState, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import OptionsModal from '../src/components/OptionsModal';
 import ToolOptionsModal from '../src/components/tools/ToolOptionsModal';

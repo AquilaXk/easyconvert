@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
 import { PayloadLimitError } from '../../types';
 import { safeExtractXmlElements, type SafeXmlElement } from '../safe-xml-scanner';
 import { readZipEntryText } from '../zip-entry-reader';
@@ -40,7 +40,7 @@ function directoryOf(part: string): string {
 }
 
 /** The part the package's root relationships name as its office document, else `xl/workbook.xml`. */
-async function readWorkbookPath(zip: JSZip, options: OpcReadOptions & { relationships: RelationshipAllowance }): Promise<string> {
+async function readWorkbookPath(zip: ZipArchiveLike, options: OpcReadOptions & { relationships: RelationshipAllowance }): Promise<string> {
   const rootRelationships = zip.file('_rels/.rels');
   const found: { path?: string } = {};
   if (rootRelationships) {
@@ -57,7 +57,7 @@ async function readWorkbookPath(zip: JSZip, options: OpcReadOptions & { relation
  * `xl/_rels/workbook.xml.rels`), which resolves to `xl/xl/worksheets/sheet1.xml`: the part at the package root, when that is the
  * one the package has, as the reader has always followed it.
  */
-function withoutRepeatedDirectory(zip: JSZip, directory: string, resolved: string): string {
+function withoutRepeatedDirectory(zip: ZipArchiveLike, directory: string, resolved: string): string {
   if (zip.file(resolved) !== null || directory === '' || !resolved.startsWith(`${directory}/${directory}/`)) return resolved;
   const fromRoot = resolved.slice(directory.length + 1);
   return zip.file(fromRoot) === null ? resolved : fromRoot;
@@ -80,7 +80,7 @@ function relationshipIdOf(attrs: SafeXmlElement['attrs']): string | undefined {
  * its output is the same as before; the part of such a sheet that has a relationship is returned apart, for the checks that must
  * cover whatever an office suite opens.
  */
-export async function discoverXlsxSheets(zip: JSZip, readOptions: OpcReadOptions = {}): Promise<XlsxSheets> {
+export async function discoverXlsxSheets(zip: ZipArchiveLike, readOptions: OpcReadOptions = {}): Promise<XlsxSheets> {
   const sheets: XlsxSheetEntry[] = [];
   const unnamedSheetParts: string[] = [];
   const options = { ...readOptions, relationships: readOptions.relationships ?? newRelationshipAllowance() };

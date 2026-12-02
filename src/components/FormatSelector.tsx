@@ -2,8 +2,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { autoUpdate, computePosition, detectOverflow, flip, offset, platform, shift, size, type Middleware } from '@floating-ui/dom';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import type { FormatDefinition } from '@/lib/types';
 import { FORMAT_REGISTRY, getAllFormats } from '@/lib/registry';
 import { CATEGORY_ORDER } from '@/lib/registry-stats';
@@ -88,41 +87,137 @@ function shouldCloseOnTab(e: KeyboardEvent, popover: HTMLElement | null): boolea
   return document.activeElement === (e.shiftKey ? focusables[0] : focusables.at(-1));
 }
 
-/**
- * How far down the visible area starts: the bottom of the sticky header while it is in view. The header is read through
- * the platform of Floating UI, which puts it in the frame the trigger is placed in, so that WebKit's visual viewport offsets
- * are added to it as they are to the trigger.
- */
-async function headerInset(popover: HTMLElement): Promise<number> {
+interface ViewportFrame {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  addVisualOffset: boolean;
+}
+
+function readViewportFrame(): ViewportFrame {
+  const vv = window.visualViewport;
+  // WebKit reports getBoundingClientRect() in visual-viewport coordinates while `position: fixed`
+  // anchors to the layout viewport; Chromium and Firefox also alias `-webkit-backdrop-filter` but
+  // already return layout-viewport coordinates.
+  const isChromium = typeof window !== 'undefined' && 'chrome' in window;
+  const supportsCss = typeof CSS !== 'undefined' && typeof CSS.supports === 'function';
+  const isGecko = supportsCss && CSS.supports('-moz-appearance', 'none');
+  const addVisualOffset = !isChromium && !isGecko && supportsCss && CSS.supports('-webkit-backdrop-filter', 'none');
+  return {
+    left: vv?.offsetLeft ?? 0,
+    top: vv?.offsetTop ?? 0,
+    width: vv?.width ?? window.innerWidth,
+    height: vv?.height ?? window.innerHeight,
+    addVisualOffset,
+  };
+}
+
+function layoutRectOf(el: Element, frame: ViewportFrame): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const r = el.getBoundingClientRect();
+  const dx = frame.addVisualOffset ? frame.left : 0;
+  const dy = frame.addVisualOffset ? frame.top : 0;
+  return {
+    left: r.left + dx,
+    top: r.top + dy,
+    right: r.right + dx,
+    bottom: r.bottom + dy,
+    width: r.width,
+    height: r.height,
+  };
+}
+
+function headerInset(frame: ViewportFrame): number {
   const header = document.querySelector('[data-sticky-header]');
   if (!header) return 0;
-  const { reference } = await platform.getElementRects({ reference: header, floating: popover, strategy: 'fixed' });
-  return Math.max(0, reference.y + reference.height - (window.visualViewport?.offsetTop ?? 0));
+  const rect = layoutRectOf(header, frame);
+  return Math.max(0, rect.bottom - frame.top);
+}
+
+interface PopoverGeometry {
+  x: number;
+  y: number;
+  width: number;
+  maxHeight: number;
+  offscreen: boolean;
+}
+
+function computePopoverGeometry(trigger: HTMLElement): PopoverGeometry {
+  const frame = readViewportFrame();
+  const inset = headerInset(frame);
+  const triggerRect = layoutRectOf(trigger, frame);
+
+  const visTop = frame.top + inset;
+  const visBottom = frame.top + frame.height - VIEWPORT_GUTTER;
+  const visLeft = frame.left + VIEWPORT_GUTTER;
+  const visRight = frame.left + frame.width - VIEWPORT_GUTTER;
+
+  const availableWidth = Math.max(0, visRight - visLeft);
+  const width = Math.min(PANEL_WIDTH, availableWidth);
+  const x = Math.min(Math.max(triggerRect.left, visLeft), Math.max(visLeft, visRight - width));
+
+  const belowTop = triggerRect.bottom + PANEL_GAP;
+  const roomBelow = visBottom - belowTop;
+  const roomAbove = triggerRect.top - PANEL_GAP - visTop;
+  const placeAbove = roomBelow < PANEL_HEIGHT && roomAbove > roomBelow;
+
+  const availableHeight = placeAbove ? roomAbove : roomBelow;
+  const maxHeight = Math.max(0, Math.min(PANEL_HEIGHT, availableHeight));
+  const y = placeAbove ? triggerRect.top - PANEL_GAP - maxHeight : belowTop;
+
+  const panelHeight = maxHeight;
+  const overflowTop = visTop - y;
+  const overflowBottom = y + panelHeight - (frame.top + frame.height);
+  const offscreen =
+    panelHeight === 0
+      ? triggerRect.bottom <= visTop || triggerRect.top >= frame.top + frame.height
+      : overflowTop >= panelHeight || overflowBottom >= panelHeight;
+
+  return { x, y, width, maxHeight, offscreen };
+}
+
+function observePopoverLayout(trigger: HTMLElement, popover: HTMLElement, scheduleUpdate: () => void): () => void {
+  const cleanups: Array<() => void> = [];
+  window.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true });
+  window.addEventListener('resize', scheduleUpdate, { passive: true });
+  cleanups.push(() => {
+    window.removeEventListener('scroll', scheduleUpdate, { capture: true });
+    window.removeEventListener('resize', scheduleUpdate);
+  });
+
+  const vv = window.visualViewport;
+  if (vv) {
+    vv.addEventListener('scroll', scheduleUpdate, { passive: true });
+    vv.addEventListener('resize', scheduleUpdate, { passive: true });
+    cleanups.push(() => {
+      vv.removeEventListener('scroll', scheduleUpdate);
+      vv.removeEventListener('resize', scheduleUpdate);
+    });
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(scheduleUpdate);
+    ro.observe(trigger);
+    ro.observe(popover);
+    cleanups.push(() => ro.disconnect());
+  }
+
+  if (typeof IntersectionObserver === 'function') {
+    const io = new IntersectionObserver(scheduleUpdate);
+    io.observe(trigger);
+    cleanups.push(() => io.disconnect());
+  }
+
+  return () => {
+    for (const cleanup of cleanups) cleanup();
+  };
 }
 
 /**
- * Whether the popover lies wholly outside the visible area: the viewport below the sticky header. It is the `escaped`
- * measure of the library's `hide` middleware (`packages/core/src/middleware/hide.ts`: the overflow on a side is at least
- * the size of the element) taken on the popover's own clipping ancestors, as `detectOverflow` does by default, instead of
- * those of its trigger, so that a clipping ancestor of the trigger cannot hide a popover that is on screen. Left and right
- * need no check, since `shift` keeps the popover inside them.
- */
-const offscreen = (inset: number): Middleware => ({
-  name: 'offscreen',
-  async fn(state) {
-    const overflow = await detectOverflow(state, { padding: { top: inset } });
-    const { height } = state.rects.floating;
-    return { data: { offscreen: overflow.top >= height || overflow.bottom >= height } };
-  },
-});
-
-/**
- * Keeps the popover under its trigger as the page scrolls, the window resizes, an on-screen keyboard moves the visual
- * viewport or a row above it changes size. It places the popover as Floating UI places a fixed element: under the trigger,
- * above it when there is more room there, inside an 8 px gutter and the visual viewport below the sticky header, and no
- * taller than the room on its side, so that the popover of a trigger on screen never starts under the header. It follows
- * the trigger off screen rather than closing, as the reference popover does, and tells `onOffscreen` after each placement
- * that leaves it wholly out of view.
+ * Keeps the popover anchored to its trigger as the page scrolls, the viewport resizes, an on-screen
+ * keyboard pans the visual viewport, or surrounding rows change height. Flips above when room below
+ * is insufficient, clamps inside an 8 px horizontal gutter and below the sticky header, and notifies
+ * `onOffscreen` when the popover leaves the visible area wholly.
  */
 function usePopoverPlacement(
   triggerRef: React.RefObject<HTMLElement | null>,
@@ -135,37 +230,32 @@ function usePopoverPlacement(
     if (!trigger || !popover) return;
     popover.style.width = `${PANEL_WIDTH}px`;
     let alive = true;
-    const update = async () => {
-      const inset = await headerInset(popover);
+    let pending = false;
+
+    const runUpdate = () => {
+      pending = false;
       if (!alive) return;
-      const padding = { top: inset, right: VIEWPORT_GUTTER, bottom: VIEWPORT_GUTTER, left: VIEWPORT_GUTTER };
-      const { x, y, middlewareData } = await computePosition(trigger, popover, {
-        strategy: 'fixed',
-        placement: 'bottom-start',
-        middleware: [
-          offset(PANEL_GAP),
-          flip({ padding, crossAxis: false, fallbackPlacements: ['top-start'] }),
-          shift({ padding }),
-          size({
-            padding,
-            apply: ({ availableWidth, availableHeight, elements }) => {
-              Object.assign(elements.floating.style, {
-                width: `${Math.min(PANEL_WIDTH, availableWidth)}px`,
-                maxHeight: `${Math.max(0, Math.min(PANEL_HEIGHT, availableHeight))}px`,
-              });
-            },
-          }),
-          offscreen(inset),
-        ],
+      const geo = computePopoverGeometry(trigger);
+      Object.assign(popover.style, {
+        left: `${geo.x}px`,
+        top: `${geo.y}px`,
+        width: `${geo.width}px`,
+        maxHeight: `${geo.maxHeight}px`,
       });
-      if (!alive) return;
-      Object.assign(popover.style, { left: `${x}px`, top: `${y}px` });
-      if (middlewareData.offscreen?.offscreen) onOffscreen();
+      if (geo.offscreen) onOffscreen();
     };
-    const stopUpdating = autoUpdate(trigger, popover, update);
+
+    const scheduleUpdate = () => {
+      if (!alive || pending) return;
+      pending = true;
+      void Promise.resolve().then(runUpdate);
+    };
+
+    const stopObserving = observePopoverLayout(trigger, popover, scheduleUpdate);
+    scheduleUpdate();
     return () => {
       alive = false;
-      stopUpdating();
+      stopObserving();
     };
   }, [triggerRef, popoverRef, onOffscreen]);
 }

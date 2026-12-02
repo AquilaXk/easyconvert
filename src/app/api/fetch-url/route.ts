@@ -2,7 +2,6 @@ import dns from 'node:dns';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { fetch as undiciFetch } from 'undici';
-import { parse as parseContentDisposition } from 'content-disposition';
 import { getFormatByMimeType } from '@/lib/format-by-mime-type';
 import {
   CUSTOM_HEADER_NAME_REGEX,
@@ -20,7 +19,7 @@ import {
 import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
 import { declaredBodyBytes, withLinkImportMeter, type DeclaredOverflow, type LinkImportMeter, type MeterVerdict } from '@/lib/api-keys/anonymous-upload-budget';
 import { isUnattributedAnonymous } from '@/lib/auth/anonymous-identity';
-import { attachmentContentDisposition } from '@/lib/api/content-disposition';
+import { attachmentContentDisposition, parseContentDispositionFilename } from '@/lib/api/content-disposition';
 import { codedRefusal, createProblemDetailsResponse, serverFault } from '@/lib/api/problem-details';
 import { readJsonObject } from '@/lib/api/json-body';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
@@ -255,7 +254,7 @@ async function readBody(
 
 /** The name a `Content-Disposition` header gives (RFC 6266: `filename*` before `filename`), or '' when it gives none. */
 function dispositionFilename(header: string | null): string {
-  const name = header ? (parseContentDisposition(header).parameters.filename ?? '') : '';
+  const name = parseContentDispositionFilename(header);
   // A name is a name, not a path: `../../x` or `dir\x` keeps only its last part, whatever later steps do with it.
   return name.split(/[/\\]/).pop() ?? '';
 }

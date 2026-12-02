@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { getTranslations } from 'next-intl/server';
+import { getTranslations } from '#intl/server';
 import NotFoundPageView from '@/components/pages/NotFoundPageView';
 import PageMessages from '@/i18n/PageMessages';
 

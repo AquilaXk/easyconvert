@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveLike, type ZipEntryLike } from '../lib/archive/zip-archive';
 import sharp from 'sharp';
 import { assertBmpHeaderWithinLimit, isBmp, isDib } from '../lib/conversions/bmp';
 import { InflateBudget } from '../lib/conversions/bounded-inflate';
@@ -135,7 +135,7 @@ function startsLikeRasterPicture(head: Buffer): boolean {
 const HEAD_READ_DONE = new Error('head read');
 
 /** The first bytes of a part, read without inflating the rest of it. */
-async function headOf(entry: JSZip.JSZipObject): Promise<Buffer> {
+async function headOf(entry: ZipEntryLike): Promise<Buffer> {
   let head = Buffer.alloc(0);
   try {
     await scanZipEntry(entry, (chunk) => {
@@ -172,9 +172,9 @@ export async function assertOfficeEmbeddedImagesWithinLimit(input: Buffer | Work
     if (err instanceof ConversionFailedError && !(err instanceof PayloadLimitError)) throw new OfficePackageUnreadableError(err.message);
     throw err;
   }
-  let zip: JSZip;
+  let zip: ZipArchiveLike;
   try {
-    zip = await JSZip.loadAsync(buffer);
+    zip = await ZipArchive.loadAsync(buffer);
   } catch {
     throw new OfficePackageUnreadableError('The office document is not a valid package, so its pictures cannot be checked before the office suite opens it.');
   }

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveFileOptions } from '../../archive/zip-archive';
 import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
@@ -272,9 +272,9 @@ export async function documentToEpub(model: DocumentModel, options: EpubWriteOpt
     });
   });
 
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   // No folder entries: an OCF container lists files only.
-  const add = (name: string, data: string | Buffer, extra: JSZip.JSZipFileOptions = {}): void => {
+  const add = (name: string, data: string | Buffer, extra: ZipArchiveFileOptions = {}): void => {
     zip.file(name, data, { createFolders: false, ...extra });
   };
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE', createFolders: false });

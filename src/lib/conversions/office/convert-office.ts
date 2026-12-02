@@ -10,7 +10,7 @@ import { DOCX_MAX_ANCHORED_SHAPES, documentToDocx } from '../document-model/docx
 import { pageSelectionOf } from '../page-range';
 import { pdfToEpub, readPdfForOffice } from '../pdf-office';
 import { unconvertibleOfficeTarget } from '../native-engine-pairs';
-import Papa from 'papaparse';
+import { unparseDelimited } from '../delimited-codec';
 import { documentToOdt } from '../document-model/odt';
 import { readEpubModel } from '../source-model';
 import { convertDocxSource } from './convert-docx';
@@ -193,7 +193,7 @@ const TARGET_CONVERTERS: ReadonlyMap<string, FormatConverter> = new Map<string, 
   }],
   ['csv', async (input, src, _tgt, options, baseName) => {
     const rows = await extractRowsForOffice(input, src, options);
-    return officeResult(Buffer.from(Papa.unparse(rows, { delimiter: options.delimiter || ',' }), 'utf-8'), 'text/csv', baseName, 'csv');
+    return officeResult(Buffer.from(unparseDelimited(rows, { delimiter: options.delimiter || ',' }), 'utf-8'), 'text/csv', baseName, 'csv');
   }],
   // Target is Apple iWork (pages, numbers, key)
   ...['pages', 'numbers', 'key'].map((iWork): [string, FormatConverter] => [

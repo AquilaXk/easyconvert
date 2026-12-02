@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import type { WebhookDlqEntry } from '@/lib/api-keys/types';
 import type { DashboardSnapshot } from '@/lib/dashboard/snapshot-types';
 import type { FileWithRemaining } from './dashboard-types';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { testMessages } from './helpers/intl-messages';

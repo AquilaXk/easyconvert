@@ -1,5 +1,5 @@
 import React from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { Check, Clock, Code2, Coins, Gift, Key, Shield } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useTierLabel } from '../i18n/format';

@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import type { ZipArchiveLike } from '../archive/zip-archive';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { ConversionFailedError, type ConversionResult, type ConversionOptions } from '../types';
@@ -61,7 +61,7 @@ export interface ComicPage {
 }
 
 /** The page images of a ZIP comic archive in natural name order; each is read, size-checked and decoded only when bound. */
-export function zipComicPages(zip: JSZip, label: string, budget = new InflateBudget()): ComicPage[] {
+export function zipComicPages(zip: ZipArchiveLike, label: string, budget = new InflateBudget()): ComicPage[] {
   return Object.keys(zip.files)
     .filter((name) => !zip.files[name].dir && CBZ_IMAGE_PATTERN.test(name) && !CBZ_JUNK_MEMBER_PATTERN.test(name))
     .sort(compareNaturally)

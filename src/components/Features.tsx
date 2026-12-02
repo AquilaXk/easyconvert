@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useFormatter, useTranslations, type Messages } from 'next-intl';
+import { useFormatter, useTranslations, type Messages } from '#intl';
 import { ArrowRight } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import type { FormatCategory } from '@/lib/types';

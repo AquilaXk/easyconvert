@@ -107,7 +107,7 @@ async function pdfWithPages(
   return Buffer.from(await doc.save());
 }
 
-describe('Extended PDF vector features in PPTX and DOCX (entry 488)', () => {
+describe('Extended PDF vector features in PPTX and DOCX (entry 489)', () => {
   describe('1. Radial shadings', () => {
     it('resolves centered, off-center, reversed, and non-extended radial shadings and rejects malformed inputs fail-closed', () => {
       const box = { x0: 100, y0: 100, x1: 300, y1: 300 };

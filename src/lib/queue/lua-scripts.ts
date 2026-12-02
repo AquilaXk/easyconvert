@@ -1,36 +1,9 @@
-/*
- * taskforcesh/bullmq, MIT License
- *
- * Copyright (c) 2018 BullForce Labs AB and contributors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
-
 /**
  * Atomic Lua scripts for the job hashes, bounded log lists, and time/state indices of a Redis queue
  * (src/lib/queue/bullmq-engine.ts). Each script takes its keys in KEYS and its values in ARGV, as the comment at its top lists them.
  *
- * `TRIM_ENDED_BY_COUNT_LUA_SCRIPT`, `REMOVE_AGED_ENDED_LUA_SCRIPT`, and `APPEND_JOB_LOG_LUA_SCRIPT` adapt the ZSET-bounded
- * retention and `RPUSH` + `LTRIM` log cap of `taskforcesh/bullmq` (commit b460173561b15e8340011cee439fd19680acacca, MIT):
- * - src/commands/includes/removeJobsByMaxCount.lua (SHA-256 2f51a4bd01105138cf32f5f1a72616cb63f6fdb2c7d0b138d0006c2d6966c2c4)
- * - src/commands/includes/removeJobsByMaxAge.lua   (SHA-256 0472931a0b4cfe5f490e09d543b2806cf2c69c5426691109422b68d72307fc69)
- * - src/commands/addLog-2.lua                      (SHA-256 0d12136752ac2bbafa9702d30bd381acb111599e598e96f85d7c416a23d9e6d2)
+ * `KEEP_NEWEST_ENDED_LUA_SCRIPT`, `REMOVE_AGED_ENDED_LUA_SCRIPT`, and `APPEND_JOB_LOG_LUA_SCRIPT` enforce bounded
+ * sorted-set retention (`ZREMRANGEBYRANK`/`ZREMRANGEBYSCORE`) and bounded list log writes (`RPUSH` + `LTRIM`).
  */
 
 const USER_STATE_INDEX_LUA_FUNCTIONS = `

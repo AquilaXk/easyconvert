@@ -12,7 +12,7 @@ import { TERMS_VERSION } from '../src/lib/legal/documents';
 /**
  * Passwords are hashed with PBKDF2-HMAC-SHA512 at 210,000 iterations (the OWASP Password Storage Cheat Sheet figure). A hash made
  * with the 100,000 of the earlier releases (no `passwordIterations` on the record) still signs in, is replaced by a current one when
- * its owner signs in, and costs as much to check as a current one until then. Rules after Django's PBKDF2PasswordHasher (NOTICE).
+ * its owner signs in, and costs as much to check as a current one until then.
  */
 const OWASP_PBKDF2_SHA512_ITERATIONS = 210_000;
 const OLD_ITERATIONS = 100_000;

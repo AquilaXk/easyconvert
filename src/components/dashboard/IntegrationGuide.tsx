@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Check, Code2, Copy } from 'lucide-react';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 

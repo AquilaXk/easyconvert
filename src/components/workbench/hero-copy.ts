@@ -1,4 +1,4 @@
-import type { useTranslations } from 'next-intl';
+import type { useTranslations } from '#intl';
 
 export type HeroTranslator = ReturnType<typeof useTranslations<'hero'>>;
 

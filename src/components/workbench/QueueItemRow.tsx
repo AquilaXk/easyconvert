@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { ArrowRight, ChevronDown, Download, Sliders, X } from 'lucide-react';
 import type { ConversionFailure } from '@/lib/conversion-failure';
 import { ConversionQueueItem } from '@/lib/types';

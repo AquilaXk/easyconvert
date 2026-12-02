@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { CODE_AREAS, PROBLEM_TYPE_STATUSES, codeRows, type CodeArea } from '@/lib/error-inventory';
 import { formatBytesForDisplay } from '@/lib/format-bytes';
 import { URL_IMPORT_MAX_BYTES } from '@/lib/plan-limits';

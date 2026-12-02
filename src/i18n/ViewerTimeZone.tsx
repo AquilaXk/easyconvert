@@ -1,7 +1,7 @@
 'use client';
 
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { NextIntlClientProvider, useLocale } from 'next-intl';
+import { NextIntlClientProvider, useLocale } from '#intl';
 
 /** The time zone of the browser the page runs in. */
 export function browserTimeZone(): string {

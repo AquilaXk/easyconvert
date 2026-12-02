@@ -1,4 +1,4 @@
-import { createTranslator, type Messages } from 'next-intl';
+import { createTranslator, type Messages } from '#intl';
 import enMessages from '../../../messages/en.json';
 import koMessages from '../../../messages/ko.json';
 import { findApiDocTopic } from '@/components/api-docs/topics';

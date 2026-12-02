@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../lib/archive/zip-archive';
 import { readZipEntryBytes, readZipEntryText } from '../lib/conversions/zip-entry-reader';
 import { loadPdfLibDocument } from '../lib/conversions/pdf-lib-load';
 import { extractPdfPages } from '../lib/conversions/pdf-postprocess/page-ops';
@@ -75,11 +75,11 @@ const MIMETYPE_ENTRY = 'mimetype';
  * @throws ConversionFailedError for a drawing that is not an OpenDocument package.
  */
 export async function withoutPageMargins(drawing: Buffer): Promise<Buffer> {
-  const source = await JSZip.loadAsync(drawing).catch(() => undefined);
+  const source = await ZipArchive.loadAsync(drawing).catch(() => undefined);
   const styles = source?.file(STYLES_ENTRY);
   if (!source || !styles) throw new ConversionFailedError('The office suite wrote no drawing of the page.');
   // Every entry is read through the bounded reader, the mimetype entry first and stored, as an OpenDocument package needs.
-  const rewritten = new JSZip();
+  const rewritten = new ZipArchive();
   const names = [MIMETYPE_ENTRY, ...Object.keys(source.files).filter((name) => name !== MIMETYPE_ENTRY)];
   for (const name of names) {
     const entry = source.file(name);

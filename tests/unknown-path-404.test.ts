@@ -29,8 +29,8 @@ vi.mock('next/font/local', () => ({
   default: (options: { variable: string }) => ({ variable: options.variable }),
 }));
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   getTranslations: async (arg: string | { locale: 'en' | 'ko'; namespace: string }) => {
     const { locale, namespace } = typeof arg === 'string' ? { locale: request.locale, namespace: arg } : arg;

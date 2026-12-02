@@ -535,8 +535,9 @@ Security
 484. [WMF logical space refines up to 1,344 units per inch (below MS-WMF's 1440 cap) while capping scale by 16-bit pen-width and bitmap bounds](#484-wmf-logical-space-refines-up-to-1344-units-per-inch-below-ms-wmfs-1440-cap-while-capping-scale-by-16-bit-pen-width-and-bitmap-bounds)
 485. [Binary CGM writer aligns with MIT-licensed `twenzel/CGM`, fixes invalid `LINE CAP` dash-cap indicator 4 to `MATCH` (3), and records MIT attribution in `NOTICE` and `docs/licensing.md`](#485-binary-cgm-writer-aligns-with-mit-licensed-twenzelcgm-fixes-invalid-line-cap-dash-cap-indicator-4-to-match-3-and-records-mit-attribution-in-notice-and-docslicensingmd)
 486. [PDF text recovers width-verified `Wingdings`/`Webdings`/`cmex10` glyph order, `AdvP4C4E74` `C0`/`C1`, Type 3 typographic names, OpenSymbol positioned accents and bullets, and missing Adobe Pi catalogue glyphs](#486-pdf-text-recovers-width-verified-wingdingswebdingscmex10-glyph-order-advp4c4e74-c0c1-type-3-typographic-names-opensymbol-positioned-accents-and-bullets-and-missing-adobe-pi-catalogue-glyphs)
-487. [Offload remaining Poppler, OCR, media, image, archive, CAD, and probe subprocesses through `sandbox-launcher` with direct-fork `ENOMEM` retry and worker startup pinning](#487-offload-remaining-poppler-ocr-media-image-archive-cad-and-probe-subprocesses-through-sandbox-launcher-with-direct-fork-enomem-retry-and-worker-startup-pinning)
-488. [Carry PDF radial shadings, tiling patterns, drop shadows, running header/footer shapes, Word per-page backgrounds, and photo-column table guards into PPTX and DOCX](#488-carry-pdf-radial-shadings-tiling-patterns-drop-shadows-running-headerfooter-shapes-word-per-page-backgrounds-and-photo-column-table-guards-into-pptx-and-docx)
+487. [Clean-room replacement of replaceable production npm packages and inline ports reduces `THIRD_PARTY_NOTICES.md` from 288 to 205 packages and reconciles `NOTICE`](#487-clean-room-replacement-of-replaceable-production-npm-packages-and-inline-ports-reduces-third_party_noticesmd-from-288-to-205-packages-and-reconciles-notice)
+488. [Offload remaining Poppler, OCR, media, image, archive, CAD, and probe subprocesses through `sandbox-launcher` with direct-fork `ENOMEM` retry and worker startup pinning](#488-offload-remaining-poppler-ocr-media-image-archive-cad-and-probe-subprocesses-through-sandbox-launcher-with-direct-fork-enomem-retry-and-worker-startup-pinning)
+489. [Carry PDF radial shadings, tiling patterns, drop shadows, running header/footer shapes, Word per-page backgrounds, and photo-column table guards into PPTX and DOCX](#489-carry-pdf-radial-shadings-tiling-patterns-drop-shadows-running-headerfooter-shapes-word-per-page-backgrounds-and-photo-column-table-guards-into-pptx-and-docx)
 
 ---
 
@@ -14410,7 +14411,30 @@ Security
 
 ---
 
-## 487. Offload remaining Poppler, OCR, media, image, archive, CAD, and probe subprocesses through `sandbox-launcher` with direct-fork `ENOMEM` retry and worker startup pinning
+## 487. Clean-room replacement of replaceable production npm packages and inline ports reduces `THIRD_PARTY_NOTICES.md` from 288 to 205 packages and reconciles `NOTICE`
+
+- **Status**: Implemented, decided 2026-12-01 (QA request, clean-room third-party audit and sequential Waves 0–4 replacement); nothing is deployed.
+- **Decision**:
+  - **Production dependency reduction (288 -> 205 packages in `THIRD_PARTY_NOTICES.md`, `-83` production packages)**:
+    - **Wave 0**: uninstalled unused `clsx` and `tailwind-merge` (`-2`); replaced the `float16.ts` decode table with Node 24's built-in `Float16Array` (bit-exact across all 65,536 half-float inputs); removed 10 over-attributed `NOTICE` entries, two non-derived `pypdf` headers, and four stale comments.
+    - **Wave 1**: clean-room rewrote 10 small inline helpers (`pbkdf2-upgrade.ts`, `parse-money.ts`, `webhook-signature.ts` with original test vectors, `css-references.ts`, `promo-grants.ts`, `dbf-code-pages.ts`, `utf16-text-signature.ts`, `process-tree.ts`, `rejection-reason.ts`, `input-modality.ts`).
+    - **Wave 2**: replaced `content-disposition`, `bahttext` (inline Thai Baht encoder in vendored `fast-formula-parser/formulas/functions/text.js` with updated `PROVENANCE.md`), `@prometheus-io/client` (`src/lib/metrics/prometheus.ts`), `js-yaml` (unified on `yaml`), `@floating-ui/dom` (native viewport/`visualViewport`/`ResizeObserver`/`IntersectionObserver` geometry in `src/components/FormatSelector.tsx`), and runtime `jszip` (`src/lib/archive/zip-archive.ts` across all 35 `src/` callers; `jszip` moved to `devDependencies` as an independent test oracle); clean-room rewrote 6 medium inline modules (`icns-legacy.ts`, `spreadsheet-xlookup.ts`, `streaming-zip.ts`, `color-quantizer.ts` `PaletteInverseCmap` + `kd-tree.ts`, `symbol-font-map.ts`, `pdfminer-paint-path.ts`, and `github-slug.ts` while deleting `tests/fixtures/github-slugger/*`). `png-palette-order.ts` and `png-row-filter.ts` keep their bit-exact MIT `oxipng` ports and headers intact (and are explicitly listed in `NOTICE`) because their SHA-256 test digests require exact `oxipng -o2` tie-break parity.
+    - **Wave 3**: replaced runtime `papaparse` (`src/lib/conversions/delimited-codec.ts`; `papaparse` moved to `devDependencies` as test oracle), `smol-toml` (`src/lib/toml/codec.ts`), `@paddle/paddle-node-sdk` (`src/lib/billing/paddle-client.ts`), `nodemailer` (`src/lib/auth/smtp-transport.ts`), `@fastify/busboy` (`src/lib/api/multipart-parser.ts`), runtime `saxes` (`src/lib/xml/sax-parser.ts`; `saxes` moved to `devDependencies` as test oracle), and `next-intl` (`src/lib/i18n/*` wired via `package.json` `#intl` `react-server`/`default` conditional imports, removing `next-intl/plugin` and `src/i18n/request.ts`, `-52` prod packages).
+    - **Wave 4 (`NOTICE` reconciliation)**: retained and documented `tests/helpers/pdfplumber-table.ts` (MIT test-only differential oracle), `src/lib/conversions/pdf-merge-{object-copier,form-index,forms,resources,content-names,page-labels}.ts` (`pdf-lib` MIT / `qpdf` Apache-2.0), `public/format-icons/*.svg` (MIT icons kept pending separate QA design sign-off), `sdk/python/easyconvert/_generated/types.py` (generated by `scripts/generate-sdk.ts`), and added missing `NOTICE` entries for `scripts/ffmpeg-patches/`, `EasyConvertSans` (`Pretendard` OFL-1.1), `docker/seccomp-worker.json` (Moby Apache-2.0), `src/lib/conversions/pdf-glyph-list.ts` (Adobe Glyph List BSD-3-Clause), and `src/lib/conversions/pdf-glyph-list-pdfjs.ts` (`mozilla/pdf.js` Apache-2.0).
+- **Trade-offs**:
+  - `pure-data.ts` switching from `js-yaml` to `yaml` increases client bundle size for browser YAML conversions slightly while eliminating a duplicate YAML parser dependency.
+  - Keeping `jszip`, `papaparse`, and `saxes` in `devDependencies` preserves independent differential test oracles without shipping any of them in production containers or `THIRD_PARTY_NOTICES.md`.
+  - `FormatSelector.tsx` positioning and `#intl` runtime changes affect rendered pages and require QA before/after visual verification prior to merging into `main`.
+- **Alternatives rejected**:
+  - **Hand-drawing 20 custom `public/format-icons/*.svg` files**: rejected without QA design review and visual sign-off; MIT Material Icon Theme icons remain attributed.
+  - **Rewriting `tests/helpers/pdfplumber-table.ts`**: rejected because it is a test-only differential oracle whose purpose is matching pdfplumber 0.11.10 output.
+  - **Rewriting the six `qpdf`/`pdf-lib` PDF merge modules (`pdf-merge-*.ts`) in the same pass**: deferred because `pdf-lib` remains a production dependency, `qpdf` is Apache-2.0, and rewriting 1,373 lines of AcroForm/resource-stream merging carries high regression risk for zero dependency reduction.
+- **Verified by**: `npx tsc --noEmit`, `npm run lint`, `npm run build`, `npm run build:worker`, `npm run licenses:check` (205 packages), `npm run guard:anti-cheat`, `npx tsx scripts/guard-code-smells.ts` (and `--check-base`), `node scripts/guard-policy-decisions.mjs`, `npm run sdk:check`, `git diff --name-only origin/main...HEAD | node scripts/ci-parity-families.mjs` (`unclassified=`), and targeted Vitest suites across every replaced subsystem plus `tests/i18n-cleanroom-runtime.test.ts` and perf tests (`xlsx-element-bounds.perf.test.ts`, `edge-streaming-delimited.perf.test.ts`).
+- **Revisit when**: QA approves visual replacement of `public/format-icons/*.svg` or a dedicated PDF merge rewrite removes the `qpdf`/`pdf-lib` inline ports.
+
+---
+
+## 488. Offload remaining Poppler, OCR, media, image, archive, CAD, and probe subprocesses through `sandbox-launcher` with direct-fork `ENOMEM` retry and worker startup pinning
 
 - **Status**: Implemented, decided 2026-12-02 (fix for `regression-corpus` `46746302731` `cc-6800518.pdf` `pdf->txt` `Error: spawn ENOMEM`); nothing is deployed.
 - **Decision**:
@@ -14429,7 +14453,9 @@ Security
 - **Verified by**: `tests/sandbox-launcher.test.ts` (38/38 on macOS and Linux Lima VM, including `pdftotext` `pdf->txt` and `installedEngineVersion('poppler')` helper offloading plus `autoStart: false` behaviour), `tests/sandbox-launcher-enomem-retry.test.ts` (low-RSS and large-output `ENOMEM` fallback to helper plus fail-closed propagation when disabled/stopped), `tests/sandbox-launcher-files.test.ts`, `tests/sandbox-launcher-protocol.test.ts`, `tests/adversarial-engine-sandbox-guards.test.ts`, `tests/pdf-compress-qpdf-limits.test.ts`, `tests/media-ffprobe-async.test.ts`, `tests/archive-inspect-bounded-run.test.ts`, `tests/sandbox-output-readers.test.ts`, `tests/libreoffice-no-unpooled-fallback.test.ts`, and `tests/realworld-corpus.test.ts`.
 - **Revisit when**: `sandbox-launcher-protocol.ts` adds streaming stdin support so `png-palette-quantizer.ts` and `archive-lbzip2.ts` can also offload through the helper.
 
-## 488. Carry PDF radial shadings, tiling patterns, drop shadows, running header/footer shapes, Word per-page backgrounds, and photo-column table guards into PPTX and DOCX
+---
+
+## 489. Carry PDF radial shadings, tiling patterns, drop shadows, running header/footer shapes, Word per-page backgrounds, and photo-column table guards into PPTX and DOCX
 
 - **Status**: Implemented, decided 2026-12-02 (extends entries 289, 315, and 437); nothing is deployed.
 - **Decision**:

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync, execFile } from 'node:child_process';
-import yaml from 'js-yaml';
+import { parse as parseYaml } from 'yaml';
 
 import {
   getPrlimitCapability,
@@ -75,7 +75,7 @@ describe('Phase 5: Zero-Trust Container Sandboxing & Worker Lifecycle Drain', ()
       expect(fs.existsSync(composePath)).toBe(true);
 
       const composeContent = fs.readFileSync(composePath, 'utf-8');
-      const compose = yaml.load(composeContent) as any;
+      const compose = parseYaml(composeContent, { merge: true }) as any;
 
       expect(compose.services).toBeDefined();
       const worker = compose.services.worker;

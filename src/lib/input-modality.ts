@@ -1,33 +1,34 @@
 /**
- * Which input moved focus last, kept on `<html data-input-modality>` so the focus ring follows the keyboard only.
+ * Inline `<head>` script that tracks the active input modality (`keyboard` vs `pointer`) on
+ * `<html data-input-modality>` so CSS `:focus-visible` outlines remain visible for keyboard
+ * navigation and stay hidden after pointer/touch interactions.
  *
- * Browsers decide `:focus-visible` for a focus that script moves (a dialog that opens, a menu that takes focus) by their
- * own rules, and touch Safari draws the ring after a tap. The rule below follows the input-modality tracking of React Aria
- * (adobe/react-spectrum, Apache-2.0, packages/react-aria/src/interactions/useFocusVisible.ts: `isValidKey`,
- * `handleKeyboardEvent`, `handlePointerEvent`), which Headless UI's focus rings build on: a pointer or touch press sets
- * `pointer`, an unmodified key sets `keyboard`. Modifier keys alone, and shortcuts with Meta or Control (or Alt off macOS),
- * leave the modality as it was, because they also arrive when a person switches back to the tab. The CSS hides the ring
- * only while the modality is `pointer`, so a page that has seen no input yet keeps it, as before.
- *
- * It runs as an inline script in the document head, before any focus can move, so it is written as a string.
+ * Bare modifier keys (`Control`, `Shift`, `Meta`) and accelerator chords (`Ctrl+…`, `Meta+…`,
+ * or `Alt+…` outside macOS) do not switch modality to `keyboard` because they commonly occur
+ * during window/tab switching.
  */
 export const INPUT_MODALITY_SCRIPT = `
 (function () {
-  var root = document.documentElement;
-  var isMac = /^Mac/.test(navigator.platform || '');
-  function set(modality) {
-    if (root.getAttribute('data-input-modality') !== modality) root.setAttribute('data-input-modality', modality);
+  var docEl = document.documentElement;
+  var macPlatform = /^Mac/.test(navigator.platform || '');
+  var IGNORED_KEYS = { Control: 1, Shift: 1, Meta: 1 };
+  function applyModality(mode) {
+    if (docEl.getAttribute('data-input-modality') !== mode) {
+      docEl.setAttribute('data-input-modality', mode);
+    }
   }
-  function onKey(e) {
-    if (e.metaKey || (!isMac && e.altKey) || e.ctrlKey || e.key === 'Control' || e.key === 'Shift' || e.key === 'Meta') return;
-    set('keyboard');
+  function handleKey(event) {
+    if (event.metaKey || event.ctrlKey || (!macPlatform && event.altKey) || IGNORED_KEYS[event.key]) {
+      return;
+    }
+    applyModality('keyboard');
   }
-  function onPointer() {
-    set('pointer');
+  function handlePointer() {
+    applyModality('pointer');
   }
-  document.addEventListener('keydown', onKey, true);
-  document.addEventListener('keyup', onKey, true);
-  document.addEventListener('pointerdown', onPointer, true);
-  document.addEventListener('mousedown', onPointer, true);
+  document.addEventListener('keydown', handleKey, true);
+  document.addEventListener('keyup', handleKey, true);
+  document.addEventListener('pointerdown', handlePointer, true);
+  document.addEventListener('mousedown', handlePointer, true);
 })();
 `;

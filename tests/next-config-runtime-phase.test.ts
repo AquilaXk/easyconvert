@@ -42,11 +42,14 @@ describe('the framework config of the production server', () => {
     expect(loaded.filter((url) => NATIVE_OR_COMPILER.test(url) || url.includes('/next-intl/'))).toEqual([]);
   });
 
-  it('loads the i18n plugin when the app is built, so the recording sees what a phase loads', () => {
-    expect(modulesLoadedFor(PHASE_PRODUCTION_BUILD).some((url) => url.includes('/next-intl/'))).toBe(true);
+  it('loads no native compiler or addon when the app is built either', () => {
+    const loaded = modulesLoadedFor(PHASE_PRODUCTION_BUILD);
+
+    expect(loaded.some((url) => url.includes('/next.config.mjs'))).toBe(true);
+    expect(loaded.filter((url) => NATIVE_OR_COMPILER.test(url) || url.includes('/next-intl/'))).toEqual([]);
   });
 
-  it('serves every setting the build has, and only the plugin adds to the built one', async () => {
+  it('serves every setting the build has, and only the build adds the webpack hook', async () => {
     const served = await config(PHASE_PRODUCTION_SERVER);
     const built = await config(PHASE_PRODUCTION_BUILD);
 
@@ -54,12 +57,14 @@ describe('the framework config of the production server', () => {
     expect(served.webpack).toBeUndefined();
   });
 
-  it('aliases next-intl/config to the request config of the app in the build', async () => {
+  it('registers the ?raw markdown asset rule in the build webpack config', async () => {
     const built = await config(PHASE_PRODUCTION_BUILD);
-    const webpackConfig = { context: ROOT, resolve: { alias: {} as Record<string, string> }, module: { rules: [] as unknown[] } };
+    const webpackConfig = { context: ROOT, resolve: { alias: {} as Record<string, string> }, module: { rules: [] as Array<{ resourceQuery?: RegExp; type?: string }> } };
 
     const configured = built.webpack?.(webpackConfig, {} as never) as typeof webpackConfig;
 
-    expect(configured.resolve.alias['next-intl/config']).toBe(path.join(ROOT, 'src', 'i18n', 'request.ts'));
+    expect(configured.module.rules).toEqual(
+      expect.arrayContaining([expect.objectContaining({ resourceQuery: /^\?raw$/, type: 'asset/source' })])
+    );
   });
 });

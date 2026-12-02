@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useTranslations, type Messages } from 'next-intl';
+import { useTranslations, type Messages } from '#intl';
 import { Archive, ArrowRightLeft, ChevronDown, FileText, Globe, Minimize2, Moon, Sun, X } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useModalDialog } from '@/hooks/useModalDialog';

@@ -1,4 +1,4 @@
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import type { ChargeEntry } from '@/lib/api-keys/types';
 
 type Translate = ReturnType<typeof useTranslations<'dashboard.usage.charges'>>;

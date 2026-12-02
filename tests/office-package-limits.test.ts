@@ -2,6 +2,7 @@ import zlib from 'node:zlib';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ZipArchive } from '../src/lib/archive/zip-archive';
 import { stripOfficeMacros } from '../src/lib/conversions/office-macro-strip';
 import { MAX_PACKAGE_ENTRIES, openPackage } from '../src/lib/conversions/package-access';
 import { assertOfficeEmbeddedImagesWithinLimit } from '../src/worker/office-input-checks';
@@ -96,20 +97,20 @@ afterEach(() => {
 describe('the entries of a package', () => {
   const tooMany = zipOfEmptyEntries(MAX_PACKAGE_ENTRIES + 1);
 
-  it('are counted from the end records before JSZip makes an object for each', async () => {
-    const load = vi.spyOn(JSZip, 'loadAsync');
+  it('are counted from the end records before ZipArchive makes an object for each', async () => {
+    const load = vi.spyOn(ZipArchive, 'loadAsync');
     await expect(openPackage(tooMany, 'DOCX')).rejects.toBeInstanceOf(PayloadLimitError);
     expect(load).not.toHaveBeenCalled();
   });
 
   it('are counted before the macro check opens the package', async () => {
-    const load = vi.spyOn(JSZip, 'loadAsync');
+    const load = vi.spyOn(ZipArchive, 'loadAsync');
     await expect(stripOfficeMacros(tooMany)).rejects.toBeInstanceOf(ConversionFailedError);
     expect(load).not.toHaveBeenCalled();
   });
 
   it('are counted before the picture check opens the package', async () => {
-    const load = vi.spyOn(JSZip, 'loadAsync');
+    const load = vi.spyOn(ZipArchive, 'loadAsync');
     await expect(assertOfficeEmbeddedImagesWithinLimit(tooMany)).rejects.toBeInstanceOf(PayloadLimitError);
     expect(load).not.toHaveBeenCalled();
   });

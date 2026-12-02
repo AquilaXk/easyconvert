@@ -1,4 +1,4 @@
-import type { Messages } from 'next-intl';
+import type { Messages } from '#intl';
 import { formatMessageKey } from './message-keys';
 
 type Namespace = keyof Messages;

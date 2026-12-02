@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { act, createElement, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider, useTranslations } from 'next-intl';
+import { NextIntlClientProvider, useTranslations } from '#intl';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChargeEntry, QuotaUsage } from '../src/lib/api-keys/types';

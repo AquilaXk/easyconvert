@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive } from '../archive/zip-archive';
 import { InflateBudget } from './bounded-inflate';
 import { openPackage } from './package-access';
 import { readZipEntryText } from './zip-entry-reader';
@@ -76,7 +76,7 @@ export async function parseHwpxDocument(inputBuffer: Buffer): Promise<HwpDocumen
     throw new CorruptStreamError('Invalid HWPX package: File buffer is too small or empty.');
   }
 
-  let zip: JSZip;
+  let zip: ZipArchive;
   try {
     zip = await openPackage(inputBuffer, 'HWPX');
   } catch (err: any) {
@@ -215,7 +215,7 @@ export async function buildHwpxContainer(doc: {
   creator?: string;
   version?: string;
 }): Promise<Buffer> {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
 
   const paragraphs = (doc.paragraphs || []).map((p) =>
     typeof p === 'string' ? { text: p, isHeading: false } : p

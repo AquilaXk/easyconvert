@@ -14,14 +14,13 @@ import { getUnhandledRejectionError } from './rejection-reason';
  * The part of the crash report that runs in the browser (entry 384 of docs/policy-decisions.md). It listens for what the page throws
  * and does not catch (`error`, `unhandledrejection`) and takes the errors the error boundaries of the pages catch, sends each distinct
  * one to this site's own endpoint (at most five a page load) and does nothing else: no breadcrumbs, no storage, no page content, and a
- * failure to send changes nothing on the page. The two window handlers follow the global handlers of the Sentry browser SDK
- * (rejection-reason.ts); what the SDK sends to its server is left out.
+ * failure to send changes nothing on the page.
  */
 
 const NON_ERROR_NAME = 'NonError';
 const FALLBACK_NAME = 'Error';
 
-/** What the browser raises that no script of ours caused or can fix, which the Sentry SDK leaves out by default as well. */
+/** Browser-generated noise outside application control that is suppressed before reporting. */
 const IGNORED_MESSAGE = /^ResizeObserver loop (?:limit exceeded|completed with undelivered notifications)/;
 const IGNORED_ERROR_NAMES: ReadonlySet<string> = new Set(['AbortError']);
 const HIDDEN_CROSS_ORIGIN_MESSAGE = 'Script error.';

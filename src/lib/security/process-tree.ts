@@ -1,103 +1,73 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-/*
- * psutil, BSD 3-Clause License
- *
- * Copyright (c) 2009, Jay Loden, Dave Daeschler, Giampaolo Rodola
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- *  * Redistributions of source code must retain the above copyright notice, this
- *    list of conditions and the following disclaimer.
- *
- *  * Redistributions in binary form must reproduce the above copyright notice,
- *    this list of conditions and the following disclaimer in the documentation
- *    and/or other materials provided with the distribution.
- *
- *  * Neither the name of the psutil authors nor the names of its contributors
- *    may be used to endorse or promote products derived from this software without
- *    specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
- * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
- * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
- * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
- * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
- * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
- * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
-
 /**
- * The processes a run started, for the resident-memory watch of the sandbox (docs/policy-decisions.md, entry 309).
- *
- * `descendantPids` is a TypeScript translation of the traversal of `Process.children(recursive=True)` in `psutil/__init__.py` of
- * giampaolo/psutil (tag v7.2.2, commit 9eea97dd6f1d16ea33f5144c8925f1ce7a0688e1), BSD-3-Clause, Copyright (c) 2009, Jay Loden, Dave
- * Daeschler, Giampaolo Rodola (NOTICE and docs/licensing.md carry the licence text): a stack of pids and a set of the pids seen, so that a
- * cycle in a process table read while pids are reused ends the walk. psutil builds a map of parent to children from the whole process table;
- * on Linux the children of a process are read where the kernel lists them (`/proc/<pid>/task/<tid>/children`, which `memoryWatchPid` reads
- * too), so a run is not paid for the other processes of the host. Elsewhere (a development host) one `ps` call gives the map.
- *
- * `parseSmapsRollup` is a TypeScript translation of `Process._parse_smaps_rollup` of `psutil/_pslinux.py` (same tag and commit), and
- * `sumProportionalMb` is its use as in `Process.memory_full_info` (unique and proportional set size from `/proc/<pid>/smaps_rollup`). Where
- * psutil falls back to the much slower `/proc/<pid>/smaps` when the rollup is unreadable, this reads the resident size of the process instead
- * (`proportionalMb ?? residentMb`), which is never below the proportional size.
+ * Process-tree discovery and memory accounting (RSS and Linux `/proc/<pid>/smaps_rollup` PSS/USS)
+ * for sandboxed conversion subprocesses (docs/policy-decisions.md, entries 309 and 330).
  */
 
 const PS_TIMEOUT_MS = 1000;
 /**
- * Most processes the walk visits for one run. A real run of a program with helper processes (a browser) has tens; a tree past this is a fork
- * bomb or a program the limits were not made for, and the walk would cost the worker more every tick the longer it grew. A tree over the cap is
- * reported as over any memory limit (the run is stopped), not walked on.
+ * Hard cap on processes traversed per sandboxed run. Exceeding this indicates a fork bomb or
+ * runaway process tree; callers treat a null/Infinity result as exceeding the memory limit (fail-closed).
  */
 export const MAX_TREE_PIDS = 4096;
 const KIB_PER_MIB = 1024;
 const BYTES_PER_KIB = 1024;
 const BYTES_PER_MIB = KIB_PER_MIB * BYTES_PER_KIB;
 
-/** The pid and its descendants: the pids reached from `rootPid` through `childrenOf`, the root first; null when more than `maxPids` are reached. */
-export function descendantPids(rootPid: number, childrenOf: (pid: number) => readonly number[], maxPids = MAX_TREE_PIDS): number[] | null {
-  const seen = new Set<number>();
-  const stack = [rootPid];
-  while (stack.length > 0) {
-    const pid = stack.pop() as number;
-    // Pids can be reused while the table is read, so a cycle is possible; a pid is visited once.
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    if (seen.size > maxPids) return null;
-    for (const child of childrenOf(pid)) stack.push(child);
+/**
+ * Collects `rootPid` and all reachable descendant PIDs via breadth-first traversal with cycle
+ * detection (`visited` set). Returns the list with `rootPid` first, or `null` if more than
+ * `maxPids` unique PIDs are discovered.
+ */
+export function descendantPids(
+  rootPid: number,
+  childrenOf: (pid: number) => readonly number[],
+  maxPids = MAX_TREE_PIDS
+): number[] | null {
+  const visited = new Set<number>([rootPid]);
+  const order: number[] = [rootPid];
+  if (visited.size > maxPids) return null;
+
+  for (let cursor = 0; cursor < order.length; cursor += 1) {
+    const current = order[cursor];
+    for (const child of childrenOf(current)) {
+      if (visited.has(child)) continue;
+      visited.add(child);
+      if (visited.size > maxPids) return null;
+      order.push(child);
+    }
   }
-  return [...seen];
+  return order;
 }
 
-/** The children of a process on Linux: every thread of the process lists the children it started. */
-function linuxChildren(pid: number): number[] {
-  const children: number[] = [];
-  let tasks: string[];
+/** Reads direct child PIDs of `pid` on Linux from `/proc/<pid>/task/<tid>/children`. */
+function readLinuxChildren(pid: number): number[] {
+  let taskIds: string[];
   try {
-    tasks = fs.readdirSync(`/proc/${pid}/task`);
+    taskIds = fs.readdirSync(`/proc/${pid}/task`);
   } catch {
-    return children;
+    return [];
   }
-  for (const task of tasks) {
+  const children: number[] = [];
+  for (const tid of taskIds) {
+    let raw: string;
     try {
-      for (const field of fs.readFileSync(`/proc/${pid}/task/${task}/children`, 'utf-8').trim().split(/\s+/)) {
-        const child = Number(field);
-        if (Number.isInteger(child) && child > 0) children.push(child);
-      }
+      raw = fs.readFileSync(`/proc/${pid}/task/${tid}/children`, 'utf-8');
     } catch {
-      // The thread ended between the listing and the read.
+      continue;
+    }
+    for (const token of raw.trim().split(/\s+/)) {
+      if (!token) continue;
+      const childPid = Number(token);
+      if (Number.isInteger(childPid) && childPid > 0) children.push(childPid);
     }
   }
   return children;
 }
 
-/** The sum of the resident sizes of the pids, in MB; null when the root's own size cannot be read. */
+/** Sums resident memory in MB across `pids`; returns null if `pids[0]` cannot be read. */
 function sumResidentMb(pids: readonly number[], residentMb: (pid: number) => number | null): number | null {
   if (residentMb(pids[0]) === null) return null;
   let total = 0;
@@ -105,70 +75,98 @@ function sumResidentMb(pids: readonly number[], residentMb: (pid: number) => num
   return total;
 }
 
-/** The resident size of a process and all its descendants through one `ps` call, for a host without /proc; null when `ps` fails. */
+/** Computes process-tree RSS in MB via `ps` on non-Linux hosts; returns null if `ps` fails or PID is absent. */
 function psTreeMb(pid: number, maxPids: number): number | null {
   const psBin = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
-  let out: string;
+  let output: string;
   try {
-    out = execFileSync(psBin, ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PS_TIMEOUT_MS, env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv });
+    output = execFileSync(psBin, ['-axo', 'pid=,ppid=,rss='], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: PS_TIMEOUT_MS,
+      env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+    });
   } catch {
     return null;
   }
-  const children = new Map<number, number[]>();
-  const rssKb = new Map<number, number>();
-  for (const line of out.trim().split('\n')) {
-    const [id, parent, rss] = line.trim().split(/\s+/).map(Number);
-    if (![id, parent, rss].every(Number.isFinite)) continue;
-    rssKb.set(id, rss);
-    children.set(parent, [...(children.get(parent) ?? []), id]);
+
+  const byParent = new Map<number, number[]>();
+  const rssKbByPid = new Map<number, number>();
+  for (const rawLine of output.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const cols = trimmed.split(/\s+/);
+    if (cols.length < 3) continue;
+    const id = Number(cols[0]);
+    const parent = Number(cols[1]);
+    const rss = Number(cols[2]);
+    if (!Number.isFinite(id) || !Number.isFinite(parent) || !Number.isFinite(rss)) continue;
+    rssKbByPid.set(id, rss);
+    const list = byParent.get(parent);
+    if (list) list.push(id);
+    else byParent.set(parent, [id]);
   }
-  if (!rssKb.has(pid)) return null;
-  const tree = descendantPids(pid, (id) => children.get(id) ?? [], maxPids);
-  return tree === null ? Number.POSITIVE_INFINITY : tree.reduce((sum, id) => sum + (rssKb.get(id) ?? 0), 0) / KIB_PER_MIB;
+
+  if (!rssKbByPid.has(pid)) return null;
+  const tree = descendantPids(pid, (id) => byParent.get(id) ?? [], maxPids);
+  if (tree === null) return Number.POSITIVE_INFINITY;
+  let totalKb = 0;
+  for (const id of tree) totalKb += rssKbByPid.get(id) ?? 0;
+  return totalKb / KIB_PER_MIB;
 }
 
 /**
- * The resident memory of a process and everything it started, in MB. A program that keeps a renderer or a worker in a child (a browser, a
- * Python program with helper processes) is held to its limit by the sum, not by the size of the parent alone. A tree of more than `maxPids`
- * processes answers infinity, so the caller stops the run (it fails closed). Shared pages count once for
- * each process that maps them, so the sum is an upper bound.
+ * Total resident memory (MB) of `pid` and all descendants. Returns `Infinity` when the tree
+ * exceeds `maxPids` (fail-closed) or `null` when `pid` is no longer running.
  */
-export function getProcessTreeRssMb(pid: number, residentMb: (pid: number) => number | null, maxPids = MAX_TREE_PIDS): number | null {
+export function getProcessTreeRssMb(
+  pid: number,
+  residentMb: (pid: number) => number | null,
+  maxPids = MAX_TREE_PIDS
+): number | null {
   if (process.platform !== 'linux') return psTreeMb(pid, maxPids);
-  const tree = descendantPids(pid, linuxChildren, maxPids);
+  const tree = descendantPids(pid, readLinuxChildren, maxPids);
   return tree === null ? Number.POSITIVE_INFINITY : sumResidentMb(tree, residentMb);
 }
 
-/** The bytes of a process that no other process maps, the bytes counted in proportion to the processes that map them, and the bytes swapped out. */
+/** Unique set size (USS), proportional set size (PSS), and swapped bytes from Linux `smaps_rollup`. */
 export interface SmapsRollup {
   uss: number;
   pss: number;
   swap: number;
 }
 
+function parseKibFieldBytes(line: string, colonIndex: number): number {
+  const rest = line.slice(colonIndex + 1).trim();
+  const spaceIndex = rest.search(/\s/);
+  const numericToken = spaceIndex >= 0 ? rest.slice(0, spaceIndex) : rest;
+  return Number(numericToken) * BYTES_PER_KIB;
+}
+
 /**
- * The sizes in `/proc/<pid>/smaps_rollup`, translated from `Process._parse_smaps_rollup` of psutil (`psutil/_pslinux.py`, tag v7.2.2): the
- * `Private_*` lines (Private_Clean, Private_Dirty, Private_Hugetlb) add up to the unique set size, `Pss:` is the proportional set size and
- * `Swap:` the swapped size, each in kB in the file and in bytes here.
+ * Parses Linux `/proc/<pid>/smaps_rollup` output (kernel `fs/proc/task_mmu.c`): sums `Private_*`
+ * counters into `uss` and reads `Pss` and `Swap`, converting kB fields to bytes.
  */
 export function parseSmapsRollup(text: string): SmapsRollup {
   let uss = 0;
   let pss = 0;
   let swap = 0;
   for (const line of text.split('\n')) {
-    if (line.startsWith('Private_')) {
-      // Private_Clean, Private_Dirty, Private_Hugetlb
-      uss += Number(line.split(/\s+/)[1]) * BYTES_PER_KIB;
-    } else if (line.startsWith('Pss:')) {
-      pss = Number(line.split(/\s+/)[1]) * BYTES_PER_KIB;
-    } else if (line.startsWith('Swap:')) {
-      swap = Number(line.split(/\s+/)[1]) * BYTES_PER_KIB;
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon);
+    if (key.startsWith('Private_')) {
+      uss += parseKibFieldBytes(line, colon);
+    } else if (key === 'Pss') {
+      pss = parseKibFieldBytes(line, colon);
+    } else if (key === 'Swap') {
+      swap = parseKibFieldBytes(line, colon);
     }
   }
   return { uss, pss, swap };
 }
 
-/** The proportional set size of a process in MB; null when its `smaps_rollup` cannot be read (the process ended, or the kernel has no such file). */
+/** Reads a Linux process's proportional set size in MB, or null if `/proc/<pid>/smaps_rollup` is unavailable. */
 export function readProcessPssMb(pid: number): number | null {
   try {
     const { pss } = parseSmapsRollup(fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf-8'));
@@ -178,23 +176,21 @@ export function readProcessPssMb(pid: number): number | null {
   }
 }
 
-/** The sum of the proportional sizes of the pids, in MB, a pid whose size cannot be read counting its resident size. */
-function sumProportionalMb(pids: readonly number[], residentMb: (pid: number) => number | null, proportionalMb: (pid: number) => number | null): number {
+/** Sums proportional memory in MB across `pids`, falling back to each PID's RSS when PSS cannot be read. */
+function sumProportionalMb(
+  pids: readonly number[],
+  residentMb: (pid: number) => number | null,
+  proportionalMb: (pid: number) => number | null
+): number {
   let total = 0;
   for (const pid of pids) total += proportionalMb(pid) ?? residentMb(pid) ?? 0;
   return total;
 }
 
 /**
- * The memory of a process and everything it started, in MB, as the limit of a sandboxed run counts it: on Linux the proportional set size of
- * each process (a page that several processes map, a shared library or a region the processes of a tree share, counts once in all, where the
- * sum of resident sizes counts it once per process). Elsewhere, and for a pid whose proportional size cannot be read, the resident size. A tree
- * of more than `maxPids` processes answers infinity, and a process that does not exist null, as `getProcessTreeRssMb` does.
- *
- * The proportional size is never above the resident size, and reading it makes the kernel walk the pages of the process (3.7 ms per GB
- * resident, measured on aarch64 Linux 6.8), which the watch would pay every 50 ms. So the resident sum is read first and answered when it is
- * within `limitMb`: the tree is within the limit by either count. Only a tree whose resident sum is over the limit has its proportional sizes
- * read, and the answer is then the proportional sum.
+ * Process-tree memory (MB) enforced against `limitMb`. On Linux, reads the fast RSS sum first
+ * (an upper bound on PSS) and only inspects `/proc/<pid>/smaps_rollup` when the RSS sum exceeds
+ * `limitMb`. Returns `Infinity` past `maxPids` or `null` when the root process does not exist.
  */
 export function getProcessTreeMemoryMb(
   pid: number,
@@ -204,7 +200,7 @@ export function getProcessTreeMemoryMb(
   proportionalMb: (pid: number) => number | null = readProcessPssMb
 ): number | null {
   if (process.platform !== 'linux') return psTreeMb(pid, maxPids);
-  const tree = descendantPids(pid, linuxChildren, maxPids);
+  const tree = descendantPids(pid, readLinuxChildren, maxPids);
   if (tree === null) return Number.POSITIVE_INFINITY;
   const resident = sumResidentMb(tree, residentMb);
   return resident === null || resident <= limitMb ? resident : sumProportionalMb(tree, residentMb, proportionalMb);

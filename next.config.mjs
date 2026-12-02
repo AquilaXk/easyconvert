@@ -47,11 +47,9 @@ function importMarkdownAsText(webpackConfig) {
   return webpackConfig;
 }
 
-// The i18n plugin only wires the request config into the build, and loading it loads a native compiler that unpacks itself
-// into an executable cache, which the production container (read-only root, noexec tmpfs) does not have. `next start`
-// serves the built output, so the server phase takes the plain config (tests/next-config-runtime-phase.test.ts).
+// `next start` serves the built output without webpack, so the server phase returns the plain config
+// (tests/next-config-runtime-phase.test.ts).
 export default async function config(phase) {
   if (phase === PHASE_PRODUCTION_SERVER) return nextConfig;
-  const { default: createNextIntlPlugin } = await import('next-intl/plugin');
-  return createNextIntlPlugin()({ ...nextConfig, webpack: importMarkdownAsText });
+  return { ...nextConfig, webpack: importMarkdownAsText };
 }

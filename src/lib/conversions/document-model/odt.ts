@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveFileOptions } from '../../archive/zip-archive';
 import sharp from 'sharp';
 import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
@@ -378,8 +378,8 @@ export async function documentToOdt(model: DocumentModel, options: OdtWriteOptio
     body += await writer.blocks(section.blocks);
   }
 
-  const zip = new JSZip();
-  const add = (name: string, data: string | Uint8Array, extra: JSZip.JSZipFileOptions = {}): void => {
+  const zip = new ZipArchive();
+  const add = (name: string, data: string | Uint8Array, extra: ZipArchiveFileOptions = {}): void => {
     zip.file(name, data, { createFolders: false, ...extra });
   };
   add('mimetype', ODT_MIME, { compression: 'STORE' });

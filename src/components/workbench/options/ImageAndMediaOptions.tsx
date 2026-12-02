@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { AudioCodec, ConversionOptions } from '@/lib/types';
 import {
   INLINE_LABEL_CLASS,

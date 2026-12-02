@@ -1,5 +1,4 @@
 import zlib from 'node:zlib';
-import JSZip from 'jszip';
 import sharp from 'sharp';
 import { ConversionFailedError, ConversionOptions, ConversionResult, CorruptStreamError, EncryptedOfficeDocumentError } from '../types';
 import { assertNotHwp3 } from './hwp-version';

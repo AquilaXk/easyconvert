@@ -1,3 +1,4 @@
+import { SPECIAL_PRIVATE_USE_SYMBOLS } from './pdf-glyph-list-pdfjs';
 import { isOpenSymbolFontName, mapOpenSymbolCharacter } from './pdf-opensymbol-map';
 
 /**
@@ -28,52 +29,33 @@ export const SYMBOL_FONT_LAST_CODE = 0xff;
 export const SYMBOL_FONT_PRIVATE_USE_BASE = 0xf000;
 
 /**
- * Adobe Corporate Use Subarea in PUA (0xF600..0xF8FF, 768 entries).
- * Ported from mozilla/pdf.js src/core/unicode.js (commit 03bced24e422f9b7c58dfbb1a9765d25729b4ed4,
- * lines 21-63, Apache-2.0).
+ * Adobe Corporate Use Subarea in PUA (`0xF600..0xF8FF`, 768 entries):
+ * seeds from `SPECIAL_PRIVATE_USE_SYMBOLS` (27 Adobe Symbol/CMEX PUA entries in `pdf-glyph-list-pdfjs.ts`)
+ * and adds the 3 remaining Adobe Corporate PUA symbol code points (`0xF8E5` radicalex, `0xF8F4` braceex,
+ * and `0xF8A0` euro) from Adobe's published Adobe Glyph List / Symbol PUA assignments.
  */
 export const CORPORATE_PUA_START = 0xf600;
 export const CORPORATE_PUA_END = 0xf8ff;
 export const CORPORATE_PUA_COUNT = CORPORATE_PUA_END - CORPORATE_PUA_START + 1; // 768
 
+const EXTRA_ADOBE_CORPORATE_PUA: ReadonlyArray<readonly [number, number]> = [
+  [0xf8e5, 0x203e], // radicalex
+  [0xf8f4, 0x23aa], // braceex
+  [0xf8a0, 0x20ac], // euro
+];
+
 export const CORPORATE_PUA_SYMBOL_LUT = (() => {
-  const t = new Uint16Array(CORPORATE_PUA_COUNT);
-  const set = (pua: number, unicode: number): void => {
-    t[pua - CORPORATE_PUA_START] = unicode;
-  };
-  // 29 corporate PUA symbol mappings from mozilla/pdf.js SpecialPUASymbols
-  set(0xf8e9, 0x00a9); // copyrightsans
-  set(0xf6d9, 0x00a9); // copyrightserif
-  set(0xf8e8, 0x00ae); // registersans
-  set(0xf6da, 0x00ae); // registerserif
-  set(0xf8ea, 0x2122); // trademarksans
-  set(0xf6db, 0x2122); // trademarkserif
-  set(0xf8e5, 0x203e); // radicalex
-  set(0xf8e6, 0x23d0); // arrowvertex
-  set(0xf8e7, 0x23af); // arrowhorizex
-  set(0xf8f4, 0x23aa); // braceex
-  set(0xf8f5, 0x23ae); // integralex
-  set(0xf8f1, 0x23a7); // bracelefttp
-  set(0xf8f2, 0x23a8); // braceleftmid
-  set(0xf8f3, 0x23a9); // braceleftbt
-  set(0xf8fc, 0x23ab); // bracerighttp
-  set(0xf8fd, 0x23ac); // bracerightmid
-  set(0xf8fe, 0x23ad); // bracerightbt
-  set(0xf8ee, 0x23a1); // bracketlefttp
-  set(0xf8ef, 0x23a2); // bracketleftex
-  set(0xf8f0, 0x23a3); // bracketleftbt
-  set(0xf8f9, 0x23a4); // bracketrighttp
-  set(0xf8fa, 0x23a5); // bracketrightex
-  set(0xf8fb, 0x23a6); // bracketrightbt
-  set(0xf8eb, 0x239b); // parenlefttp
-  set(0xf8ec, 0x239c); // parenleftex
-  set(0xf8ed, 0x239d); // parenleftbt
-  set(0xf8f6, 0x239e); // parenrighttp
-  set(0xf8f7, 0x239f); // parenrightex
-  set(0xf8f8, 0x23a0); // parenrightbt
-  // Adobe Corporate PUA Euro
-  set(0xf8a0, 0x20ac); // euro
-  return t;
+  const table = new Uint16Array(CORPORATE_PUA_COUNT);
+  for (const [puaKey, unicode] of Object.entries(SPECIAL_PRIVATE_USE_SYMBOLS)) {
+    const pua = Number(puaKey);
+    if (pua >= CORPORATE_PUA_START && pua <= CORPORATE_PUA_END) {
+      table[pua - CORPORATE_PUA_START] = unicode;
+    }
+  }
+  for (const [pua, unicode] of EXTRA_ADOBE_CORPORATE_PUA) {
+    table[pua - CORPORATE_PUA_START] = unicode;
+  }
+  return table;
 })();
 
 /** Maps an Adobe corporate-use PUA symbol code point (0xF600..0xF8FF) to its standard Unicode character. */

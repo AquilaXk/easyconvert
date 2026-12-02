@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from '#intl';
 import { byteMagnitude, displayByteUnit } from '@/lib/format-bytes';
 import { fileTooLargeFacts, isUserTier, PLAN_MAX_FILE_BYTES, type Plan } from '@/lib/plan-limits';
 import { usePaidPlansOnSale } from '@/hooks/useViewerPlan';

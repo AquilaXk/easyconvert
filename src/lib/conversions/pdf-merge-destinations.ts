@@ -1,17 +1,7 @@
-/*
- * The named destinations of the inputs of a merge and the links that name them, after pypdf (https://github.com/py-pdf/pypdf), tag 7.1.0,
- * commit 1e3e7e37af4dd1da866010def52dafec3f38e67d (BSD-3-Clause, Copyright (c) 2006-2008 Mathieu Fenniak and other contributors), file
- * pypdf/_writer.py (SHA-256 ed869929...8c38d2): `PdfWriter._merge__process_named_dests` (lines 2924 to 2959, the destinations of an input are
- * added to the destinations of the output unless the output has the name), `PdfWriter._get_cloned_page` (the page a destination names is
- * the copy of that page) and `PdfWriter._insert_filtered_annotations` (a link whose destination is a name is kept when the name is one of
- * the output's, a link whose destination page is not in the output is dropped).
- *
- * The behaviour is pypdf's. The code is not a line-by-line translation: pypdf keeps the translation of object numbers inside the reader, and
- * here the copier of pdf-merge-object-copier.ts translates the pages. Where pypdf keeps a link that names a destination of the output, whatever
- * input that destination came from, this file resolves the name in the input of the link and writes the destination itself into the link, so a
- * name that two inputs share cannot send a link to the other input. The licence text of pypdf (BSD-3-Clause) is in the header of
- * pdf-merge-outlines.ts and in docs/licensing.md.
- * Changes for this repository are in other files and other commits, each with its reason in its message.
+/**
+ * Reads and merges PDF named destinations (ISO 32000-1 §12.3.2.3, catalog `/Dests` dictionary and
+ * `/Names -> /Dests` name tree) and rewrites link annotations to point to resolved explicit destinations
+ * in the copied output pages so colliding names across inputs cannot cross-link.
  */
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFRef, PDFString } from 'pdf-lib';
 import type { PDFContext, PDFObject, PDFPage } from 'pdf-lib';

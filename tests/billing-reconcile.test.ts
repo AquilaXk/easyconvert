@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { ApiError, Paddle } from '@paddle/paddle-node-sdk';
+import { ApiError, Paddle } from '../src/lib/billing/paddle-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getBillingProvider = vi.hoisted(() => vi.fn<() => { provider: unknown } | null>(() => null));

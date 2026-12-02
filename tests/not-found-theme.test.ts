@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NotFoundPageView from '../src/components/pages/NotFoundPageView';
 import { themeFor } from '../src/hooks/useThemeToggle';

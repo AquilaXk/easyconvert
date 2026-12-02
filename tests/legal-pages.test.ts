@@ -21,8 +21,8 @@ import { parseDockerfile } from './helpers/dockerfile';
  * all four, the privacy policy set out from the rest as the drafting guideline of the privacy regulator asks.
  */
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   getTranslations: async ({ locale, namespace }: { locale: TestLocale; namespace: 'meta.legal' }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace),

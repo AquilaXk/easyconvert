@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { docOperation } from '@/components/api-docs/api-reference';

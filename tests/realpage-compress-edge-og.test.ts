@@ -14,8 +14,8 @@ import { socialMetadata } from '../src/i18n/metadata';
 import { generateMetadata as generateApiDocsTopicMetadata } from '../src/app/[locale]/api-docs/[topic]/page';
 import { legalPageMetadata } from '../src/components/legal/LegalDocumentPage';
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: string }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace as never),

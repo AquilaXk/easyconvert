@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import Busboy, { type BusboyFileStream, type BusboyInstance } from '@fastify/busboy';
+import { MultipartStreamParser, type MultipartFileStream } from './multipart-parser';
 import { SINGLE_REQUEST_BODY_MAX_BYTES } from '../plan-limits';
 import { PayloadLimitError, RequestAbortedError } from '../types';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from './request-body-limit';
@@ -43,7 +43,7 @@ type MultipartSlot =
 interface MultipartParseState {
   scratchDirPromise?: Promise<string>;
   scratchDirPath?: string;
-  activeFileStreams: Set<BusboyFileStream>;
+  activeFileStreams: Set<MultipartFileStream>;
   activeWriteStreams: Set<fs.WriteStream>;
   slots: MultipartSlot[];
   fileTasks: Promise<void>[];
@@ -103,7 +103,7 @@ async function waitForWriteStreamClose(ws: fs.WriteStream): Promise<void> {
 
 async function spillFileToDisk(
   state: MultipartParseState,
-  stream: BusboyFileStream,
+  stream: MultipartFileStream,
   filename: string,
   mimeType: string,
   index: number
@@ -137,7 +137,7 @@ async function spillFileToDisk(
   return new File([blob], filename ?? '', { type: resolvedMime });
 }
 
-async function cleanupParseResources(state: MultipartParseState, bb: BusboyInstance): Promise<void> {
+async function cleanupParseResources(state: MultipartParseState, bb: MultipartStreamParser): Promise<void> {
   for (const stream of state.activeFileStreams) {
     stream.destroy();
   }
@@ -157,17 +157,17 @@ async function cleanupParseResources(state: MultipartParseState, bb: BusboyInsta
   }
 }
 
-function attachBusboyHandlers(bb: BusboyInstance, state: MultipartParseState): Promise<void> {
+function attachBusboyHandlers(bb: MultipartStreamParser, state: MultipartParseState): Promise<void> {
   const rejectMalformed = (message: string): void => {
     failState(state, 'malformed', new TypeError(message));
   };
 
-  bb.on('error', (err) => failState(state, 'malformed', toError(err)));
+  bb.on('error', (err: unknown) => failState(state, 'malformed', toError(err)));
   bb.on('filesLimit', () => rejectMalformed('Multipart request exceeds maximum number of files.'));
   bb.on('fieldsLimit', () => rejectMalformed('Multipart request exceeds maximum number of fields.'));
   bb.on('partsLimit', () => rejectMalformed('Multipart request exceeds maximum number of parts.'));
 
-  bb.on('field', (fieldname, value, fieldnameTruncated, valueTruncated) => {
+  bb.on('field', (fieldname: string | undefined, value: string, fieldnameTruncated: boolean, valueTruncated: boolean) => {
     if (
       fieldname === undefined ||
       fieldnameTruncated ||
@@ -183,7 +183,7 @@ function attachBusboyHandlers(bb: BusboyInstance, state: MultipartParseState): P
     state.slots.push({ name: fieldname, kind: 'field', value });
   });
 
-  bb.on('file', (fieldname, stream, filename, _transferEncoding, mimeType) => {
+  bb.on('file', (fieldname: string | undefined, stream: MultipartFileStream, filename: string, _transferEncoding: string, mimeType: string) => {
     state.activeFileStreams.add(stream);
     stream.on('error', (err) => failState(state, 'malformed', toError(err)));
     stream.on('limit', () => rejectMalformed('Multipart file part was truncated.'));
@@ -217,7 +217,7 @@ function attachBusboyHandlers(bb: BusboyInstance, state: MultipartParseState): P
 }
 
 async function writeChunkToBusboy(
-  bb: BusboyInstance,
+  bb: MultipartStreamParser,
   chunk: Uint8Array,
   signal: AbortSignal
 ): Promise<void> {
@@ -240,7 +240,7 @@ async function writeChunkToBusboy(
 
 async function pumpBodyToBusboy(
   body: ReadableStream<Uint8Array>,
-  bb: BusboyInstance,
+  bb: MultipartStreamParser,
   req: Request,
   state: MultipartParseState,
   maxBodyBytes: number,
@@ -306,15 +306,12 @@ function hasInvalidEmptyBoundary(contentType: string): boolean {
   return /;\s*boundary\s*=\s*(?:""\s*(?:;|$)|\s*(?:;|$))/i.test(contentType);
 }
 
-function createBusboyParser(contentType: string): BusboyInstance {
+function createBusboyParser(contentType: string): MultipartStreamParser {
   if (hasInvalidEmptyBoundary(contentType)) {
     throw new TypeError('Multipart: Boundary is empty.');
   }
-  return new Busboy({
-    headers: { 'content-type': contentType },
-    defCharset: 'utf8',
-    preservePath: true,
-    isPartAFile: (_fieldName, _contentType, fileName) => fileName !== undefined,
+  return new MultipartStreamParser({
+    contentType,
     limits: {
       fieldNameSize: MAX_MULTIPART_FIELD_NAME_BYTES,
       fieldSize: MAX_MULTIPART_FIELD_BYTES,
@@ -329,7 +326,7 @@ function createBusboyParser(contentType: string): BusboyInstance {
 async function streamIntoBusboy(
   req: Request,
   body: ReadableStream<Uint8Array>,
-  bb: BusboyInstance,
+  bb: MultipartStreamParser,
   options?: MultipartReadOptions
 ): Promise<MultipartRead> {
   const maxBodyBytes = Math.min(options?.maxBodyBytes ?? MAX_MULTIPART_BODY_BYTES, MAX_MULTIPART_BODY_BYTES);
@@ -417,7 +414,7 @@ async function parseMultipartOnce(req: Request, options?: MultipartReadOptions):
   }
 
   const contentType = req.headers.get('content-type') ?? '';
-  let bb: BusboyInstance;
+  let bb: MultipartStreamParser;
   try {
     bb = createBusboyParser(contentType);
   } catch (error: unknown) {

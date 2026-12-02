@@ -1,7 +1,7 @@
 /**
- * `Content-Disposition: attachment` values per RFC 6266, with an RFC 5987 `filename*` parameter.
- * Stored filenames come from uploads and conversions and are untrusted, so characters that could
- * break the header are removed before either form is written.
+ * `Content-Disposition` formatting and parsing per RFC 6266 and RFC 5987.
+ * Stored and remote filenames are untrusted, so header-splitting characters and path separators
+ * are stripped cleanly.
  */
 
 const FIRST_PRINTABLE_ASCII = 0x20;
@@ -15,6 +15,7 @@ const ASCII_FALLBACK_REPLACEMENT = '_';
 /** Characters `encodeURIComponent` leaves as-is that are not RFC 5987 attr-char. */
 const NON_ATTR_CHAR_PATTERN = /['()*]/g;
 const HEX_RADIX = 16;
+const MAX_DISPOSITION_HEADER_CHARS = 8192;
 
 function isRemovedCodePoint(codePoint: number): boolean {
   if (codePoint < FIRST_PRINTABLE_ASCII || codePoint === DELETE_CHAR) {
@@ -56,6 +57,123 @@ function encodeExtValue(value: string): string {
   );
 }
 
+function hexNibble(code: number): number {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30;
+  if (code >= 0x41 && code <= 0x46) return code - 0x37;
+  if (code >= 0x61 && code <= 0x66) return code - 0x57;
+  return -1;
+}
+
+/** Decodes RFC 5987 `charset'language'value-chars` into a string, returning null on invalid syntax. */
+function decodeRfc5987ExtValue(raw: string): string | null {
+  const firstQuote = raw.indexOf("'");
+  if (firstQuote <= 0) return null;
+  const secondQuote = raw.indexOf("'", firstQuote + 1);
+  if (secondQuote < 0) return null;
+
+  const charset = raw.slice(0, firstQuote).trim().toLowerCase();
+  const encoded = raw.slice(secondQuote + 1);
+  const bytes: number[] = [];
+  for (let i = 0; i < encoded.length; i += 1) {
+    const code = encoded.charCodeAt(i);
+    if (code === 0x25 && i + 2 < encoded.length) {
+      const hi = hexNibble(encoded.charCodeAt(i + 1));
+      const lo = hexNibble(encoded.charCodeAt(i + 2));
+      if (hi >= 0 && lo >= 0) {
+        bytes.push((hi << 4) | lo);
+        i += 2;
+        continue;
+      }
+    }
+    bytes.push(code & 0xff);
+  }
+
+  let label = charset;
+  if (charset === 'iso-8859-1' || charset === 'latin1') {
+    label = 'iso-8859-1';
+  } else if (charset === 'utf-8' || charset === 'utf8') {
+    label = 'utf-8';
+  }
+  try {
+    return new TextDecoder(label).decode(new Uint8Array(bytes));
+  } catch {
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+  }
+}
+
+/** Parses one parameter value (quoted-string with RFC 7230 escapes or unquoted token) starting at `start`. */
+function readParamValue(input: string, start: number): { value: string; next: number } {
+  let cursor = start;
+  while (cursor < input.length && (input[cursor] === ' ' || input[cursor] === '\t')) cursor += 1;
+
+  if (cursor < input.length && input[cursor] === '"') {
+    cursor += 1;
+    let out = '';
+    while (cursor < input.length) {
+      const ch = input[cursor];
+      if (ch === '\\' && cursor + 1 < input.length) {
+        out += input[cursor + 1];
+        cursor += 2;
+        continue;
+      }
+      if (ch === '"') {
+        cursor += 1;
+        break;
+      }
+      out += ch;
+      cursor += 1;
+    }
+    const semi = input.indexOf(';', cursor);
+    return { value: out, next: semi < 0 ? input.length : semi + 1 };
+  }
+
+  const semi = input.indexOf(';', cursor);
+  const end = semi < 0 ? input.length : semi;
+  return { value: input.slice(cursor, end).trim(), next: semi < 0 ? input.length : semi + 1 };
+}
+
+/**
+ * Extracts the filename from a `Content-Disposition` header per RFC 6266 §4.3:
+ * prefers RFC 5987 `filename*` over ASCII `filename`, unescapes quoted-strings, and returns
+ * `''` when absent or malformed.
+ */
+export function parseContentDispositionFilename(header: string | null): string {
+  if (!header || header.length > MAX_DISPOSITION_HEADER_CHARS) return '';
+  const firstSemi = header.indexOf(';');
+  if (firstSemi < 0) return '';
+
+  let plainFilename = '';
+  let extFilename = '';
+  let cursor = firstSemi + 1;
+
+  while (cursor < header.length) {
+    while (cursor < header.length && (header[cursor] === ' ' || header[cursor] === '\t' || header[cursor] === ';')) {
+      cursor += 1;
+    }
+    if (cursor >= header.length) break;
+
+    const eq = header.indexOf('=', cursor);
+    const nextSemi = header.indexOf(';', cursor);
+    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
+      cursor = nextSemi + 1;
+      continue;
+    }
+    if (eq < 0) break;
+    const key = header.slice(cursor, eq).trim().toLowerCase();
+    const { value, next } = readParamValue(header, eq + 1);
+    cursor = next;
+
+    if (key === 'filename*' && value.length > 0) {
+      const decoded = decodeRfc5987ExtValue(value);
+      if (decoded !== null) extFilename = decoded;
+    } else if (key === 'filename' && plainFilename.length === 0) {
+      plainFilename = value;
+    }
+  }
+
+  return extFilename || plainFilename;
+}
+
 /**
  * Builds an attachment disposition with an ASCII `filename` fallback and a UTF-8 `filename*`
  * that carries the full name.
@@ -67,7 +185,7 @@ export function attachmentContentDisposition(filename: string): string {
 
 /**
  * Security headers for untrusted binary download responses: disables inline script/resource loading
- * and cross-origin framing (`imgproxy/imgproxy`, MIT).
+ * and cross-origin framing per W3C CSP / Fetch standards.
  */
 export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "default-src 'none'; sandbox",

@@ -1,4 +1,4 @@
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { SYNC_CONVERSION_MAX_BYTES } from '@/lib/api/file-size-limit';
 import { formatBytesForDisplay } from '@/lib/format-bytes';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';

@@ -5,8 +5,56 @@ const H = FormulaHelpers;
 // Spreadsheet number format
 const ssf = require('../../ssf/ssf');
 
-// Change number to Thai pronunciation string
-const bahttext = require('bahttext');
+// Change number to Thai Baht text per Microsoft Excel BAHTTEXT specification (Thai Royal Institute numerals)
+const THAI_DIGITS = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+const THAI_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+
+function spellThaiInteger(digits) {
+    let out = '';
+    const len = digits.length;
+    for (let i = 0; i < len; i++) {
+        const d = digits.charCodeAt(i) - 48;
+        const posFromRight = len - 1 - i;
+        const place = posFromRight % 6;
+        if (d !== 0) {
+            if (place === 1 && d === 2) {
+                out += 'ยี่';
+            } else if (place === 1 && d === 1) {
+                // Tens place "1" omits หนึ่ง (e.g. สิบ)
+            } else if (place === 0 && d === 1 && out.length > 0) {
+                out += 'เอ็ด';
+            } else {
+                out += THAI_DIGITS[d];
+            }
+            out += THAI_PLACES[place];
+        }
+        if (place === 0 && posFromRight > 0 && out.length > 0) {
+            out += 'ล้าน';
+        }
+    }
+    return out;
+}
+
+function bahttext(value) {
+    if (!Number.isFinite(value) || Math.abs(value) >= 1e15) {
+        throw FormulaError.NUM;
+    }
+    const negative = value < 0;
+    const [rawBaht, rawSatang] = Math.abs(value).toFixed(2).split('.');
+    const baht = rawBaht.replace(/^0+/, '');
+    const satang = Number.parseInt(rawSatang, 10);
+    if (baht.length === 0 && satang === 0) {
+        return 'ศูนย์บาทถ้วน';
+    }
+    let text = negative ? 'ลบ' : '';
+    if (baht.length > 0) {
+        text += spellThaiInteger(baht) + 'บาท';
+        if (satang === 0) {
+            return text + 'ถ้วน';
+        }
+    }
+    return text + spellThaiInteger(String(satang)) + 'สตางค์';
+}
 
 // full-width and half-width converter
 const charsets = {
@@ -46,11 +94,7 @@ const TextFunctions = {
 
     BAHTTEXT: (number) => {
         number = H.accept(number, Types.NUMBER);
-        try {
-            return bahttext(number);
-        } catch (e) {
-            throw Error(`Error in https://github.com/jojoee/bahttext \n${e.toString()}`)
-        }
+        return bahttext(number);
     },
 
     CHAR: (number) => {

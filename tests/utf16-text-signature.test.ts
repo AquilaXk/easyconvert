@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isUtf16LeText, looksUcs16LittleEndian } from '../src/lib/utf16-text-signature';
 
 /**
- * `looks_ucs16` of libmagic (file/file `src/encoding.c` at commit bbffb78dc8d764a707aa20f5c7a3b74c40c2b27c), for the little-endian mark. The
- * expected answers are read from that function and from its `text_chars` table; `file -b --mime-encoding` of file 5.41 agrees on the
- * control characters, U+FFFE and DEL (it is older than the commit and takes a lone surrogate and a noncharacter for text).
+ * Unit tests for UTF-16LE BOM text validation (surrogates, noncharacters, control bytes, and NUL filtering).
  */
 
 const BOM = [0xff, 0xfe];

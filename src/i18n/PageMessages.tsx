@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { NextIntlClientProvider } from 'next-intl';
-import { getMessages, getTranslations } from 'next-intl/server';
+import { NextIntlClientProvider } from '#intl';
+import { getLocale, getMessages, getTranslations } from '#intl/server';
 import { localizeSlugCopy } from '@/components/converter/slug-copy';
 import type { ParsedSlug } from '@/lib/slug-parser';
 import { clientMessages, type ClientMessagesPage } from './client-messages';
@@ -47,14 +47,15 @@ export default async function PageMessages({
   webAppJsonLd?: PageWebAppJsonLd;
   children: ReactNode;
 }>) {
-  const [messages, jsonLd] = await Promise.all([
+  const [locale, messages, jsonLd] = await Promise.all([
+    getLocale(),
     getMessages(),
     webAppJsonLd ? buildWebAppJsonLd(webAppJsonLd) : Promise.resolve(null),
   ]);
   return (
     <>
       {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}
-      <NextIntlClientProvider messages={clientMessages(messages, page, formatIds)}>
+      <NextIntlClientProvider locale={locale} messages={clientMessages(messages, page, formatIds)}>
         <ViewerTimeZone>{children}</ViewerTimeZone>
       </NextIntlClientProvider>
     </>

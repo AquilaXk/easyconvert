@@ -1,4 +1,4 @@
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { ChevronDown } from 'lucide-react';
 import type { DocField } from './api-reference';
 import { DOC } from './doc-text';

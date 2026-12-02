@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Upload } from 'lucide-react';
 import { useFileLimitCopy } from '../i18n/format';
 import { useViewerPlan } from '@/hooks/useViewerPlan';

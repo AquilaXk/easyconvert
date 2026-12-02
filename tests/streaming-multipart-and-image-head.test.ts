@@ -672,4 +672,85 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     expect(fs.existsSync(staleDir)).toBe(false);
     expect(fs.existsSync(freshDir)).toBe(true);
   });
+
+  it('preserves file bytes containing boundary-prefix collisions and enforces strict multipart media type and delimiter bounds', async () => {
+    const { MultipartStreamParser } = await import('../src/lib/api/multipart-parser');
+
+    expect(() => new MultipartStreamParser({ contentType: 'text/plain; x="multipart/form-data"; boundary=abc' })).toThrow(TypeError);
+
+    const payload = 'hello\r\n--abcXYZ\r\nmiddle\r\n--abc123\r\nworld';
+    const raw = Buffer.from(
+      `--abc\r\nContent-Disposition: form-data; name="f"; filename="a.bin"\r\n\r\n${payload}\r\n--abc--\r\n`
+    );
+    const parser = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const received: Buffer[] = [];
+    const done = new Promise<void>((resolve, reject) => {
+      parser.on('error', reject);
+      parser.on('file', (_name, stream) => {
+        stream.on('data', (chunk: Buffer) => received.push(chunk));
+      });
+      parser.on('finish', resolve);
+    });
+    // Feed in small irregular slices to exercise chunk-boundary suffix inspection.
+    for (let i = 0; i < raw.length; i += 5) {
+      parser.write(raw.subarray(i, Math.min(raw.length, i + 5)));
+    }
+    parser.end();
+    await done;
+    expect(Buffer.concat(received).toString('utf8')).toBe(payload);
+
+    const emptyHdr = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const emptyHdrErr = new Promise<Error>((resolve) => emptyHdr.on('error', resolve));
+    emptyHdr.end(Buffer.from('--abc\r\n\r\nbody\r\n--abc--\r\n'));
+    expect((await emptyHdrErr).message).toMatch(/Content-Disposition/i);
+
+    const lwspFlood = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    const lwspErr = new Promise<Error>((resolve) => lwspFlood.on('error', resolve));
+    lwspFlood.end(Buffer.from(`--abc${' '.repeat(70 * 1024)}\r\nContent-Disposition: form-data; name="a"\r\n\r\nv\r\n`));
+    expect((await lwspErr).message).toMatch(/preamble|boundary/i);
+
+    // RFC 7578 §4.2: backslashes inside quoted filename parameters are literal path separators, not escapes.
+    const winParser = new MultipartStreamParser({ contentType: 'multipart/form-data; boundary=abc' });
+    let capturedFilename: string | undefined;
+    const winDone = new Promise<void>((resolve, reject) => {
+      winParser.on('error', reject);
+      winParser.on('file', (_name, stream, filename) => {
+        capturedFilename = filename;
+        stream.resume();
+      });
+      winParser.on('finish', resolve);
+    });
+    winParser.end(
+      Buffer.from('--abc\r\nContent-Disposition: form-data; name="file"; filename="..\\dir\\scores.csv"\r\n\r\na,b\r\n--abc--\r\n')
+    );
+    await winDone;
+    expect(capturedFilename).toBe('..\\dir\\scores.csv');
+
+    // Quoted parameters before boundary must not spoof boundary extraction, and valueless
+    // Content-Disposition parameters before name/filename must be skipped cleanly.
+    const quotedBoundaryParser = new MultipartStreamParser({
+      contentType: 'multipart/form-data; note="; boundary=spoofed"; boundary="real-boundary"',
+    });
+    const fields: Record<string, string> = {};
+    const quotedDone = new Promise<void>((resolve, reject) => {
+      quotedBoundaryParser.on('error', reject);
+      quotedBoundaryParser.on('field', (name, val) => {
+        fields[name] = val;
+      });
+      quotedBoundaryParser.on('finish', resolve);
+    });
+    quotedBoundaryParser.end(
+      Buffer.from('--real-boundary\r\nContent-Disposition: form-data; flag; name="target"\r\n\r\npdf\r\n--real-boundary--\r\n')
+    );
+    await quotedDone;
+    expect(fields).toEqual({ target: 'pdf' });
+
+    const singleChunkOversizedHeader = new MultipartStreamParser({
+      contentType: 'multipart/form-data; boundary=abc',
+    });
+    const singleChunkErr = new Promise<Error>((resolve) => singleChunkOversizedHeader.on('error', resolve));
+    const oversizedHeader = `Content-Disposition: form-data; name="a"\r\nX-Pad: ${'x'.repeat(66 * 1024)}\r\n\r\nv\r\n--abc--\r\n`;
+    singleChunkOversizedHeader.end(Buffer.from(`--abc\r\n${oversizedHeader}`));
+    expect((await singleChunkErr).message).toMatch(/header block exceeds maximum size/i);
+  });
 });

@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike, ZipEntryLike } from '../../archive/zip-archive';
 import { InflateBudget } from '../bounded-inflate';
 import { assertEmbeddableImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from '../image-input-limits';
 import { MAX_ZIP_MEDIA_BYTES, readZipEntryBytes } from '../zip-entry-reader';
@@ -52,7 +52,7 @@ export class PptxMedia {
   }
 
   /** The picture stored at `mediaPath`, read on first use; undefined when media is not wanted or the part is missing. */
-  picture(zip: JSZip, mediaPath: string): Promise<LoadedPicture | undefined> {
+  picture(zip: ZipArchiveLike, mediaPath: string): Promise<LoadedPicture | undefined> {
     const entry = this.enabled ? zip.file(mediaPath) : null;
     if (!entry) return Promise.resolve(undefined);
     let part = this.parts.get(mediaPath);
@@ -68,7 +68,7 @@ export class PptxMedia {
     this.budget.charge(bytes, `A copy of ZIP entry '${mediaPath}'`);
   }
 
-  private async load(entry: JSZip.JSZipObject, mediaPath: string): Promise<LoadedPicture> {
+  private async load(entry: ZipEntryLike, mediaPath: string): Promise<LoadedPicture> {
     let buffer = await readZipEntryBytes(entry, { maxBytes: this.maxPartBytes, budget: this.budget });
     // PNG and JPEG are embedded without a re-encode, whatever the part is called: check their header.
     // Pictures are processed one at a time on purpose: each decode can hold up to the pixel limit in memory.

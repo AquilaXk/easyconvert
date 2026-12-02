@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import {
   HELP_TEXT_CLASS,
   INLINE_LABEL_CLASS,

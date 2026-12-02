@@ -1,4 +1,4 @@
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../xml/sax-parser';
 import { DataParseError, PayloadLimitError } from '../types';
 
 /**
@@ -55,7 +55,7 @@ function isBlank(text: string): boolean {
  * XML_TREE_MAX_ELEMENTS elements is refused with a typed error naming `partName`.
  */
 export function parseXmlTree(xml: string, partName: string, packageLabel: string): XmlElement {
-  const parser = new SaxesParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   let root: XmlElement | null = null;
   let current: XmlElement | null = null;
   let depth = 0;

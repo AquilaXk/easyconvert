@@ -1,5 +1,5 @@
 import React from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Link } from '@/i18n/navigation';
 import type { FormatCategory } from '@/lib/types';
 import { formatChipLabel } from '@/lib/format-full-names';

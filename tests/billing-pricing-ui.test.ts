@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicBillingConfig } from '../src/lib/billing/types';
 import { testMessages, type TestLocale } from './helpers/intl-messages';

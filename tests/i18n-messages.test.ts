@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
+import { extractIcuArgumentNames } from '../src/lib/i18n/icu';
 import { testMessages, type TestLocale } from './helpers/intl';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { FORMAT_FULL_NAMES } from '../src/lib/format-full-names';
@@ -35,20 +35,9 @@ const MESSAGES = new Map(LOCALES.map((locale) => [locale, leaves(testMessages(lo
 const english = MESSAGES.get('en')!;
 const korean = MESSAGES.get('ko')!;
 
-/** The argument names a message uses, with the parser next-intl's runtime formats it with. */
+/** The argument names a message uses, parsed with the runtime ICU parser. */
 function argumentsOf(message: string): string[] {
-  const names = new Set<string>();
-  const visit = (elements: MessageFormatElement[]) => {
-    for (const element of elements) {
-      if ('value' in element && element.type !== TYPE.literal) names.add(String(element.value));
-      if (element.type === TYPE.tag) visit(element.children);
-      if (element.type === TYPE.select || element.type === TYPE.plural) {
-        for (const option of Object.values(element.options)) visit(option.value);
-      }
-    }
-  };
-  visit(parse(message));
-  return [...names].sort();
+  return extractIcuArgumentNames(message);
 }
 
 describe('the assembled messages', () => {

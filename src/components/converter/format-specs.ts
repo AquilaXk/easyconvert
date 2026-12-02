@@ -1,4 +1,4 @@
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { FORMAT_FULL_NAMES } from '@/lib/format-full-names';
 import { FORMAT_REGISTRY } from '@/lib/registry';
 import { formatMessageKey } from '@/i18n/message-keys';

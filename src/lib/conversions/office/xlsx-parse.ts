@@ -1,5 +1,5 @@
-import JSZip from 'jszip';
-import { SaxesParser } from 'saxes';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
+import { XmlSaxParser } from '../../xml/sax-parser';
 import { newRelationshipAllowance, readPartRelationships, type OpcReadOptions } from './opc-parts';
 import { readZipEntryText } from '../zip-entry-reader';
 import { InflateBudget } from '../bounded-inflate';
@@ -20,7 +20,7 @@ import { parseA1Range } from './spreadsheet-ranges';
 import { SpreadsheetDagEngine } from './spreadsheet-formula';
 
 /** The charts of the drawings a worksheet shows (worksheet to drawing to chart parts), in the order each drawing places them. */
-async function readWorksheetCharts(zip: JSZip, drawingParts: readonly string[], options: OpcReadOptions): Promise<OpenXmlChartData[]> {
+async function readWorksheetCharts(zip: ZipArchiveLike, drawingParts: readonly string[], options: OpcReadOptions): Promise<OpenXmlChartData[]> {
   const charts: OpenXmlChartData[] = [];
   for (const drawingPart of drawingParts) {
     const drawingFile = zip.file(drawingPart);
@@ -510,13 +510,13 @@ function fastVerifyXmlTail(xml: string, from: number, openTags: readonly { name:
 }
 
 function streamWorksheetXmlChunks(
-  parser: SaxesParser,
+  parser: XmlSaxParser<false>,
   sheetXml: string,
   partPath: string,
   canUseTailScanner: (offset: number) => boolean,
   disableTailScanner: () => void
 ): void {
-  const parserWithTags = parser as unknown as { tags: readonly { name: string }[] };
+  const parserWithTags = parser;
   let offset = 0;
   while (offset < sheetXml.length) {
     let end = Math.min(sheetXml.length, offset + XML_PARSE_CHUNK_CHARS);
@@ -550,7 +550,7 @@ function parseWorksheetXml(
   ctx: WorkbookStyleContext,
   budgets: WorkbookBudgets
 ): ParsedWorksheetResult {
-  const parser = new SaxesParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+  const parser = new XmlSaxParser({ xmlns: false, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
   const hasSheetData = SHEET_DATA_TAG_RE.test(sheetXml);
   const rows: string[][] = [];
   const structuredRows: OfficeWorksheetCell[][] = [];
@@ -721,7 +721,7 @@ function parseWorksheetXml(
 }
 
 async function resolveSheetRelationships(
-  zip: JSZip,
+  zip: ZipArchiveLike,
   sheetPath: string,
   wantedIds: ReadonlySet<string>,
   rawLinks: readonly RawSheetLink[],
@@ -753,7 +753,7 @@ async function resolveSheetRelationships(
  * cells, and a table past that is refused (413) rather than cut. The items are handed to the list one at a time as the scanner finds
  * them; the list itself is held whole, bounded by that count and not by bytes.
  */
-async function readSharedStrings(zip: JSZip, budget?: InflateBudget): Promise<string[]> {
+async function readSharedStrings(zip: ZipArchiveLike, budget?: InflateBudget): Promise<string[]> {
   const sstFile = zip.file('xl/sharedStrings.xml');
   if (!sstFile) return [];
   const sstXml = await readZipEntryText(sstFile, { budget });
@@ -868,13 +868,13 @@ function readWorkbookPrintAreas(
 }
 
 /**
- * Parses all worksheets from an XLSX JSZip instance, discovering sheets from workbook.xml
+ * Parses all worksheets from an XLSX ZipArchiveLike instance, discovering sheets from workbook.xml
  * and workbook.xml.rels, resolving shared strings, NumberFormats, and formulas.
  */
-export async function parseAllXlsxWorksheets(zipOrBuffer: JSZip | Buffer | Uint8Array): Promise<OfficeWorksheet[]> {
+export async function parseAllXlsxWorksheets(zipOrBuffer: ZipArchiveLike | Buffer | Uint8Array): Promise<OfficeWorksheet[]> {
   const zip =
-    zipOrBuffer && typeof (zipOrBuffer as JSZip).file === 'function'
-      ? (zipOrBuffer as JSZip)
+    zipOrBuffer && typeof (zipOrBuffer as ZipArchiveLike).file === 'function'
+      ? (zipOrBuffer as ZipArchiveLike)
       : await openOpcPackage(zipOrBuffer as Buffer | Uint8Array, 'XLSX');
 
   const partOptions = { budget: new InflateBudget(), relationships: newRelationshipAllowance() };

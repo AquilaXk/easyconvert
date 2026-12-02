@@ -32,7 +32,7 @@ async function collectZipBuffer(
   return Buffer.concat(chunks);
 }
 
-describe('streaming-zip generator (client-zip MIT port)', () => {
+describe('streaming-zip generator (PKWARE APPNOTE 6.3.10 STORE + ZIP64)', () => {
   it('creates a valid STORE zip archive from memory buffers with valid CRC32', async () => {
     const file1 = Buffer.from('Hello world from file 1');
     const file2 = Buffer.from('Another test file with content 2');

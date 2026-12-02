@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Check, Copy, Play, X } from 'lucide-react';
 import type { WebhookDlqEntry } from '@/lib/api-keys/types';
 import { useModalDialog } from '@/hooks/useModalDialog';

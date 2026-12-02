@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFilesAndDlqController } from '../src/components/dashboard/useDashboardResources';
 import { useApiKeysController } from '../src/components/dashboard/useDashboardController';

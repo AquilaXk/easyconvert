@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Lock, Trash2 } from 'lucide-react';
 import { useRouter } from '@/i18n/navigation';
 import type { User } from '@/lib/auth/types';

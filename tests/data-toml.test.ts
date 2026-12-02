@@ -310,6 +310,23 @@ describe('TOML input against toml-test and tomllib', () => {
     expect(err.name).toBe('DataParseError');
     expect((err as Error & { line?: number }).line).toBe(2);
   });
+
+  it('rejects reopening an implicit super-table after a dotted key defines it', async () => {
+    const invalidDocs = [
+      '[a.b.c]\nx = 1\n[a]\nb.d = 2\n[a.b]\ne = 3\n',
+      '[a.b.c.d]\nx = 1\n[a]\nb.c.e = 2\n[a.b]\nf = 3\n',
+      '[a.b.c.d]\nx = 1\n[a]\nb.c.e = 2\n[a.b.c]\nf = 3\n',
+    ];
+    for (const doc of invalidDocs) {
+      const err = await rejection(convertFile(Buffer.from(doc, 'utf-8'), 'toml', 'json', {}, 'reopen.toml'));
+      expect(err.name).toBe('DataParseError');
+    }
+    const validDoc = '[a.b.c]\nx = 1\n[a]\nb.d = 2\nb.e = 3\n[a.b.f]\ng = 4\n';
+    const result = await convertFile(Buffer.from(validDoc, 'utf-8'), 'toml', 'json', {}, 'ok.toml');
+    expect(JSON.parse(result.buffer.toString('utf-8'))).toEqual({
+      a: { b: { c: { x: 1 }, d: 2, e: 3, f: { g: 4 } } },
+    });
+  });
 });
 
 describe('TOML output', () => {
@@ -372,6 +389,18 @@ describe('TOML output', () => {
     const tooBig = await rejection(convertFile(Buffer.from('{"a": 9223372036854775808}'), 'json', 'toml', {}, 'b.json'));
     expect(tooBig).toBeInstanceOf(DataRepresentationError);
     expect(tooBig.message).toMatch(/64-bit/);
+  });
+
+  it('serializes Date instances as RFC 3339 timestamps and rejects out-of-range BigInts or invalid Dates directly in stringifyToml10', async () => {
+    const { parseToml10, stringifyToml10 } = await import('../src/lib/toml/codec');
+    const serialized = stringifyToml10({ created: new Date('2026-01-02T03:04:05.678Z'), count: 9223372036854775807n });
+    expect(serialized).toContain('created = 2026-01-02T03:04:05.678Z');
+    expect(parseToml10(serialized)).toEqual({
+      created: '2026-01-02T03:04:05.678Z',
+      count: 9223372036854775807n,
+    });
+    expect(() => stringifyToml10({ big: 1n << 63n })).toThrow(/64-bit/);
+    expect(() => stringifyToml10({ bad: new Date('invalid') })).toThrow(/Date/);
   });
 
   oracleTest('keeps the sign of a negative zero as the float -0.0', ['python3'], async () => {

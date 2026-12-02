@@ -2,7 +2,7 @@
 import { createElement, useState, type ReactElement } from 'react';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { NextIntlClientProvider, useTimeZone } from 'next-intl';
+import { NextIntlClientProvider, useTimeZone } from '#intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDashboardController } from '../src/components/dashboard/useDashboardController';
 import { useRetentionLabel } from '../src/components/dashboard/useRetentionLabel';

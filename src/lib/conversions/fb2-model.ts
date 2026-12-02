@@ -1,4 +1,4 @@
-import { SaxesParser } from 'saxes';
+import { XmlSaxParser } from '../xml/sax-parser';
 import { ConversionFailedError, DataParseError, PayloadLimitError } from '../types';
 import type { DocumentModel } from './document-model/model';
 import { safeHref } from './document-model/support';
@@ -105,7 +105,7 @@ class Fb2Translator {
   constructor(private readonly xml: string) {}
 
   translate(): void {
-    const parser = new SaxesParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
+    const parser = new XmlSaxParser({ xmlns: true, position: true, defaultXMLVersion: '1.0', forceXMLVersion: true });
     parser.on('error', (error) => {
       throw new DataParseError(`Invalid FB2 book: not well-formed XML (${error.message}).`, { line: parser.line, column: parser.column + 1 });
     });

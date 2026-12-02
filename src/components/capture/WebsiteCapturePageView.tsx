@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Download, Globe, Loader2, Sliders } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';

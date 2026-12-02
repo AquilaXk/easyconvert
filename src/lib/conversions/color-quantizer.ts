@@ -172,29 +172,55 @@ export function findNearestColorIndexOklab(target: OklabColor, paletteOklab: Okl
 }
 
 /**
- * 3D Inverse Colormap with Heckbert's box-pruning criterion (`minmaxdist`).
- *
- * Subdivides RGB space into 32 x 32 x 32 = 32,768 subboxes of 8 x 8 x 8 RGB cubes.
- * On first query to a box, computes min and max squared Euclidean distances to all
- * palette entries. Prunes any entry whose minimum distance exceeds the smallest maximum
- * distance (`minmaxdist`). If exactly 1 candidate survives, lookups are O(1) with zero
- * distance calculations; if multiple survive, only those candidates are evaluated in
- * ascending palette index order, with strictly `<` tie breaking.
- *
- * Source: mozilla/mozjpeg (IJG / BSD-3-Clause), commit 08265790774cd0714832c9e675522acbe5581437,
- * jquant2.c lines 628-754 (`find_nearby_colors`). Based in part on the work of the Independent
- * JPEG Group (Copyright (C) 1991-1996, Thomas G. Lane; Copyright (C) 2009-2023, D. R. Commander).
+ * 3D spatial voxel inverse colormap for exact nearest-palette-colour lookup using the
+ * box-distance pruning theorem (P. Heckbert, SIGGRAPH '82): partitions `[0..255]^3` into
+ * `32 x 32 x 32` axis-aligned 8-wide bins, precomputes 1D per-bin minimum/maximum squared
+ * distances once, and lazily prunes each visited voxel to candidates with
+ * `minDist²(p, voxel) <= min_q maxDist²(q, voxel)`.
  */
+const VOXEL_BINS_PER_AXIS = 32;
+const VOXEL_BIN_SHIFT = 3;
+const VOXEL_BIN_WIDTH = 1 << VOXEL_BIN_SHIFT;
+const VOXEL_TOTAL_CELLS = VOXEL_BINS_PER_AXIS ** 3;
+
+function buildAxisBinDistances(
+  coords: Uint8Array,
+  size: number
+): { near2: Int32Array; far2: Int32Array } {
+  const near2 = new Int32Array(VOXEL_BINS_PER_AXIS * size);
+  const far2 = new Int32Array(VOXEL_BINS_PER_AXIS * size);
+  for (let bin = 0; bin < VOXEL_BINS_PER_AXIS; bin += 1) {
+    const lo = bin << VOXEL_BIN_SHIFT;
+    const hi = lo + VOXEL_BIN_WIDTH - 1;
+    const base = bin * size;
+    for (let i = 0; i < size; i += 1) {
+      const v = coords[i];
+      let dNear = 0;
+      if (v < lo) dNear = lo - v;
+      else if (v > hi) dNear = v - hi;
+      const dFar = Math.max(Math.abs(v - lo), Math.abs(v - hi));
+      near2[base + i] = dNear * dNear;
+      far2[base + i] = dFar * dFar;
+    }
+  }
+  return { near2, far2 };
+}
+
 export class PaletteInverseCmap {
   readonly size: number;
   private readonly pr: Uint8Array;
   private readonly pg: Uint8Array;
   private readonly pb: Uint8Array;
-  private readonly cells = new Int32Array(32768).fill(-1);
+  private readonly nearR2: Int32Array;
+  private readonly farR2: Int32Array;
+  private readonly nearG2: Int32Array;
+  private readonly farG2: Int32Array;
+  private readonly nearB2: Int32Array;
+  private readonly farB2: Int32Array;
+  private readonly cells = new Int32Array(VOXEL_TOTAL_CELLS).fill(-1);
   private pool = new Uint16Array(2048);
   private poolLength = 0;
   private readonly minDistScratch: Int32Array;
-  private readonly candidatesScratch: Uint16Array;
 
   constructor(palette: Uint8Array, size: number) {
     if (!Number.isInteger(size) || size < 1 || size > QUANT_MAX_COLORS || palette.length < size * RGB_STRIDE) {
@@ -209,100 +235,66 @@ export class PaletteInverseCmap {
       this.pg[i] = palette[i * RGB_STRIDE + 1];
       this.pb[i] = palette[i * RGB_STRIDE + 2];
     }
+    const rTables = buildAxisBinDistances(this.pr, size);
+    const gTables = buildAxisBinDistances(this.pg, size);
+    const bTables = buildAxisBinDistances(this.pb, size);
+    this.nearR2 = rTables.near2;
+    this.farR2 = rTables.far2;
+    this.nearG2 = gTables.near2;
+    this.farG2 = gTables.far2;
+    this.nearB2 = bTables.near2;
+    this.farB2 = bTables.far2;
     this.minDistScratch = new Int32Array(size);
-    this.candidatesScratch = new Uint16Array(size);
   }
 
-  private fillCell(cellIndex: number, r0: number, g0: number, b0: number): number {
-    const { size, pr, pg, pb, minDistScratch, candidatesScratch } = this;
-    const r1 = r0 + 7;
-    const g1 = g0 + 7;
-    const b1 = b0 + 7;
-    const centerR = (r0 + r1) >> 1;
-    const centerG = (g0 + g1) >> 1;
-    const centerB = (b0 + b1) >> 1;
+  private populateVoxel(cellIndex: number, br: number, bg: number, bb: number): number {
+    const { size, nearR2, farR2, nearG2, farG2, nearB2, farB2, minDistScratch } = this;
+    const rBase = br * size;
+    const gBase = bg * size;
+    const bBase = bb * size;
 
-    let minmaxdist = 0x7fffffff;
-
+    let upperBound = 0x7fffffff;
     for (let i = 0; i < size; i += 1) {
-      const x = pr[i];
-      let dMinR = 0;
-      let dMaxR = 0;
-      if (x < r0) {
-        dMinR = r0 - x;
-        dMaxR = r1 - x;
-      } else if (x > r1) {
-        dMinR = x - r1;
-        dMaxR = x - r0;
-      } else {
-        dMaxR = x <= centerR ? r1 - x : x - r0;
-      }
-
-      const y = pg[i];
-      let dMinG = 0;
-      let dMaxG = 0;
-      if (y < g0) {
-        dMinG = g0 - y;
-        dMaxG = g1 - y;
-      } else if (y > g1) {
-        dMinG = y - g1;
-        dMaxG = y - g0;
-      } else {
-        dMaxG = y <= centerG ? g1 - y : y - g0;
-      }
-
-      const z = pb[i];
-      let dMinB = 0;
-      let dMaxB = 0;
-      if (z < b0) {
-        dMinB = b0 - z;
-        dMaxB = b1 - z;
-      } else if (z > b1) {
-        dMinB = z - b1;
-        dMaxB = z - b0;
-      } else {
-        dMaxB = z <= centerB ? b1 - z : z - b0;
-      }
-
-      const minD = dMinR * dMinR + dMinG * dMinG + dMinB * dMinB;
-      const maxD = dMaxR * dMaxR + dMaxG * dMaxG + dMaxB * dMaxB;
-      minDistScratch[i] = minD;
-      if (maxD < minmaxdist) {
-        minmaxdist = maxD;
-      }
+      const dMin = nearR2[rBase + i] + nearG2[gBase + i] + nearB2[bBase + i];
+      minDistScratch[i] = dMin;
+      const dMax = farR2[rBase + i] + farG2[gBase + i] + farB2[bBase + i];
+      if (dMax < upperBound) upperBound = dMax;
     }
 
-    let count = 0;
+    let survivorCount = 0;
+    let onlySurvivor = 0;
     for (let i = 0; i < size; i += 1) {
-      if (minDistScratch[i] <= minmaxdist) {
-        candidatesScratch[count] = i;
-        count += 1;
+      if (minDistScratch[i] <= upperBound) {
+        onlySurvivor = i;
+        survivorCount += 1;
       }
     }
 
-    if (count === 1) {
-      const winner = candidatesScratch[0];
-      this.cells[cellIndex] = winner;
-      return winner;
+    if (survivorCount === 1) {
+      this.cells[cellIndex] = onlySurvivor;
+      return onlySurvivor;
     }
 
-    if (this.poolLength + count + 1 > this.pool.length) {
-      const nextCap = Math.max(this.pool.length * 2, this.poolLength + count + 1024);
-      const nextPool = new Uint16Array(nextCap);
-      nextPool.set(this.pool);
-      this.pool = nextPool;
+    if (this.poolLength + survivorCount + 1 > this.pool.length) {
+      const expanded = new Uint16Array(Math.max(this.pool.length * 2, this.poolLength + survivorCount + 1024));
+      expanded.set(this.pool.subarray(0, this.poolLength));
+      this.pool = expanded;
     }
 
-    const poolOffset = this.poolLength;
-    this.pool[poolOffset] = count;
-    for (let k = 0; k < count; k += 1) {
-      this.pool[poolOffset + 1 + k] = candidatesScratch[k];
+    const offset = this.poolLength;
+    this.pool[offset] = survivorCount;
+    let writePos = offset + 1;
+    for (let i = 0; i < size; i += 1) {
+      if (minDistScratch[i] <= upperBound) {
+        this.pool[writePos] = i;
+        writePos += 1;
+      }
     }
-    this.poolLength += count + 1;
+    this.poolLength = writePos;
 
-    const cellVal = -(poolOffset + 2);
-    this.cells[cellIndex] = cellVal;
-    return cellVal;
+    const encoded = -(offset + 2);
+    this.cells[cellIndex] = encoded;
+    return encoded;
   }
 
   nearest(r: number, g: number, b: number): number {
@@ -310,23 +302,21 @@ export class PaletteInverseCmap {
     const cg = Math.max(0, Math.min(BYTE_MAX, g | 0));
     const cb = Math.max(0, Math.min(BYTE_MAX, b | 0));
 
-    const br = cr >> 3;
-    const bg = cg >> 3;
-    const bb = cb >> 3;
+    const br = cr >> VOXEL_BIN_SHIFT;
+    const bg = cg >> VOXEL_BIN_SHIFT;
+    const bb = cb >> VOXEL_BIN_SHIFT;
     const cellIndex = (br << 10) | (bg << 5) | bb;
 
-    let cellVal = this.cells[cellIndex];
-    if (cellVal === -1) {
-      cellVal = this.fillCell(cellIndex, br << 3, bg << 3, bb << 3);
+    let entry = this.cells[cellIndex];
+    if (entry === -1) {
+      entry = this.populateVoxel(cellIndex, br, bg, bb);
     }
-    if (cellVal >= 0) {
-      return cellVal;
-    }
+    if (entry >= 0) return entry;
 
-    const poolOffset = -cellVal - 2;
+    const offset = -entry - 2;
     const pool = this.pool;
-    const count = pool[poolOffset];
-    let bestIdx = pool[poolOffset + 1];
+    const count = pool[offset];
+    let bestIdx = pool[offset + 1];
 
     const { pr, pg, pb } = this;
     const dr0 = cr - pr[bestIdx];
@@ -336,7 +326,7 @@ export class PaletteInverseCmap {
     if (bestDist === 0) return bestIdx;
 
     for (let k = 1; k < count; k += 1) {
-      const idx = pool[poolOffset + 1 + k];
+      const idx = pool[offset + 1 + k];
       const dr = cr - pr[idx];
       const dg = cg - pg[idx];
       const db = cb - pb[idx];

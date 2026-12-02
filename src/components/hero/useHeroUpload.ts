@@ -2,7 +2,7 @@
 
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import type { PageToolKind } from '@/lib/slug-info-pages';
 
 /** The pages that do something other than convert a file, whose upload card says so. */

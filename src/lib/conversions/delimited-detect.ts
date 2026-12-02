@@ -1,11 +1,11 @@
-import Papa from 'papaparse';
+import { parseDelimited, type DelimitedParseError, type DelimitedParseResult } from './delimited-codec';
 import { DataParseError } from '../types';
 import { positionOf, setOwn, type DataObject } from './data-json';
 
 /**
  * Reading delimited-text input (delimiter detection, line-break guess, header naming, records),
  * shared by the server data engine, the browser streaming path and the pure data module so all
- * of them read a file the same way. Browser-safe: it depends only on papaparse and data-json.
+ * of them read a file the same way. Browser-safe: it depends only on delimited-codec and data-json.
  */
 
 /** Delimiters tried, in tie-break order, after the source format's own delimiter. */
@@ -18,8 +18,8 @@ export function nominalDelimiter(sourceFormat: string): string {
   return sourceFormat === 'csv' ? ',' : '\t';
 }
 
-function sampleRecords(text: string, delimiter: string): Papa.ParseResult<string[]> {
-  return Papa.parse<string[]>(text, { delimiter, preview: DELIMITER_SAMPLE_RECORDS, skipEmptyLines: true });
+function sampleRecords(text: string, delimiter: string): DelimitedParseResult {
+  return parseDelimited(text, { delimiter, preview: DELIMITER_SAMPLE_RECORDS, skipEmptyLines: true });
 }
 
 /** Field count of the sampled records when they all agree, else 0. */
@@ -117,10 +117,10 @@ export function renameDuplicateHeaders(headers: readonly string[]): string[] {
   });
 }
 
-/** papaparse counts quote-error rows from 0 over every line, blank ones included; our rows are 1-based. */
+/** Quote-error rows are 0-based over every line, blank ones included; our reported rows are 1-based. */
 const QUOTE_ERROR_ROW_OFFSET = 1;
 
-function quoteParseError(error: Papa.ParseError, text: string, src: string): DataParseError {
+function quoteParseError(error: DelimitedParseError, text: string, src: string): DataParseError {
   const row = typeof error.row === 'number' ? error.row + QUOTE_ERROR_ROW_OFFSET : undefined;
   const line = typeof error.index === 'number' ? positionOf(text, error.index).line : undefined;
   const where = [row !== undefined ? `row ${row}` : '', line !== undefined ? `line ${line}` : ''].filter(Boolean).join(', ');
@@ -130,9 +130,9 @@ function quoteParseError(error: Papa.ParseError, text: string, src: string): Dat
   );
 }
 
-/** Papaparse's reading of delimited text, every line included; any quote problem throws the DataParseError with the lowest row. */
-function parseDelimitedText(text: string, delimiter: string, src: string): Papa.ParseResult<string[]> {
-  const parsed = Papa.parse<string[]>(text, { skipEmptyLines: false, delimiter, newline: guessLineBreak(text) });
+/** Reads delimited text with every line included; any quote problem throws the DataParseError with the lowest row. */
+function parseDelimitedText(text: string, delimiter: string, src: string): DelimitedParseResult {
+  const parsed = parseDelimited(text, { skipEmptyLines: false, delimiter, newline: guessLineBreak(text) });
   if (parsed.errors.length > 0) {
     const errors = parsed.errors.map((error) => quoteParseError(error, text, src));
     errors.sort((a, b) => (a.row ?? Number.MAX_SAFE_INTEGER) - (b.row ?? Number.MAX_SAFE_INTEGER));

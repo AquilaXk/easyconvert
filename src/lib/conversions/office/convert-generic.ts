@@ -1,5 +1,5 @@
 import { ConversionFailedError, ConversionOptions, ConversionResult, UnsupportedTargetError } from '../../types';
-import Papa from 'papaparse';
+import { unparseDelimited } from '../delimited-codec';
 import { writeXlsx } from '../xlsx-writer';
 import { assertReadableAsText } from './text-source-guard';
 import { buildOpenXpsPackage } from '../openxps';
@@ -25,13 +25,13 @@ export async function convertEtSource(
   const rows = await extractRowsForOffice(inputBuffer, 'et', options);
 
   if (tgt === 'csv') {
-    const csv = Papa.unparse(rows, { delimiter: options.delimiter || ',' });
+    const csv = unparseDelimited(rows, { delimiter: options.delimiter || ',' });
     const buffer = Buffer.from(csv, 'utf-8');
     return { buffer, mimeType: 'text/csv', filename: `${baseName}.csv`, size: buffer.length };
   }
 
   if (tgt === 'tsv') {
-    const tsv = Papa.unparse(rows, { delimiter: '\t' });
+    const tsv = unparseDelimited(rows, { delimiter: '\t' });
     const buffer = Buffer.from(tsv, 'utf-8');
     return { buffer, mimeType: 'text/tab-separated-values', filename: `${baseName}.tsv`, size: buffer.length };
   }

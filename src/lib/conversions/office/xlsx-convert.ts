@@ -1,7 +1,7 @@
 import { ConversionOptions, ConversionResult, InvalidSheetIndexError } from '../../types';
 import { renderPdfTables } from '../pdf-table-layout';
 import { openOpcPackage } from '../package-access';
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import { unconvertibleOfficeTarget } from '../native-engine-pairs';
 import { type WorkbookCompression, writeXlsx, writeXlsxWorkbook } from '../xlsx-writer';
 import type { PageSelectionOptions } from '../page-range';
@@ -158,7 +158,7 @@ export async function convertXlsxSource(
   // 3. Handle sheetMode: 'split'
   if (sheetMode === 'split') {
     if (tgt === 'csv' || tgt === 'tsv') {
-      const outZip = new JSZip();
+      const outZip = new ZipArchive();
       for (let i = 0; i < allSheets.length; i++) {
         const s = allSheets[i];
         const content = s.rows

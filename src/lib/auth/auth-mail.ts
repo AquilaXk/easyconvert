@@ -1,4 +1,4 @@
-import { createTransport } from 'nodemailer';
+import { createTransport } from './smtp-transport';
 import { reserveMailSend, type MailBudgetKind } from './mail-budget';
 import { readMailConfig } from './mail-config';
 import { isPlainMailbox } from './mailbox';

@@ -1,4 +1,4 @@
-import type JSZip from 'jszip';
+import type { ZipArchiveLike } from '../archive/zip-archive';
 import { InflateBudget } from './bounded-inflate';
 import { readZipEntryBytes } from './zip-entry-reader';
 import { ConversionFailedError, PayloadLimitError } from '../types';
@@ -124,7 +124,7 @@ function findDescendants(root: XmlElement, local: string): XmlElement[] {
   return found;
 }
 
-async function readPart(zip: JSZip, partPath: string, limit: number, budget?: InflateBudget): Promise<Buffer | undefined> {
+async function readPart(zip: ZipArchiveLike, partPath: string, limit: number, budget?: InflateBudget): Promise<Buffer | undefined> {
   const entry = zip.file(partPath);
   if (!entry) return undefined;
   const declared = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
@@ -134,7 +134,7 @@ async function readPart(zip: JSZip, partPath: string, limit: number, budget?: In
   return readZipEntryBytes(entry, { maxBytes: limit, label: `"${partPath}"`, budget });
 }
 
-async function readXmlPart(zip: JSZip, partPath: string, budget?: InflateBudget): Promise<XmlElement | undefined> {
+async function readXmlPart(zip: ZipArchiveLike, partPath: string, budget?: InflateBudget): Promise<XmlElement | undefined> {
   const bytes = await readPart(zip, partPath, DOCX_MAX_XML_PART_BYTES, budget);
   if (!bytes) return undefined;
   const text = bytes.toString('utf8').replace(/^﻿/, '');
@@ -168,7 +168,7 @@ function directoryOf(partPath: string): string {
   return slash < 0 ? '' : partPath.slice(0, slash + 1);
 }
 
-async function readRelationships(zip: JSZip, partPath: string, budget?: InflateBudget): Promise<Map<string, Relationship>> {
+async function readRelationships(zip: ZipArchiveLike, partPath: string, budget?: InflateBudget): Promise<Map<string, Relationship>> {
   const directory = directoryOf(partPath);
   const name = partPath.slice(directory.length);
   const root = await readXmlPart(zip, `${directory}_rels/${name}.rels`, budget);
@@ -739,7 +739,7 @@ function trimEdges(runs: Inline[]): Inline[] {
 }
 
 async function loadImages(
-  zip: JSZip,
+  zip: ZipArchiveLike,
   relationshipSets: readonly ReadonlyMap<string, Relationship>[],
   warnings: string[]
 ): Promise<Map<string, LoadedImage>> {
@@ -802,7 +802,7 @@ function breakTypeOf(sectPr: XmlElement | undefined): SectionBreakType {
   return (type !== undefined && SECTION_TYPES.has(type) ? type : DEFAULT_SECTION_TYPE) as SectionBreakType;
 }
 
-async function readCoreProperties(zip: JSZip, budget?: InflateBudget): Promise<{ title?: string; author?: string; language?: string }> {
+async function readCoreProperties(zip: ZipArchiveLike, budget?: InflateBudget): Promise<{ title?: string; author?: string; language?: string }> {
   const root = await readXmlPart(zip, CORE_PROPERTIES_PART, budget);
   if (!root) return {};
   const text = (name: string): string | undefined => {
@@ -814,7 +814,7 @@ async function readCoreProperties(zip: JSZip, budget?: InflateBudget): Promise<{
 }
 
 /** Resolves the main document part of the package: the target of the office-document relationship of `_rels/.rels`. */
-async function mainPartPath(zip: JSZip, budget?: InflateBudget): Promise<string> {
+async function mainPartPath(zip: ZipArchiveLike, budget?: InflateBudget): Promise<string> {
   const root = await readXmlPart(zip, ROOT_RELATIONSHIPS, budget);
   if (root) {
     for (const rel of childElements(root, 'Relationship')) {
@@ -832,7 +832,7 @@ async function mainPartPath(zip: JSZip, budget?: InflateBudget): Promise<string>
  * well-formed XML, a style or numbering definition that contradicts itself, or content beyond the named limits is
  * refused with a typed error.
  */
-export async function readDocxModel(zip: JSZip): Promise<DocxReadResult> {
+export async function readDocxModel(zip: ZipArchiveLike): Promise<DocxReadResult> {
   const budget = new InflateBudget();
   const mainPath = await mainPartPath(zip, budget);
   if (!zip.file(mainPath)) throw new ConversionFailedError('Invalid DOCX format: word/document.xml not found.');

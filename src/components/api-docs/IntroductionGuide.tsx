@@ -1,5 +1,5 @@
 import { CREDITS_PER_CLASS } from '@/lib/billing/credits';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { ALL_API_KEY_SCOPES } from '@/lib/api-keys/types';
 import { SYNC_CONVERSION_MAX_BYTES } from '@/lib/api/file-size-limit';
 import { formatBytesForDisplay } from '@/lib/format-bytes';

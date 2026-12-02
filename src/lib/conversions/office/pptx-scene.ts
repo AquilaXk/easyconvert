@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import type { ZipArchiveLike } from '../../archive/zip-archive';
 import { PptxMedia } from './pptx-media';
 import { type SafeXmlElement, safeDecodeXmlEntities, safeExtractXmlElements } from '../safe-xml-scanner';
 import { resolveZipPath } from './zip-path';
@@ -73,7 +73,7 @@ export interface PptxSceneContext {
   slideWidth: number;
   slideHeight: number;
   relsMap: Map<string, string>;
-  zip: JSZip;
+  zip: ZipArchiveLike;
   texts: string[];
   media?: PptxMedia;
 }
@@ -83,7 +83,7 @@ interface InternalSceneContext {
   slideWidth: number;
   slideHeight: number;
   relsMap: Map<string, string>;
-  zip: JSZip;
+  zip: ZipArchiveLike;
   texts: string[];
   seenTexts: Set<string>;
   media: PptxMedia;
@@ -667,7 +667,7 @@ export async function parsePptxSlideSceneGraph(
   slideWidth: number,
   slideHeight: number,
   relsMap: Map<string, string>,
-  zip: JSZip,
+  zip: ZipArchiveLike,
   texts: string[],
   media?: PptxMedia
 ): Promise<VisualSlideShape[]>;
@@ -678,7 +678,7 @@ export async function parsePptxSlideSceneGraph(
     number?,
     number?,
     Map<string, string>?,
-    JSZip?,
+    ZipArchiveLike?,
     string[]?,
     PptxMedia?,
   ]
@@ -698,7 +698,7 @@ export async function parsePptxSlideSceneGraph(
   let slideWidth: number;
   let slideHeight: number;
   let relsMap: Map<string, string>;
-  let zip: JSZip;
+  let zip: ZipArchiveLike;
   let texts: string[];
   let media: PptxMedia;
 

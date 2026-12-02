@@ -1,10 +1,6 @@
-/*
- * `compareGrantsByBurnDownOrder` is a translation to TypeScript of the function of the same name in openmeterio/openmeter,
- * openmeter/credit/engine/grant.go lines 181-208 at commit 8eb6a5bc172229394a2aaaaba34ba42dcddbbe1f (the file has the SHA-256
- * 354674bef8481f41a199288c4837c815b81aae6e17bded3f46e1ddca450c523f). Apache-2.0; the repository states no copyright line.
- * The order is that of the Go function line by line: priority, then the earlier expiry (a grant without one last), then the earlier
- * creation time, then the id. The Go types are replaced by `BurnDownGrant`, and `cmp.Compare` and `strings.Compare` by `compareNumbers`
- * and `compareText`. Everything else in this file is written for this repository. See NOTICE and docs/licensing.md, 2.38.
+/**
+ * Promotional (event) credit grant types, validation, and burn-down ordering
+ * (docs/policy-decisions.md, entry 374).
  */
 
 /** The fields of a grant that decide when it is spent. */
@@ -54,35 +50,29 @@ export interface PromoBalance {
   nextExpiry?: number;
 }
 
-function compareNumbers(a: number, b: number): number {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
+const MS_PER_SECOND = 1000;
+
+function expiryRankSeconds(expiresAt: number | undefined): number {
+  return expiresAt === undefined ? Number.POSITIVE_INFINITY : Math.floor(expiresAt / MS_PER_SECOND);
 }
 
-function compareText(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-}
+/**
+ * Total order over credit grants determining consumption priority:
+ * 1. lower `priority` value first,
+ * 2. earlier expiration (whole epoch seconds, non-expiring grants last),
+ * 3. earlier `grantedAt` timestamp,
+ * 4. UTF-8 byte order of `grantId`.
+ */
+export function compareGrantsByBurnDownOrder(left: BurnDownGrant, right: BurnDownGrant): number {
+  if (left.priority !== right.priority) return left.priority < right.priority ? -1 : 1;
 
-export function compareGrantsByBurnDownOrder(i: BurnDownGrant, j: BurnDownGrant): number {
-  const priorityOrder = compareNumbers(i.priority, j.priority);
-  if (priorityOrder !== 0) return priorityOrder;
+  const leftExpiry = expiryRankSeconds(left.expiresAt);
+  const rightExpiry = expiryRankSeconds(right.expiresAt);
+  if (leftExpiry !== rightExpiry) return leftExpiry < rightExpiry ? -1 : 1;
 
-  const iExpiration = i.expiresAt;
-  const jExpiration = j.expiresAt;
+  if (left.grantedAt !== right.grantedAt) return left.grantedAt < right.grantedAt ? -1 : 1;
 
-  if (iExpiration === undefined && jExpiration !== undefined) return 1;
-
-  if (iExpiration !== undefined && jExpiration === undefined) return -1;
-
-  if (iExpiration !== undefined && jExpiration !== undefined) {
-    const expirationOrder = compareNumbers(Math.floor(iExpiration / 1000), Math.floor(jExpiration / 1000));
-    if (expirationOrder !== 0) return expirationOrder;
-  }
-
-  const creationOrder = compareNumbers(i.grantedAt, j.grantedAt);
-  if (creationOrder !== 0) return creationOrder;
-
-  return compareText(i.grantId, j.grantId);
+  return Buffer.compare(Buffer.from(left.grantId, 'utf8'), Buffer.from(right.grantId, 'utf8'));
 }
 
 /** Whether `grant` can be spent at `now`: not voided, not ended, with credits left. */

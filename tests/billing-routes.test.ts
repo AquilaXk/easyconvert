@@ -4,8 +4,8 @@ import { NextRequest } from 'next/server';
 
 const portalCreate = vi.hoisted(() => vi.fn());
 const subscriptionUpdate = vi.hoisted(() => vi.fn());
-vi.mock('@paddle/paddle-node-sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@paddle/paddle-node-sdk')>();
+vi.mock('../src/lib/billing/paddle-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/billing/paddle-client')>();
   class FakePaddle extends actual.Paddle {
     constructor(...args: ConstructorParameters<typeof actual.Paddle>) {
       super(...args);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { Clock, Download, FileText, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import type { FileWithRemaining } from './dashboard-types';

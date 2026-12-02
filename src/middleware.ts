@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import createIntlMiddleware from 'next-intl/middleware';
+import createIntlMiddleware from '#intl/middleware';
 import { routing, type AppLocale } from '@/i18n/routing';
 import {
   CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS,
@@ -302,10 +302,10 @@ function splitLocalePrefix(pathname: string): { locale: AppLocale; path: string 
 }
 
 /**
- * The page's answer in the visitor's language. next-intl rewrites to the decoded path read back as a URL, which drops what
- * `DROPPED_BY_URL_PARSING` names, so `/pdf-to-jpg%20` would reach the page as `/pdf-to-jpg` and answer 200 for another path.
- * A path with a malformed percent escape cannot be decoded and falls through to `handlePageLocale`, which lets Next.js answer
- * 400. A path with a dropped character is rewritten here to `/${locale}${path}` as it came, ahead of any redirect for a
+ * The page's answer in the visitor's language. URL parsing drops what `DROPPED_BY_URL_PARSING` names from a decoded path,
+ * so `/pdf-to-jpg%20` could otherwise reach the page as `/pdf-to-jpg` and answer 200 for another path. A path with a
+ * malformed percent escape cannot be decoded and falls through to `handlePageLocale`, which lets Next.js answer 400. A
+ * path with a dropped character is rewritten here to `/${locale}${path}` as it came, ahead of any redirect for a
  * superfluous or capitalised language prefix (`/en/x`, `/KO/x`), so the page reads the whole slug and answers 404.
  */
 function pageLocaleAnswer(request: NextRequest): NextResponse {
@@ -322,8 +322,8 @@ function pageLocaleAnswer(request: NextRequest): NextResponse {
 
 /**
  * The root's answer is the home page in the visitor's language (the cookie the language selector wrote, then
- * Accept-Language). It differs by those two headers, so it says so and stays out of shared caches. next-intl writes the
- * cookie it negotiated for a visitor who sent none; only the selector writes it, so that answer carries no cookie.
+ * Accept-Language). It differs by those two headers, so it says so and stays out of shared caches, and carries no cookie
+ * (only the language selector writes the locale cookie).
  */
 function rootLocaleAnswer(request: NextRequest): NextResponse {
   const response = handleRootLocale(request);

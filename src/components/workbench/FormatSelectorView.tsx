@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from '#intl';
 import { ChevronRight, Search } from 'lucide-react';
 import type { FormatCategory, FormatDefinition } from '@/lib/types';
 import { CATEGORY_ORDER } from '@/lib/registry-stats';

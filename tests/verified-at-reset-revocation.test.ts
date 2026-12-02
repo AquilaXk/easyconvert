@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mail = vi.hoisted(() => ({
   sendMail: vi.fn(async (_message: { from: string; to: string; subject: string; text: string }) => ({ messageId: 'fixture' })),
 }));
-vi.mock('nodemailer', () => ({
+vi.mock('../src/lib/auth/smtp-transport', () => ({
   createTransport: () => ({ sendMail: mail.sendMail, close: vi.fn() }),
 }));
 

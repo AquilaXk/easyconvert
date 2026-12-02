@@ -7,11 +7,6 @@ import { ParquetFormatError } from './parquet-format';
  *   rle-bit-packed-hybrid := <length>? <encoded-data>
  *   bit-packed-run  := <bit-pack-header = (groups << 1) | 1> <groups * bit-width bytes, LSB first>
  *   rle-run         := <rle-header = run-length << 1> <value, ceil(bit-width / 8) bytes little endian>
- *
- * 8-value group word-unrolled bit unpacking adapted from:
- * - `apache/arrow-rs` (`parquet/src/util/bit_pack.rs`, commit `112f01f195e080af7625b6420772240c8a9f9215`,
- *   SHA-256 `a1b5b4f0a60cbd8f44ffbe1e9a5a7b19c973e66d0b7d50fe7a920d506b94e55a`),
- *   Licensed to the Apache Software Foundation (ASF) under the Apache License, Version 2.0.
  */
 
 /** Bit-packed runs hold whole groups of eight values. */

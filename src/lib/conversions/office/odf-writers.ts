@@ -1,5 +1,5 @@
 import { assertSheetsWithinGrid } from '../table-grid';
-import JSZip from 'jszip';
+import { ZipArchive } from '../../archive/zip-archive';
 import { type OfficeWorksheet } from './types';
 import { escapeXmlQuoted } from '../../text/escape';
 
@@ -11,7 +11,7 @@ export async function generateOdsFromData(data: string[][] | OfficeWorksheet[], 
     Array.isArray(data) && data.length > 0 && typeof data[0] === 'object' && 'rows' in data[0] ? (data as OfficeWorksheet[]) : [{ name: baseName, rows: (data as string[][]) || [] }]
   );
 
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet', { compression: 'STORE' });
   zip.file(
     'META-INF/manifest.xml',
@@ -63,7 +63,7 @@ export async function generateOdpFromSlides(
   slides: { number: number; texts: string[] }[],
   title: string
 ): Promise<Buffer> {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
   zip.file(
     'META-INF/manifest.xml',
@@ -108,7 +108,7 @@ export async function generateOdpFromSlides(
  * Generates OpenDocument Text (ODT) Archive
  */
 export async function generateOdtFromText(text: string, title: string): Promise<Buffer> {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
   zip.file(
     'META-INF/manifest.xml',

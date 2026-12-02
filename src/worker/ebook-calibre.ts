@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import JSZip from 'jszip';
+import { ZipArchive, type ZipArchiveLike, type ZipEntryLike } from '../lib/archive/zip-archive';
 import { ARCHIVE_SECURITY_LIMITS } from '../lib/conversions/archive';
 import { InflateBudget, MAX_DOCUMENT_INFLATE_BYTES } from '../lib/conversions/bounded-inflate';
 import { CALIBRE_ONLY_SOURCES, calibreEngineUnavailable } from '../lib/conversions/calibre-ebook-targets';
@@ -502,7 +502,7 @@ function assertEpubOutputSize(size: number): void {
   if (size > MAX_OUTPUT_BYTES) throw new PayloadLimitError(`calibre wrote an output file of ${size} bytes, more than the ${MAX_OUTPUT_BYTES}-byte limit.`);
 }
 
-async function collectEpubOpfSvgPaths(entries: readonly JSZip.JSZipObject[]): Promise<Set<string>> {
+async function collectEpubOpfSvgPaths(entries: readonly ZipEntryLike[]): Promise<Set<string>> {
   const budget = new InflateBudget(MAX_DOCUMENT_INFLATE_BYTES);
   const opfs: Array<{ path: string; xml: string }> = [];
   for (const entry of entries) {
@@ -514,7 +514,7 @@ async function collectEpubOpfSvgPaths(entries: readonly JSZip.JSZipObject[]): Pr
 }
 
 async function* sanitizedEpubEntries(
-  entries: readonly JSZip.JSZipObject[],
+  entries: readonly ZipEntryLike[],
   opfSvgPaths: ReadonlySet<string>
 ): AsyncGenerator<ZipEntryInput> {
   const rewriteBudget = new InflateBudget(MAX_DOCUMENT_INFLATE_BYTES);
@@ -545,9 +545,9 @@ async function sanitizeCalibreEpubOutput(outputPath: string, run: CalibreRun): P
   const rawBuffer = readSandboxOutput(outputPath, assertEpubOutputSize);
   if (!hasEpubSignature(rawBuffer) || rawBuffer.lastIndexOf(ZIP_EOCD_SIGNATURE) < 0) return outputPath;
 
-  let zip: JSZip;
+  let zip: ZipArchiveLike;
   try {
-    zip = await JSZip.loadAsync(rawBuffer);
+    zip = await ZipArchive.loadAsync(rawBuffer);
   } catch {
     throw new InvalidConversionOutputError(run.request.src, run.request.tgt);
   }

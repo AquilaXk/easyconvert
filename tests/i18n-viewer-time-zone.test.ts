@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NextIntlClientProvider, useFormatter } from 'next-intl';
+import { NextIntlClientProvider, useFormatter } from '#intl';
 import ViewerTimeZone, { ViewerTimeZoneProvider, browserTimeZone } from '../src/i18n/ViewerTimeZone';
 
 /**

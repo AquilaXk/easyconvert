@@ -21,8 +21,8 @@ import { parsedSlug } from './helpers/intl';
 
 const ORIGIN = 'http://localhost:3000';
 
-vi.mock('next-intl/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('next-intl/server')>()),
+vi.mock('#intl/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   // The metadata reads its titles from the messages of the locale, as the page's translator would.
   getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: 'slugPages' | 'meta.converter' }) =>

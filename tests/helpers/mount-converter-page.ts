@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider } from '#intl';
 import { expect, vi } from 'vitest';
 import { testMessages, type TestLocale } from './intl-messages';
 import { ANONYMOUS_DAILY_CREDITS } from '../../src/lib/plan-limits';

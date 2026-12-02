@@ -369,3 +369,57 @@ describe('createPortalLink', () => {
     expect(await fake.createPortalLink(subscription)).toEqual({ url: 'https://portal.example/overview' });
   });
 });
+
+describe('Paddle clean-room REST client hardening', () => {
+  it('rejects HTTP 200 non-JSON responses and cross-origin pagination URLs instead of truncating or leaking Bearer tokens', async () => {
+    const { Paddle } = await import('../src/lib/billing/paddle-client');
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn(async () => new Response('<html>gateway page</html>', { status: 200 })) as typeof fetch;
+      const client = new Paddle('pdl_test_secret', { environment: 'https://sandbox-api.paddle.com' });
+      await expect(client.transactions.list({}).next()).rejects.toThrow(/invalid JSON/i);
+
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: [],
+              meta: { pagination: { has_more: true, next: 'https://attacker.example/steal-key' } },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      ) as typeof fetch;
+      await expect(client.transactions.list({}).next()).rejects.toThrow(/different origin/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('strips prototype-polluting keys during webhook camelCase normalization while preserving safe custom_data keys', async () => {
+    const { Webhooks } = await import('../src/lib/billing/paddle-client');
+    const payload = JSON.parse(
+      '{"event_id":"evt_1","event_type":"transaction.completed","occurred_at":"2026-01-01T00:00:00Z","data":{"id":"txn_1","__proto__":{"polluted":true},"constructor":{"bad":1},"custom_data":{"easyconvert_user_id":"u_1","__proto__":{"polluted":true}}}}'
+    );
+    const parsed = Webhooks.fromJson(payload);
+    expect(parsed.data.id).toBe('txn_1');
+    expect(parsed.data.customData).toEqual({ easyconvert_user_id: 'u_1' });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(parsed.data, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed.data, 'constructor')).toBe(false);
+  });
+
+  it('rejects HTTP 200 responses that omit the required data object instead of returning undefined', async () => {
+    const { Paddle } = await import('../src/lib/billing/paddle-client');
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn(
+        async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+      ) as typeof fetch;
+      const client = new Paddle('pdl_test_secret', { environment: 'https://sandbox-api.paddle.com' });
+      await expect(client.customerPortalSessions.create('ctm_1', ['sub_1'])).rejects.toThrow(/missing .* payload/i);
+      await expect(client.subscriptions.update('sub_1', { scheduledChange: null })).rejects.toThrow(/missing .* payload/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

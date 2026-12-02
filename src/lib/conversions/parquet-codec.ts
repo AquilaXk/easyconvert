@@ -3,34 +3,9 @@ import { CompressionCodec, ParquetCodecUnavailableError, ParquetFormatError } fr
 import { compressSnappy, decompressSnappy, decompressSnappySlice } from './parquet-snappy';
 
 /**
- * Page compression for Parquet column chunks (the codec applies to each page body).
+ * Page compression for Parquet column chunks (the codec applies to each page body), including
+ * raw LZ4 block and Hadoop-framed LZ4 decompression per the LZ4 block format specification.
  * ZSTD pages need a runtime that ships zstd in node:zlib (Node 22.15+/23.8+) for both reading and writing.
- *
- * Raw and Hadoop-framed LZ4 block decompression match `lz4/lz4` (`lib/lz4.c`,
- * commit `6b589e8053bd9c524138d78adec78fcaefa35cab`,
- * SHA-256 `6befbbafe8d8f2fe6a8cb2d04572c3adb9a7fd01a00179f9bdf1a598616c6c52`, BSD-2-Clause):
- *
- * LZ4 Library
- * Copyright (c) 2011-2020, Yann Collet
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- * * Redistributions of source code must retain the above copyright notice, this
- *   list of conditions and the following disclaimer.
- * * Redistributions in binary form must reproduce the above copyright notice, this
- *   list of conditions and the following disclaimer in the documentation and/or
- *   other materials provided with the distribution.
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
- * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
- * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
- * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
- * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
- * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
- * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 /** zstd level used when writing (the library default). */

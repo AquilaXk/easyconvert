@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { getTranslations } from 'next-intl/server';
+import { getTranslations } from '#intl/server';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import PageMessages from '@/i18n/PageMessages';
