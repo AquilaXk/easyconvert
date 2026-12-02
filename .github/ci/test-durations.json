@@ -723,6 +723,7 @@
   "tests/media-audio-subtitles-thumbnails.test.ts": 2.4,
   "tests/media-audio-targets.test.ts": 34.4,
   "tests/media-bitmap-subtitles-real-samples.test.ts": 68.3,
+  "tests/media-client-ssrf-ui-audit.test.ts": 0.4,
   "tests/media-container-named-otherwise.test.ts": 5.4,
   "tests/media-conversions.test.ts": 6.5,
   "tests/media-decode-failures-log.test.ts": 0.1,

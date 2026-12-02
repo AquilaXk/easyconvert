@@ -547,6 +547,7 @@ Security
 496. [Use fresh compiled sandbox-launcher bundles, bound transient helper ENOMEM retries, and partition Poppler page concurrency across corpus pool workers](#496-use-fresh-compiled-sandbox-launcher-bundles-bound-transient-helper-enomem-retries-and-partition-poppler-page-concurrency-across-corpus-pool-workers)
 497. [Validate live API responses against OpenAPI 3.1 schemas, gate security guards with AST mutation checks, and test mid-flight chaos faults](#497-validate-live-api-responses-against-openapi-31-schemas-gate-security-guards-with-ast-mutation-checks-and-test-mid-flight-chaos-faults)
 498. [Ship dual CJS and ESM TypeScript SDK entrypoints, align job and webhook rotation helpers across SDKs, and verify live route compatibility](#498-ship-dual-cjs-and-esm-typescript-sdk-entrypoints-align-job-and-webhook-rotation-helpers-across-sdks-and-verify-live-route-compatibility)
+499. [Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants](#499-reject-ipv6-zone-scoped-addresses-and-embedded-url-credentials-on-outbound-fetches-guard-webcodecs-abort-cleanup-and-codify-ui-audit-invariants)
 
 ---
 
@@ -14674,3 +14675,26 @@ Security
   - `sdk/typescript`'s build invokes `esbuild` alongside `tsc`; consumers installing from npm still receive zero runtime dependencies beyond `openapi-fetch`.
 - **Verified by**: `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts` (`EASYCONVERT_SDK_PYTHON_REQUIRED=1`), `tests/sdk-convert-async.test.ts`, `tests/sdk-ergonomic-helpers.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `npm run sdk:check`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: SDK packages are published to npm and PyPI under their final package names (tracked in `TODO.md`).
+
+---
+
+## 499. Reject IPv6 zone-scoped addresses and embedded URL credentials on outbound fetches, guard WebCodecs abort cleanup, and codify UI audit invariants
+
+- **Status**: Implemented (QA request from the test-suite roadmap P1-3), decided 2026-12-02 (extends entries 182 and 495).
+- **Decision**:
+  1. **Zone-scoped IPv6 refusal (`src/lib/conversions/public-address.ts`, `src/lib/security/ssrf.ts`)**: Reject any IPv6 string carrying an RFC 6874/4007 interface zone separator (`%`) fail-closed in `parseIpv6` and `isBlockedIpv6`, even when its address prefix sits inside global unicast (`2000::/3`).
+  2. **Embedded URL credentials refusal (`src/lib/security/safe-fetch.ts`, `src/app/api/fetch-url/route.ts`)**: Refuse URLs carrying `username` or `password` on both initial requests and redirect `Location` hops in `safeFetch` (`OutboundRequestBlockedError`, redacting userinfo via origin+pathname) and `POST /api/fetch-url` (`400 invalid_url`), aligning outbound link import with `validateWebhookUrl` and website capture.
+  3. **WebCodecs abort cleanup (`src/lib/edge/pipelines/webcodecs-pipeline.ts`)**: Check `signal?.aborted` after `file.arrayBuffer()` before starting `processWebCodecsConversion` in the in-process fallback path and before creating a `blob:` object URL in the worker `COMPLETED` handler so aborted media conversions neither run wasted encodes nor leak unrevoked blob URLs.
+  4. **Automated media-client, SSRF, and Web UI audit (`tests/media-client-ssrf-ui-audit.test.ts`)**: Cover scoped IPv6, octal/hex/decimal/short IPv4, CGNAT, IPv4-mapped IPv6, DNS rebinding, embedded credentials, WebCodecs abort/worker termination, `en.json`/`ko.json` key parity, zero Korean 해요체 or UI HTTP-code leaks, hidden file input `tabIndex={-1}`, and primary Tab/Escape override invariants without changing visual UI components.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **Standards checked**: RFC 6874 (IPv6 zone identifiers in URIs), RFC 3986 §3.2.1 (deprecated userinfo credentials in HTTP URIs), WHATWG Fetch specification, and WAI-ARIA Authoring Practices 1.2 for modal/popover focus return.
+  2. **Existing dependency reuse**: Extended existing `public-address.ts`, `ssrf.ts`, `safe-fetch.ts`, `fetch-url/route.ts`, and `webcodecs-pipeline.ts` with zero new dependencies.
+  3. **Custom bounded implementation**: Applied targeted fail-closed guards and added `tests/media-client-ssrf-ui-audit.test.ts`.
+- **Why**:
+  - Previously, `parseIpv6` and `isBlockedIpv6` stripped `%<zone>` before prefix checking, allowing interface-scoped global-prefix addresses such as `2606:4700:4700::1111%lo0`.
+  - `safeFetch` and `POST /api/fetch-url` accepted URLs with embedded `user:pass@` userinfo even though webhook and website-capture routes already refused them.
+  - WebCodecs in-process fallback could still invoke `processWebCodecsConversion` if `AbortSignal` fired while reading the `Blob` buffer.
+- **Trade-offs**:
+  - Callers needing authenticated link imports must send explicit `Authorization` custom headers on `POST /api/fetch-url` rather than `https://user:pass@` URLs (which are stripped on cross-origin redirects).
+- **Verified by**: `tests/media-client-ssrf-ui-audit.test.ts`, `tests/public-address.test.ts`, `tests/safe-fetch-ssrf.test.ts`, `tests/ssrf-safe-lookup.test.ts`, `tests/capture-gate-ssrf.test.ts`, `tests/a11y-axe.test.ts`, `tests/web-font-licenses.test.ts`, `tests/queue-row-a11y.test.ts`, `tests/website-capture-web-ui.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, `npm run lint`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Browser-level media client E2E covers additional WebGPU or OPFS streaming edge paths.

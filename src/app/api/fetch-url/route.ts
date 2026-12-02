@@ -178,6 +178,9 @@ async function fetchFollowingRedirects(
     if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
       return { refusal: refusal(400, 'unsupported_scheme', 'Only HTTP and HTTPS URLs are permitted.') };
     }
+    if (nextUrl.username || nextUrl.password) {
+      return { refusal: refusal(400, 'invalid_url', 'Redirect URLs with embedded credentials are not permitted.') };
+    }
     if (nextUrl.origin !== currentUrl.origin) {
       for (const k of Object.keys(currentHeaders)) {
         delete currentHeaders[k];
@@ -349,6 +352,9 @@ async function importTarget(req: NextRequest): Promise<{ url: URL; headers?: Rec
   }
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     return refusal(400, 'unsupported_scheme', 'Only HTTP and HTTPS URLs are permitted.');
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    return refusal(400, 'invalid_url', 'URLs with embedded credentials are not permitted.');
   }
   const headerValidation = validateCustomHeaders(headers);
   if (headerValidation.refusal) return headerValidation.refusal;

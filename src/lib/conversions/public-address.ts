@@ -66,10 +66,10 @@ function isPublicIpv4(value: number): boolean {
   return !IPV4_REFUSED.some(([block, prefixLength]) => inIpv4Block(value, block, prefixLength));
 }
 
-/** The eight 16-bit groups of an IPv6 address, or null when the text is not one. */
+/** The eight 16-bit groups of an IPv6 address, or null when the text is not one (zone-scoped `%` addresses are refused). */
 function parseIpv6(text: string): number[] | null {
-  const zone = text.indexOf(ZONE_SEPARATOR);
-  const address = zone < 0 ? text : text.slice(0, zone);
+  if (text.includes(ZONE_SEPARATOR)) return null;
+  const address = text;
   if (net.isIP(address) !== 6) return null;
   let head = address;
   let tail: number[] = [];

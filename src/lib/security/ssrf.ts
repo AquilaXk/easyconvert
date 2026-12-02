@@ -82,9 +82,10 @@ export function isBlockedIpv4(ip: string): boolean {
 
 export function isBlockedIpv6(ip: string): boolean {
   const clean = ip.replace(/^\[|\]$/g, '').trim().toLowerCase();
-  const zone = clean.indexOf('%');
-  const unzoned = zone < 0 ? clean : clean.slice(0, zone);
-  if (net.isIP(unzoned) === 6) {
+  if (clean.includes('%')) {
+    return true;
+  }
+  if (net.isIP(clean) === 6) {
     return !isPublicAddress(clean);
   }
   const mappedIpv4 = parseIpv4MappedIpv6(clean);

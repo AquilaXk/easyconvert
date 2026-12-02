@@ -45,6 +45,9 @@ async function assertPublicHttpUrl(url: URL): Promise<void> {
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
     throw new OutboundRequestBlockedError(describeTarget(url), `scheme "${url.protocol}" is not allowed`);
   }
+  if (url.username || url.password) {
+    throw new OutboundRequestBlockedError(describeTarget(url), 'embedded credentials in URL are not allowed');
+  }
   if (!(await validateUrlForSsrf(url))) {
     throw new OutboundRequestBlockedError(
       describeTarget(url),

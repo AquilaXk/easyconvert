@@ -103,12 +103,13 @@ export async function convertWithWebCodecs(
         // If worker instantiation fails (e.g., test environment), fallback to in-process execution
         file
           .arrayBuffer()
-          .then((arrayBuffer) =>
-            processWebCodecsConversion(
+          .then((arrayBuffer) => {
+            if (signal?.aborted) throw abortErrorOf(signal);
+            return processWebCodecsConversion(
               { jobId, sourceFormat, targetFormat, fileBuffer: arrayBuffer, options: workerOptions },
               onProgress
-            )
-          )
+            );
+          })
           .then((res) => {
             if (signal?.aborted) {
               reject(abortErrorOf(signal));
@@ -130,6 +131,10 @@ export async function convertWithWebCodecs(
           if (isSettled) return;
           isSettled = true;
           cleanup();
+          if (signal?.aborted) {
+            reject(abortErrorOf(signal));
+            return;
+          }
           try {
             resolve(toPipelineResult(data.buffer, data.mimeType));
           } catch (err) {
