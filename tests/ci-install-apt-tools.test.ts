@@ -14,8 +14,10 @@ import { skipUnless } from './helpers/strict-skip';
 const ROOT = path.resolve(__dirname, '..');
 const ACTION_DIR = path.join(ROOT, '.github', 'actions', 'ci-setup');
 const SCRIPT = path.join(ACTION_DIR, 'install-apt-tools.sh');
+const VERAPDF_SCRIPT = path.join(ROOT, 'scripts', 'install-verapdf.sh');
 const bash = spawnSync('bash', ['--version'], { encoding: 'utf-8' });
 const available = bash.status === 0;
+const sha256sumAvailable = spawnSync('sha256sum', ['--version'], { encoding: 'utf-8' }).status === 0;
 const temps: string[] = [];
 
 afterAll(() => {
@@ -211,13 +213,16 @@ describe('the committed package list and scripts', () => {
   });
 
   it('installs veraPDF from a pinned HTTPS archive with bounded timeouts, byte limits, and pre-unpack digest verification', () => {
-    const install = readFileSync(path.join(ROOT, 'scripts', 'install-verapdf.sh'), 'utf-8');
+    const install = readFileSync(VERAPDF_SCRIPT, 'utf-8');
     expect(install).toMatch(/^VERAPDF_VERSION="\d+\.\d+\.\d+"$/m);
     expect(install).toMatch(/^VERAPDF_SHA256="[0-9a-f]{64}"$/m);
+    expect(install).toMatch(/^FETCH_BUDGET_SECONDS=180$/m);
+    expect(install).toMatch(/^ATTEMPT_MAX_TIME_SECONDS=60$/m);
     expect(install).toContain("--proto '=https' --proto-redir '=https' --tlsv1.2");
     expect(install).toContain('--max-filesize "$MAX_DOWNLOAD_BYTES"');
     expect(install).toContain('--connect-timeout ');
     expect(install).toContain('--max-time ');
+    expect(install).toContain('--speed-limit ');
     expect(install).toContain('--speed-time ');
     const check = install.indexOf('sha256sum --check --strict');
     expect(check).toBeGreaterThan(-1);
@@ -270,5 +275,160 @@ describe('the committed package list and scripts', () => {
     expect(task.indexOf('sha256sum -c -')).toBeGreaterThan(-1);
     expect(task.indexOf('sha256sum -c -')).toBeLessThan(task.indexOf('tar -xJf "$archive"'));
     expect(task).toContain('ebook-convert --version');
+  });
+});
+
+type VerapdfCurlMode = 'retry-then-ok' | 'status-63' | 'oversized-stream' | 'exact-ceiling' | 'all-fail' | 'bad-digest';
+
+const VERAPDF_CURL_STUB = `#!/usr/bin/env bash
+echo "curl $*" >> "$STUB_LOG"
+n=0
+[ -f "$STUB_COUNT" ] && n="$(cat "$STUB_COUNT")"
+n=$((n + 1))
+echo "$n" > "$STUB_COUNT"
+case "$STUB_MODE" in
+  retry-then-ok)
+    if [ "$n" -eq 1 ]; then
+      printf 'partial-corrupt-bytes'
+      echo "curl: (28) Operation timed out" >&2
+      exit 28
+    fi
+    printf 'clean-archive'
+    exit 0 ;;
+  status-63)
+    echo "curl: (63) Maximum file size exceeded" >&2
+    exit 63 ;;
+  oversized-stream)
+    head -c 67108865 /dev/zero
+    exit 0 ;;
+  exact-ceiling)
+    head -c 67108864 /dev/zero
+    exit 0 ;;
+  all-fail)
+    echo "curl: (28) Operation timed out" >&2
+    exit 28 ;;
+  bad-digest)
+    printf 'tampered-archive'
+    exit 0 ;;
+esac
+exit 1
+`;
+
+const VERAPDF_SHA256_STUB = `#!/usr/bin/env bash
+echo "sha256sum $*" >> "$STUB_LOG"
+line="$(cat)"
+file="\${line#*  }"
+size="$(wc -c < "$file" | tr -d ' ')"
+echo "sha256sum-bytes=$size" >> "$STUB_LOG"
+if [ "$size" -lt 64 ]; then
+  printf 'sha256sum-payload=%s\\n' "$(cat "$file")" >> "$STUB_LOG"
+fi
+exit 0
+`;
+
+function runVerapdfScript(options: { mode: VerapdfCurlMode; realSha256?: boolean }): {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  calls: string[];
+} {
+  const work = mkdtempSync(path.join(tmpdir(), 'ci-verapdf-'));
+  temps.push(work);
+  const bin = path.join(work, 'bin');
+  const installDir = path.join(work, 'install');
+  mkdirSync(bin);
+  mkdirSync(installDir);
+  const stubs: Record<string, string> = {
+    curl: VERAPDF_CURL_STUB,
+    sleep: '#!/usr/bin/env bash\necho "sleep $*" >> "$STUB_LOG"\nexit 0\n',
+    unzip: '#!/usr/bin/env bash\necho "unzip $*" >> "$STUB_LOG"\nexit 0\n',
+    java: '#!/usr/bin/env bash\necho "java $*" >> "$STUB_LOG"\nexit 0\n',
+    ln: '#!/usr/bin/env bash\necho "ln $*" >> "$STUB_LOG"\nexit 0\n',
+    verapdf: '#!/usr/bin/env bash\necho "verapdf $*" >> "$STUB_LOG"\necho "veraPDF 1.30.4"\nexit 0\n',
+  };
+  if (!options.realSha256) stubs.sha256sum = VERAPDF_SHA256_STUB;
+  for (const [name, content] of Object.entries(stubs)) {
+    const file = path.join(bin, name);
+    writeFileSync(file, content);
+    chmodSync(file, 0o755);
+  }
+  const log = path.join(work, 'calls.log');
+  writeFileSync(log, '');
+  const result = spawnSync('bash', [VERAPDF_SCRIPT, installDir], {
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      STUB_LOG: log,
+      STUB_COUNT: path.join(work, 'count'),
+      STUB_MODE: options.mode,
+    },
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    calls: readFileSync(log, 'utf-8').split('\n').filter(Boolean),
+  };
+}
+
+describe('scripts/install-verapdf.sh', () => {
+  it.skipIf(skipUnless('bash', available))('retries after a transient timeout, discards partial bytes, and passes required TLS and timeout flags', () => {
+    const outcome = runVerapdfScript({ mode: 'retry-then-ok' });
+    expect(outcome.status, outcome.stderr).toBe(0);
+    const curlCalls = outcome.calls.filter((line) => line.startsWith('curl '));
+    expect(curlCalls).toHaveLength(2);
+    for (const call of curlCalls) {
+      expect(call).toContain('--proto =https --proto-redir =https --tlsv1.2');
+      expect(call).toContain('--max-filesize 67108864');
+      expect(call).toContain('--connect-timeout 15 --max-time 60 --speed-limit 10240 --speed-time 15');
+    }
+    expect(outcome.calls.filter((line) => line.startsWith('sleep '))).toEqual(['sleep 5']);
+    expect(outcome.calls).toContain('sha256sum --check --strict -');
+    expect(outcome.calls).toContain('sha256sum-payload=clean-archive');
+    expect(outcome.calls.some((line) => line.startsWith('unzip -q '))).toBe(true);
+    expect(outcome.calls.some((line) => line.startsWith('java -jar '))).toBe(true);
+    expect(outcome.calls).toContain('verapdf --version');
+  });
+
+  it.skipIf(skipUnless('bash', available))('fails closed immediately on curl status 63 without retrying or unpacking', () => {
+    const outcome = runVerapdfScript({ mode: 'status-63' });
+    expect(outcome.status).toBe(1);
+    expect(outcome.stderr).toContain('curl status 63');
+    expect(outcome.calls.filter((line) => line.startsWith('curl '))).toHaveLength(1);
+    expect(outcome.calls.filter((line) => line.startsWith('sleep '))).toEqual([]);
+    expect(outcome.calls.some((line) => line.startsWith('sha256sum') || line.startsWith('unzip'))).toBe(false);
+  });
+
+  it.skipIf(skipUnless('bash', available))('fails closed immediately when a stream exceeds the 64 MiB ceiling by one byte', () => {
+    const outcome = runVerapdfScript({ mode: 'oversized-stream' });
+    expect(outcome.status).toBe(1);
+    expect(outcome.stderr).toContain('larger than 67108864 bytes');
+    expect(outcome.calls.filter((line) => line.startsWith('curl '))).toHaveLength(1);
+    expect(outcome.calls.filter((line) => line.startsWith('sleep '))).toEqual([]);
+    expect(outcome.calls.some((line) => line.startsWith('sha256sum') || line.startsWith('unzip'))).toBe(false);
+  });
+
+  it.skipIf(skipUnless('bash', available))('accepts a stream at the exact 64 MiB ceiling and hands it to digest verification', () => {
+    const outcome = runVerapdfScript({ mode: 'exact-ceiling' });
+    expect(outcome.status, outcome.stderr).toBe(0);
+    expect(outcome.calls).toContain('sha256sum-bytes=67108864');
+  });
+
+  it.skipIf(skipUnless('bash', available))('stops after four failed attempts and never runs unpack or install', () => {
+    const outcome = runVerapdfScript({ mode: 'all-fail' });
+    expect(outcome.status).toBe(1);
+    expect(outcome.stderr).toContain('failed to download');
+    expect(outcome.stderr).toContain('after 4 attempts (status 28)');
+    expect(outcome.calls.filter((line) => line.startsWith('curl '))).toHaveLength(4);
+    expect(outcome.calls.filter((line) => line.startsWith('sleep '))).toEqual(['sleep 5', 'sleep 5', 'sleep 5']);
+    expect(outcome.calls.some((line) => line.startsWith('sha256sum') || line.startsWith('unzip'))).toBe(false);
+  });
+
+  it.skipIf(skipUnless('bash and sha256sum', available && sha256sumAvailable))('fails closed on a SHA-256 mismatch before unzip or java runs', () => {
+    const outcome = runVerapdfScript({ mode: 'bad-digest', realSha256: true });
+    expect(outcome.status).not.toBe(0);
+    expect(outcome.calls.filter((line) => line.startsWith('curl '))).toHaveLength(1);
+    expect(outcome.calls.some((line) => line.startsWith('unzip') || line.startsWith('java'))).toBe(false);
   });
 });

@@ -8,22 +8,37 @@ set -euo pipefail
 VERAPDF_VERSION="1.30.4"
 VERAPDF_URL="https://software.verapdf.org/rel/1.30/verapdf-greenfield-${VERAPDF_VERSION}-installer.zip"
 VERAPDF_SHA256="04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23"
-# The release archive is about 33 MB. curl refuses a download announced as larger, and the read stops one byte past the bound.
+# The release archive is about 33 MB. curl refuses a larger announced download, and head stops one byte past the limit.
 MAX_DOWNLOAD_BYTES=$((64 * 1024 * 1024))
+# Keep the fetch loop within 180 s so verification, unpack, and installation finish inside the 240 s CI setup budget.
+FETCH_BUDGET_SECONDS=180
+ATTEMPT_MAX_TIME_SECONDS=60
+RETRY_BACKOFF_SECONDS=5
 INSTALL_DIR="${1:-/opt/verapdf}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 
-# Bound each attempt so a stalled mirror connection retries inside the 240 s CI setup budget instead of hanging silently.
+# Retry stalled or slow downloads inside the fetch budget instead of hanging silently.
 fetch_verapdf() {
-  local attempt status
+  local attempt status fetch_start remaining attempt_max
+  fetch_start=$SECONDS
+  status=1
   for attempt in 1 2 3 4; do
+    remaining=$((FETCH_BUDGET_SECONDS - (SECONDS - fetch_start)))
+    if [ "$remaining" -le 0 ]; then
+      echo "install-verapdf.sh: fetch budget of ${FETCH_BUDGET_SECONDS}s exhausted before attempt $attempt" >&2
+      return 1
+    fi
+    attempt_max=$ATTEMPT_MAX_TIME_SECONDS
+    if [ "$remaining" -lt "$attempt_max" ]; then
+      attempt_max=$remaining
+    fi
     status=0
     rm -f "$work/verapdf.zip"
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --max-filesize "$MAX_DOWNLOAD_BYTES" \
-      --connect-timeout 15 --max-time 45 --speed-limit 10240 --speed-time 15 \
+      --connect-timeout 15 --max-time "$attempt_max" --speed-limit 10240 --speed-time 15 \
       --fail --silent --show-error --location \
       -o - "$VERAPDF_URL" | head -c "$((MAX_DOWNLOAD_BYTES + 1))" > "$work/verapdf.zip" || status=$?
     if [ "$(wc -c < "$work/verapdf.zip")" -gt "$MAX_DOWNLOAD_BYTES" ]; then
@@ -38,7 +53,12 @@ fetch_verapdf() {
       return 1
     fi
     if [ "$attempt" -lt 4 ]; then
-      sleep 5
+      remaining=$((FETCH_BUDGET_SECONDS - (SECONDS - fetch_start)))
+      if [ "$remaining" -le "$RETRY_BACKOFF_SECONDS" ]; then
+        echo "install-verapdf.sh: fetch budget of ${FETCH_BUDGET_SECONDS}s exhausted after attempt $attempt (status $status)" >&2
+        return 1
+      fi
+      sleep "$RETRY_BACKOFF_SECONDS"
     fi
   done
   echo "install-verapdf.sh: failed to download $VERAPDF_URL after 4 attempts (status $status)" >&2
