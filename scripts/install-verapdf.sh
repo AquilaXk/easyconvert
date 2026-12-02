@@ -5,9 +5,9 @@
 # Usage: install-verapdf.sh [install-dir]   (default /opt/verapdf; needs a Java 11+ runtime on PATH)
 set -euo pipefail
 
-VERAPDF_VERSION="1.30.2"
+VERAPDF_VERSION="1.30.4"
 VERAPDF_URL="https://software.verapdf.org/rel/1.30/verapdf-greenfield-${VERAPDF_VERSION}-installer.zip"
-VERAPDF_SHA256="6cc6341cb1af644044054b81f00a6590a7918abb18f762243de115258bcad838"
+VERAPDF_SHA256="04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23"
 INSTALL_DIR="${1:-/opt/verapdf}"
 
 work="$(mktemp -d)"
@@ -36,5 +36,7 @@ cat > "$work/auto.xml" <<XML
 XML
 
 java -jar "$work/verapdf-greenfield-${VERAPDF_VERSION}/verapdf-izpack-installer-${VERAPDF_VERSION}.jar" "$work/auto.xml"
+# Remove unused GUI fat JAR, GUI wrapper, and IzPack uninstaller (the CLI wrapper uses bin/cli-*.jar only).
+rm -rf "${INSTALL_DIR:?}/bin"/gui-*.jar "${INSTALL_DIR:?}/verapdf-gui" "${INSTALL_DIR:?}/Uninstaller" "${INSTALL_DIR:?}/.installationinformation"
 ln -sf "${INSTALL_DIR}/verapdf" /usr/local/bin/verapdf
 verapdf --version

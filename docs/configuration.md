@@ -53,7 +53,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `APP_URL`: Public origin of this application, used to build the URLs of local-driver uploads. Required in production when STORAGE_DRIVER is `local`.
 - `APP_ORIGIN`: Canonical origin used for OAuth redirects and the same-origin check of the API; takes precedence over NEXT_PUBLIC_APP_URL.
 - `METRICS_PORT`: Port of the metrics listener (GET /metrics), which every process opens beside its own service. `0` turns the listener off. It is not the web application's port and must not be published or proxied (docs/slo.md).
-- `METRICS_HOST`: Address the metrics listener binds to. The default is the loopback address; the container stack sets `0.0.0.0` so that a scraper on the internal compose network can reach it.
+- `METRICS_HOST`: Address the metrics listener binds to. Defaults to `127.0.0.1` so the listener is unreachable from any bridge when monitoring is disabled. Setting `backend` on Linux binds strictly to the non-default-route internal container interface (used by `--profile monitoring`), failing closed to `127.0.0.1` when no separate internal interface exists.
 - `NEXT_PUBLIC_APP_URL`: Public origin exposed to the browser; used when APP_ORIGIN is not set.
 
 ### Client address trust and sandbox

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { defaultMetricsPort } from '../src/lib/metrics/server';
+import { defaultMetricsPort, resolveMetricsBindHost } from '../src/lib/metrics/server';
 
 /**
  * The metrics are for the operator, not the public (docs/slo.md). Their listener is a port of its own in each container, so this
@@ -61,9 +61,32 @@ describe('the production compose file', () => {
     for (const name of Object.keys(compose.services).filter((service) => service.startsWith('worker'))) expect(compose.services[name].ports).toBeUndefined();
   });
 
-  it('opens the listener on every address of the container, so that a scraper on the stack networks reaches it', () => {
-    expect(compose['x-app-environment'].METRICS_HOST).toBe('0.0.0.0');
+  it('defaults the listener to loopback and allows opting into backend-only binding when monitoring is enabled', () => {
+    expect(compose['x-app-environment'].METRICS_HOST).toBe('${EASYCONVERT_METRICS_HOST:-127.0.0.1}');
     expect(compose['x-app-environment'].METRICS_PORT).toBeUndefined();
+  });
+
+  it('resolves METRICS_HOST=backend strictly to the non-default-route internal interface on Linux and fails closed to loopback otherwise', () => {
+    const routeTable = [
+      'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT',
+      'eth1\t00000000\t01F01EAC\t0003\t0\t0\t0\t00000000\t0\t0\t0',
+      'eth0\t000015AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0',
+    ].join('\n');
+    const multiHomed = {
+      lo: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4' as const, mac: '00:00:00:00:00:00', internal: true, cidr: '127.0.0.1/8' }],
+      eth0: [{ address: '172.21.0.5', netmask: '255.255.0.0', family: 'IPv4' as const, mac: '02:42:ac:15:00:05', internal: false, cidr: '172.21.0.5/16' }],
+      eth1: [{ address: '172.30.240.5', netmask: '255.255.255.0', family: 'IPv4' as const, mac: '02:42:ac:1e:f0:05', internal: false, cidr: '172.30.240.5/24' }],
+    };
+    expect(resolveMetricsBindHost('backend', { platform: 'linux', routeTable, interfaces: multiHomed })).toBe('172.21.0.5');
+    expect(resolveMetricsBindHost('backend', { platform: 'darwin', routeTable, interfaces: multiHomed })).toBe('127.0.0.1');
+    expect(
+      resolveMetricsBindHost('backend', {
+        platform: 'linux',
+        routeTable,
+        interfaces: { lo: multiHomed.lo, eth1: multiHomed.eth1 },
+      })
+    ).toBe('127.0.0.1');
+    expect(resolveMetricsBindHost('127.0.0.1', { platform: 'linux', routeTable, interfaces: multiHomed })).toBe('127.0.0.1');
   });
 });
 

@@ -80,19 +80,30 @@ x-worker: &worker
 services:
   # 1. Distributed Queue Broker
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: easyconvert-redis
     restart: unless-stopped
+    init: true
+    read_only: true
+    user: "999:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
     ports:
       - "127.0.0.1:6379:6379"
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700
     deploy:
       resources:
         limits:
           cpus: '0.5'
           memory: 512M
+          pids: 64
 
   # 2. EasyConvert OCI Backend Worker Daemon (all queues: the local default)
   worker:

@@ -91,8 +91,17 @@ const base = loadYaml(BASE_PATH);
 const prod = loadYaml(PROD_PATH);
 
 describe('docker-compose.yml worker hardening', () => {
-  it('defines the default worker plus the split and gpu workers', () => {
+  it('defines the default worker plus the split and gpu workers, and hardens dev redis as non-root read-only', () => {
     expect(Object.keys(base.services).sort()).toEqual(['redis', ...WORKER_SERVICES].sort());
+    const redis = base.services.redis as ComposeService & { image?: string; user?: string; init?: boolean };
+    expect(redis.image).toMatch(/^redis:7\.4-alpine@sha256:[0-9a-f]{64}$/);
+    expect(redis.read_only).toBe(true);
+    expect(redis.init).toBe(true);
+    expect(redis.user).toBe('999:1000');
+    expect(redis.cap_drop).toEqual(['ALL']);
+    expect(redis.security_opt).toEqual(['no-new-privileges:true']);
+    expect(redis.pids_limit).toBe(64);
+    expect(redis.deploy?.resources?.limits?.pids).toBe(64);
   });
 
   it.each(WORKER_SERVICES)('%s mounts every tmpfs with noexec, nosuid and nodev', (name) => {

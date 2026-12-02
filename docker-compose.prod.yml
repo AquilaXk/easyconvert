@@ -122,10 +122,10 @@ x-app-environment: &app-environment
   WORKER_HEARTBEAT_FILE: /home/easyconvert/worker-heartbeat.json
   # Bounds the glibc heap of the image library's threads; see docker-compose.yml.
   MALLOC_ARENA_MAX: "2"
-  # The metrics listener of each process (docs/slo.md): port 9464 in the web container, 9465 in a worker. It listens on all addresses
-  # of the container, so that a scraper on the stack's own networks can reach it; neither port is published below and the nginx site
-  # does not route to them, so nothing outside the host can.
-  METRICS_HOST: "0.0.0.0"
+  # The metrics listener of each process (docs/slo.md): port 9464 in the web container, 9465 in a worker. Defaults to 127.0.0.1
+  # when monitoring is disabled so metrics are unreachable from any bridge. When `--profile monitoring` is enabled, deploy.sh sets
+  # EASYCONVERT_METRICS_HOST=backend so each container binds strictly to its internal `backend` interface IP (never `egress`).
+  METRICS_HOST: ${EASYCONVERT_METRICS_HOST:-127.0.0.1}
 
 x-worker: &worker
   <<: *app
@@ -152,7 +152,7 @@ x-worker: &worker
 
 services:
   redis:
-    image: redis:7.4-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: easyconvert-redis
     profiles:
       - redis
@@ -258,7 +258,8 @@ services:
       PADDLE_PRICE_ID_SUBSCRIPTION_10000:
       # The host reverse proxy is the only hop that can reach the published port; it overwrites X-Forwarded-For with the client
       # address that the CDN in front of the origin reported (deploy/oci/nginx-easyconvert.conf), docs/client-ip-trust.md.
-      TRUSTED_PROXIES: ${EASYCONVERT_TRUSTED_PROXIES:-127.0.0.1/32,172.16.0.0/12}
+      # Trust only loopback and the exact `egress` bridge gateway /32 so no container on any bridge can forge X-Forwarded-For.
+      TRUSTED_PROXIES: ${EASYCONVERT_TRUSTED_PROXIES:-127.0.0.1/32,172.30.240.1/32}
     volumes:
       - type: bind
         source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
@@ -403,7 +404,7 @@ services:
   # sits on the internal `backend` network only, scraping web:9464 and every worker container on 9465, while Alertmanager delivers
   # paging alerts over `egress` using `/tmp/webhook_url` (mode 0600 on tmpfs so the webhook URL never appears in argv).
   prometheus:
-    image: prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: easyconvert-prometheus
     profiles:
       - monitoring
@@ -454,7 +455,7 @@ services:
       retries: 5
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: easyconvert-alertmanager
     profiles:
       - monitoring
@@ -484,7 +485,10 @@ services:
         umask 077;
         test -n "$$ALERTMANAGER_WEBHOOK_URL" || { echo "ALERTMANAGER_WEBHOOK_URL is empty: refusing to start Alertmanager without a webhook receiver" >&2; exit 1; };
         printf '%s' "$$ALERTMANAGER_WEBHOOK_URL" > /tmp/webhook_url;
-        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address=""
+        egress_dev="$$(ip route show default | awk '{print $$5; exit}')";
+        backend_ip="$$(ip -o -4 addr show scope global | awk -v eg="$$egress_dev" '$$2 != eg { sub(/\/.*/, "", $$4); print $$4; exit }')";
+        test -n "$$backend_ip" || { echo "Could not resolve internal backend IP for Alertmanager" >&2; exit 1; };
+        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address="" --web.listen-address="127.0.0.1:9093" --web.listen-address="$${backend_ip}:9093"
     environment:
       ALERTMANAGER_WEBHOOK_URL:
     volumes:
@@ -507,8 +511,17 @@ networks:
   # Redis and the application containers. No route out: Redis cannot be reached from the host or the internet.
   backend:
     internal: true
-  # Outbound access for the web (sign-in with Google) and the worker (URL imports).
-  egress: {}
+  # Outbound access for the web (sign-in with Google), workers (URL imports), and alertmanager (webhook delivery).
+  # Disabling inter-container communication on this bridge blocks direct container-to-container traffic over egress,
+  # and pinning the gateway IP lets TRUSTED_PROXIES trust only loopback and the single host nginx gateway /32.
+  egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: ${EASYCONVERT_EGRESS_SUBNET:-172.30.240.0/24}
+          gateway: ${EASYCONVERT_EGRESS_GATEWAY:-172.30.240.1}
 
 volumes:
   redis-data:

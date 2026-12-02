@@ -544,9 +544,59 @@ prune_releases() {
   done
 }
 
+# Copies deploy.sh, env-allowlist.txt, and nginx-easyconvert.conf to $HOME_DIR/bin with root:root 0755/0644 when running
+# as root (preventing easyconvert-deploy from modifying the sudoers-permitted script). When running unprivileged, preserves
+# an existing root-owned read-only copy instead of failing.
+install_bin_scripts() {
+  local bin_dir="$HOME_DIR/bin" src dst mode
+  if [ "$(id -u)" -eq 0 ]; then
+    install -d -o root -g root -m 0755 "$bin_dir"
+    for spec in "deploy.sh:0755" "env-allowlist.txt:0644" "nginx-easyconvert.conf:0644"; do
+      src="$SCRIPT_DIR/${spec%%:*}"
+      dst="$bin_dir/${spec%%:*}"
+      mode="${spec##*:}"
+      if [ "$src" -ef "$dst" ]; then
+        chown root:root "$dst"
+        chmod "$mode" "$dst"
+      else
+        install -o root -g root -m "$mode" "$src" "$dst"
+      fi
+    done
+    return 0
+  fi
+  if [ -e "$bin_dir/deploy.sh" ] && [ ! -w "$bin_dir/deploy.sh" ]; then
+    log "keeping root-owned $bin_dir/deploy.sh unchanged"
+    return 0
+  fi
+  install -d -m 0755 "$bin_dir"
+  for spec in "deploy.sh:0755" "env-allowlist.txt:0644" "nginx-easyconvert.conf:0644"; do
+    src="$SCRIPT_DIR/${spec%%:*}"
+    dst="$bin_dir/${spec%%:*}"
+    mode="${spec##*:}"
+    [ "$src" -ef "$dst" ] || install -m "$mode" "$src" "$dst"
+  done
+}
+
+# When invoked via sudo, refuse to run if $HOME_DIR/bin or $HOME_DIR/bin/deploy.sh is writable by a non-root user.
+verify_sudo_bin_ownership() {
+  [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] || return 0
+  local target owner perm
+  for target in "$HOME_DIR/bin" "$HOME_DIR/bin/deploy.sh"; do
+    [ -e "$target" ] || continue
+    owner="$(stat -c '%u:%g' "$target" 2>/dev/null || stat -f '%u:%g' "$target")"
+    perm="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target")"
+    [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
+    case "$perm" in
+      755|750|700|555|550|500) ;;
+      *) die "$target must not be group/world writable (found mode $perm)" ;;
+    esac
+  done
+}
+
 deploy() {
   local ref="${1:-}" source_dir="${SOURCE_DIR:?SOURCE_DIR (the checkout)}" raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}"
   local release worker web previous budget_env origin
+  verify_sudo_bin_ownership
   [[ "$ref" =~ $IMAGE_REF_PATTERN ]] || die "the image ref must be main or sha-<40 hex characters>"
   [[ "${ANONYMOUS_DAILY_LIMIT:-}" =~ ^[0-9]*$ ]] || die "ANONYMOUS_DAILY_LIMIT must be digits only (or empty for the default), as it is written into the env file"
   guard "$raw_env"
@@ -581,6 +631,9 @@ deploy() {
       grep -q "^$key=" "$raw_env" || printf '%s\n' "$line" >> "$release/.env"
     done <<< "$budget_env"
     cat "$release/images.env" >> "$release/.env"
+    if [ -n "$(env_value "$raw_env" ALERTMANAGER_WEBHOOK_URL)" ] && ! grep -q '^EASYCONVERT_METRICS_HOST=' "$raw_env"; then
+      printf 'EASYCONVERT_METRICS_HOST=backend\n' >> "$release/.env"
+    fi
     printf 'ANONYMOUS_DAILY_LIMIT=%s\n' "${ANONYMOUS_DAILY_LIMIT:-}" >> "$release/.env"
   )
   chmod 600 "$release/.env"
@@ -607,8 +660,7 @@ deploy() {
     PENDING_RELEASE=""
     [ -z "$previous" ] || ln -sfn "$previous" "$HOME_DIR/previous"
     ln -sfn "$release" "$HOME_DIR/current"
-    mkdir -p "$HOME_DIR/bin"
-    cp "$SCRIPT_DIR/deploy.sh" "$SCRIPT_DIR/env-allowlist.txt" "$SCRIPT_DIR/nginx-easyconvert.conf" "$HOME_DIR/bin/"
+    install_bin_scripts
     trap - INT TERM
     prune_releases
     prune_images

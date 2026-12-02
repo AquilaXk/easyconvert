@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import { loadConfig } from '../config';
 import { instruments } from './instruments';
 
@@ -13,6 +15,61 @@ const WEB_DEFAULT_PORT = 9464;
 const WORKER_DEFAULT_PORT = 9465;
 export const METRICS_PATH = '/metrics';
 export const DEFAULT_METRICS_HOST = '127.0.0.1';
+export const BACKEND_METRICS_HOST = 'backend';
+const DEFAULT_ROUTE_HEX = '00000000';
+
+/**
+ * Resolves the bind address for the metrics listener. When `METRICS_HOST=backend` on Linux, binds strictly to the
+ * IPv4 address of the internal (non-default-route) container interface so metrics are never exposed on the egress
+ * bridge. Fails closed to `127.0.0.1` when no separate internal interface is present.
+ */
+export function resolveMetricsBindHost(
+  configuredHost: string,
+  options?: {
+    platform?: NodeJS.Platform;
+    routeTable?: string;
+    interfaces?: NodeJS.Dict<os.NetworkInterfaceInfo[]>;
+  }
+): string {
+  const host = configuredHost.trim();
+  if (host.toLowerCase() !== BACKEND_METRICS_HOST) {
+    return host || DEFAULT_METRICS_HOST;
+  }
+  const platform = options?.platform ?? process.platform;
+  if (platform !== 'linux') {
+    return DEFAULT_METRICS_HOST;
+  }
+  let routeTable = options?.routeTable;
+  if (routeTable === undefined) {
+    try {
+      routeTable = fs.readFileSync('/proc/net/route', 'utf8');
+    } catch {
+      return DEFAULT_METRICS_HOST;
+    }
+  }
+  const defaultRouteIfaces = new Set<string>();
+  for (const line of routeTable.split('\n').slice(1)) {
+    const cols = line.trim().split(/\s+/);
+    if (cols.length >= 2 && cols[1] === DEFAULT_ROUTE_HEX) {
+      defaultRouteIfaces.add(cols[0]);
+    }
+  }
+  if (defaultRouteIfaces.size === 0) {
+    return DEFAULT_METRICS_HOST;
+  }
+  const ifaces = options?.interfaces ?? os.networkInterfaces();
+  const candidates: Array<{ name: string; address: string }> = [];
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!entries || defaultRouteIfaces.has(name)) continue;
+    for (const entry of entries) {
+      if (entry.family === 'IPv4' && !entry.internal) {
+        candidates.push({ name, address: entry.address });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.name.localeCompare(b.name));
+  return candidates[0]?.address ?? DEFAULT_METRICS_HOST;
+}
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
 const HTTP_METHOD_NOT_ALLOWED = 405;
@@ -114,5 +171,6 @@ export async function startMetricsFromConfig(role: MetricsRole, beforeScrape?: (
   const port = config.METRICS_PORT ?? defaultMetricsPort(role);
   if (port === 0) return undefined;
   holder[STARTED_KEY] = true;
-  return startMetricsServer({ port, host: config.METRICS_HOST ?? DEFAULT_METRICS_HOST, beforeScrape });
+  const host = resolveMetricsBindHost(config.METRICS_HOST ?? DEFAULT_METRICS_HOST);
+  return startMetricsServer({ port, host, beforeScrape });
 }

@@ -4,7 +4,7 @@
 # Base of every stage: Node.js 24 (active LTS) on Debian 13 (trixie). The exact release tag and the digest of its
 # multi-architecture index are pinned together, so a rebuild cannot pick up a different base. Bump both together to take
 # a newer Node.js 24 release or a rebuilt base (docs/policy-decisions.md, "Base image and Node.js LTS").
-ARG NODE_IMAGE=node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf232863b07d3b02fe55ae0
+ARG NODE_IMAGE=node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 
 # ==============================================================================
 # Stage 1: Dependency & Application Builder
@@ -402,6 +402,7 @@ RUN sed -i 's/Components: main/Components: main contrib non-free/g' /etc/apt/sou
     && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' > /etc/apt/sources.list.d/debian-backports.sources \
     && printf 'Package: src:libreoffice\nPin: release n=trixie-backports\nPin-Priority: 990\n' > /etc/apt/preferences.d/libreoffice-backports \
     && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && EXTRA_PKGS="" \
     && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
         EXTRA_PKGS="intel-media-va-driver"; \
@@ -850,6 +851,11 @@ RUN mkdir -p /licenses/pdfjs-dist-wasm && cp /app/node_modules/pdfjs-dist/wasm/L
 # The versions this image was built with (every Debian package, and the Node.js runtime), kept next to the notices.
 RUN { dpkg-query -W -f='${binary:Package} ${Version}\n' | sort; printf 'nodejs %s\n' "$(node --version)"; cat /usr/share/doc/ffmpeg/tool-version.txt; cat /usr/share/doc/djvulibre/tool-version.txt; } > /licenses/tool-versions.txt
 RUN chmod -R a+rX /licenses
+
+# Remove global package managers (npm, corepack, yarn) and their transitive JS packages unused at runtime.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # The caches of the font directories, written last: a cache records the modification time of its directory to the nanosecond, the layers of an
 # image keep whole seconds, and fontconfig refuses the cache of a directory whose time differs for every process but root, so each office

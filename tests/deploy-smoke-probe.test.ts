@@ -33,8 +33,8 @@ import { skipUnless } from './helpers/strict-skip';
  * the request carries none. The trust list is the one docker-compose.prod.yml gives the web service.
  */
 
-const PROD_TRUSTED_PROXIES = '127.0.0.1/32,172.16.0.0/12';
-const BRIDGE_GATEWAY = '172.18.0.1';
+const PROD_TRUSTED_PROXIES = '127.0.0.1/32,172.30.240.1/32';
+const BRIDGE_GATEWAY = '172.30.240.1';
 const PUBLIC_CLIENT = '203.0.113.7';
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;

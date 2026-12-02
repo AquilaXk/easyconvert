@@ -727,7 +727,7 @@ const SCHEMA_ENTRIES = [
     name: 'METRICS_HOST',
     area: 'network',
     description:
-      'Address the metrics listener binds to. The default is the loopback address; the container stack sets `0.0.0.0` so that a scraper on the internal compose network can reach it.',
+      'Address the metrics listener binds to. Defaults to `127.0.0.1` so the listener is unreachable from any bridge when monitoring is disabled. Setting `backend` on Linux binds strictly to the non-default-route internal container interface (used by `--profile monitoring`), failing closed to `127.0.0.1` when no separate internal interface exists.',
     kind: { type: 'string', maxLength: 255 },
     default: '127.0.0.1',
     requiredInProduction: false,
