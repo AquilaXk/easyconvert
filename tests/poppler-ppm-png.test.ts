@@ -12,7 +12,9 @@ import { PdfStructureError } from '../src/lib/conversions/pdf-document';
 import {
   exceedsPpmPageLimit,
   PAGE_RENDER_MAX_PROCESSES,
+  PDF_PAGE_CONCURRENCY_ENV,
   pageRenderProcesses,
+  pdfPageConcurrencyLimit,
   parsePpmHeader,
   PPM_PAGE_MAX_BYTES,
   DIRECT_RENDER_BATCH_PAGES,
@@ -340,6 +342,24 @@ describe('how many pages are drawn at once', () => {
   it('is the cores this process may use, at most eight, never fewer than one', () => {
     expect([0, 1, 2, 3, 4, 8, 64].map((cores) => pageRenderProcesses(cores))).toEqual([1, 1, 2, 3, 4, 8, 8]);
     expect(PAGE_RENDER_MAX_PROCESSES).toBe(8);
+  });
+
+  it('caps page-render lanes with valid EASYCONVERT_PDF_PAGE_CONCURRENCY and ignores malformed values', () => {
+    expect(PDF_PAGE_CONCURRENCY_ENV).toBe('EASYCONVERT_PDF_PAGE_CONCURRENCY');
+    expect(pdfPageConcurrencyLimit(undefined)).toBeUndefined();
+    expect(pdfPageConcurrencyLimit('')).toBeUndefined();
+    expect(pdfPageConcurrencyLimit('0')).toBeUndefined();
+    expect(pdfPageConcurrencyLimit('-2')).toBeUndefined();
+    expect(pdfPageConcurrencyLimit('2.5')).toBeUndefined();
+    expect(pdfPageConcurrencyLimit('1')).toBe(1);
+    expect(pdfPageConcurrencyLimit('64')).toBe(PAGE_RENDER_MAX_PROCESSES);
+    expect(pageRenderProcesses(8, 1)).toBe(1);
+    expect(pageRenderProcesses(4, 2)).toBe(2);
+    expect(pageRenderProcesses(2, 6)).toBe(2);
+    expect(pageRenderProcesses(4, Number.NaN)).toBe(4);
+    expect(pageRenderProcesses(4, Number.POSITIVE_INFINITY)).toBe(4);
+    expect(pageRenderProcesses(4, 0)).toBe(1);
+    expect(pageRenderProcesses(4, -3)).toBe(1);
   });
 });
 

@@ -18,7 +18,8 @@ import { SandboxedProcessError } from '../src/lib/security/process-sandbox';
 import { evaluate, knownRefusal, mergeShards, pairStats, readKnownFailures, readKnownRefusals, renderMarkdown, REPORT_SCHEMA, type JobRecord, type ShardReport } from '../bench/realworld/report';
 import { ocrPageCount } from '../bench/realworld/ocr-path';
 import { outputProblem, PAGE_TARGETS } from '../bench/realworld/output-check';
-import { ANSWER_GRACE_MS, answerWindowMs, childOcrOnnxThreads, childOcrPageBudgetMs, childOcrPageConcurrency, descendantPids, JobPool, MAX_JOB_DEADLINE_MS, NIGHTLY_WORKERS, poolChildEnv, scaledDeadlineMs, TOLERATED_HUNG_JOBS } from '../bench/realworld/pool';
+import { ANSWER_GRACE_MS, answerWindowMs, childOcrOnnxThreads, childOcrPageBudgetMs, childOcrPageConcurrency, childPdfPageConcurrency, descendantPids, JobPool, MAX_JOB_DEADLINE_MS, NIGHTLY_WORKERS, poolChildEnv, scaledDeadlineMs, TOLERATED_HUNG_JOBS } from '../bench/realworld/pool';
+import { PDF_PAGE_CONCURRENCY_ENV } from '../src/worker/poppler-ppm';
 import { ONNX_MAX_HELPER_THREADS, ONNX_OCR_THREADS_ENV } from '../src/lib/conversions/ocr-onnx-helper';
 import { OCR_PAGE_CONCURRENCY_ENV } from '../src/lib/conversions/ocr-page-batch';
 import { OCR_PAGE_BUDGET_MS } from '../src/lib/conversions/ocr-work-budget';
@@ -711,24 +712,26 @@ describe('healthy worker recycling', () => {
     }
   }, POOL_TEST_TIMEOUT_MS);
 
-  it('ignores empty or non-positive OCR env overrides in poolChildEnv instead of forwarding invalid values', () => {
+  it('ignores empty or non-positive OCR and PDF concurrency env overrides in poolChildEnv instead of forwarding invalid values', () => {
     const fallback = poolChildEnv({
       workers: 3,
       deadlineMs: JOB_DEADLINE_MS,
       heapMb: HEAP_MB,
-      env: { NODE_ENV: 'test', [ONNX_OCR_THREADS_ENV]: '', [OCR_PAGE_CONCURRENCY_ENV]: 'invalid' },
+      env: { NODE_ENV: 'test', [ONNX_OCR_THREADS_ENV]: '', [OCR_PAGE_CONCURRENCY_ENV]: 'invalid', [PDF_PAGE_CONCURRENCY_ENV]: '0' },
     });
     expect(fallback[ONNX_OCR_THREADS_ENV]).toBe(String(childOcrOnnxThreads(3)));
     expect(fallback[OCR_PAGE_CONCURRENCY_ENV]).toBe(String(childOcrPageConcurrency(3)));
+    expect(fallback[PDF_PAGE_CONCURRENCY_ENV]).toBe(String(childPdfPageConcurrency(3)));
 
     const explicit = poolChildEnv({
       workers: 3,
       deadlineMs: JOB_DEADLINE_MS,
       heapMb: HEAP_MB,
-      env: { NODE_ENV: 'test', [ONNX_OCR_THREADS_ENV]: '2', [OCR_PAGE_CONCURRENCY_ENV]: '3' },
+      env: { NODE_ENV: 'test', [ONNX_OCR_THREADS_ENV]: '2', [OCR_PAGE_CONCURRENCY_ENV]: '3', [PDF_PAGE_CONCURRENCY_ENV]: '2' },
     });
     expect(explicit[ONNX_OCR_THREADS_ENV]).toBe('2');
     expect(explicit[OCR_PAGE_CONCURRENCY_ENV]).toBe('3');
+    expect(explicit[PDF_PAGE_CONCURRENCY_ENV]).toBe('2');
   });
 
   it('recovers when an idle child dies externally instead of crashing runAll on ERR_IPC_CHANNEL_CLOSED', async () => {
