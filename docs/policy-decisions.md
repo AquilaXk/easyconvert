@@ -539,6 +539,7 @@ Security
 488. [Offload remaining Poppler, OCR, media, image, archive, CAD, and probe subprocesses through `sandbox-launcher` with direct-fork `ENOMEM` retry and worker startup pinning](#488-offload-remaining-poppler-ocr-media-image-archive-cad-and-probe-subprocesses-through-sandbox-launcher-with-direct-fork-enomem-retry-and-worker-startup-pinning)
 489. [Carry PDF radial shadings, tiling patterns, drop shadows, running header/footer shapes, Word per-page backgrounds, and photo-column table guards into PPTX and DOCX](#489-carry-pdf-radial-shadings-tiling-patterns-drop-shadows-running-headerfooter-shapes-word-per-page-backgrounds-and-photo-column-table-guards-into-pptx-and-docx)
 490. [Apply target extension to unchanged alias image downloads and keep alias pair pages canonical](#490-apply-target-extension-to-unchanged-alias-image-downloads-and-keep-alias-pair-pages-canonical)
+491. [Track cookie-free daily browser and conversion activity with salted Redis HyperLogLog and extend count-accounts](#491-track-cookie-free-daily-browser-and-conversion-activity-with-salted-redis-hyperloglog-and-extend-count-accounts)
 
 ---
 
@@ -14497,3 +14498,37 @@ Security
   - `/jpeg-to-jpg` still does not preselect `jpg` on upload because `jpeg` and `jpg` map to one canonical format page.
 - **Verified by**: `tests/image-compression.test.ts` (`resolveCompletedDownloadFilename` and `answerOfCompression` checks for `.jpeg`, `.jfif`, `PHOTO.JPG`, compound archives, and adversarial inputs), `tests/live-test-defects.test.ts` (`QueueItemRow` `<a download>` and mixed-batch `buildUniqueArchiveName` checks), `tests/realpage-compress-edge-og.test.ts`, `tests/redesign-verification.test.ts`, `tests/i18n-routing.test.ts`, `tests/format-aliases.test.ts`, and `tests/queue-row-a11y.test.ts`.
 - **Revisit when**: A target format requires a distinct container header from its alias source, or `/jpeg-to-jpg` needs a preselected target distinct from `/jpeg-converter`.
+
+---
+
+## 491. Track cookie-free daily browser and conversion activity with salted Redis HyperLogLog and extend count-accounts
+
+- **Status**: Implemented, decided 2026-12-02 (extends entries 15, 179, 180, and 384); nothing is deployed.
+- **Decision**:
+  1. **Cookie-free daily activity tracking (`src/lib/metrics/daily-activity.ts`)**: Store daily unique visitor sketches (`PFADD`/`PFCOUNT`) and succeeded server conversion counts (`INCR`) in Redis with a 90-day TTL under hash-tagged `{dau}` keys. Generate one random 256-bit ephemeral salt per UTC day with `SET NX EX` expiring four hours after the UTC day ends (at most 28 hours total). Hash every visitor or account identifier with HMAC-SHA256 using that day's salt before writing to HyperLogLog so expired salts leave sketches anonymous and non-reversible.
+  2. **Browser DAU on `GET /api/auth/me` (`src/app/api/auth/me/route.ts`, `src/lib/security/own-page.ts`)**: Record browser DAU (`all`, `signedIn`, `anonymous`) asynchronously without blocking or failing the response, and without altering auth or session behavior. Share `isFromOwnPage` with `src/app/api/client-errors/route.ts` so only same-origin browser requests (`Sec-Fetch-Site: same-origin` or matching `Origin` and `Host`) count, and reject bots, headless browsers, and CLI HTTP clients (`HeadlessChrome`, `curl`, `node`, crawlers) via `isLikelyBrowserUserAgent`. Skip unattributed anonymous visitors when `resolveAuthClientIp` yields null or refuses forwarding headers.
+  3. **Server conversion DAU and count in `RedisKeyStore` (`src/lib/api-keys/redis-key-store.ts`)**: Record server conversion DAU (`all`, `signedIn`, `anonymous`) and conversion count asynchronously when `commitQuota` or `settleQuota` succeeds with positive billed units (`safeUnits > 0` or positive `extra`). Use today's UTC day (`dayWindow`) rather than the reservation window key so paid subscription reservations (`b<ms>`, `m<YYYY-MM>`) land on UTC day keys. Leave client-side WebAssembly conversions uncounted and leave `src/lib/security/page-csp.ts` unchanged.
+  4. **Operator breakdown in `scripts/count-accounts.ts` and `docs/deploy-oci.md`**: Keep all existing `AccountCounts` fields and text lines intact. Add `--days <1-90>` (default 7) to print chronological UTC-day sign-ups (from `user.createdAt`), browser DAU, server conversion DAU, and conversion counts with zero emails, user IDs, names, or IP addresses.
+- **OSS & reference hierarchy (3-tier check)**:
+  1. **OSS repositories surveyed**:
+
+     | Candidate | Stars | Licence | Role | Verdict |
+     | --- | --- | --- | --- | --- |
+     | `redis/ioredis` (`luin/ioredis`) | ~15.4k | MIT | Redis client already in `package.json` | **reused** (`PFADD`, `PFCOUNT`, `SET NX EX`, `INCR`, `EXPIRE`, `pipeline`) |
+     | `umami-software/umami` (`dbb8d606fb`, `src/lib/crypto.ts`) | ~40.5k | MIT | Cookie-free rotating-salt visitor hash model | rejected as sidecar (needs PostgreSQL) and uses deterministic `APP_SECRET`-derived salts |
+     | `plausible/analytics` (`7e18293681`, `lib/plausible/session/salts.ex`) | ~30.0k | AGPL-3.0 | Clean-room daily ephemeral salt rotation reference | **behaviour-only**; zero code copied |
+     | `dubinc/dub.link` (`6b463b4bdd`) | ~25.3k | Non-permissive | External analytics ingestion pipeline | rejected to avoid external paid/separate pipeline dependencies |
+     | `matomo-org/matomo` (`6.x-dev`) | ~22.1k | GPL-3.0 | PHP/MySQL web analytics suite | rejected for stack mismatch and copyleft licence |
+     | `arp242/goatcounter` (`c031008a8d`) | ~6.2k | EUPL-1.2 | Lightweight cookieless analytics daemon | rejected for separate server/SQLite stack and copyleft licence |
+
+  2. **Existing dependency reuse**: Reused `ioredis`, `redis:7.4-alpine`, `dayWindow`, `isAnonymousUserId`, `resolveAuthClientIp`, `parseOperatorCliArgs`, and the `isFromOwnPage` logic from `src/app/api/client-errors/route.ts`. Added zero npm dependencies and zero containers.
+  3. **Custom bounded implementation**: Implemented `daily-activity.ts` with bounded `MAX_REPORT_DAYS = 90`, bounded `MAX_USER_AGENT_CHARS = 2048`, and non-blocking best-effort Redis writes.
+- **Why**:
+  - Operators need daily member sign-up trends and daily active user counts split between anonymous and signed-in visitors without adding third-party scripts, CSP relaxations, cookie banners, or PII logs.
+  - Recording browser DAU on `GET /api/auth/me` captures real interactive page loads across existing frontend clients with zero extra client requests, while `commitQuota` and `settleQuota` form the single choke-point covering every succeeded server conversion route, queued job, and graph run.
+- **Trade-offs**:
+  - HyperLogLog introduces ~0.81% standard error at large cardinalities and independent daily salts prevent multi-day unique WAU/MAU unions across days.
+  - Client-side WebAssembly conversions without a server call are excluded rather than adding browser ping endpoints.
+  - Unattributed anonymous requests without a client IP and zero-unit graph settlements are excluded from anonymous DAU and conversion counts.
+- **Verified by**: `tests/daily-activity.test.ts`, `tests/daily-activity-redis.test.ts` (real Redis `PFADD`/`PFCOUNT`/`SET NX EX` TTL and end-to-end `/api/auth/me` and `/api/convert`), `tests/count-accounts.test.ts`, `tests/client-errors-route.test.ts`, `tests/quota-accounting-redis.test.ts`, `tests/quota-fail-closed-redis.test.ts`, `tests/auth-and-api-keys.test.ts`, `tests/auth-store-fail-closed.test.ts`, `tests/redis-suites-registered.test.ts`, `tests/ci-test-shards.test.ts`, `tests/container-ci-job.test.ts`, `npm run lint`, `npx tsc --noEmit`, `npm run build`, `npm run build:worker`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: Multi-day unique visitor counts (WAU/MAU) or client-side WebAssembly conversion counts become required, or when Redis memory budgets require shorter retention than 90 days.

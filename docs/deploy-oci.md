@@ -259,10 +259,11 @@ Suspending an account revokes existing JWT sessions (`sessionVersion` increment)
 
 ### Counting accounts
 
-Prints counts only, never an address, id or name: all accounts, by sign-in method (email, google, other), address confirmed and not confirmed (a Google account counts as confirmed, an email account without the field as not confirmed), made in the last 7 and 30 days, by plan as stored, being purged (`purgingAt` set) and suspended. It reads the user records a page of 1,000 at a time with one MGET per page and writes nothing, so it can run at any time.
+Prints counts only, never an address, id, IP, or name: all accounts, by sign-in method (email, google, other), address confirmed and not confirmed (a Google account counts as confirmed, an email account without the field as not confirmed), made in the last 7 and 30 days, by plan as stored, being purged (`purgingAt` set), suspended, and a daily UTC breakdown (last 7 days by default; up to 90 days) of sign-ups, browser DAU, server conversion DAU (all, signed-in, anonymous), and succeeded conversions from Redis HyperLogLog sketches. It reads the user records a page of 1,000 at a time with one MGET per page and writes nothing, so it can run at any time.
 
-1. Lines of text: `docker compose -p easyconvert exec worker node dist/count-accounts.js`.
-2. One JSON object for a script: add `--json`.
+1. Lines of text (last 7 days): `docker compose -p easyconvert exec worker node dist/count-accounts.js`.
+2. Custom window (`1` to `90` days): add `--days 30`.
+3. One JSON object for a script: add `--json`.
 
 ### Cancelling a stuck job or a user's queued work
 

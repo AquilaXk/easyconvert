@@ -299,6 +299,8 @@
   "tests/customer-storage-jobs.test.ts": 4.7,
   "tests/customer-storage-nodes.test.ts": 5.4,
   "tests/customer-storage-validation.test.ts": 0,
+  "tests/daily-activity-redis.test.ts": 0.2,
+  "tests/daily-activity.test.ts": 0.3,
   "tests/dashboard-fetch-once.test.ts": 4.1,
   "tests/dashboard-fresh-data.test.ts": 0.5,
   "tests/dashboard-route-codes.test.ts": 0.1,

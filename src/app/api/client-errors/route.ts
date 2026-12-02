@@ -5,6 +5,7 @@ import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { consumeClientErrorRateLimit, resolveAuthClientIp } from '@/lib/auth/login-rate-limiter';
 import { CLIENT_ERROR_MAX_BODY_BYTES, CLIENT_ERROR_PATH } from '@/lib/client-errors/report';
 import { sanitiseClientError } from '@/lib/client-errors/sanitise';
+import { isFromOwnPage } from '@/lib/security/own-page';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,24 +20,6 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
  * The crash report of a page of this site (entry 384 of docs/policy-decisions.md): the route answers 204 with no body and writes one
  * server log line of what the sanitiser keeps. The report is never echoed, in an answer or in the line, beyond those fields.
  */
-
-/**
- * Whether the browser says the request is from a page of this site. A browser that sends Fetch Metadata names it (`same-origin`);
- * an older one sends an `Origin` of this host on a POST. A request that says neither is not from a page. The edge middleware has
- * already compared the origin with the configured one (src/middleware.ts); this check does not rely on it.
- */
-function isFromOwnPage(req: NextRequest): boolean {
-  const site = req.headers.get('sec-fetch-site');
-  if (site) return site === 'same-origin';
-  const origin = req.headers.get('origin');
-  const host = req.headers.get('host');
-  if (!origin || !host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
 
 /** The body as text, or null once more than the cap arrived; a body that declares no length is counted as it arrives. */
 async function readCapped(req: NextRequest): Promise<string | null> {

@@ -63,6 +63,7 @@ import {
   type Settlement,
 } from './reservation-ledger';
 import type { PromoGrant, PromoGrantOutcome, PromoVoidOutcome } from './promo-grants';
+import { recordConversionFromReservation } from '../metrics/daily-activity';
 
 const MAX_ACTIVE_KEY_SYNC_ATTEMPTS = 16;
 
@@ -538,7 +539,14 @@ export class RedisKeyStore extends KeyStore {
     const committed = await this.endReservation('commit', reservationId, (ledger) => ledger.commit(reservationId, charge));
     if (committed?.success === false) console.warn(`[RedisKeyStore] Commit found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, committed);
-    return committed?.success === true;
+    const succeeded = committed?.success === true;
+    if (succeeded) {
+      void recordConversionFromReservation(reservationId, {
+        client: this.redisClient,
+        keyPrefix: this.keyPrefix,
+      }).catch(() => {});
+    }
+    return succeeded;
   }
 
   /** Logs the credits a conversion owed on top of its reservation that the account no longer had: the work is done, so the shortfall is only recorded. */
@@ -562,6 +570,13 @@ export class RedisKeyStore extends KeyStore {
     const settled = await this.endReservation('settle', reservationId, (ledger) => ledger.settle(reservationId, safeUnits, charge));
     if (settled?.success === false) console.warn(`[RedisKeyStore] Settle found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, settled);
+    const extraUnits = Math.max(0, Number.isFinite(charge?.extra) ? Math.floor(charge?.extra ?? 0) : 0);
+    if (settled?.success === true && (safeUnits > 0 || extraUnits > 0)) {
+      void recordConversionFromReservation(reservationId, {
+        client: this.redisClient,
+        keyPrefix: this.keyPrefix,
+      }).catch(() => {});
+    }
     return settled ? { success: settled.success, difference: settled.difference } : { success: false, difference: 0 };
   }
 
