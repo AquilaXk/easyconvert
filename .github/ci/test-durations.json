@@ -248,6 +248,7 @@
   "tests/client-ip-resolver.test.ts": 0.1,
   "tests/client-ip-unattributed-mode.test.ts": 3.5,
   "tests/clip-cut-real-samples.test.ts": 40,
+  "tests/cmyk-to-srgb.test.ts": 0.1,
   "tests/color-quantizer-hilbert.test.ts": 1.9,
   "tests/colour-tags.test.ts": 0.5,
   "tests/comic-cb7-cbt.test.ts": 0.4,
