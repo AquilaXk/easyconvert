@@ -1,16 +1,17 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { convertImage } from '../src/lib/conversions/image';
-import { CJPEGLI_PATH_ENV, type JpegliEncoderFaultError } from '../src/lib/conversions/jpegli-cli';
+import { encodeJpegliFromPipeline } from '../src/lib/conversions/image-jpegli-pipeline';
+import { CJPEGLI_PATH_ENV, pnmHeaderOf, type JpegliEncoderFaultError } from '../src/lib/conversions/jpegli-cli';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { interface16 } from './helpers/graphic-parity';
 import { skipWithoutTools } from './helpers/strict-skip';
 
 /**
- * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 306 of docs/policy-decisions.md). The oracles are
+ * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 514 of docs/policy-decisions.md). The oracles are
  * sharp's reader for the shape of the file (size, components, metadata) and the library encoder's own file of the same conversion: the program
  * is the only thing that differs between a run with it and a run without it, so every metadata block and the pixel size must agree between the
  * two. The program writes a colour photograph decoded from a PNG at quality 90 and above and nothing else.
@@ -167,5 +168,33 @@ describe.skipIf(toolsMissing)('a photograph written through the jpegli program',
     process.env[CJPEGLI_PATH_ENV] = failing;
     const error = (await convertImage(await photoPng(), 'jpg', { quality: 92 }, 'photo.png', 'png').catch((e: unknown) => e)) as JpegliEncoderFaultError;
     expect(error).toMatchObject({ name: 'JpegliEncoderFaultError', message: 'Cannot encode the image as .jpg (the JPEG encoder failed on the picture)' });
+  });
+});
+
+describe('the samples handed to the program', () => {
+  const HELP = 'Usage: cjpegli INPUT OUTPUT --quality --chroma_subsampling --progressive_level --quiet';
+  const FAKE_JPEG_PRINTF = '\\377\\330\\377\\333\\000\\004\\253\\315\\377\\332\\000\\002\\000\\377\\331';
+
+  /** A stand-in program that answers its help and keeps the standard input of an encode in `record`. */
+  function recorder(record: string): string {
+    const program = path.join(workDir, `records-${path.basename(record)}`);
+    writeFileSync(program, `#!/bin/sh\ncase "$1" in -v) printf '%s\\n' '${HELP}'; exit 0;; esac\ncat > '${record}'\nprintf '${FAKE_JPEG_PRINTF}'\n`);
+    chmodSync(program, SCRIPT_MODE);
+    return program;
+  }
+
+  it('are the held samples of the decode-once route when the pipeline writes them unchanged, the very stream the pipeline\'s own raw output gives', async () => {
+    const { data, info } = await sharp(await photoPng()).raw().toBuffer({ resolveWithObject: true });
+    const raster = { samples: data, width: info.width, height: info.height, channels: info.channels };
+    const pipeline = () => sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } });
+    const held = path.join(workDir, 'held-stdin');
+    const piped = path.join(workDir, 'piped-stdin');
+    process.env[CJPEGLI_PATH_ENV] = recorder(held);
+    await encodeJpegliFromPipeline(pipeline(), 92, raster);
+    process.env[CJPEGLI_PATH_ENV] = recorder(piped);
+    await encodeJpegliFromPipeline(pipeline(), 92, null);
+    const expected = Buffer.concat([pnmHeaderOf(WIDTH, HEIGHT, 3), data]);
+    expect(readFileSync(held).equals(expected)).toBe(true);
+    expect(readFileSync(piped).equals(expected)).toBe(true);
   });
 });

@@ -6,15 +6,15 @@ import {
   CJPEGLI_CANDIDATES,
   CJPEGLI_MAX_PIXELS,
   CJPEGLI_PATH_ENV,
+  cjpegliArguments,
+  encodeJpegli,
+  findCjpegli,
+  isSupportedHelp,
   JPEG_MAX_SIDE_PX,
   JpegliEncoderFailedError,
   JpegliEncoderFaultError,
-  cjpegliArguments,
-  findCjpegli,
-  isSupportedHelp,
   jpegliFits,
   pnmHeaderOf,
-  startJpegli,
   withMetadataSegments,
 } from '../src/lib/conversions/jpegli-cli';
 import { ConversionFailedError, SERVER_FAULT_STATUS } from '../src/lib/types';
@@ -133,9 +133,7 @@ describe('a run of the program', () => {
   it('returns the JPEG the program writes after reading the whole picture', async () => {
     const record = path.join(workDir, 'stdin-record');
     const program = script('echoes', `head -c 15 > '${record}'\n${jpegAnswer}`);
-    const run = startJpegli(program, colour);
-    run.send(samples);
-    const jpeg = await run.result;
+    const jpeg = await encodeJpegli(program, colour, samples);
     expect(jpeg.toString('hex')).toBe(FAKE_JPEG_HEX);
     expect(readFileSync(record).toString('latin1')).toBe('P6\n2 2\n255\n\u0007\u0007\u0007\u0007');
   });
@@ -143,58 +141,48 @@ describe('a run of the program', () => {
   it('is told the arguments of its settings', async () => {
     const record = path.join(workDir, 'args-record');
     const program = script('records-args', `printf '%s ' "$@" > '${record}'\ncat > /dev/null\n${jpegAnswer}`);
-    const run = startJpegli(program, { ...colour, quality: 55, progressive: 0 });
-    run.send(samples);
-    await run.result;
+    await encodeJpegli(program, { ...colour, quality: 55, progressive: 0 }, samples);
     expect(readFileSync(record, 'utf-8').trim()).toBe('- - --quiet -q 55 -p 0 --chroma_subsampling 420');
   });
 
   it('reports a program that exits with a failure as a conversion error that is a fault of the program, not a retry with the library', async () => {
     const program = script('fails', `cat > /dev/null\necho 'boom' >&2\nexit 3`);
-    const run = startJpegli(program, colour);
-    run.send(samples);
-    const error = (await run.result.catch((e: unknown) => e)) as JpegliEncoderFaultError;
+    const error = (await encodeJpegli(program, colour, samples).catch((e: unknown) => e)) as JpegliEncoderFaultError;
     expect(error).toMatchObject({ name: 'JpegliEncoderFaultError', status: SERVER_FAULT_STATUS, message: 'Cannot encode the image as .jpg (the JPEG encoder failed on the picture)' });
   });
 
   it('reports a program that refuses the picture as a failed conversion of that picture', async () => {
     const program = script('refuses', `cat > /dev/null\necho 'Failed to decode input image' >&2\nexit 1`);
-    const run = startJpegli(program, colour);
-    run.send(samples);
-    const error = (await run.result.catch((e: unknown) => e)) as JpegliEncoderFailedError;
+    const error = (await encodeJpegli(program, colour, samples).catch((e: unknown) => e)) as JpegliEncoderFailedError;
     expect(error).toMatchObject({ name: 'JpegliEncoderFailedError', message: 'Cannot encode the image as .jpg (the JPEG encoder failed on the picture)' });
     expect(error).not.toHaveProperty('status', SERVER_FAULT_STATUS);
   });
 
   it('does not take output that is not a JPEG file', async () => {
     const program = script('writes-text', `cat > /dev/null\necho not-a-jpeg`);
-    const run = startJpegli(program, colour);
-    run.send(samples);
-    await expect(run.result).rejects.toThrow(/produced no JPEG file/);
+    await expect(encodeJpegli(program, colour, samples)).rejects.toThrow(/produced no JPEG file/);
   });
 
-  it('is stopped by cancel while it waits for its picture, and leaves no process', async () => {
+  it('is stopped by its signal while it runs, and leaves no process', async () => {
     const pidFile = path.join(workDir, 'waiting-pid');
-    const program = script('waits', `echo $$ > '${pidFile}'\ncat > /dev/null\n${jpegAnswer}`);
-    const run = startJpegli(program, colour);
+    const program = script('waits', `echo $$ > '${pidFile}'\nsleep 60\n${jpegAnswer}`);
+    const stop = new AbortController();
+    const run = encodeJpegli(program, { ...colour, signal: stop.signal }, samples);
+    const rejected = expect(run).rejects.toBeDefined();
     const started = Date.now() + 10_000;
     while (!existsSync(pidFile) && Date.now() < started) await new Promise((resolve) => setTimeout(resolve, 10));
     const pid = Number(readFileSync(pidFile, 'utf-8'));
-    await run.cancel();
-    await expect(run.result).rejects.toBeDefined();
+    stop.abort();
+    await rejected;
     const deadline = Date.now() + 5000;
     while (isProcessRunning(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
     expect(isProcessRunning(pid)).toBe(false);
   });
 
-  it('refuses samples that are not the picture it was started for', async () => {
+  it('refuses samples that are not the picture the settings describe', async () => {
     const program = script('never-fed', `cat > /dev/null\n${jpegAnswer}`);
-    const grey = startJpegli(program, { ...colour, grey: true });
-    grey.send(samples);
-    await expect(grey.result).rejects.toThrow(/do not match the picture/);
-    const short = startJpegli(program, colour);
-    short.send({ ...samples, pixels: Buffer.alloc(3) });
-    await expect(short.result).rejects.toThrow(/do not match the picture/);
+    await expect(encodeJpegli(program, { ...colour, grey: true }, samples)).rejects.toThrow(/do not match the picture/);
+    await expect(encodeJpegli(program, colour, { ...samples, pixels: Buffer.alloc(3) })).rejects.toThrow(/do not match the picture/);
   });
 });
 

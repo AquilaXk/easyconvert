@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
 import {
   executeSandboxedBinary,
   rethrowSandboxUnavailable,
@@ -9,6 +8,7 @@ import {
   SandboxedProcessError,
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { ConversionFailedError, EngineUnavailableError, PayloadLimitError, SERVER_FAULT_STATUS } from '../types';
 import type { ChromaSubsampling } from './image-encoder-defaults';
 
@@ -37,10 +37,7 @@ export const CJPEGLI_CANDIDATES: readonly string[] = ['/usr/local/bin/cjpegli-pi
 export const CJPEGLI_MEMORY_LIMIT_MB = 3072;
 /** Address space (`RLIMIT_AS`, Linux) one run may map; it bounds runaway mappings, the resident-memory poller is the memory limit. */
 export const CJPEGLI_ADDRESS_SPACE_MB = 6144;
-/**
- * A run that has not finished in this time is stuck, not slow. The clock starts when the program starts, which is before the picture is
- * decoded (the program waits for its samples while the image library works), so the bound covers a slow decode of a large picture too.
- */
+/** A run that has not finished in this time is stuck, not slow. */
 export const CJPEGLI_TIMEOUT_MS = 300_000;
 /** Pictures with more pixels than this are encoded by the image library: the encoder holds the float planes and the coefficients of the whole picture. */
 export const CJPEGLI_MAX_PIXELS = 64 * 1024 * 1024;
@@ -73,9 +70,9 @@ export interface JpegliSettings {
   chroma: ChromaSubsampling;
   /** 0 writes a sequential scan with optimised Huffman tables, 1 and 2 progressive scans (2 is the encoder's default). */
   progressive: JpegliProgressiveLevel;
-  /** The picture has one channel (a grey source): the program is told no chroma subsampling, and `JpegliRun.send` takes one-channel samples. */
+  /** The picture has one channel (a grey source): the program is told no chroma subsampling, and `encodeJpegli` takes one-channel samples. */
   grey: boolean;
-  /** Aborting kills the encoder's process group, as `JpegliRun.cancel` does. */
+  /** Aborting kills the encoder's process group. */
   signal?: AbortSignal;
 }
 
@@ -239,71 +236,39 @@ function looksLikeJpeg(data: Buffer): boolean {
   return data.length > 4 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff && data[data.length - 2] === 0xff && data[data.length - 1] === 0xd9;
 }
 
-/** An encode that has started: the samples go in with `send`, the JPEG comes out of `result`, and `cancel` stops the program. */
-export interface JpegliRun {
-  /** Hands the samples to the program; once only. Samples that are not those the run was started for reject `result`. */
-  send: (samples: JpegliSamples) => void;
-  /** The JPEG file without EXIF, XMP, JFIF or profile segments, or the error of the run. */
-  result: Promise<Buffer>;
-  /** Kills the program's process group and settles once `result` has; a run already finished is left as it is. */
-  cancel: () => Promise<void>;
-}
-
 /**
- * Starts the encoder at `cjpegli`, which then waits for its samples on the standard input; the caller decodes the picture meanwhile. The
- * run must end in `send` or in `cancel`: a program that is neither fed nor cancelled is killed by the time limit.
+ * The JPEG of `samples` written by the program at `cjpegli`: the picture goes in on the standard input as one binary PNM stream and the
+ * file comes out through a spool file of this process, so no byte of either crosses a pipe. The program is started from the launcher
+ * helper, whose fork costs the same whatever this process holds, which is 1.4 to 4.5 ms less than a start from a worker of 270 to 370 MB
+ * for a 0.3 to 2.8 MP photograph (entry 514). The file has no EXIF, XMP, JFIF or profile segment.
  */
-export function startJpegli(cjpegli: string, settings: JpegliSettings): JpegliRun {
+export async function encodeJpegli(cjpegli: string, settings: JpegliSettings, samples: JpegliSamples): Promise<Buffer> {
   const args = cjpegliArguments(settings);
-  const stop = new AbortController();
-  const signal = settings.signal ? AbortSignal.any([settings.signal, stop.signal]) : stop.signal;
-  const input = new PassThrough();
-  const channelsExpected = settings.grey ? 1 : 3;
-  const result = executeSandboxedBinary(cjpegli, args, {
-    timeoutMs: CJPEGLI_TIMEOUT_MS,
-    maxBuffer: CJPEGLI_MAX_OUTPUT_BYTES,
-    maxFileSize: CJPEGLI_MAX_OUTPUT_BYTES,
-    memoryLimitMb: CJPEGLI_MEMORY_LIMIT_MB,
-    rlimits: { asBytes: CJPEGLI_ADDRESS_SPACE_MB * BYTES_PER_MB },
-    networkIsolated: true,
-    spoolStdout: true,
-    stdin: input,
-    signal,
-  }).then(
-    (run) => {
-      if (!looksLikeJpeg(run.stdout)) throw new ConversionFailedError('Cannot encode the image as .jpg (the JPEG encoder produced no JPEG file)');
-      return run.stdout;
-    },
-    (err: unknown) => {
-      throw describeFailure(err, CJPEGLI_TIMEOUT_MS);
-    }
-  );
-  // A caller that cancels never looks at the result: the rejection is theirs to read or to ignore.
-  const ended = result.then(
-    () => undefined,
-    () => undefined
-  );
-  let sent = false;
-  return {
-    send: (samples) => {
-      if (sent) return;
-      sent = true;
-      const { pixels, width, height, channels } = samples;
-      if (channels !== channelsExpected || pixels.length !== width * height * channels || !jpegliFits(width, height)) {
-        input.destroy();
-        stop.abort(new ConversionFailedError('Cannot encode the image as .jpg (the samples do not match the picture the encoder was started for)'));
-        return;
-      }
-      input.write(pnmHeaderOf(width, height, channels as 1 | 3));
-      input.end(pixels);
-    },
-    result,
-    cancel: () => {
-      input.destroy();
-      stop.abort();
-      return ended;
-    },
-  };
+  const { pixels, width, height, channels } = samples;
+  if (channels !== (settings.grey ? 1 : 3) || pixels.length !== width * height * channels || !jpegliFits(width, height)) {
+    throw new ConversionFailedError('Cannot encode the image as .jpg (the samples do not match the picture the encoder was started for)');
+  }
+  const header = pnmHeaderOf(width, height, channels as 1 | 3);
+  const picture = Buffer.allocUnsafe(header.length + pixels.length);
+  header.copy(picture);
+  pixels.copy(picture, header.length);
+  try {
+    const run = await launchSandboxedBinary(cjpegli, args, {
+      timeoutMs: CJPEGLI_TIMEOUT_MS,
+      maxBuffer: CJPEGLI_MAX_OUTPUT_BYTES,
+      maxFileSize: CJPEGLI_MAX_OUTPUT_BYTES,
+      memoryLimitMb: CJPEGLI_MEMORY_LIMIT_MB,
+      rlimits: { asBytes: CJPEGLI_ADDRESS_SPACE_MB * BYTES_PER_MB },
+      networkIsolated: true,
+      spoolStdout: true,
+      stdin: picture,
+      signal: settings.signal,
+    });
+    if (!looksLikeJpeg(run.stdout)) throw new ConversionFailedError('Cannot encode the image as .jpg (the JPEG encoder produced no JPEG file)');
+    return run.stdout;
+  } catch (err) {
+    throw describeFailure(err, CJPEGLI_TIMEOUT_MS);
+  }
 }
 
 const MARKER_PREFIX = 0xff;

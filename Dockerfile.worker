@@ -212,7 +212,7 @@ RUN /tmp/install-avifenc.sh /opt/avifenc
 # ==============================================================================
 # Stage 3b-3: Pinned cjpegli (JPEG encoder)
 # ==============================================================================
-# The JPEG of a colour photograph decoded from a PNG at quality 90 and above (entry 306). cjpegli is the command-line encoder of jpegli
+# The JPEG of a colour photograph decoded from a PNG at quality 90 and above (entry 514). cjpegli is the command-line encoder of jpegli
 # (BSD-3-Clause), the libjpeg-compatible encoder of the JPEG XL project. It is built here from the commit of its repository and the commits of highway and skcms that its tree names (plus the headers
 # of the libjpeg API it implements), each archive pinned by SHA-256 in scripts/install-cjpegli.sh, as one static program that the worker runs
 # sandboxed; nothing links it into the application. A worker without it encodes JPEG with the image library. Every licence text goes with the program.
