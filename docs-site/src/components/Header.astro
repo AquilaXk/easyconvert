@@ -8,6 +8,8 @@ import Search from '@astrojs/starlight/components/Search.astro';
 import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro';
 import { GITHUB_URL, getStarCount, formatStarCount } from '../data/github-stars';
 import { SERVICE_URL } from '../data/registry-stats';
+import LucideIcon from './LucideIcon.astro';
+import type { LucideName } from '../data/lucide';
 
 const { locale } = Astro.locals.starlightRoute;
 // Splash pages have no Starlight sidebar/hamburger, so the pill carries its own
@@ -20,16 +22,16 @@ const prefix = locale ? `${base}${locale}/` : base;
 type NavLink = { label: string; href: string };
 type NavGroup = { label: string; links: NavLink[] };
 
-// Dropdown rows: every entry pairs a clean 24x24 geometric outline icon.
-const ICONS: Record<string, string> = {
-	'getting-started/api/': 'M9 7L4 12L9 17M15 7L20 12L15 17',
-	'getting-started/self-hosting/': 'M3.5 5H20.5V10.5H3.5ZM3.5 13.5H20.5V19H3.5ZM7 7.75H8M7 16.25H8',
-	'reference/formats/': 'M12 3.5L20.5 8L12 12.5L3.5 8ZM4.5 12.5L12 16.5L19.5 12.5M4.5 16.5L12 20.5L19.5 16.5',
-	'reference/architecture/': 'M4 4H10.5V10.5H4ZM13.5 4H20V10.5H13.5ZM4 13.5H10.5V20H4ZM13.5 13.5H20V20H13.5Z',
-	'project/security/': 'M12 3.5L19 6.5V12C19 16.2 16 19.2 12 20.5C8 19.2 5 16.2 5 12V6.5Z',
-	'project/license/': 'M6 3.5H14.5L18 7V20.5H6ZM14 3.5V7.5H18M9 12H15M9 15.5H15',
+// Dropdown rows: every entry pairs a Lucide icon (see src/data/lucide.ts).
+const ICONS: Record<string, LucideName> = {
+	'getting-started/api/': 'code-xml',
+	'getting-started/self-hosting/': 'server',
+	'reference/formats/': 'layers',
+	'reference/architecture/': 'blocks',
+	'project/security/': 'shield-check',
+	'project/license/': 'scale',
 };
-const iconFor = (href: string) => ICONS[href.slice(prefix.length)] ?? ICONS['getting-started/api/'];
+const iconFor = (href: string): LucideName => ICONS[href.slice(prefix.length)] ?? 'code-xml';
 
 /** Select navigation copy: English at the root, Korean under /ko. */
 const t = (en: string, ko: string): string => (locale === 'ko' ? ko : en);
@@ -120,7 +122,7 @@ const service: NavLink = {
 									<li>
 										<a href={link.href}>
 											<span class="nav-tile" aria-hidden="true">
-												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={iconFor(link.href)} /></svg>
+												<LucideIcon name={iconFor(link.href)} />
 											</span>
 											<span class="nav-row-label">{link.label}</span>
 											<svg class="nav-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -257,7 +259,7 @@ const service: NavLink = {
 									<li>
 										<a href={link.href}>
 											<span class="nav-tile" aria-hidden="true">
-												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={iconFor(link.href)} /></svg>
+												<LucideIcon name={iconFor(link.href)} />
 											</span>
 											{link.label}
 										</a>
