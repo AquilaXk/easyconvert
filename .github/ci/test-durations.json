@@ -943,6 +943,7 @@
   "tests/pdf-annotation-text-walk.test.ts": 0,
   "tests/pdf-annotation-text.test.ts": 5.3,
   "tests/pdf-cid-widths.test.ts": 0,
+  "tests/pdf-colour-metrics.test.ts": 0.5,
   "tests/pdf-colour-office.test.ts": 4,
   "tests/pdf-complex-script-shaping.test.ts": 15.7,
   "tests/pdf-compress-qpdf-limits.test.ts": 0.4,

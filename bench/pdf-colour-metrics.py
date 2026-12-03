@@ -108,11 +108,32 @@ def iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
+def derotated(page):
+    """The drawings of a page in the page space a viewer shows. `get_drawings()` reports the coordinates of the unrotated page, and a
+    printed document is not rotated, so a source page with a /Rotate entry is turned by the page's own rotation matrix."""
+    drawings = page.get_drawings()
+    if not page.rotation:
+        return drawings
+    matrix = page.rotation_matrix
+    for drawing in drawings:
+        drawing["rect"] = fitz.Rect(drawing["rect"]) * matrix
+        items = []
+        for item in drawing["items"]:
+            if item[0] == "re":
+                items.append(("re", fitz.Rect(item[1]) * matrix) + tuple(item[2:]))
+            elif item[0] == "qu":
+                items.append(("qu", item[1] * matrix))
+            else:
+                items.append((item[0],) + tuple(point * matrix for point in item[1:]))
+        drawing["items"] = items
+    return drawings
+
+
 def shapes_of(page):
     """Primitives of a page: dicts with kind, box and colour. Lines carry their end points."""
     width, height = page.rect.width, page.rect.height
     shapes = []
-    for drawing in page.get_drawings():
+    for drawing in derotated(page):
         rect = drawing["rect"]
         fill = drawing.get("fill")
         stroke = drawing.get("color")
@@ -159,8 +180,9 @@ def shapes_of(page):
 
 
 def fills_its_box(items, rect):
-    """A closed outline of straight lines whose area is its box: a rectangle, however many points it starts or turns at."""
-    points = [item[1] for item in items]
+    """A closed outline of straight lines whose area is its box: a rectangle, however many points it starts or turns at. The end point of
+    the last line is a corner too: a rectangle closed by the path operator has three lines and the fourth corner only there."""
+    points = [item[1] for item in items] + [items[-1][2]]
     area = 0.0
     for a, b in zip(points, points[1:] + points[:1]):
         area += a.x * b.y - b.x * a.y
