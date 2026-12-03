@@ -4,6 +4,7 @@ import { escapeXmlText } from '../document-model/xml-text';
 import { layoutPdfPages, type PageBlock } from '../pdf-layout';
 import type { DetectedTable, LayoutLine, Paragraph, StyledRun, TableCell } from '../pdf-layout/types';
 import { dominantRuleInk, ruleInside, UNIFORM_RULE_SHARE } from '../pdf-layout/ink';
+import { cellEdgesOf, RuleIndex, type CellEdges } from './pdf-table-borders';
 import { pageSelectionOf } from '../page-range';
 import { readPdfContentForOffice } from '../pdf-office';
 import type { PdfContentFont, PdfContentImage, PdfContentRule, PdfContentShape } from '../pdf-text-types';
@@ -38,6 +39,8 @@ const MAX_RULE_THICKNESS_PT = 3;
 /** A line rule is a hairline at least as thick as this (EMU). */
 const MIN_RULE_EMU = 3_175;
 const TABLE_CELL_MARGIN_EMU = 22_860;
+/** The paragraph of a cell with no text: its mark is one point, since the default 18 points would make the row at least a line of that size high. */
+const EMPTY_CELL_TEXT = '<a:p><a:endParaRPr lang="en-US" sz="100"/></a:p>';
 /** A ruled table's border when the page's rules give none: half a point, black. */
 const DEFAULT_BORDER: TableBorder = { width: 6_350, color: '000000' };
 /** The text box of an OCR page: its margin and the size of its text (points). */
@@ -294,13 +297,22 @@ class SlideXml {
     );
   }
 
-  table(table: DetectedTable, fonts: ReadonlyMap<string, PdfContentFont>, border: TableBorder): void {
+  table(table: DetectedTable, fonts: ReadonlyMap<string, PdfContentFont>, border: TableBorder, ruled: RuleIndex): void {
     const id = this.id();
     const grid = table.columnWidths.map((width) => `<a:gridCol w="${this.length(width)}"/>`).join('');
-    const rowTops = table.rows.map((row) => rowTopOf(row, table.box.y0));
+    const rowTops = rowTopsOf(table);
+    const lefts = columnLefts(table);
     const rows = table.rows.map((row, index) => {
       const bottom = index + 1 < rowTops.length ? rowTops[index + 1] : table.box.y1;
-      const cells = row.map((cell) => this.cell(cell, table.kind === 'lattice' ? border : null, fonts)).join('');
+      let column = 0;
+      const cells = row
+        .map((cell) => {
+          const inset = table.kind === 'lattice' ? cellInset(cell, rowTops[index], lefts[column], spanWidth(table, column, cell.colSpan), fonts) : null;
+          column += cell.colSpan;
+          const box = { x0: lefts[column - cell.colSpan], y0: rowTops[index], x1: lefts[column - cell.colSpan] + spanWidth(table, column - cell.colSpan, cell.colSpan), y1: rowTops[index + cell.rowSpan] ?? table.box.y1 };
+          return this.cell(cell, table.kind === 'lattice' ? { ...border, edges: cellEdgesOf(ruled, box) } : null, fonts, inset);
+        })
+        .join('');
       return `<a:tr h="${this.length(Math.max(bottom - rowTops[index], 1))}">${cells}</a:tr>`;
     });
     const width = table.columnWidths.reduce((sum, value) => sum + value, 0);
@@ -311,20 +323,23 @@ class SlideXml {
     );
   }
 
-  private cell(cell: TableCell, border: TableBorder | null, fonts: ReadonlyMap<string, PdfContentFont>): string {
+  private cell(cell: TableCell, border: (TableBorder & { edges: CellEdges }) | null, fonts: ReadonlyMap<string, PdfContentFont>, inset: CellInset | null): string {
     const attributes = (cell.colSpan > 1 ? ` gridSpan="${cell.colSpan}"` : '') + rowMergeOf(cell);
-    const text = cell.paragraphs.length > 0 ? cell.paragraphs.map((paragraph) => this.cellParagraph(paragraph, fonts)).join('') : '<a:p><a:endParaRPr lang="en-US"/></a:p>';
-    const edge = (tag: string): string =>
-      border ? `<a:${tag} w="${border.width}"><a:solidFill><a:srgbClr val="${border.color}"/></a:solidFill></a:${tag}>` : `<a:${tag} w="0"><a:noFill/></a:${tag}>`;
-    const margins = `marL="${TABLE_CELL_MARGIN_EMU}" marR="${TABLE_CELL_MARGIN_EMU}" marT="${TABLE_CELL_MARGIN_EMU}" marB="${TABLE_CELL_MARGIN_EMU}" anchor="t"`;
-    const cells = [`<a:tc${attributes}><a:txBody><a:bodyPr/><a:lstStyle/>${text}</a:txBody><a:tcPr ${margins}>${edge('lnL')}${edge('lnR')}${edge('lnT')}${edge('lnB')}<a:noFill/></a:tcPr></a:tc>`];
+    const text = cell.paragraphs.length > 0 ? cell.paragraphs.map((paragraph) => this.cellParagraph(paragraph, fonts, inset?.align)).join('') : EMPTY_CELL_TEXT;
+    const edge = (tag: string, side: keyof CellEdges): string =>
+      border?.edges[side] ? `<a:${tag} w="${border.width}"><a:solidFill><a:srgbClr val="${border.color}"/></a:solidFill></a:${tag}>` : `<a:${tag} w="0"><a:noFill/></a:${tag}>`;
+    // The first line sits as far from the top and left borders as the page has it, and nothing is left below or at the right of the text, so that a row keeps the height of its rules.
+    const margins = inset
+      ? `marL="${this.length(inset.left)}" marR="${this.length(inset.right)}" marT="${this.length(inset.top)}" marB="0" anchor="t"`
+      : `marL="${TABLE_CELL_MARGIN_EMU}" marR="${TABLE_CELL_MARGIN_EMU}" marT="${TABLE_CELL_MARGIN_EMU}" marB="${TABLE_CELL_MARGIN_EMU}" anchor="t"`;
+    const cells = [`<a:tc${attributes}><a:txBody><a:bodyPr/><a:lstStyle/>${text}</a:txBody><a:tcPr ${margins}>${edge('lnL', 'left')}${edge('lnR', 'right')}${edge('lnT', 'top')}${edge('lnB', 'bottom')}<a:noFill/></a:tcPr></a:tc>`];
     // A cell that spans columns is followed by the grid slots it covers.
-    for (let covered = 1; covered < cell.colSpan; covered++) cells.push(`<a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></a:txBody><a:tcPr/></a:tc>`);
+    for (let covered = 1; covered < cell.colSpan; covered++) cells.push(`<a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/>${EMPTY_CELL_TEXT}</a:txBody><a:tcPr/></a:tc>`);
     return cells.join('');
   }
 
-  private cellParagraph(paragraph: Paragraph, fonts: ReadonlyMap<string, PdfContentFont>): string {
-    return paragraphXml(paragraph.runs, paragraph.size * this.placement.scale, faceOf(fonts.get(paragraph.fontKey), paragraph.monospace), paragraph.rtl);
+  private cellParagraph(paragraph: Paragraph, fonts: ReadonlyMap<string, PdfContentFont>, align?: 'l' | 'ctr' | 'r'): string {
+    return paragraphXml(paragraph.runs, paragraph.size * this.placement.scale, faceOf(fonts.get(paragraph.fontKey), paragraph.monospace), paragraph.rtl, align);
   }
 
   toXml(): string {
@@ -363,12 +378,95 @@ function latticeFillShare(table: DetectedTable): number {
  * Whether the table is a true slide grid: structurally rectangular (never dropping overflow cells), not a sparse schematic box
  * with almost empty cells, and ruled in one colour so diagram labels inside coloured boxes stay free text boxes and diagram lines.
  */
-function isUniformlyRuled(table: DetectedTable, rules: readonly PdfContentRule[]): boolean {
+function isUniformlyRuled(table: DetectedTable, rules: readonly PdfContentRule[], fonts: ReadonlyMap<string, PdfContentFont>): boolean {
   if (!isRectangularGrid(table)) return false;
   if (table.kind !== 'lattice') return true;
-  if (latticeFillShare(table) < MIN_LATTICE_CELL_FILL) return false;
+  if (latticeFillShare(table) < MIN_LATTICE_CELL_FILL || !rowsHoldTheirText(table, fonts)) return false;
   const ink = dominantRuleInk(rules, table.box);
   return ink === null || ink.share >= UNIFORM_RULE_SHARE;
+}
+
+/** A row of a table grows to its text, which moves every border below it: a table whose rows are lower than their text stays text and rules. */
+const ROW_FIT_SLACK_PT = 0;
+
+/** The width of `span` grid columns from column `from`. */
+function spanWidth(table: DetectedTable, from: number, span: number): number {
+  return table.columnWidths.slice(from, from + span).reduce((sum, value) => sum + value, 0);
+}
+
+const increasing = (values: readonly number[]): boolean => values.every((value, index) => index === 0 || value > values[index - 1]);
+
+/** A ruled table with its grid lines moved to where the page's rules lie (the lines come from clustering rules that may be a point apart). */
+function snapToRules(table: DetectedTable, ruled: RuleIndex): DetectedTable {
+  const { rowEdges } = table;
+  if (table.kind !== 'lattice' || rowEdges?.length !== table.rows.length + 1) return table;
+  const { x0, y0, x1, y1 } = table.box;
+  const xs = columnLefts(table).concat(x1).map((x) => ruled.snap(false, x, y0, y1));
+  const ys = rowEdges.map((y) => ruled.snap(true, y, x0, x1));
+  if (!increasing(xs) || !increasing(ys)) return table;
+  return { ...table, rowEdges: ys, columnWidths: xs.slice(1).map((x, index) => x - xs[index]), box: { x0: xs[0], y0: ys[0], x1: xs[xs.length - 1], y1: ys[ys.length - 1] } };
+}
+
+/** The x of the left edge of each grid column. */
+function columnLefts(table: DetectedTable): number[] {
+  let at = table.box.x0;
+  return table.columnWidths.map((width) => {
+    const left = at;
+    at += width;
+    return left;
+  });
+}
+
+/**
+ * Where the page sets the text of a cell, from the cell's borders: the first line's distance from the top border, and the side it is set
+ * against (the left, the right, or the middle between them) with its distance from that border. The cell's margins and alignment reproduce it,
+ * so the text sits where the page has it and does not wrap in a narrow cell for being pushed by a margin on the wrong side.
+ */
+interface CellInset {
+  top: number;
+  left: number;
+  right: number;
+  align: 'l' | 'ctr' | 'r';
+}
+
+/** Gaps this close (points) are one: a line is centred when its two gaps differ by no more. */
+const ALIGN_SLACK_PT = 2;
+
+function cellInset(cell: TableCell, rowTop: number, cellLeft: number, cellWidth: number, fonts: ReadonlyMap<string, PdfContentFont>): CellInset {
+  const lines = cell.paragraphs.flatMap((paragraph) => paragraph.lines);
+  if (lines.length === 0) return { top: 0, left: 0, right: 0, align: 'l' };
+  const first = lines[0];
+  const top = Math.max(0, first.baseline - ASCENT_EM[faceOf(fonts.get(first.fontKey), first.monospace).family] * first.size - rowTop);
+  const left = Math.max(0, Math.min(...lines.map((line) => line.box.x0)) - cellLeft);
+  const right = Math.max(0, cellLeft + cellWidth - Math.max(...lines.map((line) => line.box.x1)));
+  if (Math.abs(left - right) <= ALIGN_SLACK_PT) return { top, left: 0, right: 0, align: 'ctr' };
+  return right < left ? { top, left: 0, right, align: 'r' } : { top, left, right: 0, align: 'l' };
+}
+
+/** Text is measured by the office suite with its own font files: a line may be this much wider than the page measured it. */
+const LINE_WIDTH_SLACK = 1.03;
+
+/** `pitch` is the height of the rows the cell covers. */
+function cellHoldsItsText(cell: TableCell, inset: CellInset, width: number, pitch: number): boolean {
+  const lines = cell.paragraphs.flatMap((paragraph) => paragraph.lines);
+  if (lines.some((line) => (line.box.x1 - line.box.x0) * LINE_WIDTH_SLACK > width - inset.left - inset.right + ROW_FIT_SLACK_PT)) return false;
+  const need = cell.paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length * paragraph.size * LINE_HEIGHT_EM, 0);
+  return inset.top + need <= pitch + ROW_FIT_SLACK_PT;
+}
+
+function rowsHoldTheirText(table: DetectedTable, fonts: ReadonlyMap<string, PdfContentFont>): boolean {
+  const { rowEdges } = table;
+  if (rowEdges?.length !== table.rows.length + 1) return false;
+  const lefts = columnLefts(table);
+  return table.rows.every((row, index) => {
+    let column = 0;
+    return row.every((cell) => {
+      const width = spanWidth(table, column, cell.colSpan);
+      const inset = cellInset(cell, rowEdges[index], lefts[column], width, fonts);
+      column += cell.colSpan;
+      return cellHoldsItsText(cell, inset, width, rowEdges[Math.min(index + cell.rowSpan, rowEdges.length - 1)] - rowEdges[index]);
+    });
+  });
 }
 
 /** The border of a table: the colour and median width of the rules that lie inside its box, so a table ruled in grey stays grey. */
@@ -393,6 +491,35 @@ function barOf(rule: PdfContentRule): PdfContentShape {
   };
 }
 
+/** A filled bar this thin (points) is a rule of the grid when it lies on a grid line. */
+const GRID_BAR_MAX_THICKNESS_PT = 3;
+/** A bar lies on a grid line when its centre is this close (points) to it. */
+const GRID_LINE_SLACK_PT = 1.5;
+
+/**
+ * What is left of a loose shape once a ruled table has taken its borders: a thin bar on a grid line of the table is the table's own border
+ * where it runs through the table, and drawing it too doubles it. Returns the shape itself when it is not such a bar (or does not touch the table),
+ * and the pieces of the bar that lie outside the table otherwise (a rule that runs on past the table, over a second one beside it).
+ */
+function outsideTable(shape: PdfContentShape, table: DetectedTable): PdfContentShape[] {
+  if (table.kind !== 'lattice' || shape.kind !== 'rect' || shape.fill === undefined || shape.gradient !== undefined) return [shape];
+  const width = shape.x1 - shape.x0;
+  const height = shape.y1 - shape.y0;
+  if (Math.min(width, height) > GRID_BAR_MAX_THICKNESS_PT) return [shape];
+  const horizontal = width >= height;
+  const [from, to, across0, across1] = horizontal ? [shape.x0, shape.x1, shape.y0, shape.y1] : [shape.y0, shape.y1, shape.x0, shape.x1];
+  const [tableFrom, tableTo] = horizontal ? [table.box.x0, table.box.x1] : [table.box.y0, table.box.y1];
+  const [tableAcross0, tableAcross1] = horizontal ? [table.box.y0, table.box.y1] : [table.box.x0, table.box.x1];
+  const centre = (across0 + across1) / 2;
+  if (centre < tableAcross0 - GRID_LINE_SLACK_PT || centre > tableAcross1 + GRID_LINE_SLACK_PT || to <= tableFrom || from >= tableTo) return [shape];
+  const edges = horizontal ? (table.rowEdges ?? []) : columnLefts(table).concat(table.box.x1);
+  if (!edges.some((edge) => Math.abs(edge - centre) <= GRID_LINE_SLACK_PT)) return [shape];
+  const pieces: PdfContentShape[] = [];
+  if (from < tableFrom) pieces.push(horizontal ? { ...shape, x1: tableFrom } : { ...shape, y1: tableFrom });
+  if (to > tableTo) pieces.push(horizontal ? { ...shape, x0: tableTo } : { ...shape, y0: tableTo });
+  return pieces;
+}
+
 /** The lines of text of a table's cells, each at the place the page sets it. */
 function linesOfTable(table: DetectedTable): LayoutLine[] {
   return table.rows.flatMap((row) => row.flatMap((cell) => cell.paragraphs.flatMap((paragraph) => paragraph.lines)));
@@ -402,6 +529,13 @@ function linesOfTable(table: DetectedTable): LayoutLine[] {
 function rowMergeOf(cell: TableCell): string {
   if (cell.continuation) return ' vMerge="1"';
   return cell.rowSpan > 1 ? ` rowSpan="${cell.rowSpan}"` : '';
+}
+
+/** The top of each row: the grid lines of a ruled table, so that its borders are drawn where the page's rules are; else the highest line of the row's cells. */
+function rowTopsOf(table: DetectedTable): number[] {
+  const { rowEdges } = table;
+  if (table.kind === 'lattice' && rowEdges?.length === table.rows.length + 1) return rowEdges.slice(0, -1);
+  return table.rows.map((row) => rowTopOf(row, table.box.y0));
 }
 
 /** The top of a table row: the highest line of its cells, or the table's top for a row of empty cells. */
@@ -419,10 +553,10 @@ function runXml(run: StyledRun, sizeHundredths: number, face: Face): string {
   );
 }
 
-function paragraphXml(runs: readonly StyledRun[], sizePoints: number, face: Face, rtl: boolean): string {
+function paragraphXml(runs: readonly StyledRun[], sizePoints: number, face: Face, rtl: boolean, align: 'l' | 'ctr' | 'r' = rtl ? 'r' : 'l'): string {
   const size = Math.min(MAX_FONT_HUNDREDTHS, Math.max(MIN_FONT_HUNDREDTHS, Math.round(sizePoints * 100)));
   const body = runs.filter((run) => run.text !== '').map((run) => runXml(run, size, face)).join('');
-  return `<a:p><a:pPr algn="${rtl ? 'r' : 'l'}" rtl="${rtl ? 1 : 0}"/>${body}<a:endParaRPr lang="en-US" sz="${size}"/></a:p>`;
+  return `<a:p><a:pPr algn="${align}" rtl="${rtl ? 1 : 0}"/>${body}<a:endParaRPr lang="en-US" sz="${size}"/></a:p>`;
 }
 
 const THEME_COLOURS =
@@ -631,10 +765,13 @@ export async function writePackage(
     if (page.plainText !== undefined) {
       slideXml.plainText(page.plainText, page);
     } else {
-      const tables = page.blocks.flatMap((block) => (block.kind === 'table' && isUniformlyRuled(block.table, page.rules) ? [block.table] : []));
+      const ruled = new RuleIndex(page.rules);
+      const blocks = page.blocks.map((block) => (block.kind === 'table' ? { ...block, table: snapToRules(block.table, ruled) } : block));
+      const tables = blocks.flatMap((block) => (block.kind === 'table' && isUniformlyRuled(block.table, page.rules, fonts) ? [block.table] : []));
       const tableSet = new Set(tables);
       const rules = page.rules.filter((rule) => rule.inShape !== true && !tables.some((table) => ruleInside(rule, table.box)));
-      const vectorCount = page.shapes.length + rules.length;
+      const shapes = tables.reduce((left, table) => left.flatMap((shape) => outsideTable(shape, table)), page.shapes);
+      const vectorCount = shapes.length + rules.length;
       const emitVectors =
         !legacyBridge ||
         (vectorCount <= PPT_BRIDGE_MAX_VECTOR_SHAPES_PER_SLIDE &&
@@ -645,14 +782,14 @@ export async function writePackage(
         ...page.images.map((image) => ({ z: image.z ?? -1, draw: () => slideXml.picture(image) })),
         ...(emitVectors
           ? [
-              ...page.shapes.map((shape) => ({ z: shape.z, draw: () => slideXml.shape(shape) })),
+              ...shapes.map((shape) => ({ z: shape.z, draw: () => slideXml.shape(shape) })),
               ...rules.map((rule) => ({ z: rule.z ?? -1, draw: () => (rule.thickness <= MAX_RULE_THICKNESS_PT ? slideXml.rule(rule) : slideXml.shape(barOf(rule))) })),
             ]
           : []),
       ];
       for (const { draw } of painted.sort((a, b) => a.z - b.z)) draw();
-      for (const block of page.blocks) {
-        if (block.kind === 'table' && tableSet.has(block.table)) slideXml.table(block.table, fonts, borderOf(block.table, page.rules));
+      for (const block of blocks) {
+        if (block.kind === 'table' && tableSet.has(block.table)) slideXml.table(block.table, fonts, borderOf(block.table, page.rules), ruled);
         else if (block.kind === 'table') emitUnboxedTable(slideXml, block.table, fonts, legacyBridge);
         else if (block.kind === 'paragraph') emitParagraphBlock(slideXml, block.paragraph, fonts, legacyBridge);
       }

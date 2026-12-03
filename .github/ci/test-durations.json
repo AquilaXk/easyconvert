@@ -1017,6 +1017,7 @@
   "tests/pdf-picture-memory.test.ts": 25,
   "tests/pdf-picture-repeats.test.ts": 3.2,
   "tests/pdf-postprocess-refusal.test.ts": 0,
+  "tests/pdf-pptx-table-borders.test.ts": 1.5,
   "tests/pdf-protect-key-length.test.ts": 0.3,
   "tests/pdf-raster-page-budget.test.ts": 3.1,
   "tests/pdf-raster-pages-parallel.test.ts": 1.7,
