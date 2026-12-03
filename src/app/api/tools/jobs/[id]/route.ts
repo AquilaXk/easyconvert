@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
 import { isAnonymousUserId } from '@/lib/auth/anonymous-identity';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { maskServerText } from '@/lib/security/server-paths';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { eraseOwnedFile } from '@/lib/storage/retention-service';
 import { cancelJobAcrossQueues, conversionQueue } from '@/lib/queue/conversion-queue';
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     progress: job.progress,
     result: job.result?.kind === 'file' ? job.result.file : undefined,
     toolResult: job.result,
-    error: job.error,
+    error: job.error === undefined ? undefined : maskServerText(job.error),
   });
 }
 

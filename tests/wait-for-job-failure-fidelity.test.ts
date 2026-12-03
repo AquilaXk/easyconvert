@@ -14,8 +14,11 @@ import {
 } from '../src/lib/queue/wait-for-job';
 import * as workerPresence from '../src/lib/queue/worker-presence';
 import { storageProvider } from '../src/lib/storage';
+import { classifyJobFailure } from '../src/lib/queue/job-failure';
+import { WebToolRefusal } from '../src/lib/tools/web-tools';
 import {
   ArchiveInputUnprocessableError,
+  ConversionFailedError,
   CpuTaskAbortedError,
   DecompressionLimitError,
   EncryptedOfficeDocumentError,
@@ -653,6 +656,123 @@ describe('wait-for-job failure fidelity, targetQueue polling, and abort settleme
       cancelSpy.mockRestore();
       cpuRemoveSpy.mockRestore();
       deleteSpy.mockRestore();
+    }
+  });
+
+  it('treats WebToolRefusal as non-retryable ConversionFailedError and preserves 400/413 status and refusal code across queue-only dispatchSyncWebTool in 1 attempt', async () => {
+    const cases = [
+      {
+        label: '413 input_over_limit',
+        err: () => new WebToolRefusal(413, 'input_over_limit', 'The archive holds 1001 files; at most 1000 are listed.'),
+        expectedStatus: 413,
+        expectedCode: 'input_over_limit',
+      },
+      {
+        label: '400 spoofed_file',
+        err: () => new WebToolRefusal(400, 'spoofed_file', 'The file does not match its extension.'),
+        expectedStatus: 400,
+        expectedCode: 'spoofed_file',
+      },
+    ];
+
+    for (const c of cases) {
+      const sample = c.err();
+      expect(sample, c.label).toBeInstanceOf(ConversionFailedError);
+      expect(sample.refusalCode, c.label).toBe(c.expectedCode);
+      expect(sample.retryable, c.label).toBe(false);
+      expect(classifyJobFailure(sample), c.label).toEqual({
+        code: 'WebToolRefusal',
+        status: c.expectedStatus,
+        retryable: false,
+      });
+
+      let workerAttempts = 0;
+      const worker = new Worker<ConversionJobData, ConversionJobResult>(
+        [resourceQueues.cpu],
+        async (job) => {
+          if (job.data.userId === 'user_tool_refusal') {
+            workerAttempts += 1;
+            throw c.err();
+          }
+          throw new Error('stale job from earlier test');
+        },
+        { concurrency: 1 }
+      );
+      openWorkers.push(worker);
+
+      const caught = await dispatchSyncWebTool({
+        tool: 'archive-extract',
+        files: [{ name: 'many.zip', buffer: Buffer.from('PK\x05\x06' + '\x00'.repeat(18)) }],
+        options: {},
+        userId: 'user_tool_refusal',
+        tier: 'paid',
+      }).catch((e: unknown) => e);
+      await openWorkers.pop()!.close();
+
+      expect(workerAttempts, `${c.label} must not retry`).toBe(1);
+      expect(caught, c.label).toBeInstanceOf(WebToolRefusal);
+      expect((caught as WebToolRefusal).status, c.label).toBe(c.expectedStatus);
+      expect((caught as WebToolRefusal).code, c.label).toBe(c.expectedCode);
+      expect((caught as WebToolRefusal).refusalCode, c.label).toBe(c.expectedCode);
+      const res = typedFailureProblem(caught, '/api/tools/archive-extract');
+      expect(res.status, c.label).toBe(c.expectedStatus);
+      const body = (await res.json()) as { code: string; detail: string };
+      expect(body.code, c.label).toBe(c.expectedCode);
+      expect(body.detail, c.label).toBe(sample.message);
+    }
+  });
+
+  it('erases worker-saved extracted entries when caller abort races with worker completion in queue-only dispatchSyncWebTool', async () => {
+    // Use real storageProvider (undoing beforeEach no-op saveObject/deleteObject spies) so disk persistence and cleanup are verified for real.
+    vi.restoreAllMocks();
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+    const { processQueuedToolJob } = await import('../src/lib/tools/queued-tool-runner');
+    const { toolResultStorageKeys } = await import('../src/lib/tools/tool-job-store');
+    const { createZipArchive } = await import('../src/lib/conversions');
+    const zipArchive = await createZipArchive([
+      { filename: 'a.txt', buffer: Buffer.from('alpha') },
+      { filename: 'b.txt', buffer: Buffer.from('beta') },
+      { filename: 'c.txt', buffer: Buffer.from('gamma') },
+    ]);
+    const zipBuf = Buffer.isBuffer(zipArchive) ? zipArchive : zipArchive.buffer;
+    const ac = new AbortController();
+    let savedEntryKeys: string[] = [];
+
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.cpu],
+      async (job) => {
+        if (job.data.userId === 'user_abort_race_entries') {
+          const res = await processQueuedToolJob(job, storageProvider);
+          savedEntryKeys = toolResultStorageKeys(res.toolResult as Parameters<typeof toolResultStorageKeys>[0]);
+          return res;
+        }
+        throw new Error('stale job from earlier test');
+      },
+      { concurrency: 1 }
+    );
+    openWorkers.push(worker);
+    worker.on('completed', (job) => {
+      if (job.data.userId === 'user_abort_race_entries') {
+        ac.abort(new Error('caller disconnected at completion'));
+      }
+    });
+
+    await expect(
+      dispatchSyncWebTool({
+        tool: 'archive-extract',
+        files: [{ name: 'race.zip', buffer: zipBuf }],
+        options: {},
+        userId: 'user_abort_race_entries',
+        tier: 'paid',
+        signal: ac.signal,
+      })
+    ).rejects.toThrow('caller disconnected at completion');
+    await openWorkers.pop()!.close();
+
+    expect(savedEntryKeys).toHaveLength(3);
+    for (const key of savedEntryKeys) {
+      expect(await storageProvider.stat(key), `orphan key ${key}`).toBeNull();
     }
   });
 });

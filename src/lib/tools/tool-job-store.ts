@@ -3,9 +3,17 @@ import { isAnonymousUserId } from '@/lib/auth/anonymous-identity';
 import { isClusterRedis } from '@/lib/redis/cluster-ops';
 import type { WebTool } from './tool-names';
 
+export interface StoredToolEntry {
+  name: string;
+  size: number;
+  mimeType: string;
+  url: string;
+  key: string;
+}
+
 export type StoredToolJobResult =
   | { kind: 'file'; file: { name: string; size: number; url: string; key?: string } }
-  | { kind: 'entries'; entries: Array<{ name: string; size: number; mimeType: string; url: string; key: string }> };
+  | { kind: 'entries'; entries: StoredToolEntry[] };
 
 export interface ToolJobState {
   id: string;
@@ -310,7 +318,12 @@ export async function attachToolJobInputs(jobId: string, inputKeys: readonly str
 }
 
 export async function startToolJob(jobId: string, progress = 25): Promise<boolean> {
-  return (await transitionToolJob(jobId, ['queued'], { status: 'running', progress })) !== null;
+  return (await transitionToolJob(jobId, ['queued', 'running'], { status: 'running', progress })) !== null;
+}
+
+/** Resets an active tool job back to queued before a retry attempt. */
+export async function requeueToolJob(jobId: string): Promise<boolean> {
+  return (await transitionToolJob(jobId, ['running'], { status: 'queued', progress: 0 })) !== null;
 }
 
 export async function completeToolJob(jobId: string, result: StoredToolJobResult): Promise<boolean> {

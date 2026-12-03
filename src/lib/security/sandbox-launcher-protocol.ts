@@ -53,7 +53,8 @@ export function isHelperFilePath(candidate: string, workerPid: number): boolean 
 
 export type LauncherRequest =
   | { type: 'run'; id: number; binary: string; args: string[]; hasStdin: boolean; options: LaunchedRunOptions }
-  | { type: 'cancel'; id: number };
+  | { type: 'cancel'; id: number }
+  | { type: 'config'; pathRoots: readonly string[] };
 
 export type LauncherErrorKind = 'process' | 'timeout' | 'buffer' | 'memory' | 'unavailable' | 'aborted' | 'files' | 'other';
 

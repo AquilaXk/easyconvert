@@ -17,10 +17,9 @@ import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-de
 import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
-import { eraseOwnedFile, saveRetainedResult } from '@/lib/storage/retention-service';
-import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
-import { dispatchSyncWebTool } from '@/lib/queue/wait-for-job';
-import { resultKey } from '@/lib/storage/key-namespace';
+import { eraseOwnedFile } from '@/lib/storage/retention-service';
+import { dispatchSyncWebTool, type SyncWebToolResult } from '@/lib/queue/wait-for-job';
+import { storeExtractedEntries } from '@/lib/tools/queued-tool-runner';
 import {
   assertToolInput,
   assertToolUploadMetadata,
@@ -28,48 +27,45 @@ import {
   WebToolRefusal,
   type WebTool,
   type WebToolFile,
-  type WebToolOutput,
 } from '@/lib/tools/web-tools';
 
 const HTTP_UNSUPPORTED_MEDIA_TYPE = 415;
 const MULTIPART_REQUIRED = 'The request body must be multipart/form-data.';
 
-async function answerOf(output: WebToolOutput, caller: User): Promise<NextResponse> {
-  if (output.kind === 'entries') {
-    const savedKeys: string[] = [];
-    try {
-      const entries = await Promise.all(
-        output.entries.map(async (entry, index) => {
-          const safeName = sanitizeNodeOutputFilename(entry.name, `file_${index + 1}`);
-          const storageKey = resultKey(caller.id, `${crypto.randomUUID()}_${safeName}`);
-          await saveRetainedResult(s3Storage, storageKey, entry.buffer, entry.mimeType, safeName);
-          savedKeys.push(storageKey);
-          return {
-            name: entry.name,
-            size: entry.size,
-            mimeType: entry.mimeType,
-            key: storageKey,
-            url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
-          };
-        })
-      );
-      return NextResponse.json({ success: true, entries });
-    } catch (err: unknown) {
-      if (savedKeys.length > 0) {
-        await Promise.allSettled(savedKeys.map((k) => eraseOwnedFile(s3Storage, k)));
-      }
-      throw err;
+function assertNever(value: never): never {
+  throw new Error(`Unhandled tool output kind: ${JSON.stringify(value)}`);
+}
+
+async function answerOf(output: SyncWebToolResult, caller: User): Promise<{ response: NextResponse; retainedKeys: string[] }> {
+  switch (output.kind) {
+    case 'stored-entries':
+      return {
+        response: NextResponse.json({ success: true, entries: output.entries }),
+        retainedKeys: output.entries.map((entry) => entry.key),
+      };
+    case 'entries': {
+      const entries = await storeExtractedEntries(s3Storage, output.entries, caller.id);
+      return {
+        response: NextResponse.json({ success: true, entries }),
+        retainedKeys: entries.map((entry) => entry.key),
+      };
     }
+    case 'file':
+      return {
+        response: new NextResponse(new Uint8Array(output.buffer), {
+          status: 200,
+          headers: {
+            'Content-Type': output.mimeType,
+            ...DOWNLOAD_SECURITY_HEADERS,
+            'Content-Disposition': attachmentContentDisposition(output.filename),
+            'Content-Length': output.buffer.length.toString(),
+          },
+        }),
+        retainedKeys: [],
+      };
+    default:
+      return assertNever(output);
   }
-  return new NextResponse(new Uint8Array(output.buffer), {
-    status: 200,
-    headers: {
-      'Content-Type': output.mimeType,
-      ...DOWNLOAD_SECURITY_HEADERS,
-      'Content-Disposition': attachmentContentDisposition(output.filename),
-      'Content-Length': output.buffer.length.toString(),
-    },
-  });
 }
 
 function isInsufficientStorageError(error: unknown): boolean {
@@ -145,9 +141,16 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
       return work;
     });
     // The answer is built before the unit is committed, so an answer that cannot be built is not charged.
-    const answer = await answerOf(output, caller);
-    await unit.commit({ from: tool, base: 1, processingMs: Date.now() - toolStartedAt });
-    return answer;
+    const { response, retainedKeys } = await answerOf(output, caller);
+    try {
+      await unit.commit({ from: tool, base: 1, processingMs: Date.now() - toolStartedAt });
+    } catch (commitError: unknown) {
+      if (retainedKeys.length > 0) {
+        await Promise.allSettled(retainedKeys.map((key) => eraseOwnedFile(s3Storage, key)));
+      }
+      throw commitError;
+    }
+    return response;
   } catch (error: unknown) {
     trace.cause = error;
     return toolErrorResponse(error, instanceUri);

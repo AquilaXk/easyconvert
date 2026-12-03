@@ -6,6 +6,30 @@
 
 export const REDACTION_MASK = '***';
 
+/**
+ * The top-level directories of the server images that hold the servers' and the engines' files: install prefixes (`/opt`,
+ * `/usr`), configuration (`/etc`), state and runtime files (`/var`, `/run`, `/srv`), homes, libraries and programs, the
+ * temporary directory, process files, the application (`/app`) and the shared storage volume (`/shared`).
+ */
+export const STANDARD_PATH_ROOTS: readonly string[] = Object.freeze([
+  '/opt',
+  '/etc',
+  '/var',
+  '/home',
+  '/srv',
+  '/root',
+  '/run',
+  '/lib',
+  '/lib64',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/tmp',
+  '/proc',
+  '/app',
+  '/shared',
+]);
+
 /** Deepest nesting `redactSecrets` walks; job graphs and payloads are far shallower. */
 export const MAX_REDACTION_DEPTH = 32;
 /** Most values `redactSecrets` visits in one call. */

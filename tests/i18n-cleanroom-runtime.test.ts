@@ -150,6 +150,26 @@ describe('clean-room routing middleware and href localization', () => {
     const bareEn = handle(new NextRequest('http://localhost:3000/en'));
     expect(bareEn.status).toBe(307);
     expect(bareEn.headers.get('location')).toBe('http://localhost:3000/');
+
+    const directEnForKoBrowser = handle(
+      new NextRequest('http://localhost:3000/en', { headers: { 'accept-language': 'ko-KR,ko;q=0.9' } })
+    );
+    expect(directEnForKoBrowser.status).toBe(200);
+    expect(directEnForKoBrowser.headers.get('location')).toBeNull();
+    expect(directEnForKoBrowser.headers.get(`x-middleware-request-${INTL_LOCALE_HEADER.toLowerCase()}`)).toBe('en');
+
+    const directEnForKoCookie = handle(
+      new NextRequest('http://localhost:3000/en', { headers: { cookie: 'NEXT_LOCALE=ko' } })
+    );
+    expect(directEnForKoCookie.status).toBe(200);
+    expect(directEnForKoCookie.headers.get('location')).toBeNull();
+    expect(directEnForKoCookie.headers.get(`x-middleware-request-${INTL_LOCALE_HEADER.toLowerCase()}`)).toBe('en');
+
+    const upperEnForKo = handle(
+      new NextRequest('http://localhost:3000/EN/?tab=audio', { headers: { 'accept-language': 'ko' } })
+    );
+    expect(upperEnForKo.status).toBe(307);
+    expect(upperEnForKo.headers.get('location')).toBe('http://localhost:3000/en?tab=audio');
   });
 
   it('prevents open redirects on protocol-relative paths behind locale prefixes and strips untrusted locale headers on malformed escapes', () => {

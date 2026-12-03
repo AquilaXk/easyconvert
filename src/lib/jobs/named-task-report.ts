@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { GraphExecutionState, GraphNodeState, NodeExecutionStatus } from '@/lib/queue/graph/scheduler-types';
-import { redactText } from '@/lib/security/redact';
+import { maskServerText } from '@/lib/security/server-paths';
 import { STORAGE_EXPORT_OPERATIONS } from './graph-operations';
 import { exportDestination, exportedFileNames } from './storage-export-names';
 import { publicOperationName } from './named-tasks';
@@ -97,7 +97,7 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
     if (node.status === 'completed' && graphNode.op === 'export.internal') report.result = keptFiles(state, node);
     if (node.status === 'completed' && STORAGE_EXPORT_OPERATIONS.has(graphNode.op)) report.result = writtenFiles(node, graphNode);
     if (node.status === 'failed') {
-      report.error = { code: node.errorCode ?? TASK_FAILED_CODE, message: redactText(node.error ?? '') };
+      report.error = { code: node.errorCode ?? TASK_FAILED_CODE, message: maskServerText(node.error ?? '') };
     } else if (node.status !== 'completed') {
       const failed = failedInputOf(name);
       if (failed) {

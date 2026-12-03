@@ -219,6 +219,23 @@ describe('serverPathRoots names the directories the servers use', () => {
   it('masks a missing program under a configured tool directory', () => {
     expect(redactPaths(`spawn ${env.MAGICK_PATH} ENOENT`, serverPathRoots(env))).toBe('spawn *** ENOENT');
   });
+
+  it('expands symlinked storage roots so resolved realpaths are also masked', () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'redact-symlink-roots-'));
+    const targetDir = path.join(scratch, 'real-volume');
+    const linkDir = path.join(scratch, 'storage-link');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.symlinkSync(targetDir, linkDir);
+    try {
+      const realTarget = fs.realpathSync(targetDir);
+      const roots = serverPathRoots({ PATH: '/usr/bin', EASYCONVERT_STORAGE_DIR: linkDir });
+      expect(roots).toContain(path.resolve(linkDir));
+      expect(roots).toContain(realTarget);
+      expect(redactPaths(`open ${path.join(realTarget, 'job', 'secret.mp4')} failed`, roots)).toBe('open *** failed');
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('a caught failure', () => {

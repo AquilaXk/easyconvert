@@ -557,7 +557,8 @@ Security
 506. [Pin AES-256-GCM parameters, confine html-image-fetch with Landlock ABI v6, harden containers and stateless webslim, and add Trivy and Semgrep CI gates](#506-pin-aes-256-gcm-parameters-confine-html-image-fetch-with-landlock-abi-v6-harden-containers-and-stateless-webslim-and-add-trivy-and-semgrep-ci-gates)
 507. [Collect V8 LCOV coverage across CI test and conformance shards and merge into a validated artifact](#507-collect-v8-lcov-coverage-across-ci-test-and-conformance-shards-and-merge-into-a-validated-artifact)
 508. [Cut over SonarCloud to CI-based scanning with merged V8 LCOV coverage and harden coverage-sensitive tests](#508-cut-over-sonarcloud-to-ci-based-scanning-with-merged-v8-lcov-coverage-and-harden-coverage-sensitive-tests)
-509. [Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining](#509-resolve-sonarcloud-quality-gate-blockers-harden-ci-scanner-exclusions-eliminate-http-boundary-backtracking-regexes-and-optimize-bzip2-block-planning-and-bit-stream-joining)
+509. [Redact sandbox errors before truncation, hide unclassified 500 failure text, fix tool refusal retries and /en routing, classify 0-stream FFmpeg errors, and avoid double archive-extract storage](#509-redact-sandbox-errors-before-truncation-hide-unclassified-500-failure-text-fix-tool-refusal-retries-and-en-routing-classify-0-stream-ffmpeg-errors-and-avoid-double-archive-extract-storage)
+510. [Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining](#510-resolve-sonarcloud-quality-gate-blockers-harden-ci-scanner-exclusions-eliminate-http-boundary-backtracking-regexes-and-optimize-bzip2-block-planning-and-bit-stream-joining)
 
 ---
 
@@ -14908,7 +14909,36 @@ Security
 
 ---
 
-## 509. Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining
+## 509. Redact sandbox errors before truncation, hide unclassified 500 failure text, fix tool refusal retries and /en routing, classify 0-stream FFmpeg errors, and avoid double archive-extract storage
+
+- **Status**: Implemented (QA approval from post-v0.10.60 production re-verification), decided 2026-12-03 (extends entries 293, 488, and 503).
+- **Decision**:
+  1. **Pre-truncation path redaction in sandbox launcher (`src/lib/security/redact.ts`, `src/lib/security/server-paths.ts`, `src/lib/security/sandbox-launcher-protocol.ts`, `src/lib/security/sandbox-launcher.ts`, `src/lib/security/sandbox-launcher-child.ts`)**: Share `STANDARD_PATH_ROOTS` from `redact.ts` and send `SERVER_PATH_ROOTS` to `sandbox-launcher-child` in one startup `config` frame. Expand configured and per-request roots (`cwd`, `workDir`, `readDirs`, `writeDirs`, `socketDirs`, `stdinPath`/`stdoutPath` parents, `TMPDIR`/`HOME`, and binary directory) with best-effort `fs.realpathSync`, then redact credentials and paths before `capStream` cuts `error.message` or oversized `stdout`/`stderr`.
+  2. **Public job failure suppression (`src/lib/api/typed-failure-response.ts`, `src/app/api/v1/jobs/[id]/route.ts`, `src/app/api/v1/jobs/route.ts`, `src/app/api/queue/jobs/[id]/route.ts`, `src/app/api/queue/jobs/route.ts`, `src/app/api/tools/jobs/[id]/route.ts`, `src/lib/jobs/named-task-report.ts`)**: Return `Internal conversion error` for failed or retrying jobs whose `failedStatus` is `undefined` or `500`, matching RFC 9457 Section 5 and `typedFailureProblem`. Keep masked messages for classified 4xx refusals (including numeric-string SSE payloads), 503 engine unavailability, 504 timeouts, cancelled jobs (including SSE `cancelled` events), and named task errors.
+  3. **Non-retryable `WebToolRefusal` and retry-safe tool job state (`src/lib/tools/web-tools.ts`, `src/lib/queue/wait-for-job.ts`, `src/lib/tools/tool-job-store.ts`, `src/lib/tools/queued-tool-runner.ts`, `src/lib/queue/conversion-queue.ts`, `src/app/api/tools/jobs/route.ts`)**: Make `WebToolRefusal` extend `ConversionFailedError` with `refusalCode = code` and `retryable = false`, and rehydrate `WebToolRefusal` in `rehydrateQueuedJobFailure`. Allow `startToolJob` to enter `running` from `queued` or `running`, add `requeueToolJob` for retryable failures, keep `markToolJobRunningOrThrow` inside the runner `try` block, distinguish `JobTimeoutError` aborts from cancellations, and sync `failToolJob` plus upload cleanup on `worker.on('failed')` for pre-expired or stalled tool jobs.
+  4. **Direct `/en` home entry under non-default locale preference (`src/lib/i18n/middleware.ts`, `src/middleware.ts`)**: Route `/` and explicit default-locale home paths (`/en`, `/en/`, `/EN`) through `rootLocaleAnswer`. When root negotiation (`NEXT_LOCALE` or `Accept-Language`) would redirect `/` away from `en`, serve `/en` directly with `X-NEXT-INTL-LOCALE: en`, `Vary: Accept-Language, Cookie`, `Cache-Control: private, no-store`, and no `Set-Cookie`. Keep `307 /` when `/` serves English and keep `307 /<path>` for `/en/<path>`.
+  5. **FFmpeg 0-stream output refusal (`src/lib/conversions/media-decode-failures.ts`, `src/lib/conversions/media-failure-reason.ts`, `src/lib/conversions/media-ffmpeg-run.ts`, `src/lib/conversions/media.ts`, `src/worker/engines.ts`)**: Match FFmpeg 7+ (`[out#0/<muxer> @ 0x...] Output file does not contain any stream`, `fftools/ffmpeg_mux_init.c`) and FFmpeg 6.x (`Output file #0 does not contain any stream`) with a line-anchored bounded regex in `explainFfmpegFailure`, returning non-retryable `UnprocessableMediaInputError` (`unsupported_input`, HTTP 400) across transcode, thumbnail, and packaging FFmpeg calls.
+  6. **Single-store `archive-extract` handoff in `queue-only` mode (`src/lib/tools/queued-tool-runner.ts`, `src/lib/queue/wait-for-job.ts`, `src/app/api/tools/handler.ts`)**: Persist extracted entries once on the worker with 16-way bounded concurrency, abort-signal checks, and atomic rollback, then return those stored entry references as `{ kind: 'stored-entries', entries }` through `dispatchSyncWebTool` to `answerOf`. Erase those keys if quota commit fails or if caller abort races with worker completion.
+- **Why**:
+  - Slicing `/shared/storage/.staging/easyconvert-ffmpeg-.../input.mp4` with `capStream(..., 512, 512)` before redaction stripped `/shared/stor`, leaving `age/.staging/...` unmasked in `failedReason`.
+  - Exposing raw `failedReason` when `failedStatus` is `undefined` leaked FFmpeg build banners and internal diagnostics on job polling routes.
+  - Plain `Error` inheritance on `WebToolRefusal` caused 3 worker retries and HTTP 500 collapse in `queue-only` mode, while `startToolJob` rejecting `running` on retry stranded `/api/tools/jobs` records at `running: 25` until TTL expiry.
+  - Redirecting `/en` to `/` bounced Korean-locale visitors back to `/ko`, blocking direct entry to the English home page without mutating cookies.
+  - A valid-header 0-stream MP4 (`zero_stream.mp4 -> mkv`) bypassed `explainFfmpegFailure` and retried 3 times as an unclassified 500.
+  - Re-reading, erasing, and re-saving 105 extracted ZIP entries on the web replica after worker storage added ~20 seconds of redundant fsync and Redis work.
+- **Trade-offs**:
+  - `sandbox-launcher` sends one small `config` frame per helper startup (< 1 KiB).
+  - Direct `/en` serves the English home at `/en` instead of `/` for visitors preferring Korean; canonical metadata still points to `/` and no `Set-Cookie` is written.
+  - Extracted entries remain persisted under the owner's retained key space for `undeliveredTtlMs` unless cleaned on abort or commit failure.
+- **Alternatives rejected**:
+  - Setting `Set-Cookie: NEXT_LOCALE=en` on `/en -> 307 /` (as in upstream `next-intl`): violates entry 293's cookie-free page rule and still loops for cookie-less clients (`curl -L`, browsers blocking cookies).
+  - Adding an external redaction or queue package: existing internal modules already own all rules and bounds with zero extra runtime dependencies.
+- **Verified by**: `tests/sandbox-launcher.test.ts`, `tests/sandbox-launcher-protocol.test.ts`, `tests/redact-paths.test.ts`, `tests/secret-masking-api.test.ts`, `tests/queue-non-retryable-failures.test.ts`, `tests/wait-for-job-failure-fidelity.test.ts`, `tests/tool-jobs-atomic-and-bundle-hardening.test.ts`, `tests/tool-job-store-redis.test.ts`, `tests/job-failure-redis.test.ts`, `tests/web-tools-route.test.ts`, `tests/i18n-routing.test.ts`, `tests/i18n-cleanroom-runtime.test.ts`, `tests/media-decode-failures-log.test.ts`, `tests/media-empty-audio.test.ts`, `tests/sdk-and-b2b-adversarial-fixes.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run build:worker`, and `npm run guard:policy-decisions`.
+- **Revisit when**: Multi-locale support adds a third locale whose default-locale prefix policy changes, or extracted archive responses switch to a single signed bundle artifact.
+
+---
+
+## 510. Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining
 
 - **Status**: Implemented (follow-up after entry 508 and CI run `47013351195`), decided 2026-12-03.
 - **Decision**:
