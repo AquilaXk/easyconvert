@@ -267,15 +267,20 @@ describe('pages of unusual sizes and text that XML cannot carry', () => {
     expect(tiny.cx / tiny.cy).toBeCloseTo(40 / 30, 2);
   });
 
-  it('scales a page of another size than the first onto the first slide size and keeps its text inside', async () => {
+  it('gives the presentation one slide size, the largest width by the largest height, and puts each page at the top left at its own size', async () => {
     const pptx = await convert([textPage(400, 200, 'wide page'), textPage(200, 400, 'tall page')]);
     const { cx, cy } = await slideSizeOf(pptx);
-    expect(cx / cy).toBeCloseTo(2, 2);
-    const [, second] = await slidesOf(pptx);
-    const [x, y, width, height] = (/<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(second.slice(second.indexOf('<p:sp>'))) as RegExpExecArray).slice(1).map(Number);
-    expect(x).toBeGreaterThan(0);
-    expect(x + width).toBeLessThanOrEqual(cx);
-    expect(y + height).toBeLessThanOrEqual(cy);
+    expect(cx).toBe(400 * 12_700);
+    expect(cy).toBe(400 * 12_700);
+    const [first, second] = await slidesOf(pptx);
+    const boxOf = (slide: string): number[] => (/<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(slide.slice(slide.indexOf('<p:sp>'))) as RegExpExecArray).slice(1).map(Number);
+    // Both pages write the text at 20 points from the left, on the middle of their own height: the page's coordinates, not a fitted copy.
+    const [firstX, firstY] = boxOf(first);
+    const [secondX, secondY] = boxOf(second);
+    expect(firstX).toBe(secondX);
+    expect(firstX).toBeLessThan(40 * 12_700);
+    expect(secondY).toBeGreaterThan(firstY);
+    expect(secondY).toBeLessThan(250 * 12_700);
     expect(textsOf(second).join(' ')).toBe('tall page');
   });
 

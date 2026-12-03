@@ -11,7 +11,7 @@ import { shapeProperties, shadowEffectXml } from '../document-model/shape-xml';
 import { hexOf } from '../pdf-content-colours';
 
 /**
- * A presentation from a PDF that keeps the pages: one slide for each page, as large as the page, with every line of text where the page
+ * A presentation from a PDF that keeps the pages: one slide for each page, all as large as the largest width by the largest height of the pages (a presentation has one size, and each page sits at the top left of its slide at its own size), with every line of text where the page
  * sets it (one text box for a line, so a renderer that breaks lines differently cannot move a word), every table of the layout analysis
  * as a table of the slide, every picture at its place and the rules of the page as lines. The package is the minimal valid one of
  * ECMA-376 Part 1 (presentation, one master, one blank layout, a theme, slides), so PowerPoint opens it without a repair.
@@ -146,18 +146,22 @@ function faceOf(font: PdfContentFont | undefined, monospace: boolean): Face {
   return { typeface: typefaceOf(font, family), family };
 }
 
-/** The slide size in EMU: the size of the first page, kept inside what PowerPoint accepts. */
-function slideSizeOf(page: { width: number; height: number }): { cx: number; cy: number } {
-  const grow = Math.max(MIN_SLIDE_EMU / emu(page.width), MIN_SLIDE_EMU / emu(page.height), 1);
-  const shrink = Math.min(MAX_SLIDE_EMU / emu(page.width), MAX_SLIDE_EMU / emu(page.height), 1);
+/**
+ * The one size of the slides, in EMU, and the scale the pages are written at. A presentation has one size, so it is the largest width by
+ * the largest height of the pages, kept inside what PowerPoint accepts; every page is placed at the top left at that one scale.
+ */
+function slideSizeOf(pages: readonly { width: number; height: number }[]): { cx: number; cy: number; scale: number } {
+  const width = Math.max(...pages.map((page) => page.width));
+  const height = Math.max(...pages.map((page) => page.height));
+  const grow = Math.max(MIN_SLIDE_EMU / emu(width), MIN_SLIDE_EMU / emu(height), 1);
+  const shrink = Math.min(MAX_SLIDE_EMU / emu(width), MAX_SLIDE_EMU / emu(height), 1);
   const factor = grow > 1 ? grow : shrink;
-  return { cx: Math.round(emu(page.width) * factor), cy: Math.round(emu(page.height) * factor) };
+  return { cx: Math.round(emu(width) * factor), cy: Math.round(emu(height) * factor), scale: factor };
 }
 
-/** Maps a page onto the slide: the uniform scale that fits it, centred. A page of the slide's own size maps to itself. */
-function placementOf(page: { width: number; height: number }, slide: { cx: number; cy: number }): Placement {
-  const scale = Math.min(slide.cx / emu(page.width), slide.cy / emu(page.height));
-  return { scale, offsetX: (slide.cx / EMU_PER_POINT - page.width * scale) / 2, offsetY: (slide.cy / EMU_PER_POINT - page.height * scale) / 2 };
+/** Maps a page onto the slide: the scale of the slide, with the page's top left corner at the slide's. */
+function placementOf(slide: { scale: number }): Placement {
+  return { scale: slide.scale, offsetX: 0, offsetY: 0 };
 }
 
 class SlideXml {
@@ -595,7 +599,7 @@ export async function writePackage(
       `Presentation has ${pages.length} slides, exceeding the ${PPT_BRIDGE_MAX_SLIDES}-slide limit for PowerPoint 97-2003 export.`
     );
   }
-  const slide = slideSizeOf(pages[0]);
+  const slide = slideSizeOf(pages);
   const zip = new ZipArchive();
   // A picture the pages place more than once is one file of the package.
   const mediaOf = new Map<Uint8Array, { name: string; mime: string }>();
@@ -607,7 +611,7 @@ export async function writePackage(
     const number = index + 1;
     const relations: { id: string; type: string; target: string }[] = [{ id: 'rId1', type: 'slideLayout', target: '../slideLayouts/slideLayout1.xml' }];
     const relationOf = new Map<Uint8Array, string>();
-    const slideXml = new SlideXml(placementOf(page, slide), (image) => {
+    const slideXml = new SlideXml(placementOf(slide), (image) => {
       if (!image.data || !image.format) return null;
       const known = relationOf.get(image.data);
       if (known) return known;
