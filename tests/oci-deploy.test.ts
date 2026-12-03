@@ -2632,11 +2632,15 @@ esac`
     });
 
     it('omits SOURCE_DIR and DOCKER_CONFIG from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
-      const sudoers = read('deploy/oci/easyconvert-deploy.sudoers');
-      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, always_set_home, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"');
-      expect(sudoers).not.toMatch(/env_keep=.*SOURCE_DIR/);
-      expect(sudoers).not.toMatch(/env_keep=.*DOCKER_CONFIG/);
-      expect(sudoers).not.toMatch(/env_keep=.*\bHOME\b/);
+      const sudoersLines = read('deploy/oci/easyconvert-deploy.sudoers')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('#'));
+      expect(sudoersLines).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, always_set_home, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"');
+      for (const line of sudoersLines) {
+        expect(line).not.toMatch(/!always_set_home/);
+        expect(line).not.toMatch(/env_keep\s*\+?=.*(?:SOURCE_DIR|DOCKER_CONFIG|\bHOME\b)/);
+      }
       const doc = read('docs/deploy-oci.md');
       expect(doc).toContain('sudo chown -hR root:root /opt/easyconvert');
       expect(doc).toContain('sudo bash deploy/oci/deploy.sh stage .');

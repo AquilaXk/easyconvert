@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import { hostKey, ImageFetchRefusal, SUPPORTED_TYPES_TEXT, sniffImageType, type FetchedImage } from './html-image-types';
+import { hostKey, isInternalHostName, ImageFetchRefusal, SUPPORTED_TYPES_TEXT, sniffImageType, type FetchedImage } from './html-image-types';
 import { isPublicAddress } from './public-address';
 
 /**
@@ -71,19 +71,11 @@ export function overrideImageFetchEnvironment(overrides: Partial<ImageFetchEnvir
 /** Socket errors that say the host cannot be reached at all, so another request to it would wait or fail the same way. */
 const UNREACHABLE_CODES: ReadonlySet<string> = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
-/** Host name suffixes that only exist inside a network. */
-const INTERNAL_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan', 'home.arpa'];
 const OCTET_STREAM_TYPES: ReadonlySet<string> = new Set(['application/octet-stream', 'binary/octet-stream']);
 const ACCEPT_HEADER = 'image/png,image/jpeg,image/gif,image/webp';
 const USER_AGENT = 'EasyConvert-HTML-Image-Loader';
 const NOT_PUBLIC = 'the host is not a public address';
 const GATE_REFUSAL_HEADER = 'x-capture-gate';
-
-function isInternalHostName(hostname: string): boolean {
-  const name = hostname.toLowerCase().replace(/\.$/, '');
-  if (!name.includes('.')) return true;
-  return INTERNAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
-}
 
 function bareHostname(url: URL): string {
   return url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;

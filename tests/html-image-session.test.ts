@@ -576,7 +576,23 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
   });
 
   it('refuses single-label and internal-suffix names in both production imageGateLookup and ImageFetchSession without DNS lookup or exhausting unreachableHost cap', async () => {
-    for (const host of ['redis', 'worker', 'foo.localdomain', 'foo.intranet', 'localhost', 'box.internal', 'router.lan', 'host.home.arpa']) {
+    for (const host of [
+      'redis',
+      'redis.',
+      'redis..',
+      'worker',
+      'foo.localdomain',
+      'foo.localdomain..',
+      '  foo.localdomain..  ',
+      'foo.intranet',
+      'foo.intranet..',
+      'localhost',
+      'box.internal',
+      'box.internal..',
+      'router.lan',
+      'host.home.arpa',
+      '...',
+    ]) {
       const err = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
         imageGateLookup(host, { all: true }, (lookupErr) => resolve(lookupErr));
       });
@@ -585,12 +601,19 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
       expect(err?.message, host).not.toMatch(/could not resolve/);
     }
 
-    // Production session (no overrideImageFetchRules) must refuse 4 distinct internal names without recording unreachableHost.
+    // Production session (no overrideImageFetchRules) must refuse distinct internal names without recording unreachableHost.
     restore?.();
     restore = undefined;
     const session = new ImageFetchSession({ maxUnreachableHosts: 2 });
     try {
-      for (const u of ['http://redis/a.png', 'http://foo.localdomain/a.png', 'http://foo.intranet/a.png', 'http://localhost/a.png']) {
+      for (const u of [
+        'http://redis/a.png',
+        'http://redis../a.png',
+        'http://foo.localdomain/a.png',
+        'http://foo.localdomain../a.png',
+        'http://foo.intranet../a.png',
+        'http://localhost/a.png',
+      ]) {
         const err = await refusal(session.fetch(u));
         expect(err.message, u).toBe('the host name is not allowed');
         expect(err.unreachableHost, u).toBeUndefined();

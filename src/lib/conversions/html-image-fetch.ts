@@ -24,6 +24,7 @@ import {
   IMAGE_FETCH_LIMITS,
   IMAGE_GATE_SOCKET_ENV,
   hostKey,
+  isInternalHostName,
   ImageFetchRefusal,
   jsonFrame,
   MAX_FRAME_BYTES,
@@ -85,7 +86,6 @@ const GATE_SOCKET_NAME = 'g.sock';
 const GATE_MAX_CONNECTIONS = 16;
 const GATE_OVERHEAD_BYTES = 4 * 1024 * 1024;
 const GATE_MIN_IDLE_MS = 10_000;
-const GATE_INTERNAL_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan', 'home.arpa'];
 
 const liveGateDirs = new Set<string>();
 let exitCleanupRegistered = false;
@@ -122,20 +122,15 @@ function removeImageGateDir(gateDir: string): void {
   } catch {}
 }
 
-function isGateInternalHostName(hostname: string): boolean {
-  const name = hostname.toLowerCase().replace(/\.$/, '');
-  if (!name.includes('.')) return true;
-  return GATE_INTERNAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
-}
-
 /**
  * Production host-side lookup for the image fetch AF_UNIX gate: refuses single-label and internal-suffix names
- * (`redis`, `*.localdomain`, `*.intranet`, etc.) fail-closed with `ESSRFBLOCKED` before consulting the host DNS
- * resolver, then delegates all public-name resolution and IP checks to `ssrfSafeLookup`.
+ * (`redis`, `*.localdomain`, `*.intranet`, etc., including multi-trailing-dot forms) fail-closed with `ESSRFBLOCKED`
+ * before consulting the host DNS resolver, then delegates all public-name resolution and IP checks to `ssrfSafeLookup`.
  */
 export const imageGateLookup: net.LookupFunction = (hostname, options, callback) => {
-  const clean = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
-  if (net.isIP(clean) === 0 && isGateInternalHostName(clean)) {
+  const raw = hostname.trim();
+  const clean = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  if (net.isIP(clean) === 0 && isInternalHostName(clean)) {
     const err: NodeJS.ErrnoException = new Error(`SSRF blocked: host ${hostname} is restricted`);
     err.code = 'ESSRFBLOCKED';
     callback(err, '', 0);
@@ -154,7 +149,8 @@ function testGateOptions(rules: ImageFetchTestRules): Partial<CaptureGateOptions
   if (rules.hosts !== undefined || permitted.size > 0) {
     const hosts = rules.hosts;
     options.lookup = (hostname, lookupOpts, callback) => {
-      const clean = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+      const raw = hostname.trim();
+      const clean = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
       const blocked = (message: string): NodeJS.ErrnoException => {
         const err: NodeJS.ErrnoException = new Error(message);
         err.code = 'ESSRFBLOCKED';
@@ -170,11 +166,11 @@ function testGateOptions(rules: ImageFetchTestRules): Partial<CaptureGateOptions
         else callback(null, clean, ipFamily);
         return;
       }
-      if (isGateInternalHostName(clean)) {
+      if (isInternalHostName(clean)) {
         callback(blocked(`host ${clean} is restricted`), '', 0);
         return;
       }
-      const answer = hosts?.[clean];
+      const answer = hosts?.[clean] ?? hosts?.[clean.toLowerCase()];
       if (!answer || answer.length === 0) {
         callback(new Error(`no such host ${clean}`), '', 0);
         return;

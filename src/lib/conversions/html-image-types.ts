@@ -57,6 +57,21 @@ export function hostKey(url: URL): string {
   return `${host.toLowerCase()}:${url.port === '' ? defaultPort : url.port}`;
 }
 
+const INTERNAL_HOST_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan', 'home.arpa'] as const;
+
+/**
+ * Returns true for empty, single-label, or internal-suffix hostnames after trimming and stripping all trailing dots.
+ * Shared by the host-side AF_UNIX SSRF gate lookup and the confined image fetcher child so both fail closed before DNS.
+ */
+export function isInternalHostName(hostname: string): boolean {
+  const trimmed = hostname.trim().toLowerCase();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 0x2e) end--;
+  const name = end === trimmed.length ? trimmed : trimmed.slice(0, end);
+  if (!name || !name.includes('.')) return true;
+  return INTERNAL_HOST_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
+}
+
 export type FetchedImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 export interface FetchedImage {

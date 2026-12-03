@@ -593,11 +593,13 @@ describe('AF_UNIX proxySocket transport', () => {
       expect(seenUrls[0]).toBe('http://images.test/ok.png');
       expect(resolveCalls).toEqual([]);
 
-      // Internal hostnames must be refused before contacting the proxy.
+      // Internal hostnames (including multi-trailing-dot forms) must be refused before contacting the proxy.
       const beforeInternal = seenUrls.length;
-      const internalErr = await refusal(fetchImage('http://redis/secret.png', baseOptions));
-      expect(internalErr.message).toBe('the host name is not allowed');
-      expect(internalErr.unreachableHost).toBeUndefined();
+      for (const internalUrl of ['http://redis/secret.png', 'http://redis../secret.png', 'http://svc.localdomain../secret.png', 'http://app.intranet../secret.png']) {
+        const internalErr = await refusal(fetchImage(internalUrl, baseOptions));
+        expect(internalErr.message, internalUrl).toBe('the host name is not allowed');
+        expect(internalErr.unreachableHost, internalUrl).toBeUndefined();
+      }
       expect(seenUrls.length).toBe(beforeInternal);
 
       const redirectErr = await refusal(fetchImage('http://images.test/redirect.png', baseOptions));
