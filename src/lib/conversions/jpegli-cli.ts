@@ -239,7 +239,7 @@ function looksLikeJpeg(data: Buffer): boolean {
 /**
  * The JPEG of `samples` written by the program at `cjpegli`: the picture goes in on the standard input as one binary PNM stream and the
  * file comes out through a spool file of this process, so no byte of either crosses a pipe. The program is started from the launcher
- * helper, whose fork costs the same whatever this process holds, which is 1.4 to 4.5 ms less than a start from a worker of 270 to 370 MB
+ * helper, whose fork costs the same whatever this process holds, which is 1.5 to 4.5 ms less than a start from a worker of 270 to 370 MB
  * for a 0.3 to 2.8 MP photograph (entry 514). The file has no EXIF, XMP, JFIF or profile segment.
  */
 export async function encodeJpegli(cjpegli: string, settings: JpegliSettings, samples: JpegliSamples): Promise<Buffer> {
