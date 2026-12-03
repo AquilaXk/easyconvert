@@ -219,7 +219,7 @@ RUN /tmp/install-avifenc.sh /opt/avifenc
 FROM ${NODE_IMAGE} AS cjpegli
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gcc g++ make libc6-dev \
+    && apt-get install -y --no-install-recommends ca-certificates curl gcc g++ make libc6-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/install-cjpegli.sh /tmp/install-cjpegli.sh
 COPY scripts/cjpegli/SOURCE /tmp/cjpegli/SOURCE

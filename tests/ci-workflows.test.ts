@@ -42,6 +42,7 @@ interface Job {
 
 interface Workflow {
   on: Record<string, unknown>;
+  env?: Record<string, string>;
   concurrency?: { group?: string; 'cancel-in-progress'?: string | boolean };
   permissions?: Record<string, string>;
   jobs: Record<string, Job>;
@@ -57,6 +58,7 @@ const nightlyText = read(path.join(WORKFLOWS, 'nightly.yml'));
 const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
 const uptimeText = read(path.join(WORKFLOWS, 'uptime.yml'));
 const docsText = read(path.join(WORKFLOWS, 'deploy-docs.yml'));
+const probeText = read(path.join(WORKFLOWS, 'production-probe.yml'));
 const setupText = read(SETUP_ACTION);
 const TEST_SAMPLES_ACTION = './.github/actions/test-samples';
 const testSamples = parse(read(path.join(ROOT, '.github', 'actions', 'test-samples', 'action.yml'))) as { runs: { steps: Step[] } };
@@ -71,6 +73,7 @@ const nightly = parse(nightlyText) as Workflow;
 const regression = parse(regressionText) as Workflow;
 const uptimeWorkflow = parse(uptimeText) as Workflow;
 const docsWorkflow = parse(docsText) as Workflow & { on: { push: { branches: string[]; paths: string[] } } };
+const probeWorkflow = parse(probeText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
 
 /** The longest a job may be allowed to run: a hung job must not hold a runner for hours. */
@@ -467,6 +470,7 @@ describe('third-party actions', () => {
     ...stepsOf(regression).map(({ job, step }) => ({ where: `regression-corpus.yml ${job}`, uses: step.uses })),
     ...stepsOf(uptimeWorkflow).map(({ job, step }) => ({ where: `uptime.yml ${job}`, uses: step.uses })),
     ...stepsOf(docsWorkflow).map(({ job, step }) => ({ where: `deploy-docs.yml ${job}`, uses: step.uses })),
+    ...stepsOf(probeWorkflow).map(({ job, step }) => ({ where: `production-probe.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
   ].filter((entry): entry is { where: string; uses: string } => typeof entry.uses === 'string' && !entry.uses.startsWith('./'));
 
@@ -480,7 +484,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -498,9 +502,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 35 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(38);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(35);
+  it('reads every job of every workflow file: 36 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(39);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(36);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -1033,5 +1037,77 @@ describe('the project page workflow', () => {
   it('bounds both jobs with a timeout', () => {
     expect(build['timeout-minutes']).toBeLessThanOrEqual(15);
     expect(deploy['timeout-minutes']).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('the production probe workflow', () => {
+  const probe = probeWorkflow as Workflow & { on: { schedule: { cron: string }[]; workflow_dispatch: { inputs: Record<string, unknown> } } };
+  const job = probe.jobs.probe;
+  const steps = job.steps ?? [];
+  const byName = (name: string): Step => steps.find((step) => step.name === name) ?? ({} as Step);
+  const guarded = steps.filter((step) => step.name !== 'Choose the mode' && step.name !== 'Check for the API key');
+  const scratch = mkdtempSync(path.join(tmpdir(), 'probe-mode-'));
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  it('runs every day at 19:13 UTC and every Sunday at 17:41 UTC (Monday 02:41 KST), and by hand with a mode, pairs and a limit', () => {
+    expect(probe.on.schedule.map((entry) => entry.cron)).toEqual(['13 19 * * *', '41 17 * * 0']);
+    expect(Object.keys(probe.on.workflow_dispatch.inputs)).toEqual(['mode', 'pairs', 'limit']);
+    expect(probe.env?.WEEKLY_CRON).toBe(probe.on.schedule[1].cron);
+  });
+
+  it('reads the repository and nothing else, and never lets two runs overlap or cancels one that waits', () => {
+    expect(probe.permissions).toEqual({ contents: 'read' });
+    expect(probe.concurrency).toEqual({ group: 'production-probe', 'cancel-in-progress': false });
+  });
+
+  it('has one job on the pinned runner with a timeout that fits the weekly time cap of 150 minutes', () => {
+    expect(Object.keys(probe.jobs)).toEqual(['probe']);
+    expect(job['runs-on']).toBe('ubuntu-24.04');
+    expect(job['timeout-minutes']).toBeGreaterThan(150);
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(240);
+  });
+
+  it('hands the secret to the key check and to the probe step only, never to the whole job or to an action', () => {
+    expect(JSON.stringify(probe.env ?? {})).not.toContain('secrets.');
+    expect(job.env).toBeUndefined();
+    const withSecret = steps.filter((step) => JSON.stringify(step).includes('secrets.'));
+    expect(withSecret.map((step) => step.name)).toEqual(['Check for the API key', 'Probe production']);
+    for (const step of withSecret) expect(step.env).toEqual(expect.objectContaining({ EASYCONVERT_PROD_PROBE_API_KEY: '${{ secrets.EASYCONVERT_PROD_PROBE_API_KEY }}' }));
+    expect(byName('Probe production').uses).toBeUndefined();
+  });
+
+  it('skips with a notice and a success, not a failure, when the secret is missing: every other step waits for the key check', () => {
+    const check = byName('Check for the API key').run ?? '';
+    expect(check).toContain('::notice');
+    expect(check).not.toMatch(/exit [1-9]/);
+    for (const step of guarded) expect(step.if, step.name).toContain("steps.key.outputs.present == 'true'");
+  });
+
+  it('keeps the report and the summary whether the gate passed or not, and puts the inputs in env, not in the script', () => {
+    expect(byName('Show the report in the job summary').if).toMatch(/^always\(\)/);
+    expect(byName('Show the report in the job summary').run).toContain('$GITHUB_STEP_SUMMARY');
+    expect(byName('Keep the report').if).toMatch(/^always\(\)/);
+    expect(byName('Keep the report').with?.path).toBe('probe-results/');
+    expect(JSON.stringify(byName('Probe production').run)).not.toContain('${{');
+  });
+
+  it('runs the probe script with strict tools, so a missing reader fails the run', () => {
+    const run = byName('Probe production').run ?? '';
+    expect(run).toContain('--strict-tools');
+    expect(run.trim().split('\n').at(-1)).toBe('npx tsx bench/production/run.ts "${args[@]}"');
+  });
+
+  it('picks the weekly mode for the Sunday schedule, the input for a manual run and the daily mode otherwise', () => {
+    const script = byName('Choose the mode').run ?? '';
+    let runs = 0;
+    const decide = (event: string, schedule: string, input: string): string => {
+      const output = path.join(scratch, `output-${runs++}`);
+      const run = spawnSync('bash', ['-c', script], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, EVENT: event, SCHEDULE: schedule, INPUT_MODE: input, WEEKLY_CRON: '41 17 * * 0', GITHUB_OUTPUT: output } });
+      return run.status === 0 ? readFileSync(output, 'utf-8').trim() : run.stderr;
+    };
+    expect(decide('schedule', '41 17 * * 0', '')).toBe('mode=weekly');
+    expect(decide('schedule', '13 19 * * *', '')).toBe('mode=daily');
+    expect(decide('workflow_dispatch', '', 'weekly')).toBe('mode=weekly');
+    expect(decide('workflow_dispatch', '', 'daily')).toBe('mode=daily');
   });
 });
