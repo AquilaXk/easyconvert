@@ -142,7 +142,7 @@ export const CJPEGLI_PROBE_RETRY_MS = 60_000;
 
 async function probeHelp(cjpegli: string, key: string, state: ProbeState, timeoutMs: number): Promise<boolean> {
   try {
-    const result = await executeSandboxedBinary(cjpegli, ['-v', '-h'], { timeoutMs, maxBuffer: CJPEGLI_PROBE_MAX_BYTES, networkIsolated: true });
+    const result = await executeSandboxedBinary(cjpegli, ['-v', '-h'], { timeoutMs, maxBuffer: CJPEGLI_PROBE_MAX_BYTES, networkIsolated: true, workDir: null });
     state.verdict = isSupportedHelp(result.stdout.toString('utf-8') + result.stderr);
     if (!state.verdict) reportOnce(key, `${cjpegli} is not a cjpegli that takes the options this build passes, so the image library encodes JPEG`);
     return state.verdict;
@@ -260,6 +260,8 @@ export async function encodeJpegli(cjpegli: string, settings: JpegliSettings, sa
       memoryLimitMb: CJPEGLI_MEMORY_LIMIT_MB,
       rlimits: { asBytes: CJPEGLI_ADDRESS_SPACE_MB * BYTES_PER_MB },
       networkIsolated: true,
+      // The picture and the file pass through descriptors this process opens; the program writes no file of its own.
+      workDir: null,
       spoolStdout: true,
       stdin: picture,
       signal: settings.signal,
