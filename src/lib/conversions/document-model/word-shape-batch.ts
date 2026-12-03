@@ -27,8 +27,13 @@ import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shap
  * compound `<a:pathLst>` shapes wrapped in `<wpg:wgp>`. LibreOffice Writer's `SdrPage` and
  * `GraphicZOrderHelper` scale quadratically with total document-wide anchored objects, so a
  * multi-page document with many moderate-size shape pages also needs every multi-shape page batched.
+ *
+ * A batch is one drawing to a reader that counts drawings, so below the budget every shape is its own anchor. The budget is measured:
+ * the 189 govdocs1 PDFs of the real-world cache written without batching and printed by LibreOffice 24.2 on the Linux VM (60 s limit)
+ * print in at most 7.2 s up to 2,568 page-relative shapes (the largest such file; 2,473 shapes took 7.2 s), and the next files, with 3,044
+ * and more, run past 60 s. 2,500 keeps every file below it under 10 s; entry 518 of `docs/policy-decisions.md` has the table.
  */
-export const PAGE_SHAPE_BATCH_THRESHOLD = 32;
+export const PAGE_SHAPE_BATCH_THRESHOLD = 2_500;
 /** Paragraph-relative shape count above which a non-`pageFlow` paragraph's shapes batch. */
 export const FLOW_SHAPE_BATCH_THRESHOLD = 512;
 
@@ -181,6 +186,21 @@ function uniformOpaqueColor(shape: PageShape): string | null {
   return null;
 }
 
+/**
+ * What a reader that counts drawings sees a shape as: a rectangle is a box, a path of straight lines a line (stroked) or a polygon (filled),
+ * a path with a curve a curve. A drawing that holds shapes of two kinds is counted as one drawing of one kind, so batches keep to one kind.
+ */
+function kindOf(shape: PageShape): 'box' | 'line' | 'curve' | 'poly' {
+  if (shape.kind !== 'path' || !shape.path) return 'box';
+  let at = 0;
+  while (at < shape.path.length) {
+    const code = shape.path[at++];
+    if (code === CURVE_TO || code === QUADRATIC_TO) return 'curve';
+    at += COORDINATES_OF[code] ?? 0;
+  }
+  return shape.fill === undefined ? 'line' : 'poly';
+}
+
 function styleKeyOf(shape: PageShape): string | null {
   if (shape.gradient !== undefined || shape.pattern !== undefined || shape.shadow !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
     return null;
@@ -188,7 +208,7 @@ function styleKeyOf(shape: PageShape): string | null {
   const fill = shape.fill?.toUpperCase() ?? '';
   const stroke = shape.stroke?.toUpperCase() ?? '';
   const strokeEmu = stroke === '' ? '' : String(Math.max(pointsToEmu(shape.strokeWidthPt ?? 0), 1));
-  return `${fill}|${stroke}|${strokeEmu}|${shape.dashed ? '1' : '0'}`;
+  return `${fill}|${stroke}|${strokeEmu}|${shape.dashed ? '1' : '0'}|${kindOf(shape)}`;
 }
 
 /**
