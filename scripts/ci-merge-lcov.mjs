@@ -44,6 +44,8 @@ const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
  * not observed as taken, so it is merged as 0 (not taken). Line and function counts stay strict.
  */
 const NEGATIVE_INT_PATTERN = /^-\d+$/;
+/** The path cache's value for a source outside `src/`, whose record is dropped. */
+const OUTSIDE_SRC = '\0outside-src';
 const BRANCH_TOKEN_PATTERN = /^[0-9A-Za-z_.-]{1,64}$/;
 const DA_CHECKSUM_PATTERN = /^[0-9A-Za-z+/=_-]{1,128}$/;
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
@@ -54,6 +56,17 @@ export class LcovMergeError extends Error {
     super(message);
     this.name = 'LcovMergeError';
     this.exitCode = exitCode;
+  }
+}
+
+/**
+ * A source of the repository outside `src/` (the SDK under `sdk/`, which tests import): its record is read and dropped, since the
+ * report covers the product's `src/`. Paths outside the repository and unsafe segments still fail.
+ */
+export class OutsideSrcPathError extends LcovMergeError {
+  constructor(message) {
+    super(message);
+    this.name = 'OutsideSrcPathError';
   }
 }
 
@@ -108,13 +121,13 @@ function validateRelativeSrcPath(relPosix, rawLabel) {
     throw new LcovMergeError(`SF path contains control characters: "${rawLabel}"`);
   }
   const segments = relPosix.split('/');
-  if (segments[0] !== 'src' || segments.length < 2) {
-    throw new LcovMergeError(`SF path must be under src/: "${rawLabel}"`);
-  }
   for (const segment of segments) {
     if (segment === '' || segment === '.' || segment === '..') {
       throw new LcovMergeError(`SF path contains unsafe segment "${segment}": "${rawLabel}"`);
     }
+  }
+  if (segments[0] !== 'src' || segments.length < 2) {
+    throw new OutsideSrcPathError(`SF path must be under src/: "${rawLabel}"`);
   }
   return relPosix;
 }
@@ -489,13 +502,25 @@ export function parseAndMergeLcov(
       }
       let normalized = pathCache?.get(suffix);
       if (normalized === undefined) {
-        normalized = normalizeSourcePath(suffix, {
-          root,
-          verifyPaths,
-          srcRealPath,
-          rootRealPosix: resolvedRootRealPosix,
-        });
+        try {
+          normalized = normalizeSourcePath(suffix, {
+            root,
+            verifyPaths,
+            srcRealPath,
+            rootRealPosix: resolvedRootRealPosix,
+          });
+        } catch (error) {
+          if (!(error instanceof OutsideSrcPathError)) throw error;
+          normalized = OUTSIDE_SRC;
+        }
         pathCache?.set(suffix, normalized);
+      }
+      if (normalized === OUTSIDE_SRC) {
+        // Parsed and checked like any record, then dropped at end_of_record.
+        state.current = createEmptyFileRecord(suffix);
+        state.blockFns.length = 0;
+        state.blockFndas.length = 0;
+        continue;
       }
       let record = mergedFiles.get(normalized);
       if (record === undefined) {

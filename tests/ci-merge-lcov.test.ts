@@ -317,6 +317,18 @@ describe('parseAndMergeLcov, serializeLcov, and summarizeCoverage', () => {
   });
 });
 
+describe('sources of the repository outside src/', () => {
+  it('reads and drops the record of an SDK source that a test imported, and still refuses traversal', () => {
+    const repo = makeFakeRepo(['src/a.ts']);
+    const merged = new Map();
+    const payload = 'SF:sdk/typescript/src/client.ts\nDA:1,4\nBRDA:1,0,0,-2\nend_of_record\nSF:src/a.ts\nDA:1,1\nend_of_record\n';
+    expect(parseAndMergeLcov(payload, merged, { root: repo })).toBe(2);
+    expect([...merged.keys()]).toEqual(['src/a.ts']);
+    expect(() => parseAndMergeLcov('SF:sdk/typescript/src/client.ts\nDA:1,-1\nend_of_record\n', new Map(), { root: repo })).toThrow(LcovMergeError);
+    expect(() => parseAndMergeLcov('SF:sdk/../../etc/passwd\nDA:1,1\nend_of_record\n', new Map(), { root: repo })).toThrow(LcovMergeError);
+  });
+});
+
 describe('negative branch counts from V8 block coverage', () => {
   it('merges a negative BRDA taken count as a branch not taken, and keeps negative line hits refused', () => {
     const repo = makeFakeRepo(['src/a.ts']);
