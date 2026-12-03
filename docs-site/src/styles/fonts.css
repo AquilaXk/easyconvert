@@ -2,7 +2,9 @@
    @fontsource-variable/geist-mono, same @font-face rules as their index.css). The package CSS also
    declares Cyrillic, Vietnamese and Latin Extended faces; the site is English and Korean only,
    so those are left out. Hangul comes from Wanted Sans (split by unicode-range, loaded in
-   astro.config.mjs). The Latin Geist file is preloaded by src/components/Head.astro. */
+   astro.config.mjs). The Latin Geist file is not preloaded: a preload made the header nav
+   jump 200px on the landing page at the first font swap (CLS 0.006 against 0 without it)
+   and gained no measurable LCP. */
 @font-face {
   font-family: 'Geist Variable';
   font-style: normal;

@@ -47,7 +47,6 @@ export default defineConfig({
         "./src/styles/site-theme.css",
       ],
       components: {
-        Head: "./src/components/Head.astro",
         Header: "./src/components/Header.astro",
         PageTitle: "./src/components/PageTitle.astro",
       },

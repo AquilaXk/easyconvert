@@ -1,9 +1,0 @@
----
-// Starlight's <head> plus a preload of the Latin Geist file, so the text above the fold does not
-// wait for the stylesheet to discover it (src/styles/fonts.css declares the same file).
-import Default from '@astrojs/starlight/components/Head.astro';
-import geistLatin from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
----
-
-<link rel="preload" href={geistLatin} as="font" type="font/woff2" crossorigin />
-<Default><slot /></Default>
