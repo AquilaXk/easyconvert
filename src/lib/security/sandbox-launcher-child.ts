@@ -55,12 +55,22 @@ function installPrefixOf(directory: string): string[] {
   return path.basename(directory) === 'bin' ? [path.dirname(directory)] : [];
 }
 
-function normalizeRoots(candidates: Iterable<string>): string[] {
-  const unique = new Set<string>();
+function addResolvedRoot(unique: Set<string>, candidate: unknown): void {
+  if (typeof candidate !== 'string' || !path.isAbsolute(candidate)) return;
+  const resolved = path.resolve(candidate);
+  if (resolved !== path.sep) unique.add(resolved);
+  try {
+    const real = fs.realpathSync(resolved);
+    if (real !== path.sep) unique.add(real);
+  } catch {
+    // Missing or unreadable candidate keeps its lexical root only.
+  }
+}
+
+function normalizeRoots(candidates: Iterable<string>, base?: Iterable<string>): string[] {
+  const unique = new Set<string>(base);
   for (const candidate of candidates) {
-    if (typeof candidate !== 'string' || !path.isAbsolute(candidate)) continue;
-    const resolved = path.resolve(candidate);
-    if (resolved !== path.sep) unique.add(resolved);
+    addResolvedRoot(unique, candidate);
   }
   return [...unique];
 }
@@ -81,19 +91,23 @@ let configuredRoots: readonly string[] = DEFAULT_CHILD_ROOTS;
 function applyConfigRoots(roots: readonly string[]): void {
   if (!Array.isArray(roots)) return;
   const bounded = roots.slice(0, MAX_CONFIG_PATH_ROOTS);
-  configuredRoots = normalizeRoots([...DEFAULT_CHILD_ROOTS, ...bounded]);
+  configuredRoots = normalizeRoots(bounded, DEFAULT_CHILD_ROOTS);
 }
 
 function requestPathRoots(request: Extract<LauncherRequest, { type: 'run' }>): string[] {
-  const { cwd, workDir, readDirs, writeDirs, socketDirs } = request.options;
+  const { cwd, workDir, readDirs, writeDirs, socketDirs, stdinPath, stdoutPath, env } = request.options;
   const binaryDirs = path.isAbsolute(request.binary) ? [path.dirname(request.binary), ...installPrefixOf(path.dirname(request.binary))] : [];
   const extras: string[] = [...binaryDirs];
   if (typeof cwd === 'string') extras.push(cwd);
   if (typeof workDir === 'string') extras.push(workDir);
+  if (typeof stdinPath === 'string' && path.isAbsolute(stdinPath)) extras.push(path.dirname(stdinPath));
+  if (typeof stdoutPath === 'string' && path.isAbsolute(stdoutPath)) extras.push(path.dirname(stdoutPath));
+  if (typeof env?.TMPDIR === 'string') extras.push(env.TMPDIR);
+  if (typeof env?.HOME === 'string') extras.push(env.HOME);
   if (Array.isArray(readDirs)) extras.push(...readDirs);
   if (Array.isArray(writeDirs)) extras.push(...writeDirs);
   if (Array.isArray(socketDirs)) extras.push(...socketDirs);
-  return extras.length === 0 ? [...configuredRoots] : normalizeRoots([...configuredRoots, ...extras]);
+  return extras.length === 0 ? [...configuredRoots] : normalizeRoots(extras, configuredRoots);
 }
 
 /** Redacts server paths and credentials before capping so middle truncation never slices an absolute path prefix. */

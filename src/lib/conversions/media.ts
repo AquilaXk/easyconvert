@@ -32,8 +32,8 @@ import { describeDroppedStreams } from './media-dropped-streams';
 import { outputSizeError } from './media-empty-output';
 import { ffmpegFailureReason } from './media-failure-reason';
 import { DEFAULT_MEDIA_TIER_MAX_MS, computeMediaTimeoutMs } from './media-job-limit';
-import { runFfmpegTranscode } from './media-ffmpeg-run';
-import { type MediaInput, mediaReadDirs, openMediaInput, runFfmpeg, runFfmpegSync } from './media-process';
+import { runFfmpegClassified, runFfmpegTranscode } from './media-ffmpeg-run';
+import { type MediaInput, mediaReadDirs, openMediaInput, runFfmpegSync } from './media-process';
 import { type FfprobePath, probeInput, resolveFfprobeBinary } from './media-ffprobe';
 import { runTwoPass, TWO_PASS_LOG_PREFIX, twoPassBudgetMs } from './media-two-pass';
 import { encodeFlacStreamAsync } from './flac-encoder';
@@ -539,7 +539,7 @@ async function executeFfmpegThumbnails(
       const outputPath = path.join(jobDir, `easyconvert_thumb_${Date.now()}_${token}_${i}.${actualTgt}`);
 
       const args = await buildFfmpegArguments(input, outputPath, actualTgt, options, ffmpegBin, ts);
-      await runFfmpeg(ffmpegBin, args, {
+      await runFfmpegClassified(ffmpegBin, args, {
         workDir: jobDir,
         timeoutMs: 30000,
         maxBuffer: 50 * 1024 * 1024,
@@ -608,7 +608,7 @@ export async function packageHlsDashMedia(
     await probeMediaDuration(input, options, ffmpegBin, options.signal);
     const source = await probePackagingSource(input, ffmpegBin, options.signal);
     const args = await buildHlsDashArguments(input, outputDir, packaging, ffmpegBin, source);
-    await runFfmpeg(ffmpegBin, args, {
+    await runFfmpegClassified(ffmpegBin, args, {
       cwd: outputDir,
       workDir: sessionDir,
       timeoutMs: computePackagingTimeoutMs(source.geometry.durationSec, plannedRungCount(packaging, source), stageTimeoutMs(options, DEFAULT_MEDIA_TIER_MAX_MS)),

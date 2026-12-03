@@ -159,17 +159,27 @@ describe('sandbox launcher', () => {
     expect(bigFailure.stderr).not.toContain('age/.staging');
     expect(bigFailure.stderr).not.toContain('easyconvert-ffmpeg-cafebabe');
 
-    // Per-request workDir outside standard roots is also masked before truncation.
+    // Per-request symlinked workDir realpath (e.g. /var/folders -> /private/var/folders on macOS, or symlinked storage volume)
+    // and a per-request root outside DEFAULT_CHILD_ROOTS are both redacted before truncation.
     const customScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-custom-root-'));
+    const realScratch = fs.realpathSync(customScratch);
+    const nonDefaultRoot = '/custom-storage-vol/job-99';
     try {
-      const customPath = path.join(customScratch, 'nested', 'secret-input.mp4');
-      const customScript = `node -e 'require("node:fs").writeSync(2, "P".repeat(600) + " ${customPath} " + "Q".repeat(470)); process.exit(1);'`;
-      const customFailure = (await launch(SH, shell(customScript), { networkIsolated: false, workDir: customScratch }).catch((e: unknown) => e)) as SandboxedProcessError;
+      const realNestedPath = path.join(realScratch, 'nested', 'secret-input.mp4');
+      const nonDefaultPath = `${nonDefaultRoot}/raw-input.mkv`;
+      const customScript = `node -e 'require("node:fs").writeSync(2, "P".repeat(600) + " ${realNestedPath} ${nonDefaultPath} " + "Q".repeat(460)); process.exit(1);'`;
+      const customFailure = (await launch(SH, shell(customScript), {
+        networkIsolated: false,
+        workDir: customScratch,
+        readDirs: [nonDefaultRoot],
+      }).catch((e: unknown) => e)) as SandboxedProcessError;
       expect(customFailure).toBeInstanceOf(SandboxedProcessError);
       expect(customFailure.exitCode).toBe(1);
-      expect(customFailure.message.slice(-475)).toBe(` *** ${'Q'.repeat(470)}`);
+      expect(customFailure.message.slice(-469)).toBe(` *** *** ${'Q'.repeat(460)}`);
       expect(customFailure.message).not.toContain('secret-input.mp4');
       expect(customFailure.message).not.toContain('launcher-custom-root-');
+      expect(customFailure.message).not.toContain('custom-storage-vol');
+      expect(customFailure.message).not.toContain('raw-input.mkv');
     } finally {
       fs.rmSync(customScratch, { recursive: true, force: true });
     }

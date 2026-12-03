@@ -109,6 +109,22 @@ export async function runFfmpegTranscode(
   });
 }
 
+/** Runs ffmpeg in the sandbox and converts recognized input/stream failures into typed non-retryable errors. */
+export async function runFfmpegClassified(
+  ffmpegBin: string,
+  args: string[],
+  options: FfmpegRunOptions
+): Promise<SandboxedExecutionResult> {
+  try {
+    return await runFfmpeg(ffmpegBin, args, options);
+  } catch (error) {
+    if (error instanceof SandboxedProcessError) {
+      throw explainFfmpegFailure(error.stderr) ?? error;
+    }
+    throw error;
+  }
+}
+
 /** The arguments of the next attempt for a failed run, or undefined when no rule applies (exported for its test). */
 export function firstAdjustment(args: readonly string[], log: string): string[] | undefined {
   for (const rule of RETRY_RULES) {

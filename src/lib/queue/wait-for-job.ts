@@ -37,7 +37,7 @@ import {
 import { enqueueConversionJob } from './enqueue';
 import { hasLiveQueueWorker, isQueueOnlyWebMode } from './worker-presence';
 import { stagedInputKey } from '../storage/key-namespace';
-import type { StoredToolEntry, StoredToolJobResult } from '../tools/tool-job-store';
+import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
 import type { WebTool } from '../tools/tool-names';
 import {
   runWebTool,
@@ -199,6 +199,16 @@ async function settleQueueOnlyCleanup(params: {
   }
 
   const finalProbe = await tryReadTargetJob(targetQueue, jobId);
+  const keysToErase = new Set<string>(resultKeysToErase);
+  // If an abort raced with worker completion, erase any outputs the completed job just wrote before removing the job.
+  if (aborted && finalProbe.ok && finalProbe.job?.returnvalue) {
+    const rv = finalProbe.job.returnvalue;
+    if (rv.toolResult) {
+      for (const key of toolResultStorageKeys(rv.toolResult as StoredToolJobResult)) keysToErase.add(key);
+    } else if (rv.resultKey) {
+      keysToErase.add(rv.resultKey);
+    }
+  }
   const settledNotActive = finalProbe.ok
     ? !finalProbe.job || (await jobStateOf(finalProbe.job)) !== 'active'
     : !aborted;
@@ -210,7 +220,7 @@ async function settleQueueOnlyCleanup(params: {
   }
 
   await Promise.all(
-    resultKeysToErase.map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined))
+    [...keysToErase].map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined))
   );
 }
 

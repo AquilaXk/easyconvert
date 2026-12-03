@@ -296,5 +296,59 @@ describe('job status responses carry the typed failure', () => {
 
     const bodyCancelled = (await (await getV1JobRoute(new NextRequest(`${BASE_URL}/api/v1/jobs/${cancelled.id}`, { headers }), { params: Promise.resolve({ id: cancelled.id }) })).json()) as { failedReason?: string };
     expect(bodyCancelled.failedReason).toBe('Cancelled by user');
+
+    // Live SSE telemetry events: stringified numeric 4xx keeps refusal text, unclassified hides banner, cancelled masks paths.
+    const liveFailed400 = await makeJob({});
+    const sse400Res = await getQueueJobRoute(
+      new NextRequest(`${BASE_URL}/api/queue/jobs/${liveFailed400.id}?stream=true`, { headers }),
+      { params: Promise.resolve({ id: liveFailed400.id }) }
+    );
+    const reader400 = sse400Res.body!.getReader();
+    await reader400.read();
+    conversionQueue.emit(`telemetry:${liveFailed400.id}`, {
+      event: 'failed',
+      data: {
+        jobId: liveFailed400.id,
+        state: 'failed',
+        error: 'Malformed input at /shared/storage/in.pdf',
+        failedStatus: '400',
+        failedCode: 'MalformedInputError',
+      },
+    });
+    const chunk400 = new TextDecoder().decode((await reader400.read()).value);
+    expect(chunk400).toContain('Malformed input at ***');
+    expect(chunk400).not.toContain('Internal conversion error');
+    expect(chunk400).not.toContain('/shared/storage');
+
+    const liveFailed500 = await makeJob({});
+    const sse500Res = await getQueueJobRoute(
+      new NextRequest(`${BASE_URL}/api/queue/jobs/${liveFailed500.id}?stream=true`, { headers }),
+      { params: Promise.resolve({ id: liveFailed500.id }) }
+    );
+    const reader500 = sse500Res.body!.getReader();
+    await reader500.read();
+    conversionQueue.emit(`telemetry:${liveFailed500.id}`, {
+      event: 'failed',
+      data: { jobId: liveFailed500.id, state: 'failed', error: leakyBanner },
+    });
+    const chunk500 = new TextDecoder().decode((await reader500.read()).value);
+    expect(chunk500).toContain('Internal conversion error');
+    expect(chunk500).not.toContain('ffmpeg version');
+    expect(chunk500).not.toContain('age/.staging');
+
+    const liveCancelled = await makeJob({});
+    const sseCancelRes = await getQueueJobRoute(
+      new NextRequest(`${BASE_URL}/api/queue/jobs/${liveCancelled.id}?stream=true`, { headers }),
+      { params: Promise.resolve({ id: liveCancelled.id }) }
+    );
+    const readerCancel = sseCancelRes.body!.getReader();
+    await readerCancel.read();
+    conversionQueue.emit(`telemetry:${liveCancelled.id}`, {
+      event: 'cancelled',
+      data: { jobId: liveCancelled.id, state: 'cancelled', error: 'Cancelled reading /shared/storage/.staging/in.mp4' },
+    });
+    const chunkCancel = new TextDecoder().decode((await readerCancel.read()).value);
+    expect(chunkCancel).toContain('Cancelled reading ***');
+    expect(chunkCancel).not.toContain('/shared/storage');
   });
 });

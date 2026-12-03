@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CONFIG_SCHEMA } from '../config/schema';
@@ -55,8 +56,19 @@ export function serverPathRoots(env: Env = process.env): string[] {
     ...engineDirectories,
     ...engineDirectories.flatMap(installPrefix),
   ];
-  const roots = candidates.filter((candidate) => path.isAbsolute(candidate)).map((candidate) => path.resolve(candidate));
-  return [...new Set(roots)].filter((root) => root !== path.sep);
+  const roots = new Set<string>();
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) continue;
+    const resolved = path.resolve(candidate);
+    if (resolved !== path.sep) roots.add(resolved);
+    try {
+      const real = fs.realpathSync(resolved);
+      if (real !== path.sep) roots.add(real);
+    } catch {
+      // Non-existent or unreadable path keeps its lexical root only.
+    }
+  }
+  return [...roots];
 }
 
 /** The roots of this process, read once when the server starts. */

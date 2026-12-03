@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
+import { convertMedia } from '../src/lib/conversions/media';
 import { convertWithNativeFfmpeg } from '../src/worker/engines';
 import { audioPacketsAtStart, emptyOutputError, outputSizeError } from '../src/lib/conversions/media-empty-output';
 import { resolveFfprobeBinary } from '../src/lib/conversions/media-ffprobe';
@@ -301,6 +302,29 @@ describe.skipIf(skip)('the probe that tells an empty input from another cause of
     const dispatchZeroStreamErr = await dispatchConversion(stub, 'mp4', 'mkv', {}, 'zero_stream.mp4').catch((e: unknown) => e);
     expect(dispatchZeroStreamErr).toBeInstanceOf(UnprocessableMediaInputError);
     expect((dispatchZeroStreamErr as UnprocessableMediaInputError).retryable).toBe(false);
+
+    // Thumbnail paths in both convertMedia and convertWithNativeFfmpeg must classify 0-stream MP4 identically, never throwing raw SandboxedProcessError.
+    const thumbZeroStreamErr = await convertMedia(
+      stub,
+      'mp4',
+      'jpg',
+      { thumbnail: { at: ['00:00:00.100'], format: 'jpg' } },
+      'zero_stream.mp4'
+    ).catch((e: unknown) => e);
+    expect(thumbZeroStreamErr).toBeInstanceOf(UnprocessableMediaInputError);
+    expect((thumbZeroStreamErr as UnprocessableMediaInputError).retryable).toBe(false);
+    expect((thumbZeroStreamErr as UnprocessableMediaInputError).refusalCode).toBe('unsupported_input');
+
+    const multiThumbZeroStreamErr = await convertWithNativeFfmpeg(
+      stub,
+      'mp4',
+      'jpg',
+      { throwOnUnavailable: true, thumbnail: { at: ['00:00:00.100', '00:00:00.200'], format: 'jpg' } },
+      'zero_stream.mp4'
+    ).catch((e: unknown) => e);
+    expect(multiThumbZeroStreamErr).toBeInstanceOf(UnprocessableMediaInputError);
+    expect((multiThumbZeroStreamErr as UnprocessableMediaInputError).retryable).toBe(false);
+    expect((multiThumbZeroStreamErr as UnprocessableMediaInputError).refusalCode).toBe('unsupported_input');
 
     // Seek past EOF so FFmpeg writes unreadable MKV/WebM/FLV stubs (ffprobe non-zero exit) and a 0-packet AVI header stub.
     const pastEofMkv = generate('past-eof.mkv', ['-ss', '60', '-i', validMp4]);

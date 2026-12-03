@@ -15,16 +15,16 @@ import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '../src/lib/api/request-body-limit';
 import { SINGLE_REQUEST_BODY_MAX_BYTES } from '../src/lib/plan-limits';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
-import { JobCancelledError, type Job } from '../src/lib/queue/bullmq-engine';
+import { JobCancelledError, Queue, Worker, type Job } from '../src/lib/queue/bullmq-engine';
 import * as concurrencyLimitMod from '../src/lib/queue/concurrency-limit';
-import { conversionQueue } from '../src/lib/queue/conversion-queue';
+import { attachJobLifecycleListeners, conversionQueue } from '../src/lib/queue/conversion-queue';
 import { graphScheduler } from '../src/lib/queue/graph';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { storageProvider } from '../src/lib/storage';
 import { getRetentionLedger } from '../src/lib/storage/retention-ledger';
 import * as retentionMod from '../src/lib/storage/retention-service';
 import type { IStorageBackend, StoredObject } from '../src/lib/storage/types';
-import { processQueuedToolJob } from '../src/lib/tools/queued-tool-runner';
+import { processQueuedToolJob, storeExtractedEntries } from '../src/lib/tools/queued-tool-runner';
 import {
   attachToolJobInputs,
   cancelToolJob,
@@ -46,7 +46,7 @@ import {
   unregisterLiveWorkerHeartbeat,
 } from '../src/lib/queue/worker-presence';
 import * as webToolsMod from '../src/lib/tools/web-tools';
-import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { JobTimeoutError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 
 const BASE_URL = 'http://localhost:3000';
 const createdJobIds: string[] = [];
@@ -513,6 +513,93 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
         job.attemptsMade = 2;
         await expect(processQueuedToolJob(job, storageProvider)).rejects.toBeInstanceOf(JobCancelledError);
         expect((await getToolJob(jobId))?.status).toBe('cancelled');
+      }
+
+      // Case F: JobTimeoutError abort marks the tool job failed (not cancelled) and cleans up uploaded inputs.
+      {
+        const { jobId, inputKey, job } = await makeQueuedJob('timeout_fail', { attempts: 3 }, 1);
+        const timeoutAc = new AbortController();
+        timeoutAc.abort(new JobTimeoutError(500));
+        (job as { signal: AbortSignal }).signal = timeoutAc.signal;
+
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toBeInstanceOf(JobTimeoutError);
+        expect(await getToolJob(jobId)).toMatchObject({
+          status: 'failed',
+          error: 'Job timed out after 500ms',
+        });
+        expect(await storageProvider.stat(inputKey)).toBeNull();
+      }
+
+      // Case G: Pre-expired deadline bypassing processQueuedToolJob still marks tool-job-store failed via attachJobLifecycleListeners.
+      {
+        const tempQueue = new Queue<ConversionJobData, ConversionJobResult>(`tool_expired_${Date.now()}`);
+        const { jobId, inputKey } = await makeQueuedJob('pre_expired', { attempts: 1 }, 0);
+        const tempWorker = new Worker<ConversionJobData, ConversionJobResult>(
+          [tempQueue],
+          async (j) => processQueuedToolJob(j, storageProvider),
+          { concurrency: 1 }
+        );
+        attachJobLifecycleListeners(tempWorker);
+        const failedOnce = new Promise<void>((resolve) => tempWorker.once('failed', () => resolve()));
+        try {
+          await tempQueue.add(
+            'web-tool',
+            {
+              jobId,
+              originalFilename: 'rotate',
+              sourceFormat: 'pdf',
+              targetFormat: 'pdf',
+              fileSize: pdfBytes.length,
+              options: {},
+              userId: 'user_retry_pre_expired',
+              toolJob: {
+                tool: 'rotate',
+                options: { rotate: { rotation: 90 } },
+                storedRefs: [{ key: inputKey, name: 'a.pdf' }],
+                cleanupUploadKeys: [inputKey],
+              },
+            },
+            { jobId, attempts: 1, timeout: 1_000, deadlineAt: Date.now() - 5_000 }
+          );
+          await failedOnce;
+          await vi.waitFor(async () => {
+            expect(await getToolJob(jobId)).toMatchObject({
+              status: 'failed',
+              error: 'Job timed out after 1000ms',
+            });
+            expect(await storageProvider.stat(inputKey)).toBeNull();
+          });
+        } finally {
+          await tempWorker.close();
+        }
+      }
+
+      // Case H: storeExtractedEntries stops saving on mid-batch AbortSignal and rolls back already-saved keys.
+      {
+        const abortAc = new AbortController();
+        const savedKeys: string[] = [];
+        const entries = Array.from({ length: 40 }, (_, idx) => ({
+          name: `entry_${idx}.txt`,
+          size: 5,
+          mimeType: 'text/plain',
+          buffer: Buffer.from(`v-${idx}`),
+        }));
+        const saveSpy = vi.spyOn(retentionMod, 'saveRetainedResult').mockImplementation(async (storage, key, buf, mime, name) => {
+          savedKeys.push(key);
+          storage.saveObject(key, buf, mime, name);
+          if (savedKeys.length === 3) abortAc.abort(new Error('aborted mid-batch'));
+        });
+        try {
+          await expect(
+            storeExtractedEntries(storageProvider, entries, 'user_mid_abort', abortAc.signal)
+          ).rejects.toThrow('aborted mid-batch');
+          expect(savedKeys.length).toBeLessThan(entries.length);
+          for (const k of savedKeys) {
+            expect(await storageProvider.stat(k)).toBeNull();
+          }
+        } finally {
+          saveSpy.mockRestore();
+        }
       }
     });
   });
