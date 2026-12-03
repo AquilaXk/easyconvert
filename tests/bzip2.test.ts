@@ -1,5 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { compressBzip2, decompressBzip2 } from '../src/lib/conversions/bzip2';
+import { describe, it, expect, afterAll } from 'vitest';
+import {
+  compressBzip2,
+  compressBzip2Async,
+  decompressBzip2,
+  encodeBzip2Block,
+  joinBzip2Blocks,
+  planBzip2Blocks,
+} from '../src/lib/conversions/bzip2';
+import { shutdownCpuPool } from '../src/lib/workers/cpu-pool';
 import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -43,5 +51,65 @@ describe('Bzip2 Pure TypeScript Implementation', () => {
     } finally {
       if (fs.existsSync(tmpTxt)) fs.unlinkSync(tmpTxt);
     }
+  });
+
+  afterAll(async () => {
+    await shutdownCpuPool();
+  });
+
+  it('plans and joins RLE1 run boundaries and all 8 bit alignments identically to compressBzip2', () => {
+    // Mix non-repeating runs (1..3 bytes) with long runs (4, 5, 254, 255, 256, 300) across two 900k RLE1 blocks.
+    const pieces: Buffer[] = [];
+    const specialRuns = [4, 5, 254, 255, 256, 300];
+    let idx = 0;
+    let rleEstimate = 0;
+    while (rleEstimate < 960_000) {
+      // Mostly 1..3 byte runs so ~1.1 MB raw crosses the 900k RLE1 block limit quickly even under V8 coverage.
+      const len = idx % 64 === 0 ? specialRuns[(idx >> 6) % specialRuns.length] : (idx % 3) + 1;
+      pieces.push(Buffer.alloc(len, ((idx * 37 + 1) % 251) + 1));
+      rleEstimate += len < 4 ? len : 5 * Math.ceil(len / 255);
+      idx++;
+    }
+    const input = Buffer.concat(pieces);
+    const blocks = planBzip2Blocks(input);
+    expect(blocks.length).toBeGreaterThanOrEqual(2);
+    expect(blocks[0].start).toBe(0);
+    expect(blocks[blocks.length - 1].end).toBe(input.length);
+    for (let i = 1; i < blocks.length; i++) {
+      expect(blocks[i].start).toBe(blocks[i - 1].end);
+    }
+
+    const encoded = blocks.map((range) => encodeBzip2Block(input, range));
+    const joined = joinBzip2Blocks(encoded);
+    const direct = compressBzip2(input);
+    expect(joined.equals(direct)).toBe(true);
+
+    // Join 10 small blocks with varied bit lengths to cover every accumulator shift 0..7.
+    const variedBlocks = Array.from({ length: 10 }, (_, blockIdx) => {
+      const slice = Buffer.from(`block-${blockIdx}-${'xyz'.repeat(blockIdx + 3)}`);
+      return encodeBzip2Block(slice, { start: 0, end: slice.length });
+    });
+    const shifts = new Set<number>();
+    let accBits = 32; // 'BZh9'
+    for (const b of variedBlocks) {
+      shifts.add(accBits & 7);
+      accBits += b.stream.bitLength;
+    }
+    expect(shifts.size).toBeGreaterThanOrEqual(4);
+    const joinedVaried = joinBzip2Blocks(variedBlocks);
+    const roundtripped = cp.execFileSync('bzip2', ['-dc'], { input: joinedVaried, maxBuffer: 1024 * 1024 });
+    const expectedConcat = Buffer.concat(
+      Array.from({ length: 10 }, (_, blockIdx) => Buffer.from(`block-${blockIdx}-${'xyz'.repeat(blockIdx + 3)}`))
+    );
+    expect(roundtripped.equals(expectedConcat)).toBe(true);
+  });
+
+  it('compresses a multi-slice all-zeros buffer asynchronously identically to compressBzip2', async () => {
+    const zeros = Buffer.alloc(2 * 1024 * 1024);
+    const asyncOut = await compressBzip2Async(zeros);
+    const syncOut = compressBzip2(zeros);
+    expect(asyncOut.equals(syncOut)).toBe(true);
+    const restored = cp.execFileSync('bzip2', ['-dc'], { input: asyncOut, maxBuffer: 4 * 1024 * 1024 });
+    expect(restored.equals(zeros)).toBe(true);
   });
 });

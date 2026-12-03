@@ -94,7 +94,14 @@ class BitWriter {
   }
 
   private grow(): void {
-    const next = new Uint8Array(this.buffer.length * 2);
+    this.ensureCapacity(this.buffer.length * 2);
+  }
+
+  private ensureCapacity(requiredBytes: number): void {
+    if (requiredBytes <= this.buffer.length) return;
+    let nextLen = this.buffer.length;
+    while (nextLen < requiredBytes) nextLen *= 2;
+    const next = new Uint8Array(nextLen);
     next.set(this.buffer.subarray(0, this.bytePos));
     this.buffer = next;
   }
@@ -164,9 +171,34 @@ class BitWriter {
 
   /** Appends the first `bitLength` bits of `bytes` (most significant bit first). */
   writeBitStream(stream: BitStream): void {
-    const whole = Math.floor(stream.bitLength / BYTE_BITS);
-    for (let i = 0; i < whole; i++) this.writeBits(stream.bytes[i], BYTE_BITS);
-    const rest = stream.bitLength - whole * BYTE_BITS;
+    const whole = stream.bitLength >>> 3;
+    const rest = stream.bitLength & 7;
+    if (whole > 0) {
+      this.ensureCapacity(this.bytePos + whole + 8);
+      while (this.accBits >= BYTE_BITS) {
+        this.accBits -= BYTE_BITS;
+        this.buffer[this.bytePos++] = (this.acc >>> this.accBits) & BZ_BYTE_MASK;
+      }
+      const src = stream.bytes;
+      const dstBuf = this.buffer;
+      let dst = this.bytePos;
+      if (this.accBits === 0) {
+        dstBuf.set(src.subarray(0, whole), dst);
+        this.bytePos = dst + whole;
+        this.acc = 0;
+      } else {
+        const shift = this.accBits;
+        const rshift = BYTE_BITS - shift;
+        let carry = this.acc & ((1 << shift) - 1);
+        for (let i = 0; i < whole; i++) {
+          const b = src[i];
+          dstBuf[dst++] = ((carry << rshift) | (b >>> shift)) & BZ_BYTE_MASK;
+          carry = b;
+        }
+        this.bytePos = dst;
+        this.acc = carry & ((1 << shift) - 1);
+      }
+    }
     if (rest > 0) this.writeBits(stream.bytes[whole] >>> (BYTE_BITS - rest), rest);
   }
 }
@@ -534,9 +566,9 @@ const BZ_BLOCK_LIMIT = BZ_MAX_LEVEL * BZ_BLOCK_UNIT - BZ_BLOCK_SLACK;
 
 /**
  * Applies the initial run-length encoding (stage 1 of the format) from `start` until the encoded block holds the
- * block limit. Writes the encoded block into `rle1` when given; returns its length and where the input stopped.
+ * block limit. Writes the encoded block into `rle1`; returns its length and where the input stopped.
  */
-function scanRle1(input: Uint8Array, start: number, rle1: Uint8Array | null): { length: number; end: number } {
+function scanRle1(input: Uint8Array, start: number, rle1: Uint8Array): { length: number; end: number } {
   let pos = start;
   let n = 0;
   while (pos < input.length && n < BZ_BLOCK_LIMIT) {
@@ -545,17 +577,76 @@ function scanRle1(input: Uint8Array, start: number, rle1: Uint8Array | null): { 
     while (run < BZ_RLE1_MAX_RUN && pos + run < input.length && input[pos + run] === byte) run++;
     pos += run;
     if (run < BZ_RLE1_MIN_RUN) {
-      if (rle1 !== null) for (let k = 0; k < run; k++) rle1[n + k] = byte;
+      for (let k = 0; k < run; k++) rle1[n + k] = byte;
       n += run;
     } else {
-      if (rle1 !== null) {
-        for (let k = 0; k < BZ_RLE1_MIN_RUN; k++) rle1[n + k] = byte;
-        rle1[n + BZ_RLE1_MIN_RUN] = run - BZ_RLE1_MIN_RUN;
-      }
+      for (let k = 0; k < BZ_RLE1_MIN_RUN; k++) rle1[n + k] = byte;
+      rle1[n + BZ_RLE1_MIN_RUN] = run - BZ_RLE1_MIN_RUN;
       n += BZ_RLE1_MIN_RUN + 1;
     }
   }
   return { length: n, end: pos };
+}
+
+/** Max input bytes scanned per event-loop turn while planning blocks (bounds single-block all-run scans too). */
+const PLAN_SLICE_BYTES = 1024 * 1024;
+
+/**
+ * Advances an RLE1 block count `{ pos, n }` up to `stopAt` (finishing any run that starts before `stopAt`)
+ * without writing output. Strides by 3 bytes whenever `input[pos + 2] !== input[pos + 3]` because runs of
+ * 1 to 3 bytes advance `n` and `pos` equally and the mismatch guarantees `pos + 3` starts a new run.
+ */
+function advanceRle1Count(input: Uint8Array, state: { pos: number; n: number }, stopAt: number): void {
+  const len = input.length;
+  const limitPos = Math.min(stopAt, len);
+  const fastPosLimit = limitPos - 3;
+  const fastNLimit = BZ_BLOCK_LIMIT - 3;
+  let { pos, n } = state;
+  while (pos < fastPosLimit && n < fastNLimit) {
+    const b2 = input[pos + 2];
+    const b3 = input[pos + 3];
+    if (b2 !== b3) {
+      pos += 3;
+      n += 3;
+      continue;
+    }
+    const b1 = input[pos + 1];
+    if (b1 !== b2) {
+      pos += 2;
+      n += 2;
+      continue;
+    }
+    const b0 = input[pos];
+    if (b0 !== b1) {
+      pos += 1;
+      n += 1;
+      continue;
+    }
+    let run = BZ_RLE1_MIN_RUN;
+    const maxRun = Math.min(BZ_RLE1_MAX_RUN, len - pos);
+    while (
+      run + 4 <= maxRun &&
+      input[pos + run] === b0 &&
+      input[pos + run + 1] === b0 &&
+      input[pos + run + 2] === b0 &&
+      input[pos + run + 3] === b0
+    ) {
+      run += 4;
+    }
+    while (run < maxRun && input[pos + run] === b0) run++;
+    pos += run;
+    n += BZ_RLE1_RUN_BYTES;
+  }
+  while (pos < limitPos && n < BZ_BLOCK_LIMIT) {
+    const byte = input[pos];
+    let run = 1;
+    const maxRun = Math.min(BZ_RLE1_MAX_RUN, len - pos);
+    while (run < maxRun && input[pos + run] === byte) run++;
+    pos += run;
+    n += run < BZ_RLE1_MIN_RUN ? run : BZ_RLE1_RUN_BYTES;
+  }
+  state.pos = pos;
+  state.n = n;
 }
 
 /** Splits the input into the byte ranges that become bzip2 blocks; a count-only pass, far cheaper than encoding. */
@@ -563,22 +654,26 @@ export function planBzip2Blocks(input: Uint8Array): Bzip2BlockRange[] {
   const blocks: Bzip2BlockRange[] = [];
   let pos = 0;
   while (pos < input.length) {
-    const { end } = scanRle1(input, pos, null);
-    blocks.push({ start: pos, end });
-    pos = end;
+    const state = { pos, n: 0 };
+    advanceRle1Count(input, state, input.length);
+    blocks.push({ start: pos, end: state.pos });
+    pos = state.pos;
   }
   return blocks;
 }
 
-/** `planBzip2Blocks` that lets the event loop run between blocks (each block's scan is a few milliseconds). */
+/** `planBzip2Blocks` that lets the event loop run between blocks and slices (bounds even long repeating runs). */
 async function planBzip2BlocksYielding(input: Uint8Array): Promise<Bzip2BlockRange[]> {
   const blocks: Bzip2BlockRange[] = [];
   let pos = 0;
   while (pos < input.length) {
-    const { end } = scanRle1(input, pos, null);
-    blocks.push({ start: pos, end });
-    pos = end;
-    await yieldToEventLoop();
+    const state = { pos, n: 0 };
+    while (state.pos < input.length && state.n < BZ_BLOCK_LIMIT) {
+      advanceRle1Count(input, state, state.pos + PLAN_SLICE_BYTES);
+      await yieldToEventLoop();
+    }
+    blocks.push({ start: pos, end: state.pos });
+    pos = state.pos;
   }
   return blocks;
 }
