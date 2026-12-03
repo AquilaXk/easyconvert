@@ -562,6 +562,7 @@ Security
 511. [Switch OCI deploys to sudo without docker group membership, isolate html-image-fetch behind an AF_UNIX gate, and close residual hardening items](#511-switch-oci-deploys-to-sudo-without-docker-group-membership-isolate-html-image-fetch-behind-an-af_unix-gate-and-close-residual-hardening-items)
 512. [Let the nightly real-world corpus gate pass when a few source hosts are unreachable](#512-let-the-nightly-real-world-corpus-gate-pass-when-a-few-source-hosts-are-unreachable)
 513. [Link the download of a browser-made result as an octet-stream blob](#513-link-the-download-of-a-browser-made-result-as-an-octet-stream-blob)
+514. [Drop new connections that containers open to the host through a Docker bridge](#514-drop-new-connections-that-containers-open-to-the-host-through-a-docker-bridge)
 
 ---
 
@@ -15037,3 +15038,12 @@ Security
   - The typed URL is linked for the first moment after completion.
 - **Verified by**: `tests/download-href.test.ts`, `tests/download-link-blob-type.test.ts`, `tests/tool-pages.test.ts`, `e2e/stubbed.spec.ts`.
 - **Revisit when**: A target WebKit version saves typed blobs on `download`, or a download path builds its link without a React component.
+
+## 514. Drop new connections that containers open to the host through a Docker bridge
+
+- **Status**: Implemented, decided 2026-12-04 (QA request: verify container network isolation; probe of the production host on 2026-12-03).
+- **Decision**: `deploy/oci/docker-user-firewall.sh` also manages the top of the host's `INPUT` chain (IPv4, and IPv6 where Docker runs `ip6tables`): replies on a Docker bridge (`-i br-+`, `ESTABLISHED,RELATED`) are accepted, and every other packet a container sends to the host itself is dropped, ahead of the host's own rules. `--check` fails when the rules are missing, stale or out of order, as for `DOCKER-USER`; the host's own `INPUT` rules are never touched.
+- **Why**: a probe from the worker and web containers reached the host's SSH port through both bridge gateways (`172.30.240.1` on `egress`, `172.19.0.1` on the internal `backend`) and through the host's private address, because the host accepts port 22 from any source and `DOCKER-USER` only filters forwarded traffic. Cloud metadata, the private network and other host ports were already blocked. No container needs a host TCP service: the image fetcher talks to its gate over an `AF_UNIX` socket, metrics bind to `backend`, and Docker's embedded DNS answers inside the container.
+- **Trade-offs**: a later service that a container must reach on the host needs an explicit accept above `easyconvert-host-input-drop`. `br-+` matches every Compose bridge on the host, which runs EasyConvert alone.
+- **Verified by**: `tests/oci-deploy.test.ts` (the iptables stand-ins: the two `INPUT` rules on top for both families, the host's rules kept in order below, `--check` passes after `--apply`, a second `--apply` is a no-op); the production probe before and after applying.
+- **Revisit when**: a container must reach a host service, or the host runs another Docker project.
