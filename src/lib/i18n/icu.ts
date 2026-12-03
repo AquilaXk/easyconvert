@@ -364,7 +364,7 @@ export function extractIcuArgumentNames(message: string): string[] {
     }
   };
   visit(parseIcuMessage(message));
-  return [...names].sort();
+  return [...names].sort((a, b) => a.localeCompare(b));
 }
 
 function parseNumericValue(rawValue: unknown): number {

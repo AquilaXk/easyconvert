@@ -752,5 +752,43 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     const oversizedHeader = `Content-Disposition: form-data; name="a"\r\nX-Pad: ${'x'.repeat(66 * 1024)}\r\n\r\nv\r\n--abc--\r\n`;
     singleChunkOversizedHeader.end(Buffer.from(`--abc\r\n${oversizedHeader}`));
     expect((await singleChunkErr).message).toMatch(/header block exceeds maximum size/i);
+
+    // Empty, whitespace-only, unclosed, and duplicate-after-unquoted-quote boundaries are refused linearly,
+    // while quoted non-boundary parameters containing `; boundary=` or escaped quotes do not trigger false positives.
+    for (const badContentType of [
+      'multipart/form-data; boundary=',
+      'multipart/form-data; boundary=""',
+      'multipart/form-data; boundary="   "',
+      'multipart/form-data; boundary=real-b; boundary=',
+      'multipart/form-data; boundary=real-b; foo=bar"baz; boundary=',
+      'multipart/form-data; boundary=real-b; boundary="   "',
+      'multipart/form-data; boundary=real-b; boundary="unclosed',
+      'multipart/form-data; note="x\\\\"; boundary=',
+      `multipart/form-data; boundary=${' '.repeat(20_000)}; charset=utf-8`,
+    ]) {
+      const badReq = new NextRequest(`${BASE_URL}/api/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': badContentType },
+        body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
+      });
+      const parsed = await readMultipartForm(badReq);
+      expect(parsed.malformed, badContentType).toBeInstanceOf(Error);
+      expect(parsed.malformed?.message, badContentType).toMatch(/boundary/i);
+    }
+
+    for (const validContentType of [
+      'multipart/form-data; note="; boundary= ;"; boundary="real-b"',
+      'multipart/form-data; note="x\\"; boundary="; boundary="real-b"',
+    ]) {
+      const quotedParamReq = new NextRequest(`${BASE_URL}/api/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': validContentType },
+        body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
+      });
+      const parsedQuoted = await readMultipartForm(quotedParamReq);
+      expect(parsedQuoted.malformed, validContentType).toBeUndefined();
+      expect(parsedQuoted.form?.get('targetFormat')).toBe('pdf');
+      await releaseMultipartForm(quotedParamReq);
+    }
   });
 });

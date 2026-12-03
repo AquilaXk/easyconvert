@@ -654,7 +654,6 @@ class PartWriter {
     }
     if (chunkStart < flat.length) {
       result.push(...this.chunkPieces(flat.slice(chunkStart), quoted, false, pendingBg));
-      pendingBg = undefined;
     } else if (pendingBg && this.emitAnchoredShapes) {
       const bg = pendingBg;
       result.push({ carriesSection: true, render: (sectPr?: string) => `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr>${wordShapeAnchor(bg, this.state.drawingId())}</w:p>` });
@@ -971,7 +970,7 @@ function furniturePartXml(
         : '';
     return `<w:p>${pPr}${draw}${part.runsXml(runs)}</w:p>`;
   };
-  return `${XML_HEADER}<w:${tag} ${namespaces}>${lines.map(renderLine).join('')}</w:${tag}>`;
+  return `${XML_HEADER}<w:${tag} ${namespaces}>${lines.map((runs, index) => renderLine(runs, index)).join('')}</w:${tag}>`;
 }
 
 /**

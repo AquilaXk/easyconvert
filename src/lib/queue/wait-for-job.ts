@@ -37,9 +37,16 @@ import {
 import { enqueueConversionJob } from './enqueue';
 import { hasLiveQueueWorker, isQueueOnlyWebMode } from './worker-presence';
 import { stagedInputKey } from '../storage/key-namespace';
-import type { StoredToolJobResult } from '../tools/tool-job-store';
+import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
 import type { WebTool } from '../tools/tool-names';
-import { runWebTool, type WebToolFile, type WebToolOptions, type WebToolOutput } from '../tools/web-tools';
+import {
+  runWebTool,
+  WEB_TOOL_REFUSAL_CODES,
+  WebToolRefusal,
+  type WebToolFile,
+  type WebToolOptions,
+  type WebToolOutput,
+} from '../tools/web-tools';
 
 /**
  * Stateless Web control-plane wait helper (`WEB_EXECUTION_MODE=queue-only`, Reference Service `wait=true` model).
@@ -107,6 +114,9 @@ export function rehydrateQueuedJobFailure(info: RehydrateQueuedFailureInfo): Err
 
   if (refusalCode !== undefined && status !== undefined && status < HTTP_INTERNAL_SERVER_ERROR) {
     const maskedMessage = maskServerText(info.message || 'Queued conversion failed.');
+    if (info.failedCode === 'WebToolRefusal' && isCodeOf(WEB_TOOL_REFUSAL_CODES, refusalCode)) {
+      return new WebToolRefusal(status, refusalCode, maskedMessage);
+    }
     if (status === HTTP_PAYLOAD_TOO_LARGE) {
       const err = new PayloadLimitError(maskedMessage);
       err.name = code;
@@ -151,7 +161,9 @@ export function rehydrateQueuedJobFailure(info: RehydrateQueuedFailureInfo): Err
 }
 
 async function jobStateOf(job: Job<ConversionJobData, ConversionJobResult>): Promise<JobState> {
-  return typeof job.getState === 'function' ? await job.getState() : job.state;
+  if (typeof job.getState !== 'function') return job.state;
+  const stateOrPromise: JobState | Promise<JobState> = job.getState();
+  return Promise.resolve(stateOrPromise);
 }
 
 async function tryReadTargetJob(
@@ -189,6 +201,16 @@ async function settleQueueOnlyCleanup(params: {
   }
 
   const finalProbe = await tryReadTargetJob(targetQueue, jobId);
+  const keysToErase = new Set<string>(resultKeysToErase);
+  // If an abort raced with worker completion, erase any outputs the completed job just wrote before removing the job.
+  if (aborted && finalProbe.ok && finalProbe.job?.returnvalue) {
+    const rv = finalProbe.job.returnvalue;
+    if (rv.toolResult) {
+      for (const key of toolResultStorageKeys(rv.toolResult as StoredToolJobResult)) keysToErase.add(key);
+    } else if (rv.resultKey) {
+      keysToErase.add(rv.resultKey);
+    }
+  }
   const settledNotActive = finalProbe.ok
     ? !finalProbe.job || (await jobStateOf(finalProbe.job)) !== 'active'
     : !aborted;
@@ -200,7 +222,7 @@ async function settleQueueOnlyCleanup(params: {
   }
 
   await Promise.all(
-    resultKeysToErase.map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined))
+    [...keysToErase].map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined))
   );
 }
 
@@ -420,6 +442,10 @@ export async function dispatchSyncRouteConversion(
   }
 }
 
+export type SyncWebToolResult =
+  | WebToolOutput
+  | { kind: 'stored-entries'; entries: StoredToolEntry[] };
+
 export async function dispatchSyncWebTool(params: {
   tool: WebTool;
   files: WebToolFile[];
@@ -428,7 +454,7 @@ export async function dispatchSyncWebTool(params: {
   tier: string;
   signal?: AbortSignal;
   deadlineAt?: number;
-}): Promise<WebToolOutput> {
+}): Promise<SyncWebToolResult> {
   if (!isQueueOnlyWebMode()) {
     return runWebTool(params.tool, params.files, params.options, params.signal);
   }
@@ -510,26 +536,12 @@ export async function dispatchSyncWebTool(params: {
         await stored.release?.().catch(() => undefined);
       }
     }
-    resultKeysToErase = toolResult.entries.map((entry) => entry.key);
-    const entries = await Promise.all(
-      toolResult.entries.map(async (entry) => {
-        const stored = await storageProvider.getObject(entry.key);
-        if (!stored) {
-          throw new ConversionFailedError(`Worker extracted entry "${entry.name}" could not be read.`);
-        }
-        try {
-          return {
-            name: entry.name,
-            size: entry.size,
-            mimeType: entry.mimeType,
-            buffer: Buffer.from(stored.buffer),
-          };
-        } finally {
-          await stored.release?.().catch(() => undefined);
-        }
-      })
-    );
-    return { kind: 'entries', entries };
+    if (params.signal?.aborted) {
+      resultKeysToErase = toolResult.entries.map((entry) => entry.key);
+      throw params.signal.reason ?? new Error('The operation was aborted.');
+    }
+    // The worker already saved each entry under the owner's retained key space: return those references directly.
+    return { kind: 'stored-entries', entries: toolResult.entries };
   } finally {
     await settleQueueOnlyCleanup({
       targetQueue,

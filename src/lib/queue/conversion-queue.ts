@@ -10,6 +10,7 @@ import { MISSING_WEBHOOK_SECRET_REASON, webhookDispatcher } from '../api-keys/we
 import { processNodeJob } from './node-processor';
 import { recordJobResultInHistory } from './job-history';
 import { isFinalFailure } from './job-failure';
+import { publicErrorFailureMessage } from '../api/typed-failure-response';
 import { refusalCodeList } from '../refusal-codes';
 import { dispatchEngine } from './dispatch-engine';
 import { openWebhookSecretOrLog } from '../security/sealed-webhook-secret';
@@ -177,6 +178,21 @@ export function attachJobLifecycleListeners(
 
       // The worker emits `failed` once, for the last attempt of a job, so a graph node is failed in its graph here.
       await reportGraphNodeEnded(job, err instanceof Error ? err.message : String(err), err);
+
+      // Sync tool-job-store and upload cleanup on final failure paths that bypass processQueuedToolJob
+      // (such as pre-expired deadlines or stalled jobs exhausting attempts). failToolJob is an atomic CAS
+      // from queued/running and is a safe no-op if processQueuedToolJob already moved the job to a terminal state.
+      if (job.data?.toolJob) {
+        const cleanupKeys = job.data.toolJob.cleanupUploadKeys ?? job.data.toolJob.storedRefs.map((ref) => ref.key);
+        if (cleanupKeys.length > 0) {
+          const { cleanupQueuedToolUploads } = await import('../tools/queued-tool-runner');
+          await cleanupQueuedToolUploads(storageProvider, cleanupKeys).catch(() => undefined);
+        }
+        if (!job.data.transientSyncWait) {
+          const { failToolJob } = await import('../tools/tool-job-store');
+          await failToolJob(job.id, publicErrorFailureMessage(err)).catch(() => undefined);
+        }
+      }
 
       // Asynchronous Webhook Failure Notification
       if (job.data?.webhookUrl) {

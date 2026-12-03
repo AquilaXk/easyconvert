@@ -1,37 +1,16 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CONFIG_SCHEMA } from '../config/schema';
 import { resolveLocalStorageDir } from '../storage/storage-config';
 import { SANDBOX_DEFAULT_PATH } from './process-sandbox';
-import { redactFailureText, scrubError } from './redact';
+import { redactFailureText, scrubError, STANDARD_PATH_ROOTS } from './redact';
+
+export { STANDARD_PATH_ROOTS };
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(['executable', 'absoluteExecutable']);
-
-/**
- * The top-level directories of the server images that hold the servers' and the engines' files: install prefixes (`/opt`,
- * `/usr`), configuration (`/etc`), state and runtime files (`/var`, `/run`, `/srv`), homes, libraries and programs, the
- * temporary directory, process files, the application (`/app`) and the shared storage volume (`/shared`).
- */
-export const STANDARD_PATH_ROOTS: readonly string[] = Object.freeze([
-  '/opt',
-  '/etc',
-  '/var',
-  '/home',
-  '/srv',
-  '/root',
-  '/run',
-  '/lib',
-  '/lib64',
-  '/usr',
-  '/bin',
-  '/sbin',
-  '/tmp',
-  '/proc',
-  '/app',
-  '/shared',
-]);
 
 function configuredValue(env: Env, name: string): string | undefined {
   const value = env[name]?.trim();
@@ -77,8 +56,19 @@ export function serverPathRoots(env: Env = process.env): string[] {
     ...engineDirectories,
     ...engineDirectories.flatMap(installPrefix),
   ];
-  const roots = candidates.filter((candidate) => path.isAbsolute(candidate)).map((candidate) => path.resolve(candidate));
-  return [...new Set(roots)].filter((root) => root !== path.sep);
+  const roots = new Set<string>();
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) continue;
+    const resolved = path.resolve(candidate);
+    if (resolved !== path.sep) roots.add(resolved);
+    try {
+      const real = fs.realpathSync(resolved);
+      if (real !== path.sep) roots.add(real);
+    } catch {
+      // Non-existent or unreadable path keeps its lexical root only.
+    }
+  }
+  return [...roots];
 }
 
 /** The roots of this process, read once when the server starts. */

@@ -11,6 +11,12 @@ import { POST as rotateRoute } from '../src/app/api/tools/rotate/route';
 import { POST as deletePagesRoute } from '../src/app/api/tools/delete-pages/route';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { storageProvider } from '../src/lib/storage';
+import * as retentionMod from '../src/lib/storage/retention-service';
+import { Worker } from '../src/lib/queue/bullmq-engine';
+import { resourceQueues } from '../src/lib/queue/conversion-queue';
+import * as workerPresence from '../src/lib/queue/worker-presence';
+import { processQueuedToolJob } from '../src/lib/tools/queued-tool-runner';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { anonymousUserId } from '../src/lib/auth/anonymous-identity';
@@ -253,6 +259,103 @@ describe('extract archive', () => {
     const res = await run(visitor(), 'archive-extract', [{ name: 'a.txt', content: 'x' }]);
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe('unsupported_input');
+  });
+
+  it('persists extracted entries once on the worker without re-reading or re-saving them on web in queue-only mode', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+
+    const entryCount = 25;
+    const files: Record<string, string> = {};
+    for (let i = 0; i < entryCount; i += 1) {
+      files[`dir/item_${i}.txt`] = `payload-${i}`;
+    }
+    const archiveBuf = await zipOf(files);
+
+    const saveRetainedSpy = vi.spyOn(retentionMod, 'saveRetainedResult');
+    const getObjectSpy = vi.spyOn(storageProvider, 'getObject');
+    const eraseSpy = vi.spyOn(retentionMod, 'eraseOwnedFile');
+
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.cpu],
+      async (job) => processQueuedToolJob(job, storageProvider),
+      { concurrency: 1 }
+    );
+    const createdKeys: string[] = [];
+    try {
+      const client = visitor();
+      const before = await client.remaining();
+      const res = await run(client, 'archive-extract', [{ name: 'batch.zip', content: archiveBuf }]);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        success: boolean;
+        entries: Array<{ name: string; size: number; mimeType: string; key: string; url: string }>;
+      };
+      expect(body.success).toBe(true);
+      expect(body.entries).toHaveLength(entryCount);
+      for (const entry of body.entries) createdKeys.push(entry.key);
+
+      // Worker writes each extracted entry once; web must not read, erase, or re-save any entry.
+      expect(saveRetainedSpy).toHaveBeenCalledTimes(entryCount);
+      expect(getObjectSpy).toHaveBeenCalledTimes(1);
+      expect(eraseSpy).not.toHaveBeenCalled();
+      expect(await client.remaining()).toBe(before - 1);
+
+      // Independent content verification from storage for first and last entries.
+      const first = body.entries.find((e) => e.name === 'item_0.txt')!;
+      const last = body.entries.find((e) => e.name === `item_${entryCount - 1}.txt`)!;
+      expect((await storageProvider.getObject(first.key))?.buffer.toString()).toBe('payload-0');
+      expect((await storageProvider.getObject(last.key))?.buffer.toString()).toBe(`payload-${entryCount - 1}`);
+
+      // Commit failure after worker persisted entries must erase every worker-saved entry key so no orphan remains.
+      const callsBefore = saveRetainedSpy.mock.calls.length;
+      const commitSpy = vi.spyOn(redisKeyStore, 'commitQuota').mockRejectedValueOnce(new Error('quota commit failed'));
+      const failedCommitRes = await run(visitor(), 'archive-extract', [{ name: 'commit-fail.zip', content: archiveBuf }]);
+      expect(failedCommitRes.status).toBe(500);
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+      const commitFailKeys = saveRetainedSpy.mock.calls.slice(callsBefore).map((call) => call[1]);
+      expect(commitFailKeys).toHaveLength(entryCount);
+      for (const orphanKey of commitFailKeys) {
+        expect(await storageProvider.stat(orphanKey)).toBeNull();
+      }
+    } finally {
+      await worker.close();
+      vi.restoreAllMocks();
+      for (const key of createdKeys) {
+        await retentionMod.eraseOwnedFile(storageProvider, key).catch(() => undefined);
+      }
+    }
+  });
+
+  it('refuses oversized archive-extract with HTTP 413 in 1 attempt in queue-only mode without collapsing to 500', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+
+    const tooMany = Object.fromEntries(Array.from({ length: MAX_EXTRACTED_ENTRIES + 1 }, (_, i) => [`f${i}.txt`, 'x']));
+    const archiveBuf = await zipOf(tooMany);
+
+    let workerAttempts = 0;
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.cpu],
+      async (job) => {
+        workerAttempts += 1;
+        return processQueuedToolJob(job, storageProvider);
+      },
+      { concurrency: 1 }
+    );
+    try {
+      const client = visitor();
+      const before = await client.remaining();
+      const res = await run(client, 'archive-extract', [{ name: 'too-many.zip', content: archiveBuf }]);
+      expect(res.status).toBe(413);
+      const body = (await res.json()) as { code: string; error: string };
+      expect(body.code).toBe('input_over_limit');
+      expect(workerAttempts).toBe(1);
+      expect(await client.remaining()).toBe(before);
+    } finally {
+      await worker.close();
+      vi.restoreAllMocks();
+    }
   });
 });
 

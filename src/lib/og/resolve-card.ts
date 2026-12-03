@@ -81,10 +81,16 @@ export function validateOgPathname(raw: string): string | null {
 }
 
 function stripBrandSuffix(title: string): string {
-  return title
-    .replace(/\s*\|\s*EasyConvert$/i, '')
-    .replace(/^EasyConvert\s*\|\s*/i, '')
-    .trim();
+  let out = title;
+  if (out.toLowerCase().endsWith('easyconvert')) {
+    const before = out.slice(0, -'easyconvert'.length).trimEnd();
+    if (before.endsWith('|')) out = before.slice(0, -1).trimEnd();
+  }
+  if (out.toLowerCase().startsWith('easyconvert')) {
+    const after = out.slice('easyconvert'.length).trimStart();
+    if (after.startsWith('|')) out = after.slice(1).trimStart();
+  }
+  return out.trim();
 }
 
 function truncateDescription(text: string, locale: AppLocale): string {
@@ -107,7 +113,9 @@ function truncateDescription(text: string, locale: AppLocale): string {
   const cut = clean.slice(0, limit);
   const lastSpace = cut.lastIndexOf(' ');
   const stem = lastSpace > limit * 0.6 ? cut.slice(0, lastSpace) : cut;
-  return `${stem.replace(/[.,;:\s]+$/, '')}...`;
+  let end = stem.length;
+  while (end > 0 && '.,;: \t\r\n'.includes(stem[end - 1])) end--;
+  return `${stem.slice(0, end)}...`;
 }
 
 async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messages: Messages): Promise<OgCardSpec | null> {

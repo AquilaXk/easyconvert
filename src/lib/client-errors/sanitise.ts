@@ -62,13 +62,101 @@ function pagePathOf(path: string): string | null {
 }
 
 const LINK = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]*|\b(?:blob|data):[^\s"'`<>)\]]*/gi;
-const EMAIL = /[^\s@"'`<>()]+@[^\s@"'`<>()]+\.[A-Za-z]{2,}/g;
+const EMAIL_BREAK = /[\s@"'`<>()]/;
 const QUOTED = new RegExp(`(["'\`])((?:(?!\\1)[^\\n]){1,${MAX_QUOTED_CHARS}}?)\\1`, 'g');
 const NEEDS_MASK_IN_QUOTES = /[\s./\\]/;
-const FILE_NAME = /[^\s"'`()<>,;:=\\/]+\.([A-Za-z0-9]{1,8})(?![A-Za-z0-9_$(])/g;
+const FILE_BREAK = /[\s"'`()<>,;:=\\/]/;
+const EXT_FOLLOW_FORBIDDEN = /[A-Za-z0-9_$(]/;
+const DIGITS_ONLY = /^\d+$/;
 const OPAQUE_TOKEN = new RegExp(`[A-Za-z0-9_-]{${MIN_TOKEN_CHARS},}`, 'g');
 const LONG_NUMBER = new RegExp(`\\d{${MIN_NUMBER_DIGITS},}`, 'g');
 const CONTROL_RUNS = /[\p{Cc}\s]+/gu;
+
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isAsciiAlnum(code: number): boolean {
+  return isAsciiAlpha(code) || (code >= 0x30 && code <= 0x39);
+}
+
+function findEmailDomainEnd(text: string, domainStart: number, domainEnd: number): number {
+  let pos = domainEnd;
+  while (pos > domainStart + 1) {
+    if (!isAsciiAlpha(text.charCodeAt(pos - 1))) {
+      pos -= 1;
+      continue;
+    }
+    const tldEnd = pos;
+    while (pos > domainStart + 1 && isAsciiAlpha(text.charCodeAt(pos - 1))) pos -= 1;
+    if (tldEnd - pos >= 2 && pos > domainStart + 1 && text.charCodeAt(pos - 1) === 0x2e) {
+      return tldEnd;
+    }
+    if (pos > domainStart + 1) pos -= 1;
+  }
+  return -1;
+}
+
+/** Linear-time replacement equivalent to `/[^\s@"'`<>()]+@[^\s@"'`<>()]+\.[A-Za-z]{2,}/g`. */
+function maskEmails(text: string): string {
+  let at = text.indexOf('@');
+  if (at < 0) return text;
+  let out = '';
+  let emitted = 0;
+  const len = text.length;
+  while (at >= 0) {
+    let localStart = at;
+    while (localStart > emitted && !EMAIL_BREAK.test(text[localStart - 1])) localStart -= 1;
+    let domainEnd = at + 1;
+    while (domainEnd < len && !EMAIL_BREAK.test(text[domainEnd])) domainEnd += 1;
+    const matchEnd = localStart < at ? findEmailDomainEnd(text, at + 1, domainEnd) : -1;
+    if (matchEnd > 0) {
+      out += `${text.slice(emitted, localStart)}[email]`;
+      emitted = matchEnd;
+      at = text.indexOf('@', emitted);
+    } else {
+      at = text.indexOf('@', domainEnd);
+    }
+  }
+  return emitted === 0 ? text : out + text.slice(emitted);
+}
+
+function findFileMatchInSegment(text: string, segStart: number, segEnd: number): { ext: string; matchEnd: number } | null {
+  let dot = text.lastIndexOf('.', segEnd - 1);
+  while (dot > segStart) {
+    let extEnd = dot + 1;
+    while (extEnd < segEnd && isAsciiAlnum(text.charCodeAt(extEnd))) extEnd += 1;
+    const extLen = extEnd - (dot + 1);
+    if (extLen >= 1 && extLen <= 8 && (extEnd >= text.length || !EXT_FOLLOW_FORBIDDEN.test(text[extEnd]))) {
+      return { ext: text.slice(dot + 1, extEnd), matchEnd: extEnd };
+    }
+    dot = text.lastIndexOf('.', dot - 1);
+  }
+  return null;
+}
+
+/** Linear-time replacement equivalent to masking `/[^\s"'`()<>,;:=\\/]+\.([A-Za-z0-9]{1,8})(?![A-Za-z0-9_$(])/g`. */
+function maskFileNames(text: string): string {
+  if (!text.includes('.')) return text;
+  let out = '';
+  let emitted = 0;
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    if (FILE_BREAK.test(text[i])) {
+      i += 1;
+      continue;
+    }
+    const segStart = i;
+    while (i < len && !FILE_BREAK.test(text[i])) i += 1;
+    const match = findFileMatchInSegment(text, segStart, i);
+    if (match && getFormatByExtension(match.ext)) {
+      out += `${text.slice(emitted, segStart)}[file]`;
+      emitted = match.matchEnd;
+    }
+  }
+  return emitted === 0 ? text : out + text.slice(emitted);
+}
 
 /**
  * A message or a function name cut of what could name a person or a file: credentials (the shared redaction), links, addresses, a word
@@ -76,11 +164,11 @@ const CONTROL_RUNS = /[\p{Cc}\s]+/gu;
  * a digit, and a long number. What it cannot know is a file name of another kind or a name in plain words, so the text is also cut short.
  */
 function scrubbed(text: string, maxChars: number): string {
-  return redactText(text.slice(0, MAX_READ_CHARS))
-    .replace(LINK, '[url]')
-    .replace(EMAIL, '[email]')
-    .replace(QUOTED, (whole, quote: string, inner: string) => (NEEDS_MASK_IN_QUOTES.test(inner) ? `${quote}[text]${quote}` : whole))
-    .replace(FILE_NAME, (whole, extension: string) => (getFormatByExtension(extension) ? '[file]' : whole))
+  const afterQuotes = maskEmails(redactText(text.slice(0, MAX_READ_CHARS)).replace(LINK, '[url]')).replace(
+    QUOTED,
+    (whole, quote: string, inner: string) => (NEEDS_MASK_IN_QUOTES.test(inner) ? `${quote}[text]${quote}` : whole)
+  );
+  return maskFileNames(afterQuotes)
     .replace(OPAQUE_TOKEN, (token) => (/\d/.test(token) ? '[token]' : token))
     .replace(LONG_NUMBER, '[n]')
     .replace(CONTROL_RUNS, ' ')
@@ -90,9 +178,23 @@ function scrubbed(text: string, maxChars: number): string {
 
 /** `    at fn (location:line:column)` of Chrome, and `fn@location:line:column` of Firefox and Safari. */
 const CHROME_FRAME = /^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?\s*$/;
-const GECKO_FRAME = /^(.*?)@(.+?):(\d+):(\d+)\s*$/;
 const FUNCTION_NAME = new RegExp(`^[\\w$.<>\\[\\] ]{1,${MAX_FUNCTION_CHARS}}$`);
 const OWN_SCRIPT = new RegExp(`^/_next/static/[\\w@./\\[\\]()%-]{1,${MAX_SCRIPT_PATH_CHARS}}$`);
+
+/** Linear-time parser equivalent to `/^(.*?)@(.+?):(\d+):(\d+)\s*$/`. */
+function parseGeckoFrame(line: string): readonly [string, string, string, string] | null {
+  const trimmed = line.trimEnd();
+  const at = trimmed.indexOf('@');
+  if (at < 0) return null;
+  const colColon = trimmed.lastIndexOf(':');
+  if (colColon <= at + 1) return null;
+  const rowColon = trimmed.lastIndexOf(':', colColon - 1);
+  if (rowColon <= at + 1) return null;
+  const row = trimmed.slice(rowColon + 1, colColon);
+  const column = trimmed.slice(colColon + 1);
+  if (!DIGITS_ONLY.test(row) || !DIGITS_ONLY.test(column)) return null;
+  return [trimmed.slice(0, at), trimmed.slice(at + 1, rowColon), row, column];
+}
 
 /** The path of a script of this site, as the build writes it; any other script (an extension, a payment script, a blob) is `[other]`. */
 function scriptOf(location: string): string {
@@ -105,9 +207,10 @@ function scriptOf(location: string): string {
 }
 
 function frameOf(line: string): string | null {
-  const match = CHROME_FRAME.exec(line) ?? GECKO_FRAME.exec(line);
-  if (!match) return null;
-  const [, name, location, row, column] = match;
+  const chrome = CHROME_FRAME.exec(line);
+  const parts = chrome ? ([chrome[1] ?? '', chrome[2], chrome[3], chrome[4]] as const) : parseGeckoFrame(line);
+  if (!parts) return null;
+  const [name, location, row, column] = parts;
   const functionName = name && FUNCTION_NAME.test(name) ? name : UNKNOWN_FUNCTION;
   return `${functionName} ${scriptOf(location)}:${row}:${column}`;
 }

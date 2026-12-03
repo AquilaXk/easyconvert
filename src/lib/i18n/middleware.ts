@@ -82,7 +82,7 @@ function normalizePathname(pathname: string): string {
   // `/en/\evil.com` can never parse as a protocol-relative cross-origin URL under WHATWG URL rules,
   // then trim trailing slashes on non-root paths (`trailingSlash: false`).
   const collapsed = pathname.replace(/[\\/]+/g, '/');
-  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+  const trimmed = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 
@@ -120,9 +120,20 @@ export default function createIntlMiddleware<const Locales extends readonly stri
 
     if (matchedLocale) {
       const strippedPath = restSegments.length > 0 ? `/${restSegments.join('/')}` : '/';
+      const normalizedStripped = normalizePathname(strippedPath);
 
       if (prefixMode === 'as-needed' && matchedLocale === config.defaultLocale) {
-        return NextResponse.redirect(buildSameOriginUrl(request, strippedPath), HTTP_TEMPORARY_REDIRECT);
+        // When root negotiation would redirect `/` to another locale (Accept-Language or cookie), serve the
+        // explicit default-locale home directly so visitors can reach it without bouncing back through `/`.
+        const wouldRedirectAway =
+          normalizedStripped === '/' && detectLocale(request, config) !== config.defaultLocale;
+        if (!wouldRedirectAway) {
+          return NextResponse.redirect(buildSameOriginUrl(request, strippedPath), HTTP_TEMPORARY_REDIRECT);
+        }
+        if (pathname !== `/${matchedLocale}`) {
+          return NextResponse.redirect(buildSameOriginUrl(request, `/${matchedLocale}`), HTTP_TEMPORARY_REDIRECT);
+        }
+        return NextResponse.next({ request: { headers: withLocaleHeaders(request, matchedLocale) } });
       }
 
       if (firstSegment !== matchedLocale) {

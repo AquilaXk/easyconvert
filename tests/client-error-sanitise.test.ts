@@ -98,6 +98,18 @@ describe('what the message may hold', () => {
     const line = lineOf({ message: 'word '.repeat(100_000) });
     expect(line.message.length).toBeLessThanOrEqual(MAX_MESSAGE_CHARS);
   });
+
+  it('masks emails and file names linearly without masking method calls or backtracking on long tokens', () => {
+    expect(lineOf({ message: 'mail a@b@c.com and foo@bar.com.999 and x@.com' }).message).toBe(
+      'mail a@[email] and [email].999 and x@.com'
+    );
+    expect(lineOf({ message: 'arr.pdf(1) vs doc.pdf!bad.123456789 vs .pdf' }).message).toBe(
+      'arr.pdf(1) vs [file]!bad.[n] vs .pdf'
+    );
+    const longAlpha = lineOf({ message: 'a'.repeat(2_000) });
+    expect(longAlpha.message.length).toBe(MAX_MESSAGE_CHARS);
+    expect(lineOf({ stack: '@:'.repeat(1_500) }).frames).toEqual([]);
+  });
 });
 
 describe('the stack', () => {

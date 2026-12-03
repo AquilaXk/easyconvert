@@ -249,13 +249,13 @@ async function downloadCompletedBundle(items: ConversionQueueItem[], prefix: str
     else if (firstError === null) firstError = outcome.reason;
   }
   if (firstError !== null) {
-    await Promise.all(fetched.map(({ res }) => res.body?.cancel().catch(() => undefined)));
+    await Promise.all(fetched.flatMap(({ res }) => (res.body ? [res.body.cancel().catch(() => undefined)] : [])));
     throw firstError;
   }
 
   const unavailable = fetched.filter(({ res }) => !res.ok);
   if (unavailable.length > 0) {
-    await Promise.all(fetched.map(({ res }) => res.body?.cancel().catch(() => undefined)));
+    await Promise.all(fetched.flatMap(({ res }) => (res.body ? [res.body.cancel().catch(() => undefined)] : [])));
     throw new ExpiredResultsError(new Set(unavailable.map(({ item }) => item.id)));
   }
 

@@ -59,8 +59,8 @@ import {
 import { describeAudioProcessing, measureLoudnessStage } from '../lib/conversions/media-audio-run';
 import { describeDroppedStreams } from '../lib/conversions/media-dropped-streams';
 import { assertOutputWritten } from '../lib/conversions/media-empty-output';
-import { runFfmpegTranscode } from '../lib/conversions/media-ffmpeg-run';
-import { mediaReadDirs, openMediaInput, runFfmpeg } from '../lib/conversions/media-process';
+import { runFfmpegClassified, runFfmpegTranscode } from '../lib/conversions/media-ffmpeg-run';
+import { mediaReadDirs, openMediaInput } from '../lib/conversions/media-process';
 import { runTwoPass, TWO_PASS_LOG_PREFIX, twoPassBudgetMs } from '../lib/conversions/media-two-pass';
 import { resolvePdfAConformance } from '../lib/conversions/pdf-export-options';
 import {
@@ -403,7 +403,7 @@ export async function convertWithNativeFfmpeg(
           const ts = options.thumbnail.at[i];
           const partOut = path.join(tempDir, `output_${i}.${tgt}`);
           const partArgs = await buildFfmpegArguments(media, partOut, tgt, options, ffmpegBin, ts);
-          await runFfmpeg(ffmpegBin, partArgs, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout, maxBuffer, signal: options.signal });
+          await runFfmpegClassified(ffmpegBin, partArgs, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout, maxBuffer, signal: options.signal });
           const partBytes = readSandboxOutputIfPresent(partOut);
           if (partBytes !== null && partBytes.length > 0) {
             firstValidOutputPath ??= partOut;
@@ -429,7 +429,7 @@ export async function convertWithNativeFfmpeg(
 
         const source = await probePackagingSource(media, ffmpegBin);
         const args = await buildHlsDashArguments(media, outputDir, packaging, ffmpegBin, source);
-        await runFfmpeg(ffmpegBin, args, {
+        await runFfmpegClassified(ffmpegBin, args, {
           cwd: outputDir, workDir: tempDir, readDirs: [inputPath],
           timeoutMs: computePackagingTimeoutMs(
             source.geometry.durationSec,

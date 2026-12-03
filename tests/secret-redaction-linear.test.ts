@@ -9,7 +9,7 @@ import { graphScheduler } from '../src/lib/queue/graph';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { s3Storage } from '../src/lib/storage/s3-storage';
-import { redactText } from '../src/lib/security/redact';
+import { isSecretKey, redactText } from '../src/lib/security/redact';
 import { SCALING_TEST_TIMEOUT_MS, expectNoHangOnInput } from './helpers/timing';
 
 /**
@@ -56,6 +56,11 @@ describe('redaction terminates on adversarial shapes', () => {
     // An unquoted value runs to the end of the line, and the whole input is one line.
     expect(largeResult).toBe('password=***');
   }, SCALING_TEST_TIMEOUT_MS);
+
+  it('strips trailing digits from secret and non-secret key names linearly', () => {
+    expect(isSecretKey(`apiKey${'9'.repeat(20_000)}`)).toBe(true);
+    expect(isSecretKey(`count${'9'.repeat(20_000)}`)).toBe(false);
+  });
 });
 
 describe('a large free-text option does not stall the API', () => {

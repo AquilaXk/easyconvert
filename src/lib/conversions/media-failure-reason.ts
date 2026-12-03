@@ -7,6 +7,7 @@ const FFMPEG_REASONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/Could not write header|incorrect codec parameters|Unsupported (?:audio|video) codec|Could not find tag for codec|Tag \S+ incompatible with output codec/, 'the target container cannot carry a stream of the input'],
   [/Error while opening encoder|is not valid for the \S+ codec/, 'the encoder cannot take the size, rate or channel layout of the stream'],
   [/Nothing was written into output file/, 'no stream could be written to the output'],
+  [/Output file (?:#\d{1,6} )?does not contain any stream/, 'the input contains no stream that can be written to the target format'],
   [/Invalid data found when processing input/, 'the input is damaged or is not in the declared format'],
 ];
 

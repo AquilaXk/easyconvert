@@ -320,10 +320,19 @@ function pageLocaleAnswer(request: NextRequest): NextResponse {
   });
 }
 
+/** True for `/` and the explicit default-locale home (`/en`, `/en/`, `/EN`), where root locale negotiation applies. */
+function isRootLocalePath(pathname: string): boolean {
+  if (pathname === '/') return true;
+  if (hasDroppedUrlChar(pathname)) return false;
+  const trimmed = pathname.replace(/\/+$/, '');
+  return trimmed.toLowerCase() === `/${routing.defaultLocale.toLowerCase()}`;
+}
+
 /**
  * The root's answer is the home page in the visitor's language (the cookie the language selector wrote, then
- * Accept-Language). It differs by those two headers, so it says so and stays out of shared caches, and carries no cookie
- * (only the language selector writes the locale cookie).
+ * Accept-Language). Explicit default-locale home requests (`/en`) also use this handler so visitors whose headers
+ * or cookie prefer another locale reach the English home instead of bouncing from `/` back to `/ko`. Both paths
+ * vary on those headers, stay out of shared caches, and carry no cookie (only the language selector writes it).
  */
 function rootLocaleAnswer(request: NextRequest): NextResponse {
   const response = handleRootLocale(request);
@@ -459,7 +468,7 @@ export function middleware(request: NextRequest): NextResponse | Promise<NextRes
     );
   }
   if (!isApiPath(pathname)) {
-    return answerPageWithCsp(request, pathname === '/' ? rootLocaleAnswer : pageLocaleAnswer);
+    return answerPageWithCsp(request, isRootLocalePath(pathname) ? rootLocaleAnswer : pageLocaleAnswer);
   }
   if (isV1ApiPath(pathname) && request.method.toUpperCase() === 'OPTIONS') {
     return finalizeApiHeaders(pathname, createV1PreflightResponse(pathname));

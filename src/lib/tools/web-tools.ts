@@ -40,13 +40,24 @@ import { unlockPdf } from '../conversions/pdf-postprocess/unlock';
 import { applyPdfWatermark } from '../conversions/pdf-postprocess/watermark';
 import { deletePdfPages, extractPdfPages } from '../conversions/pdf-postprocess/page-ops';
 
-/** The refusals of a tool run that no engine error names; a code is the key of a sentence in the interface. */
-export type WebToolRefusalCode = Extract<
-  ConversionRefusalCode,
-  'file_required' | 'empty_file' | 'too_few_files' | 'too_many_files' | 'input_over_limit' | 'unsupported_input' | 'invalid_options' | 'spoofed_file'
->;
+export const WEB_TOOL_REFUSAL_CODES = [
+  'file_required',
+  'empty_file',
+  'too_few_files',
+  'too_many_files',
+  'input_over_limit',
+  'unsupported_input',
+  'invalid_options',
+  'spoofed_file',
+] as const;
 
-export class WebToolRefusal extends Error {
+/** The refusals of a tool run that no engine error names; a code is the key of a sentence in the interface. */
+export type WebToolRefusalCode = Extract<ConversionRefusalCode, (typeof WEB_TOOL_REFUSAL_CODES)[number]>;
+
+export class WebToolRefusal extends ConversionFailedError {
+  readonly refusalCode: WebToolRefusalCode;
+  readonly retryable = false;
+
   constructor(
     readonly status: number,
     readonly code: WebToolRefusalCode,
@@ -54,6 +65,7 @@ export class WebToolRefusal extends Error {
   ) {
     super(message);
     this.name = 'WebToolRefusal';
+    this.refusalCode = code;
   }
 }
 

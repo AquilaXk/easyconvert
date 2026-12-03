@@ -14,7 +14,7 @@ import { refusalCodeOf } from '@/lib/refusal-codes';
 import { STORAGE_OBJECT_NOT_FOUND, mayUseStorageKeyAsJobInput } from '@/lib/api-keys/owner-access';
 import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
-import { isUploadKey, resultKey, stagedInputKey } from '@/lib/storage/key-namespace';
+import { isUploadKey, stagedInputKey } from '@/lib/storage/key-namespace';
 import { JobCancelledError } from '@/lib/queue/bullmq-engine';
 import { JobTimeoutError, QueueUnavailableError } from '@/lib/types';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
@@ -27,9 +27,9 @@ import { conversionDeadlineMs } from '@/lib/queue/job-deadline';
 import { readObjectHeader } from '@/lib/storage/object-header';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
 import { hasLiveQueueWorker, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
-import { typedFailureProblem } from '@/lib/api/typed-failure-response';
+import { publicErrorFailureMessage, typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { MAX_TOOL_FILES, WEB_TOOLS, type WebTool } from '@/lib/tools/tool-names';
-import { loadQueuedToolFiles } from '@/lib/tools/queued-tool-runner';
+import { loadQueuedToolFiles, storeQueuedToolOutput } from '@/lib/tools/queued-tool-runner';
 import {
   attachToolJobInputs,
   cancelToolJob,
@@ -57,7 +57,7 @@ import {
   type WebToolOutput,
   type WebToolOptions,
 } from '@/lib/tools/web-tools';
-import { eraseOwnedFile, saveRetainedResult } from '@/lib/storage/retention-service';
+import { eraseOwnedFile } from '@/lib/storage/retention-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -74,36 +74,8 @@ interface ParsedToolJobInputs {
   storedRefs?: StoredInputFileRef[];
 }
 
-async function storeToolOutput(output: WebToolOutput, caller: User): Promise<StoredToolJobResult> {
-  if (output.kind === 'file') {
-    const safeName = sanitizeNodeOutputFilename(output.filename, 'output.bin');
-    const storageKey = resultKey(caller.id, `${crypto.randomUUID()}_${safeName}`);
-    await saveRetainedResult(s3Storage, storageKey, output.buffer, output.mimeType, safeName);
-    return {
-      kind: 'file',
-      file: {
-        name: output.filename,
-        size: output.buffer.length,
-        key: storageKey,
-        url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
-      },
-    };
-  }
-  const entries = await Promise.all(
-    output.entries.map(async (entry, index) => {
-      const safeName = sanitizeNodeOutputFilename(entry.name, `file_${index + 1}`);
-      const storageKey = resultKey(caller.id, `${crypto.randomUUID()}_${safeName}`);
-      await saveRetainedResult(s3Storage, storageKey, entry.buffer, entry.mimeType, safeName);
-      return {
-        name: entry.name,
-        size: entry.size,
-        mimeType: entry.mimeType,
-        key: storageKey,
-        url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
-      };
-    })
-  );
-  return { kind: 'entries', entries };
+function storeToolOutput(output: WebToolOutput, caller: User): Promise<StoredToolJobResult> {
+  return storeQueuedToolOutput(s3Storage, output, caller.id);
 }
 
 async function parseMultipartJobInputs(
@@ -229,7 +201,6 @@ async function cleanupTemporaryUploads(refs: readonly StoredInputFileRef[] | und
 interface QueuedToolDispatchInput {
   caller: User;
   jobId: string;
-  initialState: ToolJobState;
   parsed: ParsedToolJobInputs;
   options: WebToolOptions;
   reservationId: string | undefined;
@@ -239,7 +210,7 @@ interface QueuedToolDispatchInput {
 }
 
 async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<NextResponse> {
-  const { caller, jobId, initialState, parsed, options, reservationId, queueOnly, liveWorker, instanceUri } = input;
+  const { caller, jobId, parsed, options, reservationId, queueOnly, liveWorker, instanceUri } = input;
   const stagedInlineKeys: string[] = [];
   try {
     await withReservedUnit(reservationId, async (reserved) => {
@@ -382,7 +353,7 @@ function launchLocalToolJob(input: LocalToolRunInput): void {
         await cancelToolJob(jobId).catch(() => undefined);
         return;
       }
-      await failToolJob(jobId, err instanceof Error ? err.message : String(err)).catch(() => undefined);
+      await failToolJob(jobId, publicErrorFailureMessage(err)).catch(() => undefined);
     } finally {
       unregisterLocalToolAbort(jobId);
       releaseSlot();
@@ -502,7 +473,6 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
       return await dispatchQueuedToolJob({
         caller,
         jobId,
-        initialState,
         parsed,
         options,
         reservationId: unit.reservationId,

@@ -6,8 +6,10 @@ import {
   TERMINAL_TELEMETRY_EVENTS,
   type JobTelemetryEvent,
 } from '@/lib/queue/bullmq-engine';
+import { failedTelemetryFieldsFromPayload } from '@/lib/queue/job-telemetry';
 import { denyUnlessOwner } from '@/lib/api-keys/owner-access';
-import { redactText } from '@/lib/security/redact';
+import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
+import { maskServerText } from '@/lib/security/server-paths';
 import { withoutEngineTrace } from '@/lib/api/engine-trace';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
 import { nodeJobCancelRefusal } from '@/lib/queue/graph/node-jobs';
@@ -65,7 +67,12 @@ async function readJob(
           state: job.state,
           progress: job.progress,
           result: withoutEngineTrace(job.returnvalue),
-          error: job.failedReason === undefined ? undefined : redactText(job.failedReason),
+          error: publicJobFailedReason({
+            state: job.state,
+            failedReason: job.failedReason,
+            failedStatus: job.failedStatus,
+            attemptsMade: job.attemptsMade,
+          }),
         });
         controller.enqueue(encoder.encode(`event: initial\ndata: ${initialPayload}\n\n`));
 
@@ -108,7 +115,24 @@ async function readJob(
         const onTelemetryEvent = (event: JobTelemetryEvent) => {
           if (closed) return;
           try {
-            const dataStr = JSON.stringify(event.event === 'completed' ? withoutEngineTrace(event.data, 'result') : event.data);
+            let outbound: unknown = event.data;
+            if (event.event === 'completed') {
+              outbound = withoutEngineTrace(event.data, 'result');
+            } else if (event.event === 'failed' && event.data && typeof event.data === 'object') {
+              const payload = event.data as Record<string, unknown>;
+              const { failedStatus } = failedTelemetryFieldsFromPayload(payload);
+              const rawError = typeof payload.error === 'string' ? payload.error : undefined;
+              outbound = {
+                ...payload,
+                error: publicJobFailedReason({ state: 'failed', failedReason: rawError, failedStatus }),
+              };
+            } else if (event.event === 'cancelled' && event.data && typeof event.data === 'object') {
+              const payload = event.data as Record<string, unknown>;
+              if (typeof payload.error === 'string') {
+                outbound = { ...payload, error: maskServerText(payload.error) };
+              }
+            }
+            const dataStr = JSON.stringify(outbound);
             controller.enqueue(encoder.encode(`event: ${event.event}\ndata: ${dataStr}\n\n`));
 
             if (TERMINAL_TELEMETRY_EVENTS.has(event.event)) {
@@ -157,11 +181,16 @@ async function readJob(
       targetFormat: job.data.targetFormat,
     },
     returnvalue: withoutEngineTrace(job.returnvalue),
-    failedReason: job.failedReason === undefined ? undefined : redactText(job.failedReason),
+    failedReason: publicJobFailedReason({
+      state: job.state,
+      failedReason: job.failedReason,
+      failedStatus: job.failedStatus,
+      attemptsMade: job.attemptsMade,
+    }),
     failedCode: job.failedCode,
     failedStatus: job.failedStatus,
     failedRefusalCode: job.failedRefusalCode,
-    logs: job.logs.map(redactText),
+    logs: job.logs.map(maskServerText),
   });
 }
 

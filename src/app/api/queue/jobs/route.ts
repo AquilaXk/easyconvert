@@ -28,7 +28,8 @@ import type { JobState } from '@/lib/queue/bullmq-engine';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { queueErrorResponse, withQueueErrors } from '@/lib/api/queue-error-response';
 import { withoutEngineTrace } from '@/lib/api/engine-trace';
-import { redactText } from '@/lib/security/redact';
+import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
+import { maskServerText } from '@/lib/security/server-paths';
 import { validatePageRangeSyntax } from '@/lib/conversions';
 import { isConversionOptionsObject } from '@/lib/conversions/options-guard';
 import { createProblemDetailsResponse, serverFault } from '@/lib/api/problem-details';
@@ -641,7 +642,7 @@ async function listOwnJobs(req: NextRequest) {
         timestamp: g.createdAt,
         durationMs: g.finishedAt && processedOn ? g.finishedAt - processedOn : undefined,
         returnvalue: undefined,
-        failedReason: g.failedReason === undefined ? undefined : redactText(g.failedReason),
+        failedReason: g.failedReason === undefined ? undefined : maskServerText(g.failedReason),
         failedCode: undefined,
         failedStatus: undefined,
       };
@@ -657,7 +658,12 @@ async function listOwnJobs(req: NextRequest) {
       timestamp: j.timestamp,
       durationMs: j.finishedOn && j.processedOn ? j.finishedOn - j.processedOn : undefined,
       returnvalue: withoutEngineTrace(j.returnvalue),
-      failedReason: j.failedReason === undefined ? undefined : redactText(j.failedReason),
+      failedReason: publicJobFailedReason({
+        state: j.state,
+        failedReason: j.failedReason,
+        failedStatus: j.failedStatus,
+        attemptsMade: j.attemptsMade,
+      }),
       failedCode: j.failedCode,
       failedStatus: j.failedStatus,
     };

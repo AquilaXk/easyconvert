@@ -782,7 +782,7 @@ const REAL_SERVER = readRealS3Server();
 describe.skipIf(!REAL_SERVER && !isStrictOracleMode())('S3ObjectClient against a real S3-compatible server', () => {
   if (!REAL_SERVER) {
     it('requires STORAGE_TEST_S3_ENDPOINT, STORAGE_TEST_S3_ACCESS_KEY_ID and STORAGE_TEST_S3_SECRET_ACCESS_KEY', () => {
-      throw new Error(missingRealS3ServerMessage());
+      expect(Boolean(REAL_SERVER), missingRealS3ServerMessage()).toBe(true);
     });
     return;
   }

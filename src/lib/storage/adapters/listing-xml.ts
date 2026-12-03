@@ -146,7 +146,6 @@ export function parseWebDavPropfindXml(xml: string): WebDavListedEntry[] {
     },
     onTextElement(stack, text) {
       if (!current) return;
-      const leaf = stack[stack.length - 1];
       if (isUnderPath(stack, 'response', 'href')) {
         current.href = text.trim();
       } else if (isUnderPath(stack, 'prop', 'getcontentlength')) {

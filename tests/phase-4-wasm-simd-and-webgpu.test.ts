@@ -24,6 +24,7 @@ import {
   checkWasmSimdSupport,
   resolveConversionTier,
 } from '../src/lib/edge/tier-router';
+import { WasmModuleCache } from '../src/lib/edge/pipelines/wasm-simd-pipeline';
 
 describe('Phase 4: Edge Wasm SIMD Binaries & WebGPU WGSL Compute Pipelines', () => {
   // ==========================================================================
@@ -292,6 +293,58 @@ describe('Phase 4: Edge Wasm SIMD Binaries & WebGPU WGSL Compute Pipelines', () 
       const simdSupported = checkWasmSimdSupport();
       expect(typeof simdSupported).toBe('boolean');
       expect(simdSupported).toBe(true);
+    });
+
+    it('rejects with an Error fallback when IndexedDB open or put fails with a null request.error', async () => {
+      const internals = WasmModuleCache as unknown as {
+        openDb: () => Promise<IDBDatabase>;
+        saveToIndexedDb: (id: string, module: WebAssembly.Module) => Promise<void>;
+      };
+      const compiled = getCompiledSimdModule();
+      let failOpen = true;
+      const mockIdb = {
+        open: () => {
+          const req: Record<string, unknown> = { error: null, result: null };
+          queueMicrotask(() => {
+            if (failOpen) {
+              (req.onerror as (() => void) | undefined)?.();
+            } else {
+              req.result = {
+                transaction: () => ({
+                  objectStore: () => ({
+                    put: () => {
+                      const putReq: Record<string, unknown> = { error: null };
+                      queueMicrotask(() => (putReq.onerror as (() => void) | undefined)?.());
+                      return putReq;
+                    },
+                  }),
+                }),
+              };
+              (req.onsuccess as (() => void) | undefined)?.();
+            }
+          });
+          return req;
+        },
+        deleteDatabase: () => {
+          const req: Record<string, unknown> = {};
+          queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+          return req;
+        },
+      };
+
+      vi.stubGlobal('indexedDB', mockIdb);
+      try {
+        await expect(internals.openDb()).rejects.toThrow(/Failed to open IndexedDB cache/);
+        failOpen = false;
+        await expect(internals.saveToIndexedDb('null-err-mod', compiled)).rejects.toThrow(
+          /Failed to write WebAssembly module to IndexedDB/
+        );
+        await WasmModuleCache.setModule('null-err-mod', compiled);
+        expect(await WasmModuleCache.getModule('null-err-mod')).toBe(compiled);
+        await WasmModuleCache.clearCache();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

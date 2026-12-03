@@ -107,4 +107,15 @@ describe('ssrfSafeLookup', () => {
     expect(lookupSpy).toHaveBeenCalledWith('pinned.example', expect.objectContaining({ all: true }), expect.any(Function));
     expect(attempt).toEqual({ ip: PUBLIC_V4, port: HTTP_PORT, family: 4 });
   });
+
+  it('strips repeated trailing dots linearly before host restriction checks', async () => {
+    const resolver = mockResolver(PUBLIC_ADDRESSES);
+    const blocked = await lookup(`localhost${'.'.repeat(20_000)}`, { all: true });
+    expect(blocked.err?.message).toMatch(/SSRF blocked/);
+    expect(resolver).not.toHaveBeenCalled();
+
+    const allowed = await lookup(`pinned.example${'.'.repeat(20_000)}`, {});
+    expect(allowed.err).toBeNull();
+    expect(allowed.address).toBe(PUBLIC_V4);
+  });
 });

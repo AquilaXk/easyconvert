@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { MultipartStreamParser, type MultipartFileStream } from './multipart-parser';
+import { MultipartStreamParser, forEachHeaderParam, type MultipartFileStream } from './multipart-parser';
 import { SINGLE_REQUEST_BODY_MAX_BYTES } from '../plan-limits';
 import { PayloadLimitError, RequestAbortedError } from '../types';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from './request-body-limit';
@@ -19,7 +19,7 @@ export const MAX_MULTIPART_HEADER_PAIRS = 128;
 
 const DEFAULT_PART_MIME = 'application/octet-stream';
 const SCRATCH_PREFIX = 'easyconvert-multipart-';
-const ABORT_SENTINEL = Symbol('multipart-parse-aborted');
+const ABORT_SENTINEL = new Error('Multipart parse aborted');
 
 /** Whether a request declares a `multipart/form-data` body. */
 export const isMultipartBody = (req: Request): boolean =>
@@ -303,7 +303,18 @@ async function buildOrderedFormData(state: MultipartParseState): Promise<FormDat
 }
 
 function hasInvalidEmptyBoundary(contentType: string): boolean {
-  return /;\s*boundary\s*=\s*(?:""\s*(?:;|$)|\s*(?:;|$))/i.test(contentType);
+  const firstSemi = contentType.indexOf(';');
+  if (firstSemi < 0) return false;
+  let invalid = false;
+  forEachHeaderParam(contentType, firstSemi + 1, (key, value, closed) => {
+    if (key !== 'boundary') return false;
+    if (!closed || value.trim() === '') {
+      invalid = true;
+      return true;
+    }
+    return false;
+  });
+  return invalid;
 }
 
 function createBusboyParser(contentType: string): MultipartStreamParser {

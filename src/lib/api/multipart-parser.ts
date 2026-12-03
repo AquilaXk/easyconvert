@@ -56,52 +56,61 @@ function readQuotedHeaderParam(text: string, start: number): { value: string; ne
   return { value, nextPos: text.length, closed: false };
 }
 
+/**
+ * Iterates `;`-separated RFC 7230 parameters starting at `start` in linear time.
+ * Quoted-string parsing activates only when `"` is the first non-whitespace byte after `=`.
+ * Returning `true` from `visitor` stops scanning early.
+ */
+export function forEachHeaderParam(
+  text: string,
+  start: number,
+  visitor: (key: string, value: string, closed: boolean) => boolean | void
+): void {
+  let pos = start;
+  const len = text.length;
+  while (pos < len) {
+    while (pos < len && (text[pos] === ';' || text[pos] === ' ' || text[pos] === '\t')) pos += 1;
+    if (pos >= len) break;
+    const nextSemi = text.indexOf(';', pos);
+    const eq = text.indexOf('=', pos);
+    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
+      pos = nextSemi + 1;
+      continue;
+    }
+    if (eq < 0) break;
+    const key = text.slice(pos, eq).trim().toLowerCase();
+    pos = eq + 1;
+    while (pos < len && (text[pos] === ' ' || text[pos] === '\t')) pos += 1;
+
+    if (pos < len && text[pos] === '"') {
+      const quoted = readQuotedHeaderParam(text, pos);
+      if (visitor(key, quoted.value, quoted.closed) === true || !quoted.closed) return;
+      const endSemi = text.indexOf(';', quoted.nextPos);
+      pos = endSemi >= 0 ? endSemi + 1 : len;
+    } else {
+      let end = pos;
+      while (end < len && text[end] !== ';' && text[end] !== ' ' && text[end] !== '\t') end += 1;
+      if (visitor(key, text.slice(pos, end), true) === true) return;
+      const endSemi = text.indexOf(';', end);
+      pos = endSemi >= 0 ? endSemi + 1 : len;
+    }
+  }
+}
+
 function extractBoundary(contentType: string): string {
   const firstSemi = contentType.indexOf(';');
   const mediaType = (firstSemi >= 0 ? contentType.slice(0, firstSemi) : contentType).trim().toLowerCase();
   if (mediaType !== 'multipart/form-data') {
     throw new TypeError('Unsupported content type: expected multipart/form-data.');
   }
-  const paramsText = firstSemi >= 0 ? contentType.slice(firstSemi + 1) : '';
   let boundary: string | undefined;
-  let pos = 0;
-  const len = paramsText.length;
-  while (pos < len) {
-    while (pos < len && (paramsText[pos] === ';' || paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
-    if (pos >= len) break;
-    const nextSemi = paramsText.indexOf(';', pos);
-    const eq = paramsText.indexOf('=', pos);
-    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
-      pos = nextSemi + 1;
-      continue;
-    }
-    if (eq < 0) break;
-    const key = paramsText.slice(pos, eq).trim().toLowerCase();
-    pos = eq + 1;
-    while (pos < len && (paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
-
-    let val: string;
-    if (pos < len && paramsText[pos] === '"') {
-      const quoted = readQuotedHeaderParam(paramsText, pos);
-      if (!quoted.closed) {
-        if (key === 'boundary') break;
-        pos = quoted.nextPos;
-        continue;
-      }
-      val = quoted.value;
-      pos = quoted.nextPos;
-    } else {
-      let end = pos;
-      while (end < len && paramsText[end] !== ';' && paramsText[end] !== ' ' && paramsText[end] !== '\t') end += 1;
-      val = paramsText.slice(pos, end);
-      const endSemi = paramsText.indexOf(';', end);
-      pos = endSemi >= 0 ? endSemi : len;
-    }
-
-    if (key === 'boundary') {
-      boundary = val.trim();
-      break;
-    }
+  if (firstSemi >= 0) {
+    forEachHeaderParam(contentType, firstSemi + 1, (key, value, closed) => {
+      if (key !== 'boundary') return false;
+      if (!closed) return true;
+      boundary = value.trim();
+      return true;
+    });
   }
   if (boundary === undefined) {
     throw new TypeError('Multipart: Boundary not found.');

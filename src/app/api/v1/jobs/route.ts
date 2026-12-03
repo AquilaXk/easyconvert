@@ -34,7 +34,7 @@ import { resolveEffectiveWebhook } from '@/lib/security/ssrf';
 import { ConversionOptions, JobStatus, PipelineTask, JobGraph, QueueUnavailableError, typedFailureOf } from '@/lib/types';
 import { checkSubmittedEngineChoices } from '@/lib/api/engine-choice-check';
 import { assertGraphCaptureAllowed } from '@/lib/capture/capture-enabled';
-import { typedFailureProblem } from '@/lib/api/typed-failure-response';
+import { publicJobFailedReason, typedFailureProblem } from '@/lib/api/typed-failure-response';
 import {
   validateJobGraph,
   linearTasksToJobGraph,
@@ -51,7 +51,8 @@ import { namedJobFields } from '@/lib/jobs/named-task-report';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { graphScheduler } from '@/lib/queue/graph';
 import { sealGraph } from '@/lib/queue/graph/node-jobs';
-import { redactForOutput, redactText } from '@/lib/security/redact';
+import { redactForOutput } from '@/lib/security/redact';
+import { maskServerText } from '@/lib/security/server-paths';
 import { SealingKeyConfigError, SecretSealError } from '@/lib/security/job-secret-seal';
 import { checkSubmissionLimits } from '@/lib/jobs/submission-limits';
 import { validatePageRangeSyntax } from '@/lib/conversions';
@@ -126,7 +127,7 @@ async function storedInputRefusal(
   if (uniqueGraphKeys.length > 0) {
     const plan = planOfCaller(caller);
     const limit = maxFileBytes(plan);
-    const infos = await Promise.all(uniqueGraphKeys.map((key) => statKey(key)));
+    const infos = await Promise.all(uniqueGraphKeys.map(async (key) => statKey(key)));
     for (const info of infos) {
       if (info && info.size > limit) {
         return { status: 413, message: fileTooLargeMessage(plan, info.size, isBillingConfigured()), title: 'Payload Too Large' };
@@ -1170,7 +1171,7 @@ async function listJobs(req: NextRequest) {
             createdAt: g.createdAt,
             processedOn: graphProcessedOn(g),
             finishedOn: g.finishedAt,
-            failedReason: g.failedReason === undefined ? undefined : redactText(g.failedReason),
+            failedReason: g.failedReason === undefined ? undefined : maskServerText(g.failedReason),
             ...(g.namedTasks ? namedJobFields(g) : {}),
           };
         }
@@ -1186,7 +1187,12 @@ async function listJobs(req: NextRequest) {
           createdAt: j.timestamp,
           processedOn: j.processedOn,
           finishedOn: j.finishedOn,
-          failedReason: j.failedReason === undefined ? undefined : redactText(j.failedReason),
+          failedReason: publicJobFailedReason({
+            state: j.state,
+            failedReason: j.failedReason,
+            failedStatus: j.failedStatus,
+            attemptsMade: j.attemptsMade,
+          }),
           failedCode: j.failedCode,
           failedStatus: j.failedStatus,
           result: j.returnvalue,

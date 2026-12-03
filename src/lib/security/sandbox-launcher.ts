@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { olderThanSource } from '../workers/compiled-worker';
 import { HelperHost, HelperSlot } from './helper-process';
+import { SERVER_PATH_ROOTS } from './server-paths';
 import {
   canSpoolStdout,
   executeSandboxedBinary,
@@ -185,6 +186,7 @@ class LauncherHost extends HelperHost {
 
   constructor(entry: ChildEntry) {
     super(entry, 'the launcher', (reason) => new SandboxedProcessError(`Sandboxed execution error: ${reason}`, null, reason));
+    this.send({ type: 'config', pathRoots: SERVER_PATH_ROOTS });
   }
 
   run(binary: string, args: string[], options: LaunchedExecutionOptions & Pick<LaunchedRunOptions, 'stdoutPath' | 'stdinPath'>): Promise<SandboxedExecutionResult> {

@@ -229,8 +229,15 @@ describe('the pull request workflow', () => {
     const sonarConfig = read(sonarConfigPath);
     expect(sonarConfig).toContain('sonar.organization=aquilaxk');
     expect(sonarConfig).toContain('sonar.projectKey=AquilaXk_easyconvert');
+    expect(sonarConfig).toContain('sonar.exclusions=tests/fixtures/**,public/**,scripts/**,sdk/**,src/**/vendor/**');
     expect(sonarConfig).toContain('sonar.javascript.lcov.reportPaths=coverage/lcov.info');
     expect(sonarConfig).not.toContain('sonar.coverage.exclusions=**');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria=e1,e2');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.ruleKey=typescript:S2187');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.resourceKey=tests/**/*.test.ts');
+
+    const vitestConfig = read(path.join(ROOT, 'vitest.config.ts'));
+    expect(vitestConfig).toContain("'src/**/vendor/**'");
   });
 
   it('makes verify wait for every other job', () => {

@@ -68,51 +68,53 @@ describe('every spoof refusal carries a code', () => {
     expect(spoofCheckRefusal(new Error('x'))).toBeUndefined();
   });
 
-  let key: string;
-  beforeEach(async () => {
-    const user = await userStore.createUser({
-      name: 'Spoof Tester',
-      email: `spoof_${Date.now()}_${Math.random().toString(36).slice(2)}@easyconvert.local`,
-      tier: 'paid',
+  describe('HTTP routes', () => {
+    let key: string;
+    beforeEach(async () => {
+      const user = await userStore.createUser({
+        name: 'Spoof Tester',
+        email: `spoof_${Date.now()}_${Math.random().toString(36).slice(2)}@easyconvert.local`,
+        tier: 'paid',
+      });
+      key = (await redisKeyStore.generateApiKey(user.id, 'Spoof Key', { scopes: ['convert:write', 'convert:read'] })).secretKey;
     });
-    key = (await redisKeyStore.generateApiKey(user.id, 'Spoof Key', { scopes: ['convert:write', 'convert:read'] })).secretKey;
-  });
 
-  const multipart = (url: string, fields: Record<string, string>, bytes: Buffer, name: string): NextRequest => {
-    const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(bytes)]), name);
-    for (const [field, value] of Object.entries(fields)) form.append(field, value);
-    return new NextRequest(url, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
-  };
+    const multipart = (url: string, fields: Record<string, string>, bytes: Buffer, name: string): NextRequest => {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(bytes)]), name);
+      for (const [field, value] of Object.entries(fields)) form.append(field, value);
+      return new NextRequest(url, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
+    };
 
-  it('POST /api/v1/convert answers a spoofed file with code spoofed_file', async () => {
-    const res = await v1ConvertPost(multipart('http://localhost/api/v1/convert', { targetFormat: 'png' }, PE_HEADER, 'fake.pdf'));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: 'spoofed_file', title: 'File Spoofing Detected' });
-  });
+    it('POST /api/v1/convert answers a spoofed file with code spoofed_file', async () => {
+      const res = await v1ConvertPost(multipart('http://localhost/api/v1/convert', { targetFormat: 'png' }, PE_HEADER, 'fake.pdf'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'spoofed_file', title: 'File Spoofing Detected' });
+    });
 
-  it('POST /api/v1/convert reads a PDF sent as sourceFormat=pdfa as a PDF', async () => {
-    const res = await v1ConvertPost(multipart('http://localhost/api/v1/convert', { targetFormat: 'txt', sourceFormat: 'pdfa' }, PDF, 'doc.pdf'));
-    const body = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
-    expect(body.code).not.toBe('spoofed_file');
-    expect(body.error ?? '').not.toContain('File spoofing rejected');
-  });
+    it('POST /api/v1/convert reads a PDF sent as sourceFormat=pdfa as a PDF', async () => {
+      const res = await v1ConvertPost(multipart('http://localhost/api/v1/convert', { targetFormat: 'txt', sourceFormat: 'pdfa' }, PDF, 'doc.pdf'));
+      const body = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
+      expect(body.code).not.toBe('spoofed_file');
+      expect(body.error ?? '').not.toContain('File spoofing rejected');
+    });
 
-  it('POST /api/v1/jobs answers a spoofed inline file with code spoofed_file', async () => {
-    const res = await v1JobsPost(
-      new NextRequest('http://localhost/api/v1/jobs', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: 'fake.pdf', targetFormat: 'png', inputBufferBase64: PE_HEADER.toString('base64') }),
-      })
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: 'spoofed_file' });
-  });
+    it('POST /api/v1/jobs answers a spoofed inline file with code spoofed_file', async () => {
+      const res = await v1JobsPost(
+        new NextRequest('http://localhost/api/v1/jobs', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: 'fake.pdf', targetFormat: 'png', inputBufferBase64: PE_HEADER.toString('base64') }),
+        })
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'spoofed_file' });
+    });
 
-  it('POST /api/queue/jobs answers a spoofed file with code spoofed_file', async () => {
-    const res = await queueJobsPost(multipart('http://localhost/api/queue/jobs', { targetFormat: 'png' }, PE_HEADER, 'fake.pdf'));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ success: false, code: 'spoofed_file' });
+    it('POST /api/queue/jobs answers a spoofed file with code spoofed_file', async () => {
+      const res = await queueJobsPost(multipart('http://localhost/api/queue/jobs', { targetFormat: 'png' }, PE_HEADER, 'fake.pdf'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ success: false, code: 'spoofed_file' });
+    });
   });
 });
