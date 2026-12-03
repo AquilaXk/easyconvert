@@ -15,4 +15,5 @@ Reviewed and not used: [magicuidesign/magicui](https://github.com/magicuidesign/
 ship and which conflicts with the reduced-motion requirement.
 
 The Starlight, Astro, Geist and Wanted Sans packages are installed from npm and listed in
-`package-lock.json`.
+`package-lock.json`. `src/styles/fonts.css` repeats the Latin `@font-face` rules of
+`@fontsource-variable/geist` and `geist-mono` (SIL OFL 1.1) and drops the other scripts.

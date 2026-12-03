@@ -41,13 +41,13 @@ export default defineConfig({
       },
       favicon: "/favicon.ico",
       customCss: [
-        "@fontsource-variable/geist",
-        "@fontsource-variable/geist-mono",
+        "./src/styles/fonts.css",
         "wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.css",
         "./src/styles/custom.css",
         "./src/styles/site-theme.css",
       ],
       components: {
+        Head: "./src/components/Head.astro",
         Header: "./src/components/Header.astro",
         PageTitle: "./src/components/PageTitle.astro",
       },
