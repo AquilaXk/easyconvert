@@ -2633,9 +2633,10 @@ esac`
 
     it('omits SOURCE_DIR and DOCKER_CONFIG from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
       const sudoers = read('deploy/oci/easyconvert-deploy.sudoers');
-      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"');
+      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, always_set_home, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"');
       expect(sudoers).not.toMatch(/env_keep=.*SOURCE_DIR/);
       expect(sudoers).not.toMatch(/env_keep=.*DOCKER_CONFIG/);
+      expect(sudoers).not.toMatch(/env_keep=.*\bHOME\b/);
       const doc = read('docs/deploy-oci.md');
       expect(doc).toContain('sudo chown -hR root:root /opt/easyconvert');
       expect(doc).toContain('sudo bash deploy/oci/deploy.sh stage .');
