@@ -29,11 +29,12 @@ import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shap
  * multi-page document with many moderate-size shape pages also needs every multi-shape page batched.
  *
  * A batch is one drawing to a reader that counts drawings, so below the budget every shape is its own anchor. The budget is measured:
- * the 189 govdocs1 PDFs of the real-world cache written without batching and printed by LibreOffice 24.2 on the Linux VM (60 s limit)
- * print in at most 7.2 s up to 2,568 page-relative shapes (the largest such file; 2,473 shapes took 7.2 s), and the next files, with 3,044
- * and more, run past 60 s. 2,500 keeps every file below it under 10 s; entry 518 of `docs/policy-decisions.md` has the table.
+ * the 189 govdocs1 PDFs of the real-world cache written without batching and printed by LibreOffice 24.2 on the Linux VM (60 s limit).
+ * Every file up to 2,573 page-relative shapes prints in 7.2 s at most (the slowest, 2,473 shapes), and the next files, with 3,008 shapes and
+ * more, take 9.3 s to over 60 s. 3,000 lies in that gap and keeps every file below it under 10 s; entry 518 of `docs/policy-decisions.md`
+ * has the table. (One file of 238 shapes takes 14 s for its 104,000 table cells, which no budget of shapes changes.)
  */
-export const PAGE_SHAPE_BATCH_THRESHOLD = 2_500;
+export const PAGE_SHAPE_BATCH_THRESHOLD = 3_000;
 /** Paragraph-relative shape count above which a non-`pageFlow` paragraph's shapes batch. */
 export const FLOW_SHAPE_BATCH_THRESHOLD = 512;
 
