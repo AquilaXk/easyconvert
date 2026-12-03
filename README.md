@@ -18,6 +18,17 @@
 </p>
 
 <p align="center">
+  <a href="https://aquilaxk.github.io/easyconvert/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-dark.webp">
+      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="EasyConvert web app after a PNG to WEBP conversion, with the Download button">
+    </picture>
+  </a>
+  <br>
+  <a href="https://aquilaxk.github.io/easyconvert/"><b>Watch the demo ↗</b></a>
+</p>
+
+<p align="center">
   <a href="https://convert.aquilaxk.site"><b>Live service</b></a> ·
   <a href="https://convert.aquilaxk.site/api-docs"><b>API reference</b></a> ·
   <a href="https://aquilaxk.github.io/easyconvert/"><b>Project page</b></a> ·
