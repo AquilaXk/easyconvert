@@ -20,6 +20,7 @@
 <p align="center">
   <a href="https://convert.aquilaxk.site"><b>Live service</b></a> ·
   <a href="https://convert.aquilaxk.site/api-docs"><b>API reference</b></a> ·
+  <a href="https://aquilaxk.github.io/easyconvert/"><b>Project page</b></a> ·
   <a href="#documentation"><b>Docs</b></a> ·
   English | <a href="README.ko.md">한국어</a>
 </p>
@@ -208,6 +209,7 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 
 ## Documentation
 
+- [Project page](https://aquilaxk.github.io/easyconvert/) (built from [docs-site/](docs-site))
 - [Configuration](docs/configuration.md)
 - [Deploy on OCI](docs/deploy-oci.md)
 - [Policy decisions](docs/policy-decisions.md)

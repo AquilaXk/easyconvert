@@ -20,6 +20,7 @@
 <p align="center">
   <a href="https://convert.aquilaxk.site"><b>서비스 바로가기</b></a> ·
   <a href="https://convert.aquilaxk.site/api-docs"><b>API 문서</b></a> ·
+  <a href="https://aquilaxk.github.io/easyconvert/ko/"><b>프로젝트 페이지</b></a> ·
   <a href="#문서"><b>문서</b></a> ·
   <a href="README.md">English</a> | 한국어
 </p>
@@ -208,6 +209,7 @@ npm run bench:quality      # 변환 품질 벤치마크
 
 ## 문서
 
+- [프로젝트 페이지](https://aquilaxk.github.io/easyconvert/ko/)([docs-site/](docs-site)에서 빌드)
 - [설정](docs/configuration.md)
 - [OCI 배포](docs/deploy-oci.md)
 - [정책 결정](docs/policy-decisions.md)

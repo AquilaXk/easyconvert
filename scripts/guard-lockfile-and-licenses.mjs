@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Audits lockfile supply-chain integrity, dev dependency licences, Python hash pins,
- * Cargo lockfile checksums, Dockerfile base image digests, and SDK manifest pins.
+ * Audits lockfile supply-chain integrity (the root lockfile and, when it exists, the one of the
+ * docs-site/ project page build), dev dependency licences, Python hash pins, Cargo lockfile
+ * checksums, Dockerfile base image digests, and SDK manifest pins.
  *
  *   node scripts/guard-lockfile-and-licenses.mjs [--root <dir>]
  *
@@ -66,6 +67,8 @@ const CARGO_LOCK_NAME_PATTERN = /^(?:.+\.)?Cargo\.lock(?:\.pinned)?$/;
 const MAX_CARGO_DISCOVERY_DEPTH = 6;
 const MAX_CARGO_DISCOVERY_FILES = 64;
 const DOCKERFILES = ['Dockerfile.web', 'Dockerfile.worker'];
+/** The project page build has its own npm manifest and lockfile; it is audited when its package.json exists. */
+const DOCS_SITE_DIR = 'docs-site';
 
 class GuardInputError extends Error {
   constructor(message) {
@@ -171,31 +174,31 @@ function readAllowlistPolicy(root, failures) {
   return { devAllowed, devExceptions };
 }
 
-function compareDependencyMaps(section, pkgMap, lockMap, failures) {
+function compareDependencyMaps(lockLabel, section, pkgMap, lockMap, failures) {
   const pkgEntries = Object.entries(pkgMap ?? {}).sort(([a], [b]) => compareCodeUnits(a, b));
   const lockObj = lockMap ?? {};
   for (const [name, spec] of pkgEntries) {
     if (lockObj[name] !== spec) {
-      failures.push(`package-lock.json root ${section}.${name} (${String(lockObj[name])}) differs from package.json (${String(spec)})`);
+      failures.push(`${lockLabel} root ${section}.${name} (${String(lockObj[name])}) differs from package.json (${String(spec)})`);
     }
   }
   for (const name of Object.keys(lockObj).sort(compareCodeUnits)) {
     if (!(name in (pkgMap ?? {}))) {
-      failures.push(`package-lock.json root ${section}.${name} is missing from package.json`);
+      failures.push(`${lockLabel} root ${section}.${name} is missing from package.json`);
     }
   }
 }
 
-function checkResolvedUrl(key, resolved, failures) {
+function checkResolvedUrl(lockLabel, key, resolved, failures) {
   if (typeof resolved !== 'string' || resolved.trim() === '') {
-    failures.push(`package-lock.json "${key}": missing resolved URL`);
+    failures.push(`${lockLabel} "${key}": missing resolved URL`);
     return;
   }
   let parsed;
   try {
     parsed = new URL(resolved);
   } catch {
-    failures.push(`package-lock.json "${key}": invalid resolved URL "${resolved}"`);
+    failures.push(`${lockLabel} "${key}": invalid resolved URL "${resolved}"`);
     return;
   }
   if (
@@ -208,7 +211,7 @@ function checkResolvedUrl(key, resolved, failures) {
     parsed.hash !== '' ||
     !parsed.pathname.endsWith('.tgz')
   ) {
-    failures.push(`package-lock.json "${key}": resolved URL must use https://${ALLOWED_NPM_HOST}/*.tgz without port, query, or credentials`);
+    failures.push(`${lockLabel} "${key}": resolved URL must use https://${ALLOWED_NPM_HOST}/*.tgz without port, query, or credentials`);
   }
 }
 
@@ -234,49 +237,54 @@ function checkDevLicense(devPkg, allowlist, failures) {
   }
 }
 
-function checkNpmLockfile(root, allowlist, failures) {
-  const rootPkg = readBoundedJson(node_path.join(root, 'package.json'), MAX_MANIFEST_BYTES, GuardInputError, 'package.json');
-  const lock = readBoundedJson(node_path.join(root, 'package-lock.json'), MAX_LOCKFILE_BYTES, GuardInputError, 'package-lock.json');
+/**
+ * Audits one npm lockfile: manifest agreement, registry host, digests. Dev packages are collected into
+ * `devPackages` (shared by every lockfile) so the licence list is applied once to all of them.
+ * `dir` is '' for the root and DOCS_SITE_DIR for the project page.
+ */
+function checkNpmLockfile(root, dir, devPackages, failures) {
+  const lockLabel = dir === '' ? 'package-lock.json' : `${dir}/package-lock.json`;
+  const pkg = readBoundedJson(node_path.join(root, dir, 'package.json'), MAX_MANIFEST_BYTES, GuardInputError, `${dir === '' ? '' : `${dir}/`}package.json`);
+  const lock = readBoundedJson(node_path.join(root, dir, 'package-lock.json'), MAX_LOCKFILE_BYTES, GuardInputError, lockLabel);
 
   if (lock === null || typeof lock !== 'object' || lock.lockfileVersion !== SUPPORTED_LOCKFILE_VERSION) {
-    throw new GuardInputError(`only lockfileVersion ${SUPPORTED_LOCKFILE_VERSION} is supported`);
+    throw new GuardInputError(`${dir === '' ? '' : `${lockLabel}: `}only lockfileVersion ${SUPPORTED_LOCKFILE_VERSION} is supported`);
   }
   if (lock.packages === null || typeof lock.packages !== 'object' || Array.isArray(lock.packages)) {
-    throw new GuardInputError('package-lock.json has no "packages" object');
+    throw new GuardInputError(`${lockLabel} has no "packages" object`);
   }
   const entries = Object.entries(lock.packages);
-  if (entries.length > MAX_PACKAGES) throw new GuardInputError(`package-lock.json exceeds ${MAX_PACKAGES} packages`);
+  if (entries.length > MAX_PACKAGES) throw new GuardInputError(`${lockLabel} exceeds ${MAX_PACKAGES} packages`);
 
   const lockRoot = lock.packages[''];
   if (lockRoot === null || typeof lockRoot !== 'object') {
-    throw new GuardInputError('package-lock.json is missing root entry ""');
+    throw new GuardInputError(`${lockLabel} is missing root entry ""`);
   }
-  compareDependencyMaps('dependencies', rootPkg.dependencies, lockRoot.dependencies, failures);
-  compareDependencyMaps('devDependencies', rootPkg.devDependencies, lockRoot.devDependencies, failures);
-  compareDependencyMaps('optionalDependencies', rootPkg.optionalDependencies, lockRoot.optionalDependencies, failures);
+  compareDependencyMaps(lockLabel, 'dependencies', pkg.dependencies, lockRoot.dependencies, failures);
+  compareDependencyMaps(lockLabel, 'devDependencies', pkg.devDependencies, lockRoot.devDependencies, failures);
+  compareDependencyMaps(lockLabel, 'optionalDependencies', pkg.optionalDependencies, lockRoot.optionalDependencies, failures);
 
-  const devPackages = new Map();
   let auditedCount = 0;
 
   for (const [key, entry] of entries) {
     if (key === '') continue;
-    if (entry === null || typeof entry !== 'object') throw new GuardInputError(`lockfile entry "${key}" is not an object`);
+    if (entry === null || typeof entry !== 'object') throw new GuardInputError(`${lockLabel} entry "${key}" is not an object`);
     if (entry.link === true) {
-      failures.push(`package-lock.json "${key}": link/workspace entries are not allowed`);
+      failures.push(`${lockLabel} "${key}": link/workspace entries are not allowed`);
       continue;
     }
     if (!key.startsWith(NODE_MODULES_SEGMENT)) {
-      failures.push(`package-lock.json "${key}": entry outside node_modules/ is not allowed`);
+      failures.push(`${lockLabel} "${key}": entry outside node_modules/ is not allowed`);
       continue;
     }
     const name = key.slice(key.lastIndexOf(NODE_MODULES_SEGMENT) + NODE_MODULES_SEGMENT.length);
     if (!PACKAGE_NAME_PATTERN.test(name) || typeof entry.version !== 'string' || entry.version === '') {
-      throw new GuardInputError(`lockfile entry "${key}" has invalid name or version`);
+      throw new GuardInputError(`${lockLabel} entry "${key}" has invalid name or version`);
     }
     auditedCount += 1;
-    checkResolvedUrl(key, entry.resolved, failures);
+    checkResolvedUrl(lockLabel, key, entry.resolved, failures);
     if (typeof entry.integrity !== 'string' || !SHA512_INTEGRITY_PATTERN.test(entry.integrity)) {
-      failures.push(`package-lock.json "${key}": missing or non-sha512 integrity digest`);
+      failures.push(`${lockLabel} "${key}": missing or non-sha512 integrity digest`);
     }
     if (entry.dev === true) {
       const id = `${name}@${entry.version}`;
@@ -285,20 +293,22 @@ function checkNpmLockfile(root, allowlist, failures) {
       if (existing === undefined) {
         devPackages.set(id, { id, license });
       } else if (existing.license !== license) {
-        failures.push(`dev dependency ${id}: conflicting licences in package-lock.json ("${String(existing.license)}" vs "${String(license)}")`);
+        failures.push(`dev dependency ${id}: conflicting licences in ${lockLabel} ("${String(existing.license)}" vs "${String(license)}")`);
       }
     }
   }
+  return { lock, auditedCount };
+}
 
+function checkDevLicenses(devPackages, allowlist, failures) {
   for (const devPkg of [...devPackages.values()].sort((a, b) => compareCodeUnits(a.id, b.id))) {
     checkDevLicense(devPkg, allowlist, failures);
   }
   for (const key of [...allowlist.devExceptions.keys()].sort(compareCodeUnits)) {
     if (!devPackages.has(key)) {
-      failures.push(`stale devException ${key}: no such dev dependency in package-lock.json`);
+      failures.push(`stale devException ${key}: no such dev dependency in a package-lock.json`);
     }
   }
-  return { rootPkg, lock, auditedCount, devCount: devPackages.size };
 }
 
 function joinLogicalLines(text) {
@@ -571,7 +581,13 @@ function run(argv) {
   const { root } = parseArgs(argv);
   const failures = [];
   const allowlist = readAllowlistPolicy(root, failures);
-  const { lock, auditedCount, devCount } = checkNpmLockfile(root, allowlist, failures);
+  const devPackages = new Map();
+  const { lock, auditedCount: rootCount } = checkNpmLockfile(root, '', devPackages, failures);
+  let auditedCount = rootCount;
+  if (node_fs.existsSync(node_path.join(root, DOCS_SITE_DIR, 'package.json'))) {
+    auditedCount += checkNpmLockfile(root, DOCS_SITE_DIR, devPackages, failures).auditedCount;
+  }
+  checkDevLicenses(devPackages, allowlist, failures);
   const pythonPins = checkPythonRequirements(root, failures);
   const cargoCrates = checkCargoLockfiles(root, failures);
   const dockerImages = checkDockerfilePins(root, failures);
@@ -585,7 +601,7 @@ function run(argv) {
   }
 
   console.log(
-    `Lockfile and licence guard passed: ${auditedCount} npm entries (${devCount} dev), ` +
+    `Lockfile and licence guard passed: ${auditedCount} npm entries (${devPackages.size} dev), ` +
       `${pythonPins} Python hash pins, ${cargoCrates} Cargo crates, ${dockerImages} Dockerfile image digests.`
   );
   return EXIT_OK;

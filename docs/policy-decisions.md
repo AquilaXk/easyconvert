@@ -259,6 +259,7 @@ Delivery
 268. [The operator can set the plan of an account by hand, for the operator's own test account](#268-the-operator-can-set-the-plan-of-an-account-by-hand-for-the-operators-own-test-account)
 269. [One job can be made of named tasks: `tasks` takes an object keyed by the caller's task names, which runs on the graph engine and reports each task by name](#269-one-job-can-be-made-of-named-tasks-tasks-takes-an-object-keyed-by-the-callers-task-names-which-runs-on-the-graph-engine-and-reports-each-task-by-name)
 270. [A thumbnail task shows the first page or a frame of any file as JPEG, PNG or WebP, the metadata task reads one grouped report under ExifTool's field names, metadata is written only into a JPEG, a PNG or a PDF without changing anything else in the file, and a public web page is captured as a PDF, a PNG or a JPEG by the browser the image already carries, behind a gate that checks every request](#270-a-thumbnail-task-shows-the-first-page-or-a-frame-of-any-file-as-jpeg-png-or-webp-the-metadata-task-reads-one-grouped-report-under-exiftools-field-names-metadata-is-written-only-into-a-jpeg-a-png-or-a-pdf-without-changing-anything-else-in-the-file-and-a-public-web-page-is-captured-as-a-pdf-a-png-or-a-jpeg-by-the-browser-the-image-already-carries-behind-a-gate-that-checks-every-request)
+517. [Publish a project page from docs-site/ to GitHub Pages](#517-publish-a-project-page-from-docs-site-to-github-pages)
 
 Quality evidence
 
@@ -15109,3 +15110,19 @@ Security
   - The sample size cap leaves out the large-file paths; the soak test and the corpus runs cover those.
 - **Verified by**: `tests/production-probe-select.test.ts`, `tests/production-probe-gate.test.ts`, `tests/production-probe-protect.test.ts`, `tests/production-probe-run.test.ts` (a local stand-in of the service: key handling, retries, stops, deletion, queued jobs), `tests/production-probe-validate.test.ts`, `tests/ci-workflows.test.ts` (the workflow), and a live run of three pairs on 2026-12-04.
 - **Revisit when**: the account's credits cost more than the probe is worth, a refusal or a limit of production makes the run noisy, or the weekly run no longer fits 150 minutes.
+
+## 517. Publish a project page from docs-site/ to GitHub Pages
+
+- **Status**: Implemented, decided 2026-12-04 (QA request: a project page built the same way as the maintainer's other project page). Pages is switched on by hand after QA approves the screenshots; until then the workflow does nothing.
+- **Decision**:
+  1. `docs-site/` is an Astro and Starlight site with its own `package.json` and `package-lock.json` (npm, exact versions). English is the root locale and Korean sits under `/ko`, the two locales of the app. The site is served at `https://aquilaxk.github.io/easyconvert/`.
+  2. The pages are the landing page, the API, self-hosting, formats, architecture, security and privacy, and the licence. Every sentence comes from `README.md`, `README.ko.md`, `SECURITY.md`, `docs/legal/privacy.*.md` or the app's `messages/ko.json`. The counts and the format table are read from `docs/generated/registry-stats.json` when the site is built, so the page cannot drift from the registry.
+  3. `.github/workflows/deploy-docs.yml` builds with the Astro action and publishes with the Pages deploy action, both pinned by commit SHA. It runs on a push to `main` that changes `docs-site/`, the registry stats or the workflow, and by hand. The workflow starts with no permissions, the build job reads the contents, the deploy job gets `pages` and `id-token` only, and the build refuses any ref but `refs/heads/main`.
+  4. The interface pieces come from permissively licensed projects (Lucide icons under ISC, shadcn/ui and Starlight under MIT). Their files are copied verbatim into `docs-site/third_party/` with the licence files, adapted in `docs-site/src/`, and listed with repository, commit, licence and stars in `docs-site/CREDITS.md`. The formats page is a list of category cards with a client-side search box and category toggles (no framework), because a wide table does not fit a phone.
+5. `scripts/guard-lockfile-and-licenses.mjs` audits `docs-site/package-lock.json` with the same registry host, `sha512` integrity and package.json agreement rules as the root lockfile. The site is not part of the product, so its packages are outside `THIRD_PARTY_NOTICES.md` and the production licence gate, and the root `tsconfig.json`, ESLint, vitest and the code-smell and anti-cheat guards do not read it.
+- **Why**: a service people can try needs a page that says what it does, with numbers that are never typed by hand. Reusing the structure of the maintainer's other project page keeps the look and the hardening (trusted ref check, no permissions by default) without a new design.
+- **Trade-offs**:
+  - The site pulls about 520 npm packages for its build. They never reach the app image, and the lockfile guard pins their source and digests.
+  - The GitHub star count in the header is read once per build and left out when the request fails, so a build never depends on the network.
+- **Verified by**: `cd docs-site && npm ci && npm run build` (a broken internal link fails the build), `tests/ci-workflows.test.ts`, `tests/lockfile-and-license-guard.test.ts`, `npm run guard:lockfile`.
+- **Revisit when**: the site needs a custom domain, a third locale, or text that has no source in the repository.

@@ -34,6 +34,7 @@ interface Job {
   'timeout-minutes'?: number;
   env?: Record<string, string>;
   permissions?: Record<string, string>;
+  environment?: { name?: string; url?: string };
   services?: Record<string, unknown>;
   strategy?: { matrix?: Record<string, unknown[]> };
   steps: Step[];
@@ -56,6 +57,7 @@ const e2eText = read(path.join(WORKFLOWS, 'e2e-browser.yml'));
 const nightlyText = read(path.join(WORKFLOWS, 'nightly.yml'));
 const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
 const uptimeText = read(path.join(WORKFLOWS, 'uptime.yml'));
+const docsText = read(path.join(WORKFLOWS, 'deploy-docs.yml'));
 const probeText = read(path.join(WORKFLOWS, 'production-probe.yml'));
 const setupText = read(SETUP_ACTION);
 const TEST_SAMPLES_ACTION = './.github/actions/test-samples';
@@ -70,6 +72,7 @@ const e2e = parse(e2eText) as Workflow;
 const nightly = parse(nightlyText) as Workflow;
 const regression = parse(regressionText) as Workflow;
 const uptimeWorkflow = parse(uptimeText) as Workflow;
+const docsWorkflow = parse(docsText) as Workflow & { on: { push: { branches: string[]; paths: string[] } } };
 const probeWorkflow = parse(probeText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
 
@@ -466,6 +469,7 @@ describe('third-party actions', () => {
     ...stepsOf(nightly).map(({ job, step }) => ({ where: `nightly.yml ${job}`, uses: step.uses })),
     ...stepsOf(regression).map(({ job, step }) => ({ where: `regression-corpus.yml ${job}`, uses: step.uses })),
     ...stepsOf(uptimeWorkflow).map(({ job, step }) => ({ where: `uptime.yml ${job}`, uses: step.uses })),
+    ...stepsOf(docsWorkflow).map(({ job, step }) => ({ where: `deploy-docs.yml ${job}`, uses: step.uses })),
     ...stepsOf(probeWorkflow).map(({ job, step }) => ({ where: `production-probe.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
   ].filter((entry): entry is { where: string; uses: string } => typeof entry.uses === 'string' && !entry.uses.startsWith('./'));
@@ -480,7 +484,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, probeText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -498,9 +502,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 34 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(37);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(34);
+  it('reads every job of every workflow file: 36 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(39);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(36);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -993,6 +997,46 @@ describe('the uptime workflow', () => {
     expect(steps[canaryIdx]?.run?.trim()).toBe(
       'node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public --retries 3 --retry-delay-ms 15000 --max-latency-ms 15000 --timeout-ms 15000'
     );
+  });
+});
+
+describe('the project page workflow', () => {
+  const build = docsWorkflow.jobs.build;
+  const deploy = docsWorkflow.jobs.deploy;
+  const buildAction = (build.steps ?? []).find((step) => step.uses?.startsWith('withastro/action@'));
+
+  it('starts with no permission, and each job asks only for what it needs', () => {
+    expect(docsWorkflow.permissions).toEqual({});
+    expect(build.permissions).toEqual({ contents: 'read' });
+    expect(deploy.permissions).toEqual({ pages: 'write', 'id-token': 'write' });
+    expect(JSON.stringify(docsWorkflow)).not.toContain('secrets.');
+  });
+
+  it('runs for a push to main that changes the site, its workflow or the registry stats it reads, and by hand', () => {
+    expect(docsWorkflow.on.push.branches).toEqual(['main']);
+    expect(docsWorkflow.on.push.paths).toEqual(['docs-site/**', 'docs/generated/registry-stats.json', '.github/workflows/deploy-docs.yml']);
+    expect(docsWorkflow.on).toHaveProperty('workflow_dispatch');
+    expect(docsWorkflow.on).not.toHaveProperty('pull_request');
+  });
+
+  it('refuses any ref but main before it checks out, and checks out the pushed commit without credentials', () => {
+    const [guard, checkout] = build.steps ?? [];
+    expect(guard.run).toContain('test "$GITHUB_REF" = refs/heads/main');
+    expect(checkout.uses).toMatch(/^actions\/checkout@/);
+    expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
+  });
+
+  it('builds docs-site with npm from its own lockfile, and publishes one build at a time', () => {
+    expect(buildAction?.with).toMatchObject({ path: './docs-site', 'package-manager': 'npm' });
+    expect(docsWorkflow.concurrency).toEqual({ group: 'pages', 'cancel-in-progress': false });
+    expect(deploy.needs).toBe('build');
+    expect(deploy.environment).toMatchObject({ name: 'github-pages' });
+    expect(deploy.steps.some((step) => step.uses?.startsWith('actions/deploy-pages@'))).toBe(true);
+  });
+
+  it('bounds both jobs with a timeout', () => {
+    expect(build['timeout-minutes']).toBeLessThanOrEqual(15);
+    expect(deploy['timeout-minutes']).toBeLessThanOrEqual(10);
   });
 });
 
