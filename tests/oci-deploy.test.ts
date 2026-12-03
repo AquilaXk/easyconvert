@@ -675,11 +675,28 @@ describe('deploy workflow', () => {
     expect(purge.steps[0].run).not.toMatch(/\becho\b[^\n]*\$CLOUDFLARE_PURGE_TOKEN/);
   });
 
-  it('runs no shell on the host except the deploy script, and no ssh', () => {
-    const runs = workflow.jobs.deploy.steps.map((step) => step.run ?? '').join('\n');
-    expect(runs).not.toMatch(/\bssh\b|\bscp\b|\bsudo\b|docker system prune|docker image prune|docker volume prune/);
-    expect(runs).toContain('deploy.sh deploy "$IMAGE_REF"');
-    expect(runs).toContain('deploy.sh rollback');
+  it('runs only staged preflight, secret staging, and least-privilege sudo deploy.sh on the self-hosted runner, with no ssh or direct docker', () => {
+    const steps = workflow.jobs.deploy.steps;
+    const runs = steps.map((step) => step.run ?? '').join('\n');
+    expect(runs).not.toMatch(/\bssh\b|\bscp\b|docker system prune|docker image prune|docker volume prune|\bdocker\b/);
+    expect(steps.some((step) => step.uses?.startsWith('docker/login-action@'))).toBe(false);
+    expect(runs).toContain('deploy/oci/deploy.sh check-staged "$GITHUB_WORKSPACE"');
+    expect(runs).toContain('exec sudo -n /opt/easyconvert/bin/deploy.sh deploy "$IMAGE_REF"');
+    expect(runs).toContain('exec sudo -n /opt/easyconvert/bin/deploy.sh rollback');
+    const sudoSteps = steps.filter((step) => /\bsudo\b/.test(step.run ?? ''));
+    expect(sudoSteps).toHaveLength(2);
+    for (const step of sudoSteps) {
+      expect(step.run).toMatch(/^exec sudo -n \/opt\/easyconvert\/bin\/deploy\.sh (deploy "\$IMAGE_REF"|rollback)$/);
+      expect(step.env?.SOURCE_DIR).toBeUndefined();
+    }
+    const tokenStep = steps.find((step) => step.env?.GHCR_TOKEN === '${{ secrets.GITHUB_TOKEN }}');
+    expect(tokenStep?.if).toBe("inputs.action == 'deploy'");
+    expect(tokenStep?.run).toContain('umask 077');
+    expect(tokenStep?.run).toContain('GHCR_TOKEN_FILE=');
+    expect(tokenStep?.run).not.toMatch(/\becho\b[^\n]*\$GHCR_TOKEN/);
+    expect(steps.at(-1)?.if).toBe('always()');
+    expect(steps.at(-1)?.run).toContain('ghcr.token');
+    expect(steps.at(-1)?.run).toContain('easyconvert.env');
   });
 
   it('pushes the web image only after the worker image and then the web image started with the production container flags', () => {
@@ -872,10 +889,10 @@ esac
     }
   });
 
-  it('execs the deploy script in the steps that deploy and roll back, so that the runner signals it and no wrapper shell holds the signal back', () => {
+  it('execs sudo deploy.sh in the steps that deploy and roll back, so that the runner signals it and no wrapper shell holds the signal back', () => {
     const steps = workflow.jobs.deploy.steps.filter((step) => /deploy\.sh (deploy|rollback)/.test(step.run ?? ''));
     expect(steps).toHaveLength(2);
-    for (const step of steps) expect(step.run, step.name).toMatch(/^exec bash deploy\/oci\/deploy\.sh /);
+    for (const step of steps) expect(step.run, step.name).toMatch(/^exec sudo -n \/opt\/easyconvert\/bin\/deploy\.sh /);
   });
 });
 
@@ -1240,7 +1257,24 @@ describe('deploy.sh against stand-ins for the host', { timeout: 30_000 }, () => 
       `echo "docker $*" >> "$STUB_LOG"
 digest() { printf '%s' "$1" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-64; }
 case "$1" in
+  login)
+    token="$(cat)"
+    if [ -n "\${STUB_DOCKER_CONFIG_LOG:-}" ]; then
+      printf 'login config=%s token=%s\\n' "\${DOCKER_CONFIG:-}" "$token" >> "$STUB_DOCKER_CONFIG_LOG"
+    fi
+    [ -n "\${STUB_FAIL_LOGIN:-}" ] && exit 1
+    [ -n "\${DOCKER_CONFIG:-}" ] && [ -d "$DOCKER_CONFIG" ] && printf '{"auths":{"ghcr.io":{}}}\\n' > "$DOCKER_CONFIG/config.json"
+    exit 0 ;;
+  logout)
+    if [ -n "\${STUB_DOCKER_CONFIG_LOG:-}" ]; then
+      printf 'logout config=%s\\n' "\${DOCKER_CONFIG:-}" >> "$STUB_DOCKER_CONFIG_LOG"
+    fi
+    exit 0 ;;
   pull)
+    if [ -n "\${STUB_DOCKER_CONFIG_LOG:-}" ]; then
+      printf 'pull config=%s ref=%s\\n' "\${DOCKER_CONFIG:-}" "\${@: -1}" >> "$STUB_DOCKER_CONFIG_LOG"
+    fi
+    [ -n "\${STUB_FAIL_PULL:-}" ] && exit 1
     ref="\${@: -1}"
     mkdir -p "$STUB_PULLED"
     echo "\${ref##*:}" > "$STUB_PULLED/$(digest "$ref")"
@@ -2589,14 +2623,175 @@ esac`
       expect(badProfile.stderr).not.toContain('xargs');
     });
 
-    it('omits SOURCE_DIR from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
+    it('omits SOURCE_DIR and DOCKER_CONFIG from easyconvert-deploy.sudoers env_keep and documents full root-owned /opt/easyconvert layout', () => {
       const sudoers = read('deploy/oci/easyconvert-deploy.sudoers');
-      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT"');
+      expect(sudoers).toContain('Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"');
       expect(sudoers).not.toMatch(/env_keep=.*SOURCE_DIR/);
+      expect(sudoers).not.toMatch(/env_keep=.*DOCKER_CONFIG/);
       const doc = read('docs/deploy-oci.md');
       expect(doc).toContain('sudo chown -hR root:root /opt/easyconvert');
-      expect(doc).toContain('/opt/easyconvert/releases');
+      expect(doc).toContain('sudo bash deploy/oci/deploy.sh stage .');
       expect(doc).toContain('/opt/easyconvert/source');
+      expect(doc).toContain('releases');
+      expect(doc).toContain('sudo gpasswd -d easyconvert-deploy docker');
+    });
+
+    it('uses an ephemeral root-owned DOCKER_CONFIG for GHCR_TOKEN_FILE login/pull, logs out and deletes it immediately, and refuses unsafe token files', () => {
+      const tokenFile = path.join(realSandbox, 'ghcr.token');
+      writeFileSync(tokenFile, 'ghs_ephemeral_token_value_12345\n');
+      chmodSync(tokenFile, 0o600);
+      const dockerCfgLog = path.join(realSandbox, 'docker-cfg.log');
+      const attackerDockerCfg = path.join(realSandbox, 'attacker-docker-cfg');
+      mkdirSync(attackerDockerCfg, { mode: 0o755 });
+
+      // Update the stat stub ownership check via STUB_USER_OWNED_PATH pattern (comma-free: also accept tokenFile).
+      writeFileSync(
+        path.join(sudoBin, 'stat'),
+        `#!/usr/bin/env bash
+follow=0
+if [ "\${1:-}" = "-L" ]; then follow=1; shift; fi
+fmt=""
+target=""
+if [ "$1" = "-c" ] || [ "$1" = "-f" ]; then fmt="$2"; target="$3"; else exec /usr/bin/stat "$@"; fi
+lookup="$target"
+if [ "$follow" -eq 1 ]; then
+  lookup="$(/usr/bin/readlink -f "$target" 2>/dev/null || printf '%s' "$target")"
+fi
+real_perm="$(/usr/bin/stat -c '%a' "$lookup" 2>/dev/null || /usr/bin/stat -f '%Lp' "$lookup")"
+case "$fmt" in
+  '%u:%g')
+    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$lookup" = "$STUB_NONROOT_PATH" ]; then
+      echo "1000:1000"
+    elif [ "$lookup" = "${sudoEnvFile}" ] || [ "$lookup" = "${tokenFile}" ]; then
+      echo "1000:1000"
+    else
+      echo "0:0"
+    fi ;;
+  '%a'|'%Lp')
+    case "$lookup" in
+      "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*) echo "$real_perm" ;;
+      *) echo "755" ;;
+    esac ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+`
+      );
+      chmodSync(path.join(sudoBin, 'stat'), 0o755);
+
+      const ok = runSudo(['deploy', ref('1')], {
+        GHCR_TOKEN_FILE: tokenFile,
+        GHCR_USERNAME: 'AquilaXk',
+        DOCKER_CONFIG: attackerDockerCfg,
+        STUB_DOCKER_CONFIG_LOG: dockerCfgLog,
+      });
+      expect(ok.status, ok.stderr).toBe(0);
+      expect(ok.stderr).not.toContain('ghs_ephemeral_token_value_12345');
+
+      const cfgLines = readFileSync(dockerCfgLog, 'utf-8').trim().split('\n');
+      expect(cfgLines).toHaveLength(4);
+      const loginCfg = /^login config=(\S+) token=ghs_ephemeral_token_value_12345$/.exec(cfgLines[0])?.[1];
+      expect(loginCfg).toBeTruthy();
+      expect(loginCfg).not.toBe(attackerDockerCfg);
+      expect(cfgLines[1]).toContain(`pull config=${loginCfg} `);
+      expect(cfgLines[2]).toContain(`pull config=${loginCfg} `);
+      expect(cfgLines[3]).toBe(`logout config=${loginCfg}`);
+      expect(existsSync(loginCfg!)).toBe(false);
+      expect(calls().find((call) => call.startsWith('docker login'))).toBe('docker login ghcr.io --username AquilaXk --password-stdin');
+
+      // Pull failure must also remove the ephemeral DOCKER_CONFIG directory via EXIT trap.
+      writeFileSync(dockerCfgLog, '');
+      const pullFail = runSudo(['deploy', ref('2')], {
+        GHCR_TOKEN_FILE: tokenFile,
+        GHCR_USERNAME: 'AquilaXk',
+        STUB_DOCKER_CONFIG_LOG: dockerCfgLog,
+        STUB_FAIL_PULL: '1',
+      });
+      expect(pullFail.status).toBe(1);
+      const failLoginCfg = /^login config=(\S+) /.exec(readFileSync(dockerCfgLog, 'utf-8').trim().split('\n')[0])?.[1];
+      expect(failLoginCfg).toBeTruthy();
+      expect(existsSync(failLoginCfg!)).toBe(false);
+
+      // Group/world-readable token file (0644), non-SUDO_UID owner, multiline token, empty token, and invalid username must fail closed.
+      writeFileSync(log, '');
+      chmodSync(tokenFile, 0o644);
+      const wideToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      chmodSync(tokenFile, 0o600);
+      expect(wideToken.status).toBe(1);
+      expect(wideToken.stderr).toContain('GHCR_TOKEN_FILE must not be group/world readable or writable under sudo (found mode 644)');
+
+      const rootToken = path.join(realSandbox, 'root.token');
+      writeFileSync(rootToken, 'ghs_root_owned\n');
+      chmodSync(rootToken, 0o600);
+      const wrongOwnerToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: rootToken, GHCR_USERNAME: 'AquilaXk' });
+      expect(wrongOwnerToken.status).toBe(1);
+      expect(wrongOwnerToken.stderr).toContain('GHCR_TOKEN_FILE must be owned by the invoking user (uid 1000, found uid 0)');
+
+      writeFileSync(tokenFile, 'line1\nline2\n');
+      const multilineToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      expect(multilineToken.status).toBe(1);
+      expect(multilineToken.stderr).toContain('GHCR_TOKEN_FILE must contain a single-line token');
+
+      writeFileSync(tokenFile, '   \n');
+      const blankToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      expect(blankToken.status).toBe(1);
+      expect(blankToken.stderr).toContain('GHCR_TOKEN_FILE must contain a valid non-empty registry token');
+
+      writeFileSync(tokenFile, 'ghs_valid_token\n');
+      const badUser = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: '--evil-flag' });
+      expect(badUser.status).toBe(1);
+      expect(badUser.stderr).toContain('GHCR_USERNAME is invalid');
+
+      // Group/world-readable ENV_FILE (0644) must also be refused under sudo.
+      chmodSync(sudoEnvFile, 0o644);
+      const wideEnv = runSudo(['deploy', ref('3')]);
+      chmodSync(sudoEnvFile, 0o600);
+      expect(wideEnv.status).toBe(1);
+      expect(wideEnv.stderr).toContain('ENV_FILE must not be group/world readable or writable under sudo (found mode 644)');
+
+      expect(calls().filter((call) => call.startsWith('docker login') || call.startsWith('docker pull'))).toEqual([]);
+    });
+
+    it('stages root-owned manifests via stage (refusing easyconvert-deploy and non-root) and detects drift via check-staged', () => {
+      const stageHome = path.join(realSandbox, 'staged-home');
+      mkdirSync(stageHome, { mode: 0o755 });
+
+      // Unprivileged user (without root id stub) is refused by stage.
+      const nonRootStage = run(['stage', ROOT], { env: { EASYCONVERT_HOME: stageHome } });
+      expect(nonRootStage.status).toBe(1);
+      expect(nonRootStage.stderr).toContain('stage must be run as root');
+
+      // Runner user (SUDO_USER=easyconvert-deploy) is refused even with uid 0.
+      const runnerStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome }, { scriptPath: SCRIPT });
+      expect(runnerStage.status).toBe(1);
+      expect(runnerStage.stderr).toContain('easyconvert-deploy is not permitted to stage root-owned manifests');
+
+      // Interactive root operator (SUDO_USER=ubuntu) succeeds.
+      const operatorStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome, SUDO_USER: 'ubuntu' }, { scriptPath: SCRIPT });
+      expect(operatorStage.status, operatorStage.stderr).toBe(0);
+      expect(statSync(path.join(stageHome, 'bin', 'deploy.sh')).mode & 0o777).toBe(0o755);
+      expect(statSync(path.join(stageHome, 'bin', 'env-allowlist.txt')).mode & 0o777).toBe(0o644);
+      expect(statSync(path.join(stageHome, 'source', 'docker-compose.prod.yml')).mode & 0o777).toBe(0o644);
+
+      // Unprivileged check-staged passes immediately after stage.
+      const checkOk = run(['check-staged', ROOT], { env: { EASYCONVERT_HOME: stageHome } });
+      expect(checkOk.status, checkOk.stderr).toBe(0);
+
+      // Modifying any staged manifest causes check-staged to fail closed naming the exact file.
+      const stagedCompose = path.join(stageHome, 'source', 'docker-compose.prod.yml');
+      writeFileSync(stagedCompose, `${readFileSync(stagedCompose, 'utf-8')}\n# drift\n`);
+      const checkDrifted = run(['check-staged', ROOT], { env: { EASYCONVERT_HOME: stageHome } });
+      expect(checkDrifted.status).toBe(1);
+      expect(checkDrifted.stderr).toContain(`staged manifest drift: ${stagedCompose}`);
+      expect(checkDrifted.stderr).toContain('sudo bash deploy/oci/deploy.sh stage');
+
+      // Symlinking a staged script also fails check-staged.
+      copyFileSync(path.join(ROOT, 'docker-compose.prod.yml'), stagedCompose);
+      const stagedAllowlist = path.join(stageHome, 'bin', 'env-allowlist.txt');
+      rmSync(stagedAllowlist);
+      symlinkSync(path.join(ROOT, 'deploy', 'oci', 'env-allowlist.txt'), stagedAllowlist);
+      const checkSymlink = run(['check-staged', ROOT], { env: { EASYCONVERT_HOME: stageHome } });
+      expect(checkSymlink.status).toBe(1);
+      expect(checkSymlink.stderr).toContain(`staged manifest drift: ${stagedAllowlist}`);
     });
   });
 });

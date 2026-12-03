@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# Deploys, rolls back and tends the EasyConvert stack on the shared OCI host (docs/deploy-oci.md). It runs on the self-hosted runner
-# labelled easyconvert-production, as the unprivileged runner user, and touches only $EASYCONVERT_HOME (default /opt/easyconvert),
-# the EasyConvert containers and images, and the scratch mount. It never runs a prune that reaches images or containers it did not
-# create, and it never touches the other service's paths, nginx site or cluster.
+# Deploys, rolls back and tends the EasyConvert stack on the shared OCI host (docs/deploy-oci.md). On the self-hosted runner
+# labelled easyconvert-production, the unprivileged runner user has no docker group membership and invokes the root-owned
+# /opt/easyconvert/bin/deploy.sh via sudo (deploy/oci/easyconvert-deploy.sudoers). The script touches only $EASYCONVERT_HOME
+# (default /opt/easyconvert), the EasyConvert containers and images, and the scratch mount. It never runs a prune that reaches
+# images or containers it did not create, and it never touches the other service's paths, nginx site or cluster.
 #
 #   deploy.sh filter-env  < raw-env            keep only the keys of deploy/oci/env-allowlist.txt (dropped lines are named by number on stderr)
 #   deploy.sh budget                           print the per-service limits derived from the two budget knobs
+#   deploy.sh stage <checkout-dir>             root-only operator command: stage deploy scripts and host manifests into $EASYCONVERT_HOME/{bin,source}
+#                                              with root:root ownership and safe permissions
+#   deploy.sh check-staged <checkout-dir>      unprivileged preflight: fail closed if staged files under $EASYCONVERT_HOME/{bin,source} differ from checkout
 #   deploy.sh guard                            exit 1 and log a warning when the scratch mount is missing or a disk is nearly full
 #   deploy.sh sweep                            delete stale top-level /tmp entries across active worker scratch dirs and job staging
 #                                              entries older than two hours while keeping live LibreOffice pool profiles intact
-#   deploy.sh deploy <image-ref>               pull, pin by digest, read the smoke label, start, check health, the smoke (one conversion, and
-#                                              the convert route refusing a request it has parsed) and the canonical host of the pages,
-#                                              roll back on failure, prune old images (<image-ref> is main or sha-<40 hex characters>)
+#   deploy.sh deploy <image-ref>               pull (using ephemeral GHCR_TOKEN_FILE login when set), pin by digest, read the smoke label, start,
+#                                              check health, the smoke (one conversion, and the convert route refusing a request it has parsed)
+#                                              and the canonical host of the pages, roll back on failure, prune old images
+#                                              (<image-ref> is main or sha-<40 hex characters>)
 #   deploy.sh rollback                         start the previous release again
 #   deploy.sh reconcile                        start the current release again from its pinned images and check it (the repair after an
 #                                              interrupted deploy or a host restart); does nothing while the hold marker exists, and
@@ -71,12 +76,34 @@ SMOKE_PROBE_LABEL='easyconvert.smoke-probe'
 SMOKE_ROUTE_OPTIONS='not-json'
 SMOKE_ROUTE_CODE='invalid_options'
 PNG_SIGNATURE='89504e470d0a1a0a'
+GHCR_REGISTRY='ghcr.io'
+GHCR_USERNAME_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(\[bot\])?$'
+GHCR_TOKEN_MAX_BYTES=4096
+BIN_MANIFEST_SPECS=(
+  "deploy.sh:0755"
+  "env-allowlist.txt:0644"
+  "nginx-easyconvert.conf:0644"
+)
+SOURCE_DATA_MANIFESTS=(
+  "docker-compose.prod.yml"
+  "docker/seccomp-worker.json"
+  "deploy/oci/apparmor-easyconvert"
+  "deploy/oci/apparmor-easyconvert-web"
+  "deploy/oci/prometheus.yml"
+  "deploy/oci/prometheus-alerts.yml"
+  "deploy/oci/alertmanager.yml"
+  "deploy/oci/nginx-easyconvert.conf"
+)
+SOURCE_FILE_MANIFESTS=(
+  "deploy/oci/redis-backup-offhost.mjs"
+)
 
 CHILD=""
 SMOKE_DIR=""
 PAGE_FILE=""
 FILTERED_ENV=""
 PENDING_RELEASE=""
+DOCKER_CFG_DIR=""
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
@@ -85,11 +112,13 @@ die() { log "ERROR: $*"; exit 1; }
 quoted() { printf '%q' "$1"; }
 
 # Leaves nothing of an attempt behind however the script ends: the smoke test's directory, the home page the canonical check read,
-# the filtered env temp file, and a release directory (with its .env) that never became the current release, also when the rollback after it failed too.
+# the filtered env temp file, any ephemeral Docker registry config, and a release directory (with its .env) that never became the
+# current release, also when the rollback after it failed too.
 cleanup_exit() {
   [ -z "$SMOKE_DIR" ] || rm -rf -- "$SMOKE_DIR"
   [ -z "$PAGE_FILE" ] || rm -f -- "$PAGE_FILE"
   [ -z "$FILTERED_ENV" ] || rm -f -- "$FILTERED_ENV"
+  [ -z "$DOCKER_CFG_DIR" ] || rm -rf -- "$DOCKER_CFG_DIR"
   [ -z "$PENDING_RELEASE" ] || rm -rf -- "$PENDING_RELEASE"
 }
 trap cleanup_exit EXIT
@@ -281,7 +310,13 @@ sweep_release() { # sweep_release <release-dir> [--best-effort]
 
 pin() { # pin <repo> <ref>: pull and print repo@digest
   local repo="$1" ref="$2" digest
-  docker pull --quiet "$repo:$ref" > /dev/null || die "cannot pull $repo:$ref (the packages are private: the deploy job logs in to ghcr.io before this script runs)"
+  if [ -n "$DOCKER_CFG_DIR" ]; then
+    DOCKER_CONFIG="$DOCKER_CFG_DIR" docker pull --quiet "$repo:$ref" > /dev/null \
+      || die "cannot pull $repo:$ref (the packages are private: pass GHCR_TOKEN_FILE or log in to ghcr.io before this script runs)"
+  else
+    docker pull --quiet "$repo:$ref" > /dev/null \
+      || die "cannot pull $repo:$ref (the packages are private: pass GHCR_TOKEN_FILE or log in to ghcr.io before this script runs)"
+  fi
   digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$repo:$ref")"
   case "$digest" in "$repo@sha256:"*) printf '%s' "$digest" ;; *) die "no digest for $repo:$ref" ;; esac
 }
@@ -589,11 +624,11 @@ prune_releases() {
 # as root (preventing easyconvert-deploy from modifying the sudoers-permitted script). When running unprivileged, preserves
 # an existing root-owned read-only copy instead of failing.
 install_bin_scripts() {
-  local bin_dir="$HOME_DIR/bin" src dst mode
+  local bin_dir="$HOME_DIR/bin" src dst mode spec
   if [ "$(id -u)" -eq 0 ]; then
     [ ! -L "$bin_dir" ] || die "$bin_dir must not be a symlink"
     install -d -o root -g root -m 0755 "$bin_dir"
-    for spec in "deploy.sh:0755" "env-allowlist.txt:0644" "nginx-easyconvert.conf:0644"; do
+    for spec in "${BIN_MANIFEST_SPECS[@]}"; do
       src="$SCRIPT_DIR/${spec%%:*}"
       dst="$bin_dir/${spec%%:*}"
       mode="${spec##*:}"
@@ -612,7 +647,7 @@ install_bin_scripts() {
     return 0
   fi
   install -d -m 0755 "$bin_dir"
-  for spec in "deploy.sh:0755" "env-allowlist.txt:0644" "nginx-easyconvert.conf:0644"; do
+  for spec in "${BIN_MANIFEST_SPECS[@]}"; do
     src="$SCRIPT_DIR/${spec%%:*}"
     dst="$bin_dir/${spec%%:*}"
     mode="${spec##*:}"
@@ -749,6 +784,7 @@ verify_sudo_release_link() { # verify_sudo_release_link <link-path> <releases-di
 # non-symlinks (except current/previous), and not writable by group or others.
 verify_sudo_bin_ownership() {
   is_sudo_root || return 0
+  unset DOCKER_CONFIG
   local home_norm bin_dir bin_real script_real releases_dir target
   home_norm="$(normalize_abs_path "$HOME_DIR")"
   HOME_DIR="$home_norm"
@@ -791,45 +827,186 @@ verify_sudo_source_dir() {
   verify_root_owned_path "$src/docker" dir
   verify_root_owned_path "$src/deploy" dir
   verify_root_owned_path "$src/deploy/oci" dir
-  for rel in \
-    docker-compose.prod.yml \
-    docker/seccomp-worker.json \
-    deploy/oci/apparmor-easyconvert \
-    deploy/oci/apparmor-easyconvert-web \
-    deploy/oci/prometheus.yml \
-    deploy/oci/prometheus-alerts.yml \
-    deploy/oci/alertmanager.yml \
-    deploy/oci/nginx-easyconvert.conf; do
+  for rel in "${SOURCE_DATA_MANIFESTS[@]}"; do
     verify_root_owned_path "$src/$rel" data
   done
-  verify_root_owned_path "$src/deploy/oci/redis-backup-offhost.mjs" file
+  for rel in "${SOURCE_FILE_MANIFESTS[@]}"; do
+    verify_root_owned_path "$src/$rel" file
+  done
 }
 
-# Verifies ENV_FILE is a readable regular non-symlink file; under sudo, also requires a canonical
-# absolute path without ancestor symlinks and ownership matching the invoking SUDO_UID so root never
-# reads root-only files on behalf of an unprivileged caller.
-verify_env_file() { # verify_env_file <path>
-  local target="$1" norm resolved expected_uid owner_uid
-  if [ -L "$target" ]; then die "ENV_FILE must not be a symlink"; fi
-  if [ ! -f "$target" ] || [ ! -r "$target" ]; then die "ENV_FILE must be a readable regular file"; fi
+# Verifies a caller-supplied secret file (ENV_FILE or GHCR_TOKEN_FILE) is a readable regular non-symlink file;
+# under sudo, also requires a canonical absolute path without ancestor symlinks, ownership matching SUDO_UID,
+# and mode 0600/0400 so root never reads root-only or shared files on behalf of an unprivileged caller.
+verify_caller_file() { # verify_caller_file <path> <label> [require_private_mode]
+  local target="$1" label="$2" require_private="${3:-0}" norm resolved expected_uid owner_uid perm
+  if [ -L "$target" ]; then die "$label must not be a symlink"; fi
+  if [ ! -f "$target" ] || [ ! -r "$target" ]; then die "$label must be a readable regular file"; fi
   if is_sudo_root; then
     norm="$(normalize_abs_path "$target")"
     resolved="$(readlink -f "$norm" 2>/dev/null || true)"
     if [ -z "$resolved" ] || [ "$resolved" != "$norm" ]; then
-      die "ENV_FILE must not traverse symlinks under sudo"
+      die "$label must not traverse symlinks under sudo"
     fi
     expected_uid="$(sudo_invoking_uid)"
     owner_uid="$(path_owner "$norm")" || die "cannot inspect $norm"
     owner_uid="${owner_uid%%:*}"
     if [ "$owner_uid" != "$expected_uid" ]; then
-      die "ENV_FILE must be owned by the invoking user (uid $expected_uid, found uid $owner_uid)"
+      die "$label must be owned by the invoking user (uid $expected_uid, found uid $owner_uid)"
+    fi
+    if [ "$require_private" -eq 1 ]; then
+      perm="$(path_perm "$norm")" || die "cannot inspect permissions of $norm"
+      case "$perm" in
+        600|400) ;;
+        *) die "$label must not be group/world readable or writable under sudo (found mode $perm)" ;;
+      esac
     fi
   fi
 }
 
+verify_env_file() { # verify_env_file <path>
+  verify_caller_file "$1" "ENV_FILE" 1
+}
+
+open_verified_caller_fd8() { # open_verified_caller_fd8 <path> <label>
+  local src="$1" label="$2" invoking_uid="" fd_owner
+  if is_sudo_root; then
+    src="$(normalize_abs_path "$src")"
+    invoking_uid="$(sudo_invoking_uid)"
+  fi
+  exec 8< "$src"
+  if is_sudo_root && [ -e /proc/self/fd/8 ]; then
+    if [ ! -f /proc/self/fd/8 ]; then
+      exec 8<&-
+      die "$label must be a readable regular file"
+    fi
+    fd_owner="$(path_owner_follow /proc/self/fd/8)" || { exec 8<&-; die "cannot inspect opened $label"; }
+    if [ "${fd_owner%%:*}" != "$invoking_uid" ]; then
+      exec 8<&-
+      die "$label ownership changed before read (expected uid $invoking_uid, found uid ${fd_owner%%:*})"
+    fi
+  fi
+}
+
+# Logs in to ghcr.io using an ephemeral root-owned DOCKER_CONFIG directory when GHCR_TOKEN_FILE is supplied.
+# Under sudo, never reads caller-supplied DOCKER_CONFIG and deletes the temp config immediately after pulling.
+ghcr_login_begin() {
+  local token_file="${GHCR_TOKEN_FILE:-}" ghcr_user="${GHCR_USERNAME:-x-access-token}" token="" extra=""
+  [ -n "$token_file" ] || return 0
+  [[ "$ghcr_user" =~ $GHCR_USERNAME_PATTERN ]] || die "GHCR_USERNAME is invalid"
+  verify_caller_file "$token_file" "GHCR_TOKEN_FILE" 1
+  open_verified_caller_fd8 "$token_file" "GHCR_TOKEN_FILE"
+  IFS= read -r token <&8 || true
+  if IFS= read -r extra <&8 || [ -n "$extra" ]; then
+    exec 8<&-
+    die "GHCR_TOKEN_FILE must contain a single-line token"
+  fi
+  exec 8<&-
+  token="${token%$'\r'}"
+  if [ -z "$token" ] || [ "${#token}" -gt "$GHCR_TOKEN_MAX_BYTES" ] || ! [[ "$token" =~ ^[[:graph:]]+$ ]]; then
+    die "GHCR_TOKEN_FILE must contain a valid non-empty registry token"
+  fi
+  DOCKER_CFG_DIR="$(umask 077 && mktemp -d)"
+  if ! printf '%s\n' "$token" | DOCKER_CONFIG="$DOCKER_CFG_DIR" docker login "$GHCR_REGISTRY" --username "$ghcr_user" --password-stdin > /dev/null; then
+    token=""
+    die "cannot log in to $GHCR_REGISTRY"
+  fi
+  token=""
+}
+
+ghcr_login_end() {
+  [ -n "$DOCKER_CFG_DIR" ] || return 0
+  DOCKER_CONFIG="$DOCKER_CFG_DIR" docker logout "$GHCR_REGISTRY" > /dev/null 2>&1 || true
+  rm -rf -- "$DOCKER_CFG_DIR"
+  DOCKER_CFG_DIR=""
+}
+
+# Root-only operator staging: installs deploy scripts into $HOME_DIR/bin and host manifests into $HOME_DIR/source
+# with root:root ownership and non-group/world-writable modes so sudo deployments never trust the runner workspace.
+stage_manifests() { # stage_manifests <checkout-dir>
+  local src="${1:-}" spec name mode rel src_file dst_file dir
+  [ "$(id -u)" -eq 0 ] || die "stage must be run as root"
+  [ "${SUDO_USER:-}" != "easyconvert-deploy" ] || die "easyconvert-deploy is not permitted to stage root-owned manifests"
+  [ -n "$src" ] && [ -d "$src" ] || die "checkout directory $src must exist"
+  for spec in "${BIN_MANIFEST_SPECS[@]}"; do
+    name="${spec%%:*}"
+    src_file="$src/deploy/oci/$name"
+    [ ! -L "$src_file" ] && [ -f "$src_file" ] || die "missing or symlinked checkout file: $src_file"
+  done
+  for rel in "${SOURCE_DATA_MANIFESTS[@]}" "${SOURCE_FILE_MANIFESTS[@]}"; do
+    src_file="$src/$rel"
+    [ ! -L "$src_file" ] && [ -f "$src_file" ] || die "missing or symlinked checkout file: $src_file"
+  done
+  for dir in "$HOME_DIR" "$HOME_DIR/bin" "$HOME_DIR/releases" "$HOME_DIR/source" \
+    "$HOME_DIR/source/docker" "$HOME_DIR/source/deploy" "$HOME_DIR/source/deploy/oci"; do
+    [ ! -L "$dir" ] || die "$dir must not be a symlink"
+  done
+  umask 022
+  install -d -o root -g root -m 0755 \
+    "$HOME_DIR" "$HOME_DIR/bin" "$HOME_DIR/releases" \
+    "$HOME_DIR/source" "$HOME_DIR/source/docker" "$HOME_DIR/source/deploy" "$HOME_DIR/source/deploy/oci"
+  for spec in "${BIN_MANIFEST_SPECS[@]}"; do
+    name="${spec%%:*}"
+    mode="${spec##*:}"
+    src_file="$src/deploy/oci/$name"
+    dst_file="$HOME_DIR/bin/$name"
+    [ ! -L "$dst_file" ] || rm -f -- "$dst_file"
+    if [ "$src_file" -ef "$dst_file" ]; then
+      chown root:root "$dst_file"
+      chmod "$mode" "$dst_file"
+    else
+      install -o root -g root -m "$mode" "$src_file" "$dst_file"
+    fi
+  done
+  for rel in "${SOURCE_DATA_MANIFESTS[@]}" "${SOURCE_FILE_MANIFESTS[@]}"; do
+    src_file="$src/$rel"
+    dst_file="$HOME_DIR/source/$rel"
+    [ ! -L "$dst_file" ] || rm -f -- "$dst_file"
+    if [ "$src_file" -ef "$dst_file" ]; then
+      chown root:root "$dst_file"
+      chmod 0644 "$dst_file"
+    else
+      install -o root -g root -m 0644 "$src_file" "$dst_file"
+    fi
+  done
+  chown -hR root:root "$HOME_DIR"
+  chmod -R go-w "$HOME_DIR"
+  chmod 0755 "$HOME_DIR" "$HOME_DIR/bin" "$HOME_DIR/releases" \
+    "$HOME_DIR/source" "$HOME_DIR/source/docker" "$HOME_DIR/source/deploy" "$HOME_DIR/source/deploy/oci"
+  log "staged root-owned deploy scripts and manifests into $HOME_DIR"
+}
+
+# Unprivileged read-only preflight: fails closed if any file under $HOME_DIR/{bin,source} is missing,
+# symlinked, or differs from the checked-out commit approved by the CI gate.
+check_staged_manifests() { # check_staged_manifests <checkout-dir>
+  local src="${1:-}" spec name rel src_file dst_file drifted=0
+  [ -n "$src" ] && [ -d "$src" ] || die "checkout directory $src must exist"
+  for spec in "${BIN_MANIFEST_SPECS[@]}"; do
+    name="${spec%%:*}"
+    src_file="$src/deploy/oci/$name"
+    dst_file="$HOME_DIR/bin/$name"
+    if [ -L "$dst_file" ] || [ ! -f "$dst_file" ] || ! cmp -s "$src_file" "$dst_file"; then
+      log "staged manifest drift: $dst_file differs from $src_file"
+      drifted=1
+    fi
+  done
+  for rel in "${SOURCE_DATA_MANIFESTS[@]}" "${SOURCE_FILE_MANIFESTS[@]}"; do
+    src_file="$src/$rel"
+    dst_file="$HOME_DIR/source/$rel"
+    if [ -L "$dst_file" ] || [ ! -f "$dst_file" ] || ! cmp -s "$src_file" "$dst_file"; then
+      log "staged manifest drift: $dst_file differs from $src_file"
+      drifted=1
+    fi
+  done
+  if [ "$drifted" -ne 0 ]; then
+    die "staged host manifests under $HOME_DIR differ from the release checkout; stage the approved commit as root (sudo bash deploy/oci/deploy.sh stage <checkout-dir>) before deploying"
+  fi
+  log "staged manifests under $HOME_DIR match checkout"
+}
+
 deploy() {
-  local ref="${1:-}" source_dir raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}" env_src
-  local release worker web previous budget_env origin invoking_uid="" fd_owner
+  local ref="${1:-}" source_dir raw_env="${ENV_FILE:?ENV_FILE (the filtered env)}"
+  local release worker web previous budget_env origin
   verify_sudo_bin_ownership
   if is_sudo_root; then
     source_dir="$(normalize_abs_path "${SOURCE_DIR:-$HOME_DIR/source}")"
@@ -841,28 +1018,11 @@ deploy() {
   [[ "$ref" =~ $IMAGE_REF_PATTERN ]] || die "the image ref must be main or sha-<40 hex characters>"
   [[ "${ANONYMOUS_DAILY_LIMIT:-}" =~ ^[0-9]*$ ]] || die "ANONYMOUS_DAILY_LIMIT must be digits only (or empty for the default), as it is written into the env file"
   verify_env_file "$raw_env"
-  if is_sudo_root; then
-    env_src="$(normalize_abs_path "$raw_env")"
-    invoking_uid="$(sudo_invoking_uid)"
-  else
-    env_src="$raw_env"
-  fi
   if [ -L "$ALLOWLIST" ] || [ ! -f "$ALLOWLIST" ] || [ ! -r "$ALLOWLIST" ]; then
     die "allowlist $ALLOWLIST must be a readable regular non-symlink file"
   fi
   FILTERED_ENV="$(umask 077 && mktemp)"
-  exec 8< "$env_src"
-  if is_sudo_root && [ -e /proc/self/fd/8 ]; then
-    if [ ! -f /proc/self/fd/8 ]; then
-      exec 8<&-
-      die "ENV_FILE must be a readable regular file"
-    fi
-    fd_owner="$(path_owner_follow /proc/self/fd/8)" || { exec 8<&-; die "cannot inspect opened ENV_FILE"; }
-    if [ "${fd_owner%%:*}" != "$invoking_uid" ]; then
-      exec 8<&-
-      die "ENV_FILE ownership changed before read (expected uid $invoking_uid, found uid ${fd_owner%%:*})"
-    fi
-  fi
+  open_verified_caller_fd8 "$raw_env" "ENV_FILE"
   filter_env <&8 > "$FILTERED_ENV"
   exec 8<&-
   guard "$FILTERED_ENV"
@@ -872,8 +1032,10 @@ deploy() {
   [ -n "$(env_value "$FILTERED_ENV" REDIS_URL)" ] || [ -n "$(env_value "$FILTERED_ENV" REDIS_PASSWORD)" ] \
     || die "the env secret sets neither REDIS_PASSWORD (the Redis of this stack) nor REDIS_URL (another Redis)"
 
+  ghcr_login_begin
   worker="$(pin "$WORKER_REPO" "$ref")"
   web="$(pin "$WEB_REPO" "$ref")"
+  ghcr_login_end
   check_pair "$web" "$worker"
   smoke_kind "$web" > /dev/null || die "the smoke of the web image $web is not one this deploy.sh runs: refused before anything starts"
   previous="$(readlink -f "$HOME_DIR/current" 2> /dev/null || true)"
@@ -1027,6 +1189,8 @@ sweep() {
 case "${1:-}" in
   filter-env) filter_env ;;
   budget) budget "${EASYCONVERT_BUDGET_CPUS:-3.5}" "${EASYCONVERT_BUDGET_MEMORY_GB:-20}" ;;
+  stage) [ "$#" -eq 2 ] || die "usage: deploy.sh stage <checkout-dir>"; stage_manifests "${2:-}" ;;
+  check-staged) [ "$#" -eq 2 ] || die "usage: deploy.sh check-staged <checkout-dir>"; check_staged_manifests "${2:-}" ;;
   guard) [ "$#" -le 2 ] || die "usage: deploy.sh guard [env-file]"; verify_sudo_bin_ownership; guard "${2:-$HOME_DIR/current/.env}" ;;
   sweep) [ "$#" -eq 1 ] || die "usage: deploy.sh sweep"; sweep ;;
   deploy) [ "$#" -eq 2 ] || die "usage: deploy.sh deploy <image-ref>"; verify_sudo_bin_ownership; acquire_lock; deploy "${2:-}" ;;
@@ -1034,5 +1198,5 @@ case "${1:-}" in
   reconcile) [ "$#" -eq 1 ] || die "usage: deploy.sh reconcile"; verify_sudo_bin_ownership; acquire_lock; reconcile ;;
   hold) [ "$#" -eq 1 ] || die "usage: deploy.sh hold"; hold ;;
   release) [ "$#" -eq 1 ] || die "usage: deploy.sh release"; release_hold ;;
-  *) die "usage: deploy.sh filter-env | budget | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;
+  *) die "usage: deploy.sh filter-env | budget | stage <checkout-dir> | check-staged <checkout-dir> | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;
 esac
