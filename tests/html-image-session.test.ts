@@ -663,16 +663,27 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
     }
   });
 
-  it('fails closed immediately if html-image-fetch-child is launched without EASYCONVERT_IMAGE_GATE_SOCKET', () => {
+  it('fails closed immediately if html-image-fetch-child lacks a valid unique --gate-socket flag', () => {
     const entry = resolveImageFetchChildEntry();
-    const res = spawnSync(entry.binary, entry.args, {
-      encoding: 'utf-8',
-      env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', ...entry.env },
-      input: '',
-      timeout: 10_000,
-    });
-    expect(res.status).toBe(1);
-    expect(res.stderr).toContain('EASYCONVERT_IMAGE_GATE_SOCKET');
+    const run = (extraArgs: string[]) =>
+      spawnSync(entry.binary, [...entry.args, ...extraArgs], {
+        encoding: 'utf-8',
+        env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', ...entry.env },
+        input: '',
+        timeout: 10_000,
+      });
+
+    const missing = run([]);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('--gate-socket');
+
+    const relative = run(['--', '--gate-socket', 'relative.sock']);
+    expect(relative.status).toBe(1);
+    expect(relative.stderr).toContain('--gate-socket');
+
+    const duplicate = run(['--', '--gate-socket', '/tmp/one.sock', '--gate-socket', '/tmp/two.sock']);
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('duplicate --gate-socket');
   });
 
   it('surfaces pid-init exit 125 confinement refusals from child stderr as SandboxUnavailableError without restarting', async () => {

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fetchImage, overrideImageFetchEnvironment } from './html-image-fetch-core';
 import {
   FRAME_PREFIX_BYTES,
-  IMAGE_GATE_SOCKET_ENV,
+  IMAGE_GATE_SOCKET_FLAG,
   ImageFetchRefusal,
   jsonFrame,
   MAX_FRAME_BYTES,
@@ -14,18 +14,26 @@ import {
  * The fetcher child process: one per job, serving the images of the job one after another. It runs inside a network-isolated
  * sandbox (`networkIsolated: true`) with Landlock file confinement and its own resource limits. It reads length-prefixed JSON
  * requests on stdin, routes every HTTP/HTTPS hop exclusively over the host-side AF_UNIX SSRF gate named by
- * `EASYCONVERT_IMAGE_GATE_SOCKET`, validates the response bytes with html-image-fetch-core.ts, and writes a length-prefixed
+ * `--gate-socket`, validates the response bytes with html-image-fetch-core.ts, and writes a length-prefixed
  * JSON reply on stdout followed by the image bytes on success. It exits when the worker closes stdin or when no valid gate
- * socket path is provided.
+ * socket flag is provided.
  */
 
 const DEFAULT_PORTS: ReadonlySet<number> = new Set([80, 443]);
 const FALLBACK_REASON = 'the image could not be loaded';
 
-function resolveProxySocket(): string {
-  const socketPath = process.env[IMAGE_GATE_SOCKET_ENV];
+function resolveProxySocket(argv: readonly string[] = process.argv): string {
+  let socketPath: string | undefined;
+  for (let i = 1; i < argv.length; i++) {
+    if (argv[i] !== IMAGE_GATE_SOCKET_FLAG) continue;
+    if (socketPath !== undefined) {
+      process.stderr.write(`html-image-fetch-child: duplicate ${IMAGE_GATE_SOCKET_FLAG} flag\n`);
+      process.exit(1);
+    }
+    socketPath = argv[++i] ?? '';
+  }
   if (typeof socketPath !== 'string' || socketPath.length === 0 || socketPath.includes('\0') || !path.isAbsolute(socketPath)) {
-    process.stderr.write(`html-image-fetch-child: ${IMAGE_GATE_SOCKET_ENV} must name an absolute AF_UNIX socket path\n`);
+    process.stderr.write(`html-image-fetch-child: ${IMAGE_GATE_SOCKET_FLAG} must name an absolute AF_UNIX socket path\n`);
     process.exit(1);
   }
   return socketPath;

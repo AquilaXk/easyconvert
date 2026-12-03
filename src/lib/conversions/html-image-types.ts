@@ -96,8 +96,8 @@ export function sniffImageType(bytes: Buffer): FetchedImageType | null {
   return null;
 }
 
-/** Environment variable carrying the host-side AF_UNIX gate socket path into the network-isolated fetcher child. */
-export const IMAGE_GATE_SOCKET_ENV = 'EASYCONVERT_IMAGE_GATE_SOCKET';
+/** Command-line flag carrying the host-side AF_UNIX gate socket path into the network-isolated fetcher child. */
+export const IMAGE_GATE_SOCKET_FLAG = '--gate-socket';
 
 /** Test-only rules that can cross the process boundary: fixed name-server answers, extra permitted addresses, and test CA. */
 export interface ImageFetchTestRules {

@@ -22,7 +22,7 @@ import { olderThanSource } from '../workers/compiled-worker';
 import {
   FRAME_PREFIX_BYTES,
   IMAGE_FETCH_LIMITS,
-  IMAGE_GATE_SOCKET_ENV,
+  IMAGE_GATE_SOCKET_FLAG,
   hostKey,
   isInternalHostName,
   ImageFetchRefusal,
@@ -340,7 +340,7 @@ class FetcherChild {
 
   constructor(entry: ImageFetchChildEntry, gateSocketPath: string) {
     const strictIsolation = strictSandboxEnabled();
-    const command = resolveSandboxedCommand(entry.binary, entry.args, {
+    const command = resolveSandboxedCommand(entry.binary, [...entry.args, '--', IMAGE_GATE_SOCKET_FLAG, gateSocketPath], {
       networkIsolated: true,
       strictIsolation,
       workDir: null,
@@ -348,10 +348,10 @@ class FetcherChild {
       rlimits: { cpuSeconds: CHILD_CPU_SECONDS, fsizeBytes: CHILD_FILE_SIZE_BYTES, coreBytes: 0 },
     });
     // Directly, without a shell, in its own process group, network-isolated with only the standard streams,
-    // poisoned proxy variables, and the host-side AF_UNIX SSRF gate socket path.
+    // poisoned proxy variables, and the host-side AF_UNIX SSRF gate socket flag.
     this.process = spawn(command.binary, command.args, {
       cwd: os.tmpdir(),
-      env: getSanitizedEnvironment({ ...entry.env, [IMAGE_GATE_SOCKET_ENV]: gateSocketPath }, true),
+      env: getSanitizedEnvironment(entry.env, true),
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
       detached: true,
