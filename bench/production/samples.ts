@@ -1,0 +1,112 @@
+/**
+ * Sample inputs of the production probe: one real file per source format. The corpus manifest of the real-world run
+ * (bench/realworld/manifest.json, fetched and digest-checked by bench/realworld/fetch.ts) comes first; formats it has no file
+ * for take a file committed under bench/corpus or tests/fixtures/golden, so the common formats it lacks (ODT, EPUB, SVG, TTF,
+ * FLAC, DXF, Parquet) are still probed. Smaller files go first, so a run uploads little; a file under a kilobyte is a last resort.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { getFormatByExtension } from '../../src/lib/registry';
+import { ensureCached } from '../realworld/fetch';
+import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
+import { MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, type ProbeMode } from './config';
+import type { SampleRef, UnavailableSample } from './types';
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+/** Committed folders searched for formats the corpus has no file of; the golden files are tiny and well formed. */
+const FIXTURE_ROOTS = ['bench/corpus', 'tests/fixtures/golden'];
+/** Names that are measurement data of a test, not a file of the format they end in. */
+const NOT_A_SAMPLE = /(truth|reference-decoded|manifest|provenance)/i;
+
+export interface SampleCandidate extends SampleRef {
+  format: string;
+  emptyInput: boolean;
+  /** The corpus file to fetch, or the path of the fixture. */
+  corpus?: CorpusFile;
+  path?: string;
+}
+
+/** The registry id of a file name's extension, trying the two-part extensions (`tar.gz`) first; undefined for a name the registry does not know. */
+export function formatOfName(name: string): string | undefined {
+  const parts = name.toLowerCase().split('.').slice(1);
+  for (let take = Math.min(2, parts.length); take >= 1; take--) {
+    const format = getFormatByExtension(parts.slice(-take).join('.'));
+    if (format) return format.id;
+  }
+  return undefined;
+}
+
+function walk(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+}
+
+/** The committed files that can stand in for a format, by registry id. */
+export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
+  const found: SampleCandidate[] = [];
+  for (const base of FIXTURE_ROOTS) {
+    for (const file of walk(path.join(root, base))) {
+      const name = path.basename(file);
+      const format = NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name);
+      if (format === undefined) continue;
+      found.push({ id: path.relative(root, file).split(path.sep).join('/'), origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
+    }
+  }
+  return found;
+}
+
+export function corpusCandidates(manifest: CorpusManifest): SampleCandidate[] {
+  return manifest.files.map((file) => ({ id: file.id, origin: 'corpus', bytes: file.size, format: file.format, emptyInput: file.emptyInput === true, corpus: file }));
+}
+
+/** A minimised fuzzer test case: real, but a file nobody would convert, so it is used only when nothing better of the format exists. */
+const FUZZER_CASE = /fuzz|minimi[sz]ed/i;
+
+/** Rank of a candidate, lower first: a corpus file of a representative size, then a fixture of one, then fuzzer cases, then files under a kilobyte. */
+function rank(candidate: SampleCandidate): number {
+  const representative = candidate.bytes >= MIN_REPRESENTATIVE_BYTES;
+  return (representative ? 0 : 4) + (FUZZER_CASE.test(candidate.id) ? 2 : 0) + (candidate.origin === 'fixture' ? 1 : 0);
+}
+
+/** The candidates of every format that fit `mode`'s size cap, best first: not empty, better rank, then smaller. */
+export function indexCandidates(candidates: readonly SampleCandidate[], mode: ProbeMode): Map<string, SampleCandidate[]> {
+  const index = new Map<string, SampleCandidate[]>();
+  for (const candidate of candidates) {
+    if (candidate.emptyInput || candidate.bytes === 0 || candidate.bytes > MAX_SAMPLE_BYTES[mode]) continue;
+    const list = index.get(candidate.format) ?? [];
+    list.push(candidate);
+    index.set(candidate.format, list);
+  }
+  for (const list of index.values()) list.sort((a, b) => rank(a) - rank(b) || a.bytes - b.bytes || a.id.localeCompare(b.id));
+  return index;
+}
+
+export interface LoadedSample {
+  candidate: SampleCandidate;
+  /** The verified file on disk. */
+  file: string;
+}
+
+export interface SampleLoaderOptions {
+  cacheDir: string;
+  /** How many candidates of a format are tried before the format counts as unreachable. */
+  attempts: number;
+}
+
+/**
+ * The first candidate of a format that can be read: a corpus file is fetched and its digest checked, a fixture is found in the
+ * repository. Candidates that fail are listed in `unavailable`; `sample` is null when none could be read.
+ */
+export async function loadSample(candidates: readonly SampleCandidate[], options: SampleLoaderOptions): Promise<{ sample: LoadedSample | null; unavailable: UnavailableSample[] }> {
+  const unavailable: UnavailableSample[] = [];
+  for (const candidate of candidates.slice(0, options.attempts)) {
+    try {
+      const file = candidate.corpus !== undefined ? await ensureCached(candidate.corpus, options.cacheDir) : candidate.path!;
+      fs.accessSync(file, fs.constants.R_OK);
+      return { sample: { candidate, file }, unavailable };
+    } catch (error) {
+      unavailable.push({ file: candidate.id, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { sample: null, unavailable };
+}

@@ -703,3 +703,31 @@ npx tsx scripts/regression-corpus-manifest.ts index|profile|select --work DIR
   explains, is reported but does not fail the run; an entry without an issue is refused when the list is read.
 - **Triage:** as for the real-world corpus; the run summary lists each failing file with its pair, producer class and detail, and the
   non-ok jobs by format and producer class.
+
+## Production probe
+
+`npx tsx bench/production/run.ts` converts real sample files through the live service (`https://convert.aquilaxk.site`) with the QA account's API key and
+judges what comes back; `bench/production/PROVENANCE.md` records where its parts come from and `docs/policy-decisions.md`, entry 516, the decisions
+behind it. `.github/workflows/production-probe.yml` runs it every day at 19:13 UTC (the daily set: 66 pairs, 4 to 6 for each source category) and every
+Sunday at 17:41 UTC (every advertised pair, one sample per source format), and by hand with `mode`, `pairs` and `limit`.
+
+| Command | Effect |
+|---|---|
+| `EASYCONVERT_PROD_PROBE_API_KEY=... npx tsx bench/production/run.ts --mode daily` | The daily set, one request at a time. Without the variable the run exits 2 before any request. Writes `probe-results/production-probe.json` and `.md`. Exit 0 gate passed, 1 gate failed or the run stopped before it finished, 2 it could not start. |
+| `... --mode weekly` | Every pair `GET /api/formats` of production advertises, two requests at a time, 150 minutes at most. |
+| `... --pairs png->pdf,docx->pdf,mp3->wav --limit 3` | A manual run of those pairs (the first 3). `--async` queues each conversion (`Prefer: respond-async`) and polls the job; `--concurrency 2` is the most. |
+| `... --update-baseline` | After a run that was not stopped, merge its pairs into `bench/production/baseline.json`. |
+| `npx tsx bench/production/run.ts --baseline-from-report probe-results/production-probe.json` | The same from a saved report (the artifact of a workflow run), without a key and without a request. |
+
+Each job records the pair, the sample (its corpus id or fixture path and size), the HTTP status, the time of upload, convert and download, the output size
+and type, the verdict of the output check (`pdfinfo`, ImageMagick `identify`, magic bytes, ZIP of pages: the checks of the real-world corpus) with the page
+count and size of a PDF or the size of a picture, a quality score where the quality benchmark has a metric (SSIM, word F1, duration ratio), and whether the
+result was deleted on the server (`DELETE /api/storage/file/{key}`; a refusal leaves it to the retention sweep). A run needs `pdfinfo`, `pdftotext`, ImageMagick
+`identify`, `ffmpeg` and `ffprobe` on the path; `--strict-tools` (the workflow's setting) fails the run when one is missing instead of skipping its check.
+
+The run stops, and the gate fails, after 5 answers of 5xx in a row, when the readiness route stays unhealthy, when a `Retry-After` is longer than 120 s,
+when the credits fall to the reserve (`--credit-reserve`, default 50) or at the time cap. A 429 or a 503 that asks to wait is waited for and tried again twice. The
+gate compares with `bench/production/baseline.json` (pairs that were ok, median convert time per family, quality scores); with an empty baseline, which is
+how it is committed, it judges only completeness and the reachability of the samples. To start the baseline, run the weekly workflow once, read the report,
+and apply `--baseline-from-report` to its artifact.
+
