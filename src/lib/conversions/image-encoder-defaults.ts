@@ -255,8 +255,8 @@ export function jpegOptionsFor(requestedQuality: number | undefined, content: Co
 
 /**
  * What the jpegli encoder (`cjpegli`, entry 514) is asked for. It writes the continuous-tone pictures that reach the encoder decoded from a PNG
- * at the full-chroma quality (90 and above), when the program is installed; the quality number and the chroma rule (`jpegChromaFor`) are the
- * ones of `jpegOptionsFor`, and the scan is sequential with optimised Huffman tables (level 0). Level 2, its progressive script, saves another
+ * at the benchmark's high quality range (88 and above), when the program is installed; the quality number and the chroma rule (`jpegChromaFor`:
+ * 4:2:0 at 88 and 89, 4:4:4 from 90) are the ones of `jpegOptionsFor`, and the scan is sequential with optimised Huffman tables (level 0). Level 2, its progressive script, saves another
  * 4% of the bytes (PSNR BD-rate against the reference -25.5% instead of -22.6%) and takes the speed ratio of the PNG pictures from 0.92 to 1.02
  * down to 0.73 to 0.93. Everything else keeps `jpegOptionsFor`.
  */
@@ -267,6 +267,13 @@ export interface JpegliPolicy {
 }
 
 export const JPEGLI_PROGRESSIVE_LEVEL = 0;
+/**
+ * The first quality the program writes: the first point of the benchmark's high range (88 to 96, bench/families/image-jpeg-high.ts). From 90
+ * alone the curve over the range would run from the library's file at 88 to the program's at 90, and the program's file at 90 is the smaller
+ * and the better one for the noisy photographs (their table 2, entry 266, is the library's best at 88), so the curve would fall where its rate
+ * falls; one encoder over the whole range keeps it a curve.
+ */
+export const JPEGLI_MIN_QUALITY = 88;
 
 export function jpegliPolicyFor(requestedQuality: number | undefined): JpegliPolicy {
   const quality = clampQuality(requestedQuality, DEFAULT_QUALITY_BY_CODEC.jpeg);
@@ -274,14 +281,14 @@ export function jpegliPolicyFor(requestedQuality: number | undefined): JpegliPol
 }
 
 /**
- * Whether the jpegli program writes the JPEG of a picture: a colour photograph at the full-chroma quality that the decode-once route holds as
- * samples (a PNG). A JPEG source is left out because its conversion has no time to spare: the library's encode of `photo-a.jpg` is at 0.93
- * of the reference's speed and the program's start costs 2 ms more than that; the grey photographs and the qualities below 90 are not measured
+ * Whether the jpegli program writes the JPEG of a picture: a colour photograph at `JPEGLI_MIN_QUALITY` or above that the decode-once route holds
+ * as samples (a PNG). A JPEG source is left out because its conversion has no time to spare: the library's encode of `photo-a.jpg` is at 0.93
+ * of the reference's speed and the program's start costs 2 ms more than that; the grey photographs and the qualities below 88 are not measured
  * against the program and keep the library's scan (entry 514).
  */
 export function jpegliWrites(requestedQuality: number | undefined, content: ContentClass, grey: boolean, decodedFromPng: boolean): boolean {
   const quality = clampQuality(requestedQuality, DEFAULT_QUALITY_BY_CODEC.jpeg);
-  return decodedFromPng && !grey && content === 'photo' && jpegChromaFor(quality) === '4:4:4';
+  return decodedFromPng && !grey && content === 'photo' && quality >= JPEGLI_MIN_QUALITY;
 }
 
 export function webpOptionsFor(requestedQuality: number | undefined): WebpOptions {

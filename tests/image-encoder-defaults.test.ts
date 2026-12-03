@@ -22,7 +22,7 @@ const HEIGHT = 128;
 const BYTE_MAX = 255;
 const NOISE_MULTIPLIER = 2654435761;
 const SIZE_MATCH_TOLERANCE = 0.03;
-// These tests read the choices of the image library's JPEG encoder (entry 2); a machine that has the jpegli program writes the PNG photographs of quality 90 and above with that (entry 306), so the program is pointed at a file that is not there.
+// These tests read the choices of the image library's JPEG encoder (entry 2); a machine that has the jpegli program writes the PNG photographs of quality 88 and above with that (entry 514), so the program is pointed at a file that is not there.
 process.env.CJPEGLI_PATH = '/nonexistent/cjpegli';
 
 const SSIM_SLACK = 0.003;
@@ -237,12 +237,13 @@ describe('encoder choices', () => {
     expect(jpegOptionsFor(92, 'photo').optimiseScans).toBeUndefined();
   });
 
-  it('hands the jpegli program a colour photograph decoded from a PNG at the full-chroma quality, in a sequential scan, and nothing else', () => {
-    expect([89, 90, 96, 100].map((quality) => jpegliWrites(quality, 'photo', false, true))).toEqual([false, true, true, true]);
+  it('hands the jpegli program a colour photograph decoded from a PNG at 88 and above, in a sequential scan, and nothing else', () => {
+    expect([87, 88, 89, 90, 96, 100].map((quality) => jpegliWrites(quality, 'photo', false, true))).toEqual([false, true, true, true, true, true]);
     expect(jpegliWrites(92, 'photo', false, false)).toBe(false);
     expect(jpegliWrites(92, 'photo', true, true)).toBe(false);
     expect(jpegliWrites(92, 'graphic', false, true)).toBe(false);
     expect(jpegliPolicyFor(92)).toEqual({ quality: 92, chroma: '4:4:4', progressive: 0 });
+    expect(jpegliPolicyFor(88)).toEqual({ quality: 88, chroma: '4:2:0', progressive: 0 });
   });
 
   it('writes a grey AVIF as monochrome at any quality and content, and a colour one by the chroma rule', () => {

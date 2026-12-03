@@ -14,7 +14,7 @@ import { skipWithoutTools } from './helpers/strict-skip';
  * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 514 of docs/policy-decisions.md). The oracles are
  * sharp's reader for the shape of the file (size, components, metadata) and the library encoder's own file of the same conversion: the program
  * is the only thing that differs between a run with it and a run without it, so every metadata block and the pixel size must agree between the
- * two. The program writes a colour photograph decoded from a PNG at quality 90 and above and nothing else.
+ * two. The program writes a colour photograph decoded from a PNG at quality 88 and above and nothing else.
  */
 
 const WIDTH = 192;
@@ -107,10 +107,17 @@ describe.skipIf(toolsMissing)('a photograph written through the jpegli program',
     expect(errors[1]).toBeGreaterThan(errors[2]);
   });
 
-  it('leaves the qualities below 90 to the library encoder, so that their file is the file of a worker without the program', async () => {
+  it('leaves the qualities below 88 to the library encoder, so that their file is the file of a worker without the program', async () => {
     const source = await photoPng();
-    const withProgram = await convert(source, { quality: 89 }, true);
-    expect(withProgram.equals(await convert(source, { quality: 89 }, false))).toBe(true);
+    const withProgram = await convert(source, { quality: 87 }, true);
+    expect(withProgram.equals(await convert(source, { quality: 87 }, false))).toBe(true);
+  });
+
+  it('writes 88 and 89 in 4:2:0, the chroma the library encoder writes there, and from 90 in 4:4:4', async () => {
+    const source = await photoPng();
+    const half = await convert(source, { quality: 88 }, true);
+    expect(frameOf(half)).toMatchObject({ components: 3, samplingOfFirst: 2 * SAMPLING_NIBBLE + 2 });
+    expect(half.equals(await convert(source, { quality: 88 }, false))).toBe(false);
   });
 
   it('leaves a JPEG source to the library encoder', async () => {
