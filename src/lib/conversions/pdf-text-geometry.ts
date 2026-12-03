@@ -6,6 +6,7 @@ import { appendAnnotationText } from './pdf-annotation-text';
 import { FontTable, readPageContent } from './pdf-text-content';
 import { ImageExtractor, awaitOperatorListDependencies } from './pdf-text-images';
 import { pdfjsReadableBytes } from './pdf-reader-input';
+import { installAdobeCmyk } from './pdf-text-cmyk';
 import { pageLimitMessage, pagedJob, requirePages, type PagedJob } from './pdf-text-job-pages';
 import { cappedDecoderOptions } from './pdf-wasm-memory';
 import { pdfjsDataUrl } from './pdfjs-data';
@@ -1431,6 +1432,7 @@ export async function analyzePdfPagesInProcess(pdfBuffer: Buffer | Uint8Array, j
   try {
     const bytes = Buffer.from(pdfBuffer.buffer, pdfBuffer.byteOffset, pdfBuffer.byteLength);
     const readable = pdfjsReadableBytes(bytes, { content: contentWanted, pictures: job.images === true });
+    await installAdobeCmyk();
     const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJs;
     task = pdfjs.getDocument({
       data: new Uint8Array(readable),

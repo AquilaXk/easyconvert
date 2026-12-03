@@ -1029,6 +1029,7 @@
   "tests/pdf-tables-to-sheets.test.ts": 11.8,
   "tests/pdf-text-cff-partial-tounicode.test.ts": 1.9,
   "tests/pdf-text-cid-widths-bounds.test.ts": 0.4,
+  "tests/pdf-text-cmyk.test.ts": 1.2,
   "tests/pdf-text-content-extraction.test.ts": 5.8,
   "tests/pdf-text-font-program-tounicode.test.ts": 3.8,
   "tests/pdf-text-geometry-bidi-numbers.test.ts": 0,
