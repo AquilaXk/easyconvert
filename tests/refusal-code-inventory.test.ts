@@ -3,6 +3,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import en from '../messages/en.json';
 import { refusalCodeOf, type ConversionRefusalCode } from '../src/lib/refusal-codes';
+import { WEB_TOOL_REFUSAL_CODES, WebToolRefusal, type WebToolRefusalCode } from '../src/lib/tools/web-tools';
 
 /**
  * Every error class a conversion can throw names its cause by a `refusalCode` it declares or inherits: the subclasses of
@@ -190,6 +191,26 @@ const EXPECTED_CODES: Record<string, ConversionRefusalCode> = {
   UnsupportedTargetError: 'unsupported_pair',
 };
 
+/** Error classes whose `refusalCode` comes from a closed constructor-argument list rather than a single static literal. */
+const EXPECTED_DYNAMIC_CODES: Record<
+  string,
+  { codes: readonly ConversionRefusalCode[]; make: (code: ConversionRefusalCode) => Error }
+> = {
+  WebToolRefusal: {
+    codes: [
+      'file_required',
+      'empty_file',
+      'too_few_files',
+      'too_many_files',
+      'input_over_limit',
+      'unsupported_input',
+      'invalid_options',
+      'spoofed_file',
+    ],
+    make: (code) => new WebToolRefusal(400, code as WebToolRefusalCode, 'x'),
+  },
+};
+
 interface ScannedClass {
   file: string;
   parent: string;
@@ -276,11 +297,21 @@ describe('every coded error class answers the code the table names', () => {
   });
 
   it('the table lists exactly the coded classes in src', () => {
-    expect(CODED).toEqual(Object.keys(EXPECTED_CODES).sort());
+    const staticNames = Object.keys(EXPECTED_CODES);
+    const dynamicNames = Object.keys(EXPECTED_DYNAMIC_CODES);
+    expect(staticNames.filter((name) => name in EXPECTED_DYNAMIC_CODES)).toEqual([]);
+    expect(CODED).toEqual([...staticNames, ...dynamicNames].sort());
   });
 
-  it.each(CODED.filter((name) => classes.get(name)?.exported))('%s', async (name) => {
+  it.each(CODED.filter((name) => classes.get(name)?.exported && !(name in EXPECTED_DYNAMIC_CODES)))('%s', async (name) => {
     expect(refusalCodeOf(await instanceOf(name, classes.get(name)!))).toBe(EXPECTED_CODES[name]);
+  });
+
+  it('verifies every parameterized code of WebToolRefusal', () => {
+    expect([...WEB_TOOL_REFUSAL_CODES].sort()).toEqual([...EXPECTED_DYNAMIC_CODES.WebToolRefusal.codes].sort());
+    for (const code of EXPECTED_DYNAMIC_CODES.WebToolRefusal.codes) {
+      expect(refusalCodeOf(EXPECTED_DYNAMIC_CODES.WebToolRefusal.make(code)), code).toBe(code);
+    }
   });
 
   it.each(CODED.filter((name) => !classes.get(name)?.exported))('%s, a module-local class, inherits the code of its parent', (name) => {

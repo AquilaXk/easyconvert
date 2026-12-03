@@ -95,15 +95,15 @@ function applyConfigRoots(roots: readonly string[]): void {
 }
 
 function requestPathRoots(request: Extract<LauncherRequest, { type: 'run' }>): string[] {
-  const { cwd, workDir, readDirs, writeDirs, socketDirs, stdinPath, stdoutPath, env } = request.options;
+  const { cwd, workDir, readDirs, writeDirs, socketDirs, stdinPath, stdoutPath, env: childEnv } = request.options;
   const binaryDirs = path.isAbsolute(request.binary) ? [path.dirname(request.binary), ...installPrefixOf(path.dirname(request.binary))] : [];
   const extras: string[] = [...binaryDirs];
   if (typeof cwd === 'string') extras.push(cwd);
   if (typeof workDir === 'string') extras.push(workDir);
   if (typeof stdinPath === 'string' && path.isAbsolute(stdinPath)) extras.push(path.dirname(stdinPath));
   if (typeof stdoutPath === 'string' && path.isAbsolute(stdoutPath)) extras.push(path.dirname(stdoutPath));
-  if (typeof env?.TMPDIR === 'string') extras.push(env.TMPDIR);
-  if (typeof env?.HOME === 'string') extras.push(env.HOME);
+  if (typeof childEnv?.TMPDIR === 'string') extras.push(childEnv.TMPDIR);
+  if (typeof childEnv?.HOME === 'string') extras.push(childEnv.HOME);
   if (Array.isArray(readDirs)) extras.push(...readDirs);
   if (Array.isArray(writeDirs)) extras.push(...writeDirs);
   if (Array.isArray(socketDirs)) extras.push(...socketDirs);
