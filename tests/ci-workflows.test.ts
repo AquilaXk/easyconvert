@@ -211,6 +211,26 @@ describe('the pull request workflow', () => {
     const mergedUpload = ci.jobs.coverage.steps.find((step) => step.name === 'Upload merged LCOV coverage');
     expect(mergedUpload?.with?.name).toBe('coverage-lcov');
     expect(mergedUpload?.with?.['if-no-files-found']).toBe('error');
+
+    const checkout = ci.jobs.coverage.steps.find((step) => String(step.uses ?? '').startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth']).toBe(0);
+
+    const mergeIdx = ci.jobs.coverage.steps.findIndex((step) => step.name === 'Merge and validate LCOV coverage');
+    const sonarIdx = ci.jobs.coverage.steps.findIndex((step) => step.name === 'Scan and report coverage to SonarCloud');
+    expect(sonarIdx).toBeGreaterThan(mergeIdx);
+    const sonar = ci.jobs.coverage.steps[sonarIdx];
+    expect(sonar.uses).toBe('SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16');
+    expect(sonar.env?.SONAR_TOKEN).toBe('${{ secrets.SONAR_TOKEN }}');
+    expect(sonar.if).toBe("github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository");
+
+    const sonarConfigPath = path.join(ROOT, 'sonar-project.properties');
+    expect(existsSync(sonarConfigPath)).toBe(true);
+    expect(existsSync(path.join(ROOT, '.sonarcloud.properties'))).toBe(false);
+    const sonarConfig = read(sonarConfigPath);
+    expect(sonarConfig).toContain('sonar.organization=aquilaxk');
+    expect(sonarConfig).toContain('sonar.projectKey=AquilaXk_easyconvert');
+    expect(sonarConfig).toContain('sonar.javascript.lcov.reportPaths=coverage/lcov.info');
+    expect(sonarConfig).not.toContain('sonar.coverage.exclusions=**');
   });
 
   it('makes verify wait for every other job', () => {

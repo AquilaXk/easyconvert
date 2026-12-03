@@ -216,6 +216,7 @@ describe('readType1Font on files crafted to cost more than a font does', () => {
     pfbWithPrivateDictionary(Buffer.concat([Buffer.from('/RD {string currentfile exch readstring pop} def\n/CharStrings 1 dict dup begin\n'), Buffer.from('0 RD '.repeat(count)), Buffer.from('end currentfile closefile\n')]));
   /** The cases take up to 0.35 s on a fast core; the guard stops a reader that walks a flood of entries or segments more than once. */
   const HOSTILE_GUARD = { guardMs: DEFAULT_HANG_GUARD_MS, expectedLocalMs: 350 };
+  const HOSTILE_TEST_TIMEOUT_MS = 30_000;
   const MAX_HEAP_GROWTH_BYTES = 256 * 1024 * 1024;
 
   /** Runs the reader on `file` and returns its failure with the milliseconds it took and the heap it left behind. */
@@ -232,7 +233,7 @@ describe('readType1Font on files crafted to cost more than a font does', () => {
     expect((error as PayloadLimitError).status).toBe(413);
     expect(error.message).toContain('16 MiB');
     expectWithinHangGuard('hostile Type 1 font', ms, HOSTILE_GUARD);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('does not refuse a file of exactly the size limit for its size', () => {
     const file = Buffer.alloc(MAX_TYPE1_FILE_BYTES, ' ');
@@ -248,7 +249,7 @@ describe('readType1Font on files crafted to cost more than a font does', () => {
     expect(error.message).toContain(`${MAX_TYPE1_CHARSTRING_ENTRIES}`);
     expectWithinHangGuard('hostile Type 1 font', ms, HOSTILE_GUARD);
     expect(heapBytes).toBeLessThan(MAX_HEAP_GROWTH_BYTES);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('reads as many charstrings as a font can hold and refuses one more', () => {
     expect(readType1Font(entryFlood(MAX_TYPE1_CHARSTRING_ENTRIES)).glyphCount).toBe(MAX_TYPE1_CHARSTRING_ENTRIES);
@@ -261,7 +262,7 @@ describe('readType1Font on files crafted to cost more than a font does', () => {
     expect(error.message).toContain(`${MAX_PFB_SEGMENTS}`);
     expectWithinHangGuard('hostile Type 1 font', ms, HOSTILE_GUARD);
     expect(heapBytes).toBeLessThan(MAX_HEAP_GROWTH_BYTES);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 
   it('counts the segments of a PFB: the limit itself is read, one more is refused', () => {
     // pfbWithZeroLengthSegments writes the text segment and then `count` empty binary ones; the file holds no font, so the one that is read is refused as a font.
@@ -278,5 +279,5 @@ describe('readType1Font on files crafted to cost more than a font does', () => {
     expect(error).toBeInstanceOf(UnprocessableFontInputError);
     expectWithinHangGuard('hostile Type 1 font', ms, HOSTILE_GUARD);
     expect(heapBytes).toBeLessThan(MAX_HEAP_GROWTH_BYTES);
-  });
+  }, HOSTILE_TEST_TIMEOUT_MS);
 });

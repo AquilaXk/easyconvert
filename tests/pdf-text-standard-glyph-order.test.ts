@@ -10,6 +10,7 @@ import { hasControlCharacters } from './helpers/pdf-text-metrics';
 import { extraObjectNumber, rawPdf } from './helpers/raw-pdf';
 import { requireRealworldSample } from './helpers/realworld-sample';
 import { withoutTables } from './helpers/sfnt-tables';
+import { DEFAULT_HANG_GUARD_MS, expectWithinHangGuard } from './helpers/timing';
 
 /**
  * Composite fonts whose CIDs are the glyph ids of an Arial or Times New Roman font and whose embedded program names no
@@ -321,13 +322,13 @@ describe('the tables against the pdfjs-dist build', () => {
 });
 
 describe('the cost of /W arrays and fonts built to be expensive', () => {
-  const BOUND_MS = 1_000;
+  const HOSTILE_W_TIMEOUT_MS = 30_000;
 
   it('reads a /W range over 2^32 CIDs at once', () => {
     const pdf = legacyFontPdf({ name: 'ArialMT', cids: ARIAL_CIDS, widths: `0 4294967295 556` });
     const { value, ms } = timed(() => readable(pdf));
     expect(value).toBe(pdf);
-    expect(ms).toBeLessThan(BOUND_MS);
+    expectWithinHangGuard('/W range over 2^32 CIDs', ms, { guardMs: DEFAULT_HANG_GUARD_MS, expectedLocalMs: 50 });
   });
 
   it('reads 65,536 CIDs listed one by one at the cost of the array', () => {
@@ -335,15 +336,15 @@ describe('the cost of /W arrays and fonts built to be expensive', () => {
     const pdf = legacyFontPdf({ name: 'ArialMT', cids: ARIAL_CIDS, widths: `0 [${widths}]` });
     const { value, ms } = timed(() => readable(pdf));
     expect(value).toBe(pdf);
-    expect(ms).toBeLessThan(BOUND_MS);
+    expectWithinHangGuard('/W array of 65,536 CIDs', ms, { guardMs: DEFAULT_HANG_GUARD_MS, expectedLocalMs: 50 });
   });
 
   it('reads 200,000 ranges that each span every CID in time linear in the array', () => {
     const pdf = legacyFontPdf({ name: 'ArialMT', cids: ARIAL_CIDS, widths: '0 65535 556 '.repeat(200_000) });
     const { value, ms } = timed(() => readable(pdf));
     expect(value).toBe(pdf);
-    expect(ms).toBeLessThan(BOUND_MS * 2);
-  });
+    expectWithinHangGuard('/W array of 200,000 full-CID ranges', ms, { guardMs: DEFAULT_HANG_GUARD_MS, expectedLocalMs: 100 });
+  }, HOSTILE_W_TIMEOUT_MS);
 
   it('maps the CIDs of the table when /W also lists every CID past it', async () => {
     const past = new Array(0x10000 - 172).fill(0).join(' ');

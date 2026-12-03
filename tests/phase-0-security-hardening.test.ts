@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import zlib from 'node:zlib';
 import { request } from 'undici';
 import {
   isBlockedIp,
@@ -14,6 +15,7 @@ import {
 } from '../src/lib/conversions/archive';
 import { parseFontToSfnt } from '../src/lib/conversions/font';
 import { resolveChunkTransformer } from '../src/lib/edge/workers/opfs-vfs.worker';
+import { craftZip, zipCrc32 } from './helpers/zip-craft';
 import JSZip from 'jszip';
 
 describe('Phase 0: Emergency Security Hardening & Fail-Closed Enforcement', () => {
@@ -86,9 +88,15 @@ describe('Phase 0: Emergency Security Hardening & Fail-Closed Enforcement', () =
 
     it('rejects extreme zip bombs that exceed 100:1 ratio', async () => {
       const hugeZeroes = Buffer.alloc(40 * 1024 * 1024, 0); // 40 MiB, past the 32 MiB output the ratio is judged from
-      const zip = new JSZip();
-      zip.file('bomb.bin', hugeZeroes, { compression: 'DEFLATE', compressionOptions: { level: 9 } });
-      const bombBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+      const bombBuffer = craftZip([
+        {
+          name: 'bomb.bin',
+          rawPayload: zlib.deflateRawSync(hugeZeroes, { level: 9 }),
+          uncompressedSize: hugeZeroes.length,
+          crc: zipCrc32(hugeZeroes),
+          method: 8,
+        },
+      ]);
 
       const bombRatio = hugeZeroes.length / bombBuffer.length;
       expect(bombRatio).toBeGreaterThan(100);

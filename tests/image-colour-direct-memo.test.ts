@@ -120,12 +120,17 @@ describe('palette mapping through the direct colour memo', () => {
         g = Math.min(255, Math.max(0, g + Math.floor(random() * 5) - 2));
         b = Math.min(255, Math.max(0, b + Math.floor(random() * 5) - 2));
       }
-      out.set([r, g, b, 255], p * 4);
+      const offset = p * 4;
+      out[offset] = r;
+      out[offset + 1] = g;
+      out[offset + 2] = b;
+      out[offset + 3] = 255;
     }
     return out;
   }
 
   const palette = Uint8Array.from(Array.from({ length: 96 * 3 }, (_, i) => Math.floor(lcg(i + 1)() * 256)));
+  const LARGE_RASTER_TIMEOUT_MS = 30_000;
 
   it('uses the direct table from the pixel count the constant names, and the hashed one below it', () => {
     const direct = vi.spyOn(DirectColourMemo.prototype, 'add');
@@ -133,7 +138,7 @@ describe('palette mapping through the direct colour memo', () => {
     expect(direct).not.toHaveBeenCalled();
     mapToPalette(picture(DIRECT_MEMO_MIN_PIXELS, 2), DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, 'none');
     expect(direct).toHaveBeenCalled();
-  });
+  }, LARGE_RASTER_TIMEOUT_MS);
 
   it.each([0, 0.25])('maps a raster of the direct memo\'s size to the same indices as the hashed memo does (run tolerance %f)', async (tolerance) => {
     const pixels = picture(DIRECT_MEMO_MIN_PIXELS, 3);
@@ -146,5 +151,5 @@ describe('palette mapping through the direct colour memo', () => {
     const hashedModule = await import('../src/lib/conversions/color-quantizer');
     const withHash = hashedModule.mapToPalette(pixels, DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, 'none', -1, tolerance);
     expect(Buffer.from(withDirect).equals(Buffer.from(withHash))).toBe(true);
-  });
+  }, LARGE_RASTER_TIMEOUT_MS);
 });

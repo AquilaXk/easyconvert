@@ -666,27 +666,6 @@
   },
   {
     "rule": "G7-ABSOLUTE-TIME-BOUND",
-    "file": "tests/pdf-text-standard-glyph-order.test.ts",
-    "symbol": "reads a /W range over 2^32 CIDs at once",
-    "reason": "measured 0.1 ms against 1000 ms on a fast core (6845.4x)",
-    "owningWP": "CI-TIMING"
-  },
-  {
-    "rule": "G7-ABSOLUTE-TIME-BOUND",
-    "file": "tests/pdf-text-standard-glyph-order.test.ts",
-    "symbol": "reads 65,536 CIDs listed one by one at the cost of the array",
-    "reason": "measured 8.4 ms against 1000 ms on a fast core (118.8x)",
-    "owningWP": "CI-TIMING"
-  },
-  {
-    "rule": "G7-ABSOLUTE-TIME-BOUND",
-    "file": "tests/pdf-text-standard-glyph-order.test.ts",
-    "symbol": "reads 200,000 ranges that each span every CID in time linear in the array",
-    "reason": "measured 82.1 ms against 2000 ms on a fast core (24.4x)",
-    "owningWP": "CI-TIMING"
-  },
-  {
-    "rule": "G7-ABSOLUTE-TIME-BOUND",
     "file": "tests/pdf-tounicode-coverage.test.ts",
     "symbol": "cost the number of tokens when 100,000 ranges each span the whole code space",
     "reason": "measured 36.9 ms against 2000 ms on a fast core (54.2x)",
