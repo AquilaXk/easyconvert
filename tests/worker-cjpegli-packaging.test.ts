@@ -93,6 +93,15 @@ describe('the install script of the encoder', () => {
     }
   });
 
+  it('leaves the PkgConfig lookup on and requires pkg-config, since the x86_64 configure of jpegli calls pkg_check_modules', () => {
+    expect(INSTALL).not.toContain('CMAKE_DISABLE_FIND_PACKAGE_PkgConfig');
+    expect(INSTALL).toMatch(/for tool in [^;]*\bpkg-config\b[^;]*; do/);
+  });
+
+  it('links the program without make\'s job server, which the link-time optimiser of GCC 13 reads from MAKEFLAGS and aborts on', () => {
+    expect(/-DCMAKE_CXX_LINK_EXECUTABLE="([^"]*)"/.exec(INSTALL)?.[1]).toBe('env -u MAKEFLAGS -u MFLAGS <CMAKE_CXX_COMPILER> <FLAGS> <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>');
+  });
+
   it('records the pinned sources in the note that ships with the program', () => {
     for (const name of [...PINNED_ARCHIVES, ...PINNED_COMMITS]) expect(SOURCE, name).toContain(pin(name));
     expect(SOURCE).toContain(pin('CMAKE_VERSION'));

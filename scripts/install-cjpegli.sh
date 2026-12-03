@@ -19,7 +19,7 @@
 # before moving the pin.
 #
 # Usage: install-cjpegli.sh [install-dir]   (default /opt/cjpegli; linux x86_64 or aarch64; needs gcc and g++ with gcc-ar and gcc-ranlib, make,
-# curl, tar, gzip and sha256sum)
+# pkg-config, curl, tar, gzip and sha256sum)
 # Installs <install-dir>/bin/cjpegli with the licence texts at <install-dir>/share/doc/cjpegli/ (copyright is jpegli's, the others are beside
 # it) and a SOURCE note, and links the program into /usr/local/bin as cjpegli-pinned when it is run as root and the directory is not /usr/local.
 set -euo pipefail
@@ -60,7 +60,8 @@ case "$(uname -m)" in
     exit 1
     ;;
 esac
-for tool in gcc g++ gcc-ar gcc-ranlib make curl tar gzip sha256sum; do
+# pkg-config: the x86_64 configure of jpegli calls pkg_check_modules (its tcmalloc probe), which exists only when find_package(PkgConfig) runs.
+for tool in gcc g++ gcc-ar gcc-ranlib make pkg-config curl tar gzip sha256sum; do
   command -v "$tool" > /dev/null || { echo "install-cjpegli.sh: $tool is needed" >&2; exit 1; }
 done
 
@@ -126,11 +127,14 @@ build() {
   if [ -z "${TARGET:-}" ]; then "$cmake" --install "$work/build-$name" >> "$work/$name.log" 2>&1; fi
 }
 
+# The link runs without MAKEFLAGS: the link-time optimiser of GCC 13 (Ubuntu 24.04) takes the job server named there and stops with "internal
+# compiler error: in return_token" whenever make runs with two or more jobs. The program is byte-identical to the one of a single-job build.
 TARGET=cjpegli build jpegli -DJPEGLI_VERSION="0.12.0-${JPEGLI_COMMIT:0:10}" -DJPEGLI_ENABLE_SKCMS=ON -DJPEGLI_ENABLE_SJPEG=OFF -DJPEGLI_ENABLE_OPENEXR=OFF \
   -DJPEGLI_ENABLE_FUZZERS=OFF -DJPEGLI_ENABLE_DEVTOOLS=OFF -DJPEGLI_ENABLE_BENCHMARK=OFF -DJPEGLI_ENABLE_JNI=OFF -DJPEGLI_ENABLE_DOXYGEN=OFF \
   -DJPEGLI_ENABLE_MANPAGES=OFF -DJPEGLI_ENABLE_JPEGLI_LIBJPEG=OFF -DJPEGLI_ENABLE_TCMALLOC=OFF -DJPEGLI_BUNDLE_LIBPNG=OFF -DBUILD_TESTING=OFF \
-  -DCMAKE_DISABLE_FIND_PACKAGE_PNG=ON -DCMAKE_DISABLE_FIND_PACKAGE_GIF=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
-  -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc $lto"
+  -DCMAKE_DISABLE_FIND_PACKAGE_PNG=ON -DCMAKE_DISABLE_FIND_PACKAGE_GIF=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
+  -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc $lto" \
+  -DCMAKE_CXX_LINK_EXECUTABLE="env -u MAKEFLAGS -u MFLAGS <CMAKE_CXX_COMPILER> <FLAGS> <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>"
 program="$work/build-jpegli/tools/cjpegli"
 test -x "$program"
 digest="$(sha256sum "$program" | cut -d' ' -f1)"
