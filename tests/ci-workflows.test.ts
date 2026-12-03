@@ -235,6 +235,9 @@ describe('the pull request workflow', () => {
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria=e1,e2');
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.ruleKey=typescript:S2187');
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.resourceKey=tests/**/*.test.ts');
+
+    const vitestConfig = read(path.join(ROOT, 'vitest.config.ts'));
+    expect(vitestConfig).toContain("'src/**/vendor/**'");
   });
 
   it('makes verify wait for every other job', () => {

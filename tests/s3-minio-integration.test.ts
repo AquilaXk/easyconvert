@@ -63,7 +63,7 @@ async function createBucket(server: RealS3Server): Promise<number | undefined> {
 describe.skipIf(!CONFIGURED_SERVER && !LOCAL_MINIO_AVAILABLE && !STRICT)('S3StorageAdapter against a real S3-compatible server', () => {
   if (!CONFIGURED_SERVER && !LOCAL_MINIO_AVAILABLE) {
     it('requires STORAGE_TEST_S3_ENDPOINT, STORAGE_TEST_S3_ACCESS_KEY_ID and STORAGE_TEST_S3_SECRET_ACCESS_KEY', () => {
-      expect.fail(missingRealS3ServerMessage());
+      expect(Boolean(CONFIGURED_SERVER || LOCAL_MINIO_AVAILABLE), missingRealS3ServerMessage()).toBe(true);
     });
     return;
   }

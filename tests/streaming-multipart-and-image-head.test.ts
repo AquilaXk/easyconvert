@@ -753,31 +753,42 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     singleChunkOversizedHeader.end(Buffer.from(`--abc\r\n${oversizedHeader}`));
     expect((await singleChunkErr).message).toMatch(/header block exceeds maximum size/i);
 
-    // Empty and quoted-empty boundaries (including heavily whitespace-padded headers) are refused linearly,
-    // while a quoted non-boundary parameter containing `; boundary=` does not trigger a false positive.
+    // Empty, whitespace-only, unclosed, and duplicate-after-unquoted-quote boundaries are refused linearly,
+    // while quoted non-boundary parameters containing `; boundary=` or escaped quotes do not trigger false positives.
     for (const badContentType of [
       'multipart/form-data; boundary=',
       'multipart/form-data; boundary=""',
+      'multipart/form-data; boundary="   "',
+      'multipart/form-data; boundary=real-b; boundary=',
+      'multipart/form-data; boundary=real-b; foo=bar"baz; boundary=',
+      'multipart/form-data; boundary=real-b; boundary="   "',
+      'multipart/form-data; boundary=real-b; boundary="unclosed',
+      'multipart/form-data; note="x\\\\"; boundary=',
       `multipart/form-data; boundary=${' '.repeat(20_000)}; charset=utf-8`,
     ]) {
       const badReq = new NextRequest(`${BASE_URL}/api/convert`, {
         method: 'POST',
         headers: { 'Content-Type': badContentType },
-        body: '--x--\r\n',
+        body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
       });
       const parsed = await readMultipartForm(badReq);
-      expect(parsed.malformed).toBeInstanceOf(Error);
-      expect(parsed.malformed?.message).toMatch(/boundary/i);
+      expect(parsed.malformed, badContentType).toBeInstanceOf(Error);
+      expect(parsed.malformed?.message, badContentType).toMatch(/boundary/i);
     }
 
-    const quotedParamReq = new NextRequest(`${BASE_URL}/api/convert`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'multipart/form-data; note="; boundary= ;"; boundary="real-b"' },
-      body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
-    });
-    const parsedQuoted = await readMultipartForm(quotedParamReq);
-    expect(parsedQuoted.malformed).toBeUndefined();
-    expect(parsedQuoted.form?.get('targetFormat')).toBe('pdf');
-    await releaseMultipartForm(quotedParamReq);
+    for (const validContentType of [
+      'multipart/form-data; note="; boundary= ;"; boundary="real-b"',
+      'multipart/form-data; note="x\\"; boundary="; boundary="real-b"',
+    ]) {
+      const quotedParamReq = new NextRequest(`${BASE_URL}/api/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': validContentType },
+        body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
+      });
+      const parsedQuoted = await readMultipartForm(quotedParamReq);
+      expect(parsedQuoted.malformed, validContentType).toBeUndefined();
+      expect(parsedQuoted.form?.get('targetFormat')).toBe('pdf');
+      await releaseMultipartForm(quotedParamReq);
+    }
   });
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { MultipartStreamParser, type MultipartFileStream } from './multipart-parser';
+import { MultipartStreamParser, forEachHeaderParam, type MultipartFileStream } from './multipart-parser';
 import { SINGLE_REQUEST_BODY_MAX_BYTES } from '../plan-limits';
 import { PayloadLimitError, RequestAbortedError } from '../types';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from './request-body-limit';
@@ -303,42 +303,18 @@ async function buildOrderedFormData(state: MultipartParseState): Promise<FormDat
 }
 
 function hasInvalidEmptyBoundary(contentType: string): boolean {
-  let i = 0;
-  const len = contentType.length;
-  let inQuotes = false;
-  while (i < len) {
-    const ch = contentType.charCodeAt(i++);
-    if (inQuotes) {
-      if (ch === 0x5c && i < len) i++;
-      else if (ch === 0x22) inQuotes = false;
-      continue;
+  const firstSemi = contentType.indexOf(';');
+  if (firstSemi < 0) return false;
+  let invalid = false;
+  forEachHeaderParam(contentType, firstSemi + 1, (key, value, closed) => {
+    if (key !== 'boundary') return false;
+    if (!closed || value.trim() === '') {
+      invalid = true;
+      return true;
     }
-    if (ch === 0x22) {
-      inQuotes = true;
-      continue;
-    }
-    if (ch !== 0x3b) continue;
-    const paramStart = i;
-    while (i < len) {
-      const c = contentType.charCodeAt(i);
-      if (inQuotes) {
-        if (c === 0x5c && i + 1 < len) i++;
-        else if (c === 0x22) inQuotes = false;
-      } else if (c === 0x22) {
-        inQuotes = true;
-      } else if (c === 0x3b) {
-        break;
-      }
-      i++;
-    }
-    const segment = contentType.slice(paramStart, i);
-    const eq = segment.indexOf('=');
-    if (eq === -1) continue;
-    if (segment.slice(0, eq).trim().toLowerCase() !== 'boundary') continue;
-    const value = segment.slice(eq + 1).trim();
-    if (value === '' || value === '""') return true;
-  }
-  return false;
+    return false;
+  });
+  return invalid;
 }
 
 function createBusboyParser(contentType: string): MultipartStreamParser {

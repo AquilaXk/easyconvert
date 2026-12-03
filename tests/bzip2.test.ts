@@ -84,32 +84,65 @@ describe('Bzip2 Pure TypeScript Implementation', () => {
     const direct = compressBzip2(input);
     expect(joined.equals(direct)).toBe(true);
 
-    // Join 10 small blocks with varied bit lengths to cover every accumulator shift 0..7.
-    const variedBlocks = Array.from({ length: 10 }, (_, blockIdx) => {
-      const slice = Buffer.from(`block-${blockIdx}-${'xyz'.repeat(blockIdx + 3)}`);
-      return encodeBzip2Block(slice, { start: 0, end: slice.length });
-    });
+    // Join blocks with varied bit lengths to cover all 8 accumulator shifts 0..7.
+    const variedSlices: Buffer[] = [];
+    const variedBlocks: ReturnType<typeof encodeBzip2Block>[] = [];
     const shifts = new Set<number>();
     let accBits = 32; // 'BZh9'
-    for (const b of variedBlocks) {
+    for (let blockIdx = 0; blockIdx < 40 && shifts.size < 8; blockIdx++) {
+      const slice = Buffer.from(`block-${blockIdx}-${'xyz'.repeat(blockIdx + 3)}`);
+      const encodedBlock = encodeBzip2Block(slice, { start: 0, end: slice.length });
       shifts.add(accBits & 7);
-      accBits += b.stream.bitLength;
+      accBits += encodedBlock.stream.bitLength;
+      variedSlices.push(slice);
+      variedBlocks.push(encodedBlock);
     }
-    expect(shifts.size).toBeGreaterThanOrEqual(4);
+    expect(shifts.size).toBe(8);
     const joinedVaried = joinBzip2Blocks(variedBlocks);
-    const roundtripped = cp.execFileSync('bzip2', ['-dc'], { input: joinedVaried, maxBuffer: 1024 * 1024 });
-    const expectedConcat = Buffer.concat(
-      Array.from({ length: 10 }, (_, blockIdx) => Buffer.from(`block-${blockIdx}-${'xyz'.repeat(blockIdx + 3)}`))
-    );
-    expect(roundtripped.equals(expectedConcat)).toBe(true);
+    const roundtripped = cp.execFileSync('bzip2', ['-dc'], { input: joinedVaried, maxBuffer: 2 * 1024 * 1024 });
+    expect(roundtripped.equals(Buffer.concat(variedSlices))).toBe(true);
+
+    // Exercise BitWriter.writeBitStream flush paths when accBits reaches 8..31 before a whole-byte copy.
+    const subByteStreams = [
+      { bytes: new Uint8Array([0b1010_0000]), bitLength: 4 },
+      { bytes: new Uint8Array([0b1101_0000]), bitLength: 5 },
+      { bytes: new Uint8Array([0b0110_1100]), bitLength: 6 },
+      { bytes: new Uint8Array([0b1001_0110]), bitLength: 7 },
+    ];
+    const mainPayload = { bytes: new Uint8Array([0x5a, 0xa5, 0x3c, 0xc3, 0xf0]), bitLength: 35 };
+    const stitched = joinBzip2Blocks([...subByteStreams, mainPayload].map((stream) => ({ stream, crc: 0 })));
+    const expectedBits: number[] = [];
+    const pushBits = (val: number, width: number) => {
+      for (let i = width - 1; i >= 0; i--) expectedBits.push((val >>> i) & 1);
+    };
+    for (const b of [0x42, 0x5a, 0x68, 0x39]) pushBits(b, 8);
+    for (const s of [...subByteStreams, mainPayload]) {
+      for (let i = 0; i < s.bitLength; i++) expectedBits.push((s.bytes[i >>> 3] >>> (7 - (i & 7))) & 1);
+    }
+    for (const b of [0x17, 0x72, 0x45, 0x38, 0x50, 0x90]) pushBits(b, 8);
+    pushBits(0, 32);
+    while (expectedBits.length & 7) expectedBits.push(0);
+    const expectedJoined = Buffer.alloc(expectedBits.length >>> 3);
+    for (let i = 0; i < expectedJoined.length; i++) {
+      let byte = 0;
+      for (let j = 0; j < 8; j++) byte = (byte << 1) | expectedBits[i * 8 + j];
+      expectedJoined[i] = byte;
+    }
+    expect(stitched.equals(expectedJoined)).toBe(true);
   });
 
-  it('compresses a multi-slice all-zeros buffer asynchronously identically to compressBzip2', async () => {
+  it('compresses multi-slice all-zeros and slice-straddling runs asynchronously identically to compressBzip2', async () => {
     const zeros = Buffer.alloc(2 * 1024 * 1024);
     const asyncOut = await compressBzip2Async(zeros);
     const syncOut = compressBzip2(zeros);
     expect(asyncOut.equals(syncOut)).toBe(true);
     const restored = cp.execFileSync('bzip2', ['-dc'], { input: asyncOut, maxBuffer: 4 * 1024 * 1024 });
     expect(restored.equals(zeros)).toBe(true);
+
+    // Place a 260-byte repeating run straddling the 1 MiB PLAN_SLICE_BYTES boundary.
+    const straddle = Buffer.alloc(1024 * 1024 + 4096);
+    for (let i = 0; i < straddle.length; i++) straddle[i] = (i * 13 + 7) & 0xff;
+    straddle.fill(0x55, 1024 * 1024 - 2, 1024 * 1024 - 2 + 260);
+    expect((await compressBzip2Async(straddle)).equals(compressBzip2(straddle))).toBe(true);
   });
 });

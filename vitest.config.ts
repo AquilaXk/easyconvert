@@ -30,7 +30,7 @@ export default defineConfig({
       provider: 'v8',
       enabled: false,
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/**/*.d.ts'],
+      exclude: ['src/**/*.d.ts', 'src/**/vendor/**'],
       reporter: ['json', 'lcovonly', 'text-summary'],
       reportsDirectory: './coverage',
     },
