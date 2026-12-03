@@ -1,10 +1,14 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchImage, overrideImageFetchEnvironment, type ImageFetchEnvironment } from '../src/lib/conversions/html-image-fetch-core';
 import { IMAGE_FETCH_LIMITS, ImageFetchRefusal, type ImageFetchLimits } from '../src/lib/conversions/html-image-types';
+import { GATE_REFUSAL_HEADER } from '../src/lib/security/capture-gate';
 import { noisyJpeg, solidPng, startImageServer, type ImageServer } from './helpers/image-server';
 
 /**
@@ -530,5 +534,82 @@ describe('time limits', () => {
       totalMs: 30_000,
       maxRedirects: 3,
     });
+  });
+});
+
+describe('AF_UNIX proxySocket transport', () => {
+  it('routes HTTP fetches through the proxy socket without invoking in-process DNS resolution and maps every gate refusal header', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-proxy-core-'));
+    const sock = path.join(dir, 'g.sock');
+    let nextGateReason: string | null = null;
+    const proxy = http.createServer((req, res) => {
+      if (nextGateReason !== null) {
+        res.writeHead(403, { [GATE_REFUSAL_HEADER]: nextGateReason });
+        res.end();
+        return;
+      }
+      if (req.url === 'http://images.test/redirect.png') {
+        res.writeHead(302, { location: 'http://internal.test/secret.png' });
+        res.end();
+        return;
+      }
+      if (req.url === 'http://internal.test/secret.png') {
+        res.writeHead(403, { [GATE_REFUSAL_HEADER]: 'blocked' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(png.length) });
+      res.end(png);
+    });
+    proxy.on('connect', (_req, socket) => {
+      const reason = nextGateReason ?? 'blocked';
+      socket.end(`HTTP/1.1 403 Forbidden\r\n${GATE_REFUSAL_HEADER}: ${reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    });
+    await new Promise<void>((resolve) => proxy.listen(sock, resolve));
+    try {
+      const baseOptions = {
+        maxBytes: IMAGE_FETCH_LIMITS.maxImageBytes,
+        tooLargeReason: 'too big',
+        timeoutMs: 3_000,
+        connectTimeoutMs: 1_000,
+        maxRedirects: 3,
+        proxySocket: sock,
+      };
+      const ok = await fetchImage('http://images.test/ok.png', baseOptions);
+      expect(ok.bytes.equals(png)).toBe(true);
+      expect(resolveCalls).toEqual([]);
+
+      const redirectErr = await refusal(fetchImage('http://images.test/redirect.png', baseOptions));
+      expect(redirectErr.message).toContain('not a public address');
+
+      const cases: Array<[string, string, string | undefined]> = [
+        ['blocked', 'not a public address', undefined],
+        ['peer', 'not a public address', undefined],
+        ['port', 'only 80 and 443', undefined],
+        ['unresolved', 'host could not be resolved', 'images.test:80'],
+        ['connect-timeout', 'did not accept the connection in time', 'images.test:80'],
+        ['unreachable', 'server could not be reached', 'images.test:80'],
+      ];
+      for (const [reason, expectedMsg, expectedHost] of cases) {
+        nextGateReason = reason;
+        const err = await refusal(fetchImage('http://images.test/x.png', baseOptions));
+        expect(err.message).toContain(expectedMsg);
+        expect(err.unreachableHost).toBe(expectedHost);
+      }
+
+      // CONNECT refusals on https:// map the same x-capture-gate header cleanly.
+      nextGateReason = 'connect-timeout';
+      const tlsTimeout = await refusal(fetchImage('https://images.test/x.png', baseOptions));
+      expect(tlsTimeout.message).toContain('did not accept the connection in time');
+      expect(tlsTimeout.unreachableHost).toBe('images.test:443');
+
+      nextGateReason = 'blocked';
+      const tlsBlocked = await refusal(fetchImage('https://images.test/x.png', baseOptions));
+      expect(tlsBlocked.message).toContain('not a public address');
+      expect(tlsBlocked.unreachableHost).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

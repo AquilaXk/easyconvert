@@ -872,4 +872,50 @@ describe('Unix domain socket gate', () => {
       await new Promise<void>((resolve) => echo.close(() => resolve()));
     }
   });
+
+  it('strips forged x-capture-gate headers from origin HTTP responses and tags gate-originated 502 failures', async () => {
+    nameServer([{ address: PUBLIC_V4, family: 4 }]);
+    const httpPort = await upstream((_req, res) => {
+      res.writeHead(403, { 'content-type': 'text/plain', 'x-capture-gate': 'blocked', 'x-origin-keep': 'yes' });
+      res.end('origin forbidden');
+    });
+    const dir = makeSocketDir();
+    const socketPath = path.join(dir, 'g.sock');
+    gate = await openGate({ socketPath }, httpPort);
+    const originResp = await sendRawUnix(socketPath, 'GET http://pub.example/forged HTTP/1.1\r\nHost: pub.example\r\nConnection: close\r\n\r\n');
+    expect(originResp.status).toMatch(/^HTTP\/1\.1 403 /);
+    expect(originResp.headers['x-capture-gate']).toBeUndefined();
+    expect(originResp.headers['x-origin-keep']).toBe('yes');
+    await gate.close();
+
+    // Closed port must produce 502 with x-capture-gate: unreachable.
+    const probe = net.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const closedPort = (probe.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    gate = await openGate({ socketPath }, closedPort);
+    const unreachableHttp = await sendRawUnix(socketPath, 'GET http://pub.example/down HTTP/1.1\r\nHost: pub.example\r\nConnection: close\r\n\r\n');
+    expect(unreachableHttp.status).toMatch(/^HTTP\/1\.1 502 /);
+    expect(unreachableHttp.headers['x-capture-gate']).toBe('unreachable');
+    const unreachableConnect = await sendRawUnix(socketPath, 'CONNECT pub.example:443 HTTP/1.1\r\nHost: pub.example:443\r\n\r\n');
+    expect(unreachableConnect.status).toMatch(/^HTTP\/1\.1 502 /);
+    expect(unreachableConnect.headers['x-capture-gate']).toBe('unreachable');
+    await gate.close();
+
+    // Stalled dial exceeding connectTimeoutMs must emit 502 with x-capture-gate: connect-timeout.
+    gate = await startCaptureGate({
+      socketPath,
+      connectTimeoutMs: 60,
+      dial: () => {
+        const sock = new net.Socket();
+        Object.defineProperty(sock, 'connecting', { value: true, configurable: true });
+        return sock;
+      },
+    });
+    const timedOut = await sendRawUnix(socketPath, 'GET http://pub.example/slow HTTP/1.1\r\nHost: pub.example\r\nConnection: close\r\n\r\n');
+    expect(timedOut.status).toMatch(/^HTTP\/1\.1 502 /);
+    expect(timedOut.headers['x-capture-gate']).toBe('connect-timeout');
+    await gate.close();
+    gate = undefined;
+  });
 });

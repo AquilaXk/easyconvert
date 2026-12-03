@@ -28,7 +28,9 @@ const HTTPS_PORT = 443;
 const FORBIDDEN = 403;
 const BAD_REQUEST = 400;
 const BAD_GATEWAY = 502;
-const REFUSAL_HEADER = 'x-capture-gate';
+export const GATE_REFUSAL_HEADER = 'x-capture-gate';
+const REFUSAL_HEADER = GATE_REFUSAL_HEADER;
+const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
 const MAX_RECORDED_REFUSALS = 100;
 const DEFAULT_MAX_CONNECTIONS = 64;
 const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
@@ -77,6 +79,8 @@ export interface CaptureGateOptions {
   connectTimeoutMs?: number;
   /** Filesystem AF_UNIX socket path to listen on instead of an ephemeral TCP loopback port. */
   socketPath?: string;
+  /** Unref the listening server so an idle session gate does not keep the Node event loop alive. */
+  unref?: boolean;
 }
 
 export interface CaptureGate {
@@ -97,6 +101,22 @@ class GateError extends Error {
   constructor(readonly reason: GateRefusalReason) {
     super(reason);
   }
+}
+
+class GateConnectTimeoutError extends Error {}
+
+function isUnreachableSocketError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { code, errors } = error as { code?: unknown; errors?: unknown };
+  if (typeof code === 'string' && UNREACHABLE_SOCKET_CODES.has(code)) return true;
+  return Array.isArray(errors) && errors.some((inner) => isUnreachableSocketError(inner));
+}
+
+function dialFailureHeaderReason(error: unknown): string {
+  if (error instanceof GateError) return error.reason;
+  if (error instanceof GateConnectTimeoutError) return 'connect-timeout';
+  if (isUnreachableSocketError(error)) return 'unreachable';
+  return 'upstream';
 }
 
 const defaultPermitPort = (port: number): boolean => port === HTTP_PORT || port === HTTPS_PORT;
@@ -156,7 +176,7 @@ function buildForwardHeaders(incoming: http.IncomingHttpHeaders, hostHeader: str
 function buildAnswerHeaders(incoming: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
   const headers: http.OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
-    if (!HOP_BY_HOP.has(name)) headers[name] = value;
+    if (!HOP_BY_HOP.has(name) && name !== REFUSAL_HEADER) headers[name] = value;
   }
   return headers;
 }
@@ -251,7 +271,7 @@ function superviseAttempt(env: DialAttemptEnv, socket: net.Socket, attemptTimeou
   };
 
   state.activeTimer = setTimeout(() => {
-    failAttempt(new Error('Connect timeout'), false);
+    failAttempt(new GateConnectTimeoutError('Connect timeout'), false);
   }, attemptTimeoutMs);
 
   socket.once('connect', onConnect);
@@ -298,7 +318,7 @@ function dialWithFallback(
     }
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) {
-      callbacks.onFailed(lastError ?? new Error('Connect timeout'));
+      callbacks.onFailed(lastError ?? new GateConnectTimeoutError('Connect timeout'));
       return;
     }
     const attemptTimeoutMs = Math.max(1, Math.floor(remainingMs / (targets.length - index)));
@@ -337,9 +357,10 @@ interface GateRuntime {
 }
 
 /** Ends a tunnel the upstream failed before it answered; a client that already got bytes is only destroyed by the caller. */
-function endWithBadGateway(clientSocket: net.Socket): void {
+function endWithBadGateway(clientSocket: net.Socket, reason?: string): void {
   if (!clientSocket.destroyed && clientSocket.writable && !clientSocket.bytesWritten) {
-    clientSocket.end(`HTTP/1.1 ${BAD_GATEWAY} Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    const header = reason ? `${REFUSAL_HEADER}: ${reason}\r\n` : '';
+    clientSocket.end(`HTTP/1.1 ${BAD_GATEWAY} Bad Gateway\r\n${header}Connection: close\r\nContent-Length: 0\r\n\r\n`);
   }
 }
 
@@ -361,7 +382,7 @@ function openTunnel(rt: GateRuntime, host: string, port: number, targets: GateTa
       upstreamSocket = upstream;
       upstream.on('error', (error) => {
         if (error instanceof GateError) rt.refuse(host, port, error.reason);
-        endWithBadGateway(clientSocket);
+        endWithBadGateway(clientSocket, dialFailureHeaderReason(error));
         clientSocket.destroy();
       });
       upstream.once('close', () => clientSocket.destroy());
@@ -370,9 +391,9 @@ function openTunnel(rt: GateRuntime, host: string, port: number, targets: GateTa
       upstream.pipe(clientSocket);
       clientSocket.pipe(upstream);
     },
-    onFailed: () => {
+    onFailed: (error) => {
       clientSocket.removeListener('close', onClientClose);
-      endWithBadGateway(clientSocket);
+      endWithBadGateway(clientSocket, dialFailureHeaderReason(error));
       clientSocket.destroy();
     },
   });
@@ -450,7 +471,7 @@ function relayRequest(rt: GateRuntime, request: http.IncomingMessage, response: 
           cleanupAbortListeners();
           if (error instanceof GateError) rt.refuse(url.hostname, port, error.reason);
           if (!response.headersSent) {
-            response.writeHead(BAD_GATEWAY, { 'content-length': '0', connection: 'close' });
+            response.writeHead(BAD_GATEWAY, { [REFUSAL_HEADER]: dialFailureHeaderReason(error), 'content-length': '0', connection: 'close' });
             if (!response.destroyed) response.end();
           } else if (!response.destroyed) {
             response.destroy();
@@ -458,10 +479,10 @@ function relayRequest(rt: GateRuntime, request: http.IncomingMessage, response: 
         });
         request.pipe(upstream);
       },
-      onFailed: () => {
+      onFailed: (error) => {
         cleanupAbortListeners();
         if (!aborted && !rt.isClosed() && !response.destroyed && !response.headersSent) {
-          response.writeHead(BAD_GATEWAY, { 'content-length': '0', connection: 'close' });
+          response.writeHead(BAD_GATEWAY, { [REFUSAL_HEADER]: dialFailureHeaderReason(error), 'content-length': '0', connection: 'close' });
           response.end();
         } else if (!response.destroyed) {
           response.destroy();
@@ -580,6 +601,7 @@ export async function startCaptureGate(options: CaptureGateOptions = {}): Promis
   });
 
   const bound = await listenGateServer(server, options.socketPath);
+  if (options.unref) server.unref();
 
   return {
     port: bound.port,

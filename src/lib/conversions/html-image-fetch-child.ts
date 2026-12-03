@@ -1,35 +1,45 @@
+import path from 'node:path';
 import { fetchImage, overrideImageFetchEnvironment } from './html-image-fetch-core';
-import { FRAME_PREFIX_BYTES, ImageFetchRefusal, jsonFrame, MAX_FRAME_BYTES, type ImageFetchRequest, type ImageFetchTestRules } from './html-image-types';
-import { isPublicAddress } from './public-address';
+import {
+  FRAME_PREFIX_BYTES,
+  IMAGE_GATE_SOCKET_ENV,
+  ImageFetchRefusal,
+  jsonFrame,
+  MAX_FRAME_BYTES,
+  type ImageFetchRequest,
+  type ImageFetchTestRules,
+} from './html-image-types';
 
 /**
- * The fetcher child process: one per job, serving the images of the job one after another. It reads length-prefixed JSON
- * requests on stdin, fetches each image with the guards of html-image-fetch-core.ts, and writes a length-prefixed JSON
- * reply on stdout, followed by the image bytes on success; it ends when the worker closes stdin. It is started by
- * html-image-fetch.ts with a stripped environment and its own resource limits, so the worker process holds no code
- * path that connects to a host named by a document.
+ * The fetcher child process: one per job, serving the images of the job one after another. It runs inside a network-isolated
+ * sandbox (`networkIsolated: true`) with Landlock file confinement and its own resource limits. It reads length-prefixed JSON
+ * requests on stdin, routes every HTTP/HTTPS hop exclusively over the host-side AF_UNIX SSRF gate named by
+ * `EASYCONVERT_IMAGE_GATE_SOCKET`, validates the response bytes with html-image-fetch-core.ts, and writes a length-prefixed
+ * JSON reply on stdout followed by the image bytes on success. It exits when the worker closes stdin or when no valid gate
+ * socket path is provided.
  */
 
 const DEFAULT_PORTS: ReadonlySet<number> = new Set([80, 443]);
 const FALLBACK_REASON = 'the image could not be loaded';
 
+function resolveProxySocket(): string {
+  const socketPath = process.env[IMAGE_GATE_SOCKET_ENV];
+  if (typeof socketPath !== 'string' || socketPath.length === 0 || socketPath.includes('\0') || !path.isAbsolute(socketPath)) {
+    process.stderr.write(`html-image-fetch-child: ${IMAGE_GATE_SOCKET_ENV} must name an absolute AF_UNIX socket path\n`);
+    process.exit(1);
+  }
+  return socketPath;
+}
+
+const PROXY_SOCKET = resolveProxySocket();
+
 let restoreTestRules: (() => void) | undefined;
 
 function applyTestRules(rules: ImageFetchTestRules): void {
   restoreTestRules?.();
-  const hosts = rules.hosts;
-  const permitted = new Set(rules.permitAddresses ?? []);
   restoreTestRules = overrideImageFetchEnvironment({
-    ...(hosts
-      ? {
-          resolve: (hostname) => {
-            const answer = hosts[hostname];
-            return answer ? Promise.resolve(answer) : Promise.reject(new Error(`no such host ${hostname}`));
-          },
-        }
-      : {}),
-    permitAddress: (address) => permitted.has(address) || isPublicAddress(address),
     permitPort: (port) => rules.anyPort === true || DEFAULT_PORTS.has(port),
+    ...(rules.ca ? { ca: rules.ca } : {}),
   });
 }
 
@@ -48,6 +58,7 @@ async function answer(request: ImageFetchRequest): Promise<void> {
       timeoutMs: request.timeoutMs,
       connectTimeoutMs: request.connectTimeoutMs,
       maxRedirects: request.maxRedirects,
+      proxySocket: PROXY_SOCKET,
     });
     await write(Buffer.concat([jsonFrame({ ok: true, mime: image.mime, length: image.bytes.length }), image.bytes]));
   } catch (error) {

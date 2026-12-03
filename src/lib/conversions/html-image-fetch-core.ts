@@ -2,6 +2,7 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import { hostKey, ImageFetchRefusal, SUPPORTED_TYPES_TEXT, sniffImageType, type FetchedImage } from './html-image-types';
 import { isPublicAddress } from './public-address';
 
@@ -25,6 +26,8 @@ export interface ImageFetchEnvironment {
   resolve(hostname: string, signal: AbortSignal): Promise<string[]>;
   permitAddress(address: string): boolean;
   permitPort(port: number): boolean;
+  /** Test-only PEM CA for local HTTPS tunnel verification; unset in production. */
+  ca?: string | Buffer;
 }
 
 const DEFAULT_PORTS: ReadonlySet<number> = new Set([80, 443]);
@@ -74,6 +77,7 @@ const OCTET_STREAM_TYPES: ReadonlySet<string> = new Set(['application/octet-stre
 const ACCEPT_HEADER = 'image/png,image/jpeg,image/gif,image/webp';
 const USER_AGENT = 'EasyConvert-HTML-Image-Loader';
 const NOT_PUBLIC = 'the host is not a public address';
+const GATE_REFUSAL_HEADER = 'x-capture-gate';
 
 function isInternalHostName(hostname: string): boolean {
   const name = hostname.toLowerCase().replace(/\.$/, '');
@@ -274,6 +278,183 @@ async function readImage(response: Response, options: FetchOptions, signal: Abor
   return { bytes, mime };
 }
 
+function singleHeaderValue(value: string | string[] | undefined): string | undefined {
+  if (typeof value === 'string') return value.trim().toLowerCase();
+  if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'string') return value[0].trim().toLowerCase();
+  return undefined;
+}
+
+function refusalFromGateHeader(reason: string | undefined, url: URL): ImageFetchRefusal {
+  switch (reason) {
+    case 'blocked':
+    case 'peer':
+      return new ImageFetchRefusal(NOT_PUBLIC);
+    case 'port':
+      return new ImageFetchRefusal('the port is not allowed (only 80 and 443 are loaded)');
+    case 'unresolved':
+      return new ImageFetchRefusal('the host could not be resolved', hostKey(url));
+    case 'connect-timeout':
+      return new ImageFetchRefusal('the server did not accept the connection in time', hostKey(url));
+    case 'unreachable':
+      return new ImageFetchRefusal('the server could not be reached', hostKey(url));
+    case 'malformed':
+    case 'method':
+    case 'scheme':
+      return new ImageFetchRefusal('only absolute http or https URLs are loaded');
+    case 'limit':
+      return new ImageFetchRefusal('the image could not be loaded');
+    default:
+      return new ImageFetchRefusal('the server could not be reached');
+  }
+}
+
+function requestHeadersFor(url: URL): http.OutgoingHttpHeaders {
+  return {
+    host: url.host,
+    accept: ACCEPT_HEADER,
+    'accept-encoding': 'identity',
+    'user-agent': USER_AGENT,
+    connection: 'close',
+  };
+}
+
+function requestHttpViaProxySocket(url: URL, proxySocket: string, signal: AbortSignal): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(timedOut());
+      return;
+    }
+    const req = http.request(
+      {
+        socketPath: proxySocket,
+        method: 'GET',
+        path: url.href,
+        headers: requestHeadersFor(url),
+        agent: false,
+        signal,
+      },
+      (response) => {
+        const gateReason = singleHeaderValue(response.headers[GATE_REFUSAL_HEADER]);
+        if (gateReason !== undefined) {
+          response.destroy();
+          reject(refusalFromGateHeader(gateReason, url));
+          return;
+        }
+        resolve({ status: response.statusCode ?? 0, headers: response.headers, stream: response });
+      }
+    );
+    req.on('error', (error) => {
+      if (error instanceof ImageFetchRefusal) reject(error);
+      else if (signal.aborted) reject(timedOut());
+      else reject(new ImageFetchRefusal('the server could not be reached'));
+    });
+    req.end();
+  });
+}
+
+function requestHttpsViaProxySocket(url: URL, proxySocket: string, signal: AbortSignal): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(timedOut());
+      return;
+    }
+    const authority = `${url.hostname}:${portOf(url)}`;
+    const host = bareHostname(url);
+    let settled = false;
+    let tunnelSocket: net.Socket | undefined;
+    let tlsSocket: tls.TLSSocket | undefined;
+    let innerReq: http.ClientRequest | undefined;
+
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      action();
+    };
+    const onAbort = (): void => {
+      connectReq.destroy();
+      innerReq?.destroy();
+      tlsSocket?.destroy();
+      tunnelSocket?.destroy();
+      finish(() => reject(timedOut()));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    const connectReq = http.request({
+      socketPath: proxySocket,
+      method: 'CONNECT',
+      path: authority,
+      headers: { host: authority, connection: 'close' },
+      agent: false,
+      signal,
+    });
+    connectReq.once('connect', (res, socket, head) => {
+      if (settled || signal.aborted) {
+        socket.destroy();
+        finish(() => reject(timedOut()));
+        return;
+      }
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        finish(() => reject(refusalFromGateHeader(singleHeaderValue(res.headers[GATE_REFUSAL_HEADER]), url)));
+        return;
+      }
+      tunnelSocket = socket;
+      if (head.length > 0) socket.unshift(head);
+      tlsSocket = tls.connect({
+        socket,
+        rejectUnauthorized: true,
+        ...(net.isIP(host) === 0
+          ? { servername: host }
+          : { checkServerIdentity: (_hostname, cert) => tls.checkServerIdentity(host, cert) }),
+        ...(environment.ca ? { ca: environment.ca } : {}),
+      });
+      tlsSocket.on('error', () => {
+        tlsSocket?.destroy();
+        tunnelSocket?.destroy();
+        finish(() => reject(signal.aborted ? timedOut() : new ImageFetchRefusal('the server could not be reached')));
+      });
+      innerReq = http.request(
+        {
+          method: 'GET',
+          path: `${url.pathname}${url.search}`,
+          headers: requestHeadersFor(url),
+          // Omit `agent` so Node calls `createConnection` directly instead of constructing a default Agent.
+          createConnection: () => tlsSocket!,
+          signal,
+        },
+        (response) => {
+          finish(() => resolve({ status: response.statusCode ?? 0, headers: response.headers, stream: response }));
+        }
+      );
+      innerReq.on('error', (error) => {
+        tlsSocket?.destroy();
+        tunnelSocket?.destroy();
+        if (error instanceof ImageFetchRefusal) finish(() => reject(error));
+        else if (signal.aborted) finish(() => reject(timedOut()));
+        else finish(() => reject(new ImageFetchRefusal('the server could not be reached')));
+      });
+      innerReq.end();
+    });
+    connectReq.once('response', (res) => {
+      res.destroy();
+      finish(() => reject(refusalFromGateHeader(singleHeaderValue(res.headers[GATE_REFUSAL_HEADER]), url)));
+    });
+    connectReq.on('error', (error) => {
+      if (error instanceof ImageFetchRefusal) finish(() => reject(error));
+      else if (signal.aborted) finish(() => reject(timedOut()));
+      else finish(() => reject(new ImageFetchRefusal('the server could not be reached')));
+    });
+    connectReq.end();
+  });
+}
+
+function requestViaProxySocket(url: URL, proxySocket: string, signal: AbortSignal): Promise<Response> {
+  return url.protocol === 'https:'
+    ? requestHttpsViaProxySocket(url, proxySocket, signal)
+    : requestHttpViaProxySocket(url, proxySocket, signal);
+}
+
 export interface FetchOptions {
   /** Most bytes the body may have. */
   maxBytes: number;
@@ -284,6 +465,8 @@ export interface FetchOptions {
   /** Longest a connection may take to be accepted, per request. */
   connectTimeoutMs: number;
   maxRedirects: number;
+  /** Host-side AF_UNIX SSRF gate socket path. When set, every HTTP/HTTPS hop routes through the gate with no direct network I/O. */
+  proxySocket?: string;
 }
 
 /** The image at an absolute http or https URL. Rejects with ImageFetchRefusal. */
@@ -291,8 +474,13 @@ export async function fetchImage(reference: string, options: FetchOptions): Prom
   let url = parseHttpUrl(reference);
   const signal = AbortSignal.timeout(options.timeoutMs);
   for (let redirects = 0; ; redirects++) {
-    const addresses = await checkedAddresses(url, signal);
-    const response = await request(url, addresses, signal, options.connectTimeoutMs);
+    let response: Response;
+    if (options.proxySocket !== undefined) {
+      response = await requestViaProxySocket(url, options.proxySocket, signal);
+    } else {
+      const addresses = await checkedAddresses(url, signal);
+      response = await request(url, addresses, signal, options.connectTimeoutMs);
+    }
     if (REDIRECT_STATUSES.has(response.status)) {
       response.stream.destroy();
       if (redirects >= options.maxRedirects) throw new ImageFetchRefusal(`the image redirects more than ${options.maxRedirects} times`);

@@ -81,7 +81,10 @@ export function sniffImageType(bytes: Buffer): FetchedImageType | null {
   return null;
 }
 
-/** Test-only rules that can cross the process boundary: fixed name-server answers and extra permitted addresses. */
+/** Environment variable carrying the host-side AF_UNIX gate socket path into the network-isolated fetcher child. */
+export const IMAGE_GATE_SOCKET_ENV = 'EASYCONVERT_IMAGE_GATE_SOCKET';
+
+/** Test-only rules that can cross the process boundary: fixed name-server answers, extra permitted addresses, and test CA. */
 export interface ImageFetchTestRules {
   /** Host name to the addresses a name server would answer; a host that is not listed does not resolve. */
   hosts?: Record<string, string[]>;
@@ -89,6 +92,8 @@ export interface ImageFetchTestRules {
   permitAddresses?: string[];
   /** Any port instead of 80 and 443. */
   anyPort?: boolean;
+  /** Test-only PEM certificate authority trusted by the child for local HTTPS tunnel tests. */
+  ca?: string;
 }
 
 /** What the session sends the fetcher child on stdin, one frame per image. */

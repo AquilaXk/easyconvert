@@ -1,9 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { startCaptureGate, type CaptureGate, type CaptureGateOptions, type GateTarget } from '../security/capture-gate';
 import {
   confinementRefusal,
   getSanitizedEnvironment,
@@ -14,11 +16,13 @@ import {
   strictSandboxEnabled,
   withoutProcHideNotice,
 } from '../security/process-sandbox';
+import { isBlockedIp } from '../security/ssrf';
 import { EngineUnavailableError } from '../types';
 import { olderThanSource } from '../workers/compiled-worker';
 import {
   FRAME_PREFIX_BYTES,
   IMAGE_FETCH_LIMITS,
+  IMAGE_GATE_SOCKET_ENV,
   hostKey,
   ImageFetchRefusal,
   jsonFrame,
@@ -31,19 +35,20 @@ import {
   type ImageFetchRequest,
   type ImageFetchTestRules,
 } from './html-image-types';
+import { isPublicAddress } from './public-address';
 
 export { IMAGE_FETCH_LIMITS, ImageFetchRefusal, sniffImageType };
 export type { FetchedImage, ImageFetchLimits, ImageFetchTestRules };
 
 /**
- * Fetches the images an HTML document names, for the converter that stages them as local data. The network is never
- * touched by the worker process: the fetches run in a child process (html-image-fetch-child.ts, guards in
- * html-image-fetch-core.ts) that starts with a stripped environment (no credentials or tokens, no proxy), only the
- * three standard streams, and its own resource limits. A session starts one child and sends it the URLs one after
- * another as length-prefixed frames on stdin; it returns the image bytes with a verdict on stdout, so the worker
- * holds no code path that connects to a host named by a document. The child is killed when the job is aborted, when
- * a fetch overruns, and when the session ends; if it dies on its own the session restarts it once. A deployment
- * that must not give the worker egress turns the feature off with HTML_IMAGE_FETCH=off.
+ * Fetches the images an HTML document names, for the converter that stages them as local data. Untrusted image bytes,
+ * redirects, TLS parsing, and signature sniffing run inside a network-isolated, Landlock-confined child process
+ * (`html-image-fetch-child.ts`, `networkIsolated: true`, stripped environment, poisoned proxy variables, own rlimits).
+ * Because the child runs in an isolated network namespace with zero direct access to the container's `backend`/`egress`
+ * networks or host interfaces, every outbound HTTP/HTTPS hop crosses into the host only through a per-session permissioned
+ * `AF_UNIX` SSRF gate (`capture-gate.ts`) restricted to public addresses on ports 80 and 443. The child and its gate are
+ * torn down when the job is aborted, when the session ends, or after idle expiry. A deployment that must not give the
+ * worker egress turns the feature off with HTML_IMAGE_FETCH=off.
  *
  * The session counts, sizes and times the fetches of one job; its caps hold across the routes a job may try.
  */
@@ -74,6 +79,113 @@ const MAX_STDERR_BYTES = 2048;
 /** Exit status pid-init uses when it refuses to start the child (namespace, rlimit, or confinement failure). */
 const PID_INIT_REFUSED_STATUS = 125;
 const PID_INIT_STDERR_PREFIX = 'pid-init: ';
+/** Short temp directory prefix keeping AF_UNIX socket paths well under Linux (107B) and macOS (103B) sun_path ceilings. */
+const GATE_DIR_PREFIX = 'ec-img-';
+const GATE_SOCKET_NAME = 'g.sock';
+const GATE_MAX_CONNECTIONS = 16;
+const GATE_OVERHEAD_BYTES = 4 * 1024 * 1024;
+const GATE_MIN_IDLE_MS = 10_000;
+const GATE_INTERNAL_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan', 'home.arpa'];
+
+const liveGateDirs = new Set<string>();
+let exitCleanupRegistered = false;
+
+function registerGateExitCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  process.once('exit', () => {
+    for (const dir of liveGateDirs) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+    }
+    liveGateDirs.clear();
+  });
+}
+
+function createImageGateSocketDir(): { gateDir: string; socketPath: string } {
+  registerGateExitCleanup();
+  const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), GATE_DIR_PREFIX));
+  try {
+    fs.chmodSync(gateDir, 0o700);
+  } catch {
+    // Non-POSIX TMPDIR may ignore chmod; mkdtempSync already applies 0o700.
+  }
+  liveGateDirs.add(gateDir);
+  return { gateDir, socketPath: path.join(gateDir, GATE_SOCKET_NAME) };
+}
+
+function removeImageGateDir(gateDir: string): void {
+  liveGateDirs.delete(gateDir);
+  try {
+    fs.rmSync(gateDir, { recursive: true, force: true });
+  } catch {}
+}
+
+function isGateInternalHostName(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, '');
+  if (!name.includes('.')) return true;
+  return GATE_INTERNAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
+}
+
+function testGateOptions(rules: ImageFetchTestRules): Partial<CaptureGateOptions> {
+  const permitted = new Set((rules.permitAddresses ?? []).map((address) => address.toLowerCase()));
+  const permitAddress = (address: string): boolean => permitted.has(address.toLowerCase()) || isPublicAddress(address);
+  const options: Partial<CaptureGateOptions> = {};
+  if (rules.anyPort === true) {
+    options.permitPort = () => true;
+  }
+  if (rules.hosts !== undefined || permitted.size > 0) {
+    const hosts = rules.hosts;
+    options.lookup = (hostname, lookupOpts, callback) => {
+      const clean = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+      const blocked = (message: string): NodeJS.ErrnoException => {
+        const err: NodeJS.ErrnoException = new Error(message);
+        err.code = 'ESSRFBLOCKED';
+        return err;
+      };
+      const ipFamily = net.isIP(clean);
+      if (ipFamily !== 0) {
+        if (!permitAddress(clean)) {
+          callback(blocked(`host ${clean} is restricted`), '', 0);
+          return;
+        }
+        if (lookupOpts.all) (callback as (error: null, all: Array<{ address: string; family: number }>) => void)(null, [{ address: clean, family: ipFamily }]);
+        else callback(null, clean, ipFamily);
+        return;
+      }
+      if (isGateInternalHostName(clean)) {
+        callback(blocked(`host ${clean} is restricted`), '', 0);
+        return;
+      }
+      const answer = hosts?.[clean];
+      if (!answer || answer.length === 0) {
+        callback(new Error(`no such host ${clean}`), '', 0);
+        return;
+      }
+      if (!answer.every(permitAddress)) {
+        callback(blocked(`resolved IP for ${clean} is restricted`), '', 0);
+        return;
+      }
+      const records = answer.map((address) => ({ address, family: net.isIP(address) }));
+      if (lookupOpts.all) (callback as (error: null, all: typeof records) => void)(null, records);
+      else callback(null, records[0].address, records[0].family);
+    };
+  }
+  if (permitted.size > 0) {
+    options.dial = (target: GateTarget) => {
+      const socket = net.connect({ host: target.address, port: target.port, family: target.family });
+      socket.once('connect', () => {
+        const peer = (socket.remoteAddress ?? '').toLowerCase();
+        if ((!permitted.has(peer) && isBlockedIp(peer)) || peer !== target.address.toLowerCase()) {
+          socket.destroy(new Error('peer mismatch'));
+        }
+      });
+      return socket;
+    };
+  }
+  return options;
+}
 
 function fetcherSandboxRefusal(code: number | null, stderr: Buffer, strictIsolation: boolean): string | null {
   const confinement = confinementRefusal(code, stderr);
@@ -214,20 +326,20 @@ class FetcherChild {
   private ended = false;
   private endError: Error | null = null;
 
-  constructor(entry: ImageFetchChildEntry) {
+  constructor(entry: ImageFetchChildEntry, gateSocketPath: string) {
     const strictIsolation = strictSandboxEnabled();
     const command = resolveSandboxedCommand(entry.binary, entry.args, {
-      networkIsolated: false,
+      networkIsolated: true,
       strictIsolation,
-      sandboxOptions: { keepNetwork: true },
       workDir: null,
       readDirs: entry.readDirs,
       rlimits: { cpuSeconds: CHILD_CPU_SECONDS, fsizeBytes: CHILD_FILE_SIZE_BYTES, coreBytes: 0 },
     });
-    // Directly, without a shell, in its own process group, with only the standard streams and the sanitized environment.
+    // Directly, without a shell, in its own process group, network-isolated with only the standard streams,
+    // poisoned proxy variables, and the host-side AF_UNIX SSRF gate socket path.
     this.process = spawn(command.binary, command.args, {
       cwd: os.tmpdir(),
-      env: getSanitizedEnvironment(entry.env, false),
+      env: getSanitizedEnvironment({ ...entry.env, [IMAGE_GATE_SOCKET_ENV]: gateSocketPath }, true),
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
       detached: true,
@@ -361,18 +473,20 @@ export interface ImageFetchSessionOptions {
   signal?: AbortSignal;
 }
 
-/** The fetches of one job: they share one child, the count, size and time caps, and the same URL is fetched once. */
+/** The fetches of one job: they share one child, one host-side AF_UNIX gate, the count, size and time caps, and the same URL is fetched once. */
 export class ImageFetchSession {
   private readonly limits: ImageFetchLimits;
   private readonly deadline: number;
   private readonly results = new Map<string, Promise<FetchedImage>>();
   private queue: Promise<unknown> = Promise.resolve();
+  private gate: { gate: CaptureGate; dir: string; socketPath: string } | null = null;
   private child: FetcherChild | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private attempts = 0;
   private totalBytes = 0;
   private crashRestarts = 0;
   private broken = false;
+  private closed = false;
   private started = 0;
   /** `host:port` of the hosts a fetch found unreachable, with the reason; none of them is asked again. */
   private readonly unreachable = new Map<string, string>();
@@ -397,6 +511,11 @@ export class ImageFetchSession {
     return this.child?.alive ? this.child.pid : undefined;
   }
 
+  /** The active host-side AF_UNIX gate socket path, if any. */
+  get gateSocketPath(): string | undefined {
+    return this.gate?.socketPath;
+  }
+
   /** The image at an absolute http or https URL. Rejects with ImageFetchRefusal; an aborted job rejects with its abort reason. */
   fetch(reference: string): Promise<FetchedImage> {
     const known = this.results.get(reference);
@@ -406,8 +525,9 @@ export class ImageFetchSession {
     return started;
   }
 
-  /** Ends the session: the child is stopped. Fetches already finished keep their results. */
+  /** Ends the session: the child and its host-side AF_UNIX gate are stopped. Fetches already finished keep their results. */
   close(): void {
+    this.closed = true;
     this.options.signal?.removeEventListener('abort', this.onAbort);
     this.stopChild();
   }
@@ -424,6 +544,11 @@ export class ImageFetchSession {
     this.idleTimer = null;
     this.child?.close();
     this.child = null;
+    const activeGate = this.gate;
+    this.gate = null;
+    if (activeGate) {
+      void activeGate.gate.close().finally(() => removeImageGateDir(activeGate.dir));
+    }
   }
 
   private throwIfAborted(): void {
@@ -471,15 +596,58 @@ export class ImageFetchSession {
     }
   }
 
-  private ensureChild(): FetcherChild {
-    if (this.child?.alive) return this.child;
-    this.child = new FetcherChild(resolveImageFetchChildEntry());
+  private async ensureGate(): Promise<{ gate: CaptureGate; dir: string; socketPath: string }> {
+    if (this.gate) return this.gate;
+    this.throwIfAborted();
+    let created: { gateDir: string; socketPath: string } | undefined;
+    let started: CaptureGate | undefined;
+    try {
+      created = createImageGateSocketDir();
+      const rules = testRules;
+      started = await startCaptureGate({
+        socketPath: created.socketPath,
+        connectTimeoutMs: this.limits.connectMs,
+        maxConnections: GATE_MAX_CONNECTIONS,
+        maxBytes: this.limits.maxTotalBytes * 2 + GATE_OVERHEAD_BYTES,
+        idleMs: Math.max(this.limits.perFetchMs, GATE_MIN_IDLE_MS),
+        unref: true,
+        ...(rules ? testGateOptions(rules) : {}),
+      });
+    } catch (error) {
+      if (started) await started.close().catch(() => undefined);
+      if (created) removeImageGateDir(created.gateDir);
+      const message = error instanceof Error ? error.message : String(error);
+      throw sandboxUnavailable(`HTML image fetch gate socket could not be created (${message}).`);
+    }
+    if (this.closed || this.options.signal?.aborted) {
+      await started.close().catch(() => undefined);
+      removeImageGateDir(created.gateDir);
+      this.throwIfAborted();
+      throw new ImageFetchRefusal('the image could not be loaded');
+    }
+    this.gate = { gate: started, dir: created.gateDir, socketPath: started.socketPath ?? created.socketPath };
+    return this.gate;
+  }
+
+  private async ensureChild(): Promise<FetcherChild> {
+    if (this.child?.alive && this.gate) return this.child;
+    const activeGate = await this.ensureGate();
+    try {
+      this.child = new FetcherChild(resolveImageFetchChildEntry(), activeGate.socketPath);
+    } catch (error) {
+      this.stopChild();
+      throw error;
+    }
     this.started++;
     return this.child;
   }
 
   private async ask(reference: string, timeoutMs: number): Promise<FetchedImage> {
     const allowed = Math.min(this.limits.maxImageBytes, this.limits.maxTotalBytes - this.totalBytes);
+    const childTestRules: ImageFetchTestRules | undefined =
+      testRules && (testRules.anyPort === true || testRules.ca !== undefined)
+        ? { ...(testRules.anyPort === true ? { anyPort: true } : {}), ...(testRules.ca !== undefined ? { ca: testRules.ca } : {}) }
+        : undefined;
     const request: ImageFetchRequest = {
       url: reference,
       maxBytes: allowed,
@@ -490,12 +658,12 @@ export class ImageFetchSession {
       timeoutMs,
       connectTimeoutMs: this.limits.connectMs,
       maxRedirects: this.limits.maxRedirects,
-      ...(testRules ? { testRules } : {}),
+      ...(childTestRules ? { testRules: childTestRules } : {}),
     };
     for (;;) {
       if (this.broken) throw new ImageFetchRefusal('the image could not be loaded');
       if (this.idleTimer) clearTimeout(this.idleTimer);
-      const child = this.ensureChild();
+      const child = await this.ensureChild();
       try {
         return imageOf(await child.request(request, allowed, timeoutMs + REPLY_ALLOWANCE_MS));
       } catch (error) {
@@ -503,17 +671,25 @@ export class ImageFetchSession {
         if (error instanceof ImageFetchRefusal) throw error;
         this.child = null;
         child.kill();
-        rethrowSandboxUnavailable(error);
+        try {
+          rethrowSandboxUnavailable(error);
+        } catch (sandboxError) {
+          this.stopChild();
+          throw sandboxError;
+        }
         if (error instanceof ChildTimedOut) throw timedOut();
         if (error instanceof ChildCrashed && this.crashRestarts < MAX_CRASH_RESTARTS) {
           this.crashRestarts++;
           continue;
         }
         this.broken = true;
+        this.stopChild();
         throw new ImageFetchRefusal('the image could not be loaded');
       } finally {
-        this.idleTimer = setTimeout(() => this.stopChild(), IDLE_MS);
-        this.idleTimer.unref();
+        if (this.child !== null || this.gate !== null) {
+          this.idleTimer = setTimeout(() => this.stopChild(), IDLE_MS);
+          this.idleTimer.unref();
+        }
       }
     }
   }

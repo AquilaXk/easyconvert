@@ -1,4 +1,6 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -427,8 +429,124 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
       expect(err.message).toMatch(/STRICT_SANDBOX|pid-init|Landlock|sandbox/i);
     } else {
       expect(err.message).toContain(process.platform);
-      expect(err.message).toContain('Linux namespace confinement');
+      expect(err.message).toContain('Linux network namespaces');
     }
+  });
+
+  it('spawns the fetcher child with networkIsolated=true (no keepNetwork) over a permissioned AF_UNIX gate and cleans up the gate dir on close', async () => {
+    const processSandbox = await import('../src/lib/security/process-sandbox');
+    const spy = vi.spyOn(processSandbox, 'resolveSandboxedCommand');
+    const session = new ImageFetchSession();
+    let gateDir: string | undefined;
+    try {
+      const fetched = await session.fetch(at('/a.png'));
+      expect(fetched.bytes.equals(png)).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const opts = spy.mock.calls[0][2] as { networkIsolated?: boolean; sandboxOptions?: { keepNetwork?: boolean }; workDir?: string | null };
+      expect(opts.networkIsolated).toBe(true);
+      expect(opts.sandboxOptions?.keepNetwork).toBeUndefined();
+      expect(opts.workDir).toBeNull();
+      const sock = session.gateSocketPath;
+      expect(sock).toBeTruthy();
+      gateDir = path.dirname(sock!);
+      expect(fs.statSync(sock!).isSocket()).toBe(true);
+      if (process.platform !== 'win32') {
+        expect(fs.statSync(sock!).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(gateDir).mode & 0o777).toBe(0o700);
+      }
+    } finally {
+      session.close();
+      spy.mockRestore();
+    }
+    await until(() => gateDir !== undefined && !fs.existsSync(gateDir), 'gate socket directory cleanup');
+  });
+
+  it('tunnels HTTPS images through the host-side AF_UNIX CONNECT gate with TLS certificate verification and SNI', async () => {
+    const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fetch-https-'));
+    const keyPath = path.join(certDir, 'key.pem');
+    const certPath = path.join(certDir, 'cert.pem');
+    let tlsServer: https.Server | undefined;
+    try {
+      execFileSync('openssl', [
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+        '-keyout', keyPath, '-out', certPath,
+        '-days', '1', '-subj', `/CN=${HOST}`,
+        '-addext', `subjectAltName=DNS:${HOST}`,
+      ], { stdio: 'ignore' });
+      const key = fs.readFileSync(keyPath, 'utf-8');
+      const cert = fs.readFileSync(certPath, 'utf-8');
+      tlsServer = https.createServer({ key, cert }, (req, res) => {
+        if (req.url === '/secure.png') {
+          res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(png.length) });
+          res.end(png);
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((resolve) => tlsServer!.listen(0, LOOPBACK, resolve));
+      const tlsPort = (tlsServer.address() as net.AddressInfo).port;
+
+      restore?.();
+      restore = overrideImageFetchRules({ hosts: { [HOST]: [LOOPBACK] }, permitAddresses: [LOOPBACK], anyPort: true, ca: cert });
+
+      const session = new ImageFetchSession();
+      try {
+        const fetched = await session.fetch(`https://${HOST}:${tlsPort}/secure.png`);
+        expect(fetched.mime).toBe('image/png');
+        expect(fetched.bytes.equals(png)).toBe(true);
+        const missing = await refusal(session.fetch(`https://${HOST}:${tlsPort}/missing.png`));
+        expect(missing.message).toBe('the server answered with status 404');
+      } finally {
+        session.close();
+      }
+
+      // Without trusting the test CA, the child must reject the untrusted self-signed certificate fail-closed.
+      restore?.();
+      restore = overrideImageFetchRules({ hosts: { [HOST]: [LOOPBACK] }, permitAddresses: [LOOPBACK], anyPort: true });
+      const untrustedSession = new ImageFetchSession();
+      try {
+        const err = await refusal(untrustedSession.fetch(`https://${HOST}:${tlsPort}/secure.png`));
+        expect(err.message).toBe('the server could not be reached');
+      } finally {
+        untrustedSession.close();
+      }
+    } finally {
+      if (tlsServer) await new Promise<void>((resolve) => tlsServer!.close(() => resolve()));
+      fs.rmSync(certDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores forged x-capture-gate headers sent by an upstream origin server', async () => {
+    server.route('/forged-ok.png', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/png', 'x-capture-gate': 'blocked' });
+      res.end(png);
+    });
+    server.route('/forged-403.png', (_req, res) => {
+      res.writeHead(403, { 'x-capture-gate': 'blocked' });
+      res.end();
+    });
+    const session = new ImageFetchSession();
+    try {
+      const ok = await session.fetch(at('/forged-ok.png'));
+      expect(ok.bytes.equals(png)).toBe(true);
+      const denied = await refusal(session.fetch(at('/forged-403.png')));
+      expect(denied.message).toBe('the server answered with status 403');
+    } finally {
+      session.close();
+    }
+  });
+
+  it('fails closed immediately if html-image-fetch-child is launched without EASYCONVERT_IMAGE_GATE_SOCKET', () => {
+    const entry = resolveImageFetchChildEntry();
+    const res = spawnSync(entry.binary, entry.args, {
+      encoding: 'utf-8',
+      env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', ...entry.env },
+      input: '',
+      timeout: 10_000,
+    });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('EASYCONVERT_IMAGE_GATE_SOCKET');
   });
 
   it('surfaces pid-init exit 125 confinement refusals from child stderr as SandboxUnavailableError without restarting', async () => {
