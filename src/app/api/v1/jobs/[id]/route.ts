@@ -10,7 +10,9 @@ import { nodeJobCancelRefusal } from '@/lib/queue/graph/node-jobs';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
-import { redactForOutput, redactText } from '@/lib/security/redact';
+import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
+import { redactForOutput } from '@/lib/security/redact';
+import { maskServerText } from '@/lib/security/server-paths';
 import { engineTraceFields } from '@/lib/api/engine-trace';
 import { conversionWarningsFields } from '@/lib/api/conversion-warnings';
 import { droppedStreamsFields } from '@/lib/api/dropped-streams';
@@ -25,9 +27,9 @@ function jobNotFoundResponse(jobId: string, instanceUri: string): NextResponse {
   return createProblemDetailsResponse(404, `Job with ID "${jobId}" not found.`, instanceUri, 'Not Found');
 }
 
-/** Stored text is masked again on the way out: rows written by older versions may still quote a secret. */
+/** Stored text is masked again on the way out: rows written by older versions may still quote a secret or path. */
 function maskedText(text: string | undefined): string | undefined {
-  return text === undefined ? undefined : redactText(text);
+  return text === undefined ? undefined : maskServerText(text);
 }
 
 /** The stored result with its engine fields in the public form: a result written by another version is not trusted. */
@@ -140,7 +142,14 @@ async function readJobAuthorized(jobId: string, userId: string, instanceUri: str
     processedOn: job.processedOn,
     finishedOn: job.finishedOn,
     attemptsMade: job.attemptsMade,
-    failedReason: maskedText(graphState?.failedReason || job.failedReason),
+    failedReason: graphState?.failedReason
+      ? maskedText(graphState.failedReason)
+      : publicJobFailedReason({
+          state: job.state,
+          failedReason: job.failedReason,
+          failedStatus: job.failedStatus,
+          attemptsMade: job.attemptsMade,
+        }),
     failedCode: job.failedCode,
     failedStatus: job.failedStatus,
     ...engineTraceFields(job.returnvalue ?? {}),
@@ -151,7 +160,7 @@ async function readJobAuthorized(jobId: string, userId: string, instanceUri: str
     tasks: redactForOutput(job.data?.tasks),
     graph: redactForOutput(graphState?.graph || job.data?.graph),
     nodes: nodesResponse,
-    logs: job.logs?.map(redactText),
+    logs: job.logs?.map(maskServerText),
   });
 }
 

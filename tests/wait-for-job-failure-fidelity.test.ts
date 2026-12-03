@@ -14,8 +14,11 @@ import {
 } from '../src/lib/queue/wait-for-job';
 import * as workerPresence from '../src/lib/queue/worker-presence';
 import { storageProvider } from '../src/lib/storage';
+import { classifyJobFailure } from '../src/lib/queue/job-failure';
+import { WebToolRefusal } from '../src/lib/tools/web-tools';
 import {
   ArchiveInputUnprocessableError,
+  ConversionFailedError,
   CpuTaskAbortedError,
   DecompressionLimitError,
   EncryptedOfficeDocumentError,
@@ -653,6 +656,69 @@ describe('wait-for-job failure fidelity, targetQueue polling, and abort settleme
       cancelSpy.mockRestore();
       cpuRemoveSpy.mockRestore();
       deleteSpy.mockRestore();
+    }
+  });
+
+  it('treats WebToolRefusal as non-retryable ConversionFailedError and preserves 400/413 status and refusal code across queue-only dispatchSyncWebTool in 1 attempt', async () => {
+    const cases = [
+      {
+        label: '413 input_over_limit',
+        err: () => new WebToolRefusal(413, 'input_over_limit', 'The archive holds 1001 files; at most 1000 are listed.'),
+        expectedStatus: 413,
+        expectedCode: 'input_over_limit',
+      },
+      {
+        label: '400 spoofed_file',
+        err: () => new WebToolRefusal(400, 'spoofed_file', 'The file does not match its extension.'),
+        expectedStatus: 400,
+        expectedCode: 'spoofed_file',
+      },
+    ];
+
+    for (const c of cases) {
+      const sample = c.err();
+      expect(sample, c.label).toBeInstanceOf(ConversionFailedError);
+      expect(sample.refusalCode, c.label).toBe(c.expectedCode);
+      expect(sample.retryable, c.label).toBe(false);
+      expect(classifyJobFailure(sample), c.label).toEqual({
+        code: 'WebToolRefusal',
+        status: c.expectedStatus,
+        retryable: false,
+      });
+
+      let workerAttempts = 0;
+      const worker = new Worker<ConversionJobData, ConversionJobResult>(
+        [resourceQueues.cpu],
+        async (job) => {
+          if (job.data.userId === 'user_tool_refusal') {
+            workerAttempts += 1;
+            throw c.err();
+          }
+          throw new Error('stale job from earlier test');
+        },
+        { concurrency: 1 }
+      );
+      openWorkers.push(worker);
+
+      const caught = await dispatchSyncWebTool({
+        tool: 'archive-extract',
+        files: [{ name: 'many.zip', buffer: Buffer.from('PK\x05\x06' + '\x00'.repeat(18)) }],
+        options: {},
+        userId: 'user_tool_refusal',
+        tier: 'paid',
+      }).catch((e: unknown) => e);
+      await openWorkers.pop()!.close();
+
+      expect(workerAttempts, `${c.label} must not retry`).toBe(1);
+      expect(caught, c.label).toBeInstanceOf(WebToolRefusal);
+      expect((caught as WebToolRefusal).status, c.label).toBe(c.expectedStatus);
+      expect((caught as WebToolRefusal).code, c.label).toBe(c.expectedCode);
+      expect((caught as WebToolRefusal).refusalCode, c.label).toBe(c.expectedCode);
+      const res = typedFailureProblem(caught, '/api/tools/archive-extract');
+      expect(res.status, c.label).toBe(c.expectedStatus);
+      const body = (await res.json()) as { code: string; detail: string };
+      expect(body.code, c.label).toBe(c.expectedCode);
+      expect(body.detail, c.label).toBe(sample.message);
     }
   });
 });

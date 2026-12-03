@@ -9,6 +9,7 @@ import {
   deleteToolJob,
   failToolJob,
   getToolJob,
+  requeueToolJob,
   saveToolJob,
   startToolJob,
   transitionToolJob,
@@ -60,6 +61,11 @@ describe.skipIf(!REDIS_URL)('tool-job-store atomic Lua CAS transitions in Redis'
 
     expect(await attachToolJobInputs(id, [`uploads/${userId}/a.pdf`, `uploads/${userId}/b.pdf`])).toBe(true);
     expect(await startToolJob(id, 25)).toBe(true);
+    // Retry / stalled-recovery attempt may re-enter running idempotently or reset to queued before restarting.
+    expect(await startToolJob(id, 25)).toBe(true);
+    expect(await requeueToolJob(id)).toBe(true);
+    expect((await getToolJob(id))?.status).toBe('queued');
+    expect(await startToolJob(id, 25)).toBe(true);
     expect(
       await completeToolJob(id, {
         kind: 'file',
@@ -72,6 +78,7 @@ describe.skipIf(!REDIS_URL)('tool-job-store atomic Lua CAS transitions in Redis'
     expect(lateCancel?.progress).toBe(100);
     expect(await failToolJob(id, 'should not overwrite completed')).toBe(false);
     expect(await startToolJob(id, 25)).toBe(false);
+    expect(await requeueToolJob(id)).toBe(false);
 
     const stored = await getToolJob(id);
     expect(stored?.status).toBe('completed');

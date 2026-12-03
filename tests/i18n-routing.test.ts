@@ -81,6 +81,50 @@ describe('locale routing of pages', () => {
 
   it('sends a superfluous /en prefix to the unprefixed URL', async () => {
     expect(await answer('/en/api-docs')).toMatchObject({ status: 307, location: `${ORIGIN}/api-docs` });
+    expect(await answer('/en')).toMatchObject({ status: 307, location: `${ORIGIN}/`, vary: 'Accept-Language, Cookie', cacheControl: 'private, no-store', setCookie: null });
+    expect(await answer('/en', { cookie: 'NEXT_LOCALE=en' })).toMatchObject({ status: 307, location: `${ORIGIN}/`, setCookie: null });
+  });
+
+  it('serves /en directly without bouncing back to /ko when Accept-Language or NEXT_LOCALE prefers Korean', async () => {
+    for (const headers of [KOREAN_BROWSER, { cookie: 'NEXT_LOCALE=ko' }, { ...KOREAN_BROWSER, cookie: 'NEXT_LOCALE=ko' }] as Array<Record<string, string>>) {
+      const direct = await answer('/en', headers);
+      expect(direct, JSON.stringify(headers)).toMatchObject({
+        status: 200,
+        location: null,
+        rewrite: null,
+        requestLocale: 'en',
+        setCookie: null,
+        vary: 'Accept-Language, Cookie',
+        cacheControl: 'private, no-store',
+      });
+
+      const upper = await answer('/EN?ref=direct', headers);
+      expect(upper, JSON.stringify(headers)).toMatchObject({
+        status: 307,
+        location: `${ORIGIN}/en?ref=direct`,
+        setCookie: null,
+        vary: 'Accept-Language, Cookie',
+        cacheControl: 'private, no-store',
+      });
+
+      const trailing = await answer('/en/', headers);
+      expect(trailing, JSON.stringify(headers)).toMatchObject({
+        status: 307,
+        location: `${ORIGIN}/en`,
+        setCookie: null,
+      });
+
+      // Subpaths under /en still strip to the unprefixed English URL because only `/` negotiates locale.
+      const subpath = await answer('/en/api-docs', headers);
+      expect(subpath, JSON.stringify(headers)).toMatchObject({ status: 307, location: `${ORIGIN}/api-docs` });
+    }
+
+    // Adversarial protocol-relative paths under /en with Korean Accept-Language still redirect safely to same origin.
+    for (const evil of ['/en//evil.com/phish', '/en/\\evil.com/phish']) {
+      const res = await answer(evil, KOREAN_BROWSER);
+      expect(res.status, evil).toBe(307);
+      expect(new URL(res.location!).origin, evil).toBe(ORIGIN);
+    }
   });
 
   it('routes converter slugs whose format holds a dot in every language, however they are cased', async () => {

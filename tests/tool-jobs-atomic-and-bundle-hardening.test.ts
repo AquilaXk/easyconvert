@@ -32,6 +32,7 @@ import {
   deleteToolJob,
   failToolJob,
   getToolJob,
+  requeueToolJob,
   saveToolJob,
   startToolJob,
   toolResultStorageKeys,
@@ -384,6 +385,134 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
         expect((await redisKeyStore.getQuotaUsage(user.id)).usedToday).toBe(quotaBefore);
       } finally {
         await unregisterLiveWorkerHeartbeat(workerId).catch(() => undefined);
+      }
+    });
+
+    it('requeues on retryable tool failures, resumes from running after a worker stall, fails cleanly on final attempt or WebToolRefusal, and honors mid-retry cancel', async () => {
+      const pdfBytes = Buffer.from(await makePdfBytes());
+      const makeQueuedJob = async (
+        suffix: string,
+        opts: { attempts: number },
+        attemptsMade: number
+      ): Promise<{ jobId: string; inputKey: string; job: Job<ConversionJobData, ConversionJobResult> }> => {
+        const jobId = `tool_retry_${suffix}_${crypto.randomUUID()}`;
+        const userId = `user_retry_${suffix}`;
+        const inputKey = `uploads/${userId}/in_${suffix}.pdf`;
+        createdJobIds.push(jobId);
+        createdStorageKeys.push(inputKey);
+        await storageProvider.saveObject(inputKey, pdfBytes, 'application/pdf', 'a.pdf');
+        await saveToolJob({
+          id: jobId,
+          userId,
+          tool: 'rotate',
+          status: 'queued',
+          progress: 0,
+          inputKeys: [inputKey],
+          createdAt: Date.now(),
+        });
+        const job = {
+          id: jobId,
+          attemptsMade,
+          opts,
+          data: {
+            jobId,
+            originalFilename: 'rotate',
+            sourceFormat: 'pdf',
+            targetFormat: 'pdf',
+            fileSize: pdfBytes.length,
+            options: {},
+            userId,
+            toolJob: {
+              tool: 'rotate',
+              options: { rotate: { rotation: 90 } },
+              storedRefs: [{ key: inputKey, name: 'a.pdf' }],
+              cleanupUploadKeys: [inputKey],
+            },
+          },
+          signal: new AbortController().signal,
+        } as unknown as Job<ConversionJobData, ConversionJobResult>;
+        return { jobId, inputKey, job };
+      };
+
+      // Case A: Retryable transient error on attempt 1 resets status to queued; attempt 2 completes.
+      {
+        const { jobId, job } = await makeQueuedJob('transient_recover', { attempts: 3 }, 1);
+        vi.spyOn(webToolsMod, 'runWebTool')
+          .mockRejectedValueOnce(new Error('transient socket reset at /shared/storage/x'))
+          .mockResolvedValueOnce(webToolsMod.fileOutput('rotated.pdf', 'application/pdf', pdfBytes));
+
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toThrow('transient socket reset');
+        const betweenAttempts = await getToolJob(jobId);
+        expect(betweenAttempts).toMatchObject({ status: 'queued', progress: 0 });
+
+        job.attemptsMade = 2;
+        const result = await processQueuedToolJob(job, storageProvider);
+        expect(result.status).toBe('completed');
+        if (result.resultKey) createdStorageKeys.push(result.resultKey);
+        const completed = await getToolJob(jobId);
+        expect(completed).toMatchObject({ status: 'completed', progress: 100 });
+      }
+
+      // Case B: Worker crash leaves tool_job stuck in running:25 without requeueToolJob; attempt 2 still resumes and completes.
+      {
+        const { jobId, job } = await makeQueuedJob('stalled_resume', { attempts: 3 }, 2);
+        expect(await startToolJob(jobId, 25)).toBe(true);
+        expect((await getToolJob(jobId))?.status).toBe('running');
+        vi.spyOn(webToolsMod, 'runWebTool').mockResolvedValueOnce(
+          webToolsMod.fileOutput('resumed.pdf', 'application/pdf', pdfBytes)
+        );
+
+        const result = await processQueuedToolJob(job, storageProvider);
+        expect(result.status).toBe('completed');
+        if (result.resultKey) createdStorageKeys.push(result.resultKey);
+        expect((await getToolJob(jobId))?.status).toBe('completed');
+      }
+
+      // Case C: Exhausting all 3 retryable attempts transitions to failed with generic internal error (never stuck running).
+      {
+        const { jobId, inputKey, job } = await makeQueuedJob('exhausted', { attempts: 3 }, 1);
+        vi.spyOn(webToolsMod, 'runWebTool').mockRejectedValue(new Error('boom at /shared/storage/secret.pdf'));
+
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toThrow('boom');
+        expect((await getToolJob(jobId))?.status).toBe('queued');
+        job.attemptsMade = 2;
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toThrow('boom');
+        expect((await getToolJob(jobId))?.status).toBe('queued');
+        job.attemptsMade = 3;
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toThrow('boom');
+
+        const finalState = await getToolJob(jobId);
+        expect(finalState).toMatchObject({ status: 'failed', error: 'Internal conversion error' });
+        expect(await storageProvider.stat(inputKey)).toBeNull();
+      }
+
+      // Case D: WebToolRefusal is non-retryable and fails on attempt 1 of 3 immediately with its refusal message.
+      {
+        const { jobId, inputKey, job } = await makeQueuedJob('refusal_once', { attempts: 3 }, 1);
+        vi.spyOn(webToolsMod, 'runWebTool').mockRejectedValueOnce(
+          new webToolsMod.WebToolRefusal(413, 'input_over_limit', 'The archive holds 1001 files; at most 1000 are listed.')
+        );
+
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toBeInstanceOf(webToolsMod.WebToolRefusal);
+        const failed = await getToolJob(jobId);
+        expect(failed).toMatchObject({
+          status: 'failed',
+          error: 'The archive holds 1001 files; at most 1000 are listed.',
+        });
+        expect(await storageProvider.stat(inputKey)).toBeNull();
+      }
+
+      // Case E: Explicit cancellation between attempt 1 and attempt 2 blocks attempt 2 with JobCancelledError.
+      {
+        const { jobId, job } = await makeQueuedJob('cancel_between', { attempts: 3 }, 1);
+        vi.spyOn(webToolsMod, 'runWebTool').mockRejectedValueOnce(new Error('transient'));
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toThrow('transient');
+        expect((await getToolJob(jobId))?.status).toBe('queued');
+        expect(await requeueToolJob(jobId)).toBe(false);
+        await cancelToolJob(jobId);
+        job.attemptsMade = 2;
+        await expect(processQueuedToolJob(job, storageProvider)).rejects.toBeInstanceOf(JobCancelledError);
+        expect((await getToolJob(jobId))?.status).toBe('cancelled');
       }
     });
   });

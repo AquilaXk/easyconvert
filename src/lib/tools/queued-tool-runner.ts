@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { publicErrorFailureMessage } from '../api/typed-failure-response';
+import { mapWithConcurrency } from '../conversions/ocr-page-batch';
 import type { Job } from '../queue/bullmq-engine';
 import { JobCancelledError } from '../queue/bullmq-engine';
 import { isFinalFailure } from '../queue/job-failure';
@@ -16,11 +18,44 @@ import {
   completeToolJob,
   failToolJob,
   getToolJob,
+  requeueToolJob,
   startToolJob,
   toolResultStorageKeys,
+  type StoredToolEntry,
   type StoredToolJobResult,
 } from './tool-job-store';
-import { assertToolInput, runWebTool, type WebToolFile, type WebToolOutput } from './web-tools';
+import { assertToolInput, runWebTool, type ExtractedEntry, type WebToolFile, type WebToolOutput } from './web-tools';
+
+const STORE_ENTRY_CONCURRENCY = 16;
+
+/** Persists extracted archive entries with bounded concurrency and rolls back saved keys on any write error. */
+export async function storeExtractedEntries(
+  storage: IStorageBackend,
+  entries: readonly ExtractedEntry[],
+  ownerUserId: string
+): Promise<StoredToolEntry[]> {
+  const savedKeys: string[] = [];
+  try {
+    return await mapWithConcurrency(entries, STORE_ENTRY_CONCURRENCY, async (entry, index) => {
+      const safeName = sanitizeNodeOutputFilename(entry.name, `file_${index + 1}`);
+      const storageKey = resultKey(ownerUserId, `${crypto.randomUUID()}_${safeName}`);
+      await saveRetainedResult(storage, storageKey, entry.buffer, entry.mimeType, safeName);
+      savedKeys.push(storageKey);
+      return {
+        name: entry.name,
+        size: entry.size,
+        mimeType: entry.mimeType,
+        key: storageKey,
+        url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
+      };
+    });
+  } catch (err: unknown) {
+    if (savedKeys.length > 0) {
+      await Promise.allSettled(savedKeys.map((key) => eraseOwnedFile(storage, key)));
+    }
+    throw err;
+  }
+}
 
 export async function storeQueuedToolOutput(
   storage: IStorageBackend,
@@ -41,20 +76,7 @@ export async function storeQueuedToolOutput(
       },
     };
   }
-  const entries = await Promise.all(
-    output.entries.map(async (entry, index) => {
-      const safeName = sanitizeNodeOutputFilename(entry.name, `file_${index + 1}`);
-      const storageKey = resultKey(ownerUserId, `${crypto.randomUUID()}_${safeName}`);
-      await saveRetainedResult(storage, storageKey, entry.buffer, entry.mimeType, safeName);
-      return {
-        name: entry.name,
-        size: entry.size,
-        mimeType: entry.mimeType,
-        key: storageKey,
-        url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
-      };
-    })
-  );
+  const entries = await storeExtractedEntries(storage, output.entries, ownerUserId);
   return { kind: 'entries', entries };
 }
 
@@ -72,18 +94,13 @@ export async function cleanupQueuedToolUploads(
 
 async function markToolJobRunningOrThrow(
   job: Job<ConversionJobData, ConversionJobResult>,
-  rootStorage: IStorageBackend,
-  cleanupKeys: readonly string[],
   isTransientWait: boolean
 ): Promise<void> {
   if (isTransientWait) return;
   if (job.signal?.aborted) {
-    await cancelToolJob(job.id).catch(() => undefined);
-    await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
     throw new JobCancelledError('Tool job cancelled before execution');
   }
   if (!(await startToolJob(job.id, 25))) {
-    await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
     throw new JobCancelledError('Tool job cancelled before execution');
   }
 }
@@ -176,8 +193,10 @@ async function handleQueuedToolFailure(
   if (isFinalFailure(job, err)) {
     await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
     if (!isTransientWait) {
-      await failToolJob(job.id, err instanceof Error ? err.message : String(err)).catch(() => undefined);
+      await failToolJob(job.id, publicErrorFailureMessage(err)).catch(() => undefined);
     }
+  } else if (!isTransientWait) {
+    await requeueToolJob(job.id).catch(() => undefined);
   }
   throw err;
 }
@@ -197,9 +216,8 @@ export async function processQueuedToolJob(
   const startedAt = Date.now();
   const cleanupKeys = payload.cleanupUploadKeys ?? payload.storedRefs.map((ref) => ref.key);
 
-  await markToolJobRunningOrThrow(job, rootStorage, cleanupKeys, isTransientWait);
-
   try {
+    await markToolJobRunningOrThrow(job, isTransientWait);
     job.signal?.throwIfAborted();
     const files = await loadQueuedToolFiles(rootStorage, payload.storedRefs);
     assertToolInput(toolName, files);
@@ -208,15 +226,14 @@ export async function processQueuedToolJob(
     await assertNotCancelledAfterRun(job, rootStorage, cleanupKeys, isTransientWait);
 
     const storedResult = await storeQueuedToolOutput(rootStorage, output, ownerUserId);
-    if (!isTransientWait) {
-      const saved = !job.signal?.aborted && (await completeToolJob(job.id, storedResult));
-      if (!saved) {
-        await Promise.all(
-          toolResultStorageKeys(storedResult).map((key) => eraseOwnedFile(rootStorage, key).catch(() => undefined))
-        );
-        await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
-        throw new JobCancelledError('Tool job cancelled before completion');
-      }
+    const saved = isTransientWait
+      ? !job.signal?.aborted
+      : !job.signal?.aborted && (await completeToolJob(job.id, storedResult));
+    if (!saved) {
+      await Promise.all(
+        toolResultStorageKeys(storedResult).map((key) => eraseOwnedFile(rootStorage, key).catch(() => undefined))
+      );
+      throw new JobCancelledError('Tool job cancelled before completion');
     }
     await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
     return buildQueuedToolConversionResult(job.id, toolName, output, storedResult, startedAt);

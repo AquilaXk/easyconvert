@@ -291,6 +291,17 @@ describe.skipIf(skip)('the probe that tells an empty input from another cause of
     expect(stubErr).toBeInstanceOf(ConversionFailedError);
     expect(stubErr?.message).toMatch(/no media streams/);
 
+    // Feeding the valid-header 0-stream MP4 directly to mp4 -> mkv must fail with non-retryable UnprocessableMediaInputError (4xx), never raw SandboxedProcessError / HTTP 500.
+    const workerZeroStreamErr = await convertWithNativeFfmpeg(stub, 'mp4', 'mkv', { throwOnUnavailable: true }, 'zero_stream.mp4').catch((e: unknown) => e);
+    expect(workerZeroStreamErr).toBeInstanceOf(UnprocessableMediaInputError);
+    expect((workerZeroStreamErr as UnprocessableMediaInputError).retryable).toBe(false);
+    expect((workerZeroStreamErr as UnprocessableMediaInputError).refusalCode).toBe('unsupported_input');
+    expect((workerZeroStreamErr as Error).message).not.toMatch(/ffmpeg version|configuration:/i);
+
+    const dispatchZeroStreamErr = await dispatchConversion(stub, 'mp4', 'mkv', {}, 'zero_stream.mp4').catch((e: unknown) => e);
+    expect(dispatchZeroStreamErr).toBeInstanceOf(UnprocessableMediaInputError);
+    expect((dispatchZeroStreamErr as UnprocessableMediaInputError).retryable).toBe(false);
+
     // Seek past EOF so FFmpeg writes unreadable MKV/WebM/FLV stubs (ffprobe non-zero exit) and a 0-packet AVI header stub.
     const pastEofMkv = generate('past-eof.mkv', ['-ss', '60', '-i', validMp4]);
     const mkvErr = await outputSizeError(fs.statSync(pastEofMkv).size, openMediaInput(validMp4, 'mp4'), requireOracleTool('ffmpeg'), 'mkv', pastEofMkv);

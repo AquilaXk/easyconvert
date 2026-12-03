@@ -3,35 +3,13 @@ import path from 'node:path';
 import { CONFIG_SCHEMA } from '../config/schema';
 import { resolveLocalStorageDir } from '../storage/storage-config';
 import { SANDBOX_DEFAULT_PATH } from './process-sandbox';
-import { redactFailureText, scrubError } from './redact';
+import { redactFailureText, scrubError, STANDARD_PATH_ROOTS } from './redact';
+
+export { STANDARD_PATH_ROOTS };
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(['executable', 'absoluteExecutable']);
-
-/**
- * The top-level directories of the server images that hold the servers' and the engines' files: install prefixes (`/opt`,
- * `/usr`), configuration (`/etc`), state and runtime files (`/var`, `/run`, `/srv`), homes, libraries and programs, the
- * temporary directory, process files, the application (`/app`) and the shared storage volume (`/shared`).
- */
-export const STANDARD_PATH_ROOTS: readonly string[] = Object.freeze([
-  '/opt',
-  '/etc',
-  '/var',
-  '/home',
-  '/srv',
-  '/root',
-  '/run',
-  '/lib',
-  '/lib64',
-  '/usr',
-  '/bin',
-  '/sbin',
-  '/tmp',
-  '/proc',
-  '/app',
-  '/shared',
-]);
 
 function configuredValue(env: Env, name: string): string | undefined {
   const value = env[name]?.trim();

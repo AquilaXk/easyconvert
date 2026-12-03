@@ -131,6 +131,50 @@ describe('sandbox launcher', () => {
     expect(error.message).toBe('qpdf: in.pdf: invalid password');
   });
 
+  it('redacts server paths and credentials before capping message and oversized stderr so middle truncation never leaks a path tail', async () => {
+    // Position an absolute server path right across the 512-byte tail boundary of error.message:
+    // without pre-cap redaction, capStream(..., 512, 512) cuts `/shared/stor` off and leaves `age/.staging/...`.
+    const secretPath = '/shared/storage/.staging/easyconvert-ffmpeg-deadbeef/input.mp4';
+    const tailPadding = 'z'.repeat(455);
+    const script = `printf '%s' "${'A'.repeat(600)} Bearer topsecret-tok ${secretPath} ${tailPadding}" >&2; exit 1`;
+    const failure = (await launch(SH, shell(script), { networkIsolated: false }).catch((e: unknown) => e)) as SandboxedProcessError;
+    expect(failure).toBeInstanceOf(SandboxedProcessError);
+    expect(failure.exitCode).toBe(1);
+    expect(failure.message.slice(0, 512)).toBe('A'.repeat(512));
+    expect(failure.message.slice(-(tailPadding.length + 12))).toBe(`Bearer *** *** ${tailPadding}`.slice(-(tailPadding.length + 12)));
+    expect(failure.message).not.toContain('/shared/storage');
+    expect(failure.message).not.toContain('age/.staging');
+    expect(failure.message).not.toContain('easyconvert-ffmpeg-deadbeef');
+    expect(failure.message).not.toContain('topsecret-tok');
+
+    // Oversized stderr (> 64 KiB) with a server path spanning the 32 KiB tail cut must also redact before capping.
+    const bigTailPath = '/shared/storage/.staging/easyconvert-ffmpeg-cafebabe/input.mp4';
+    const bigScript = `node -e 'require("node:fs").writeSync(2, "H".repeat(40000) + " ${bigTailPath} " + "T".repeat(32720)); process.exit(1);'`;
+    const bigFailure = (await launch(SH, shell(bigScript), { networkIsolated: false }).catch((e: unknown) => e)) as SandboxedProcessError;
+    expect(bigFailure).toBeInstanceOf(SandboxedProcessError);
+    expect(bigFailure.exitCode).toBe(1);
+    expect(bigFailure.stderr).toContain('[...');
+    expect(bigFailure.stderr.slice(-32725)).toBe(` *** ${'T'.repeat(32720)}`);
+    expect(bigFailure.stderr).not.toContain('/shared/storage');
+    expect(bigFailure.stderr).not.toContain('age/.staging');
+    expect(bigFailure.stderr).not.toContain('easyconvert-ffmpeg-cafebabe');
+
+    // Per-request workDir outside standard roots is also masked before truncation.
+    const customScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-custom-root-'));
+    try {
+      const customPath = path.join(customScratch, 'nested', 'secret-input.mp4');
+      const customScript = `node -e 'require("node:fs").writeSync(2, "P".repeat(600) + " ${customPath} " + "Q".repeat(470)); process.exit(1);'`;
+      const customFailure = (await launch(SH, shell(customScript), { networkIsolated: false, workDir: customScratch }).catch((e: unknown) => e)) as SandboxedProcessError;
+      expect(customFailure).toBeInstanceOf(SandboxedProcessError);
+      expect(customFailure.exitCode).toBe(1);
+      expect(customFailure.message.slice(-475)).toBe(` *** ${'Q'.repeat(470)}`);
+      expect(customFailure.message).not.toContain('secret-input.mp4');
+      expect(customFailure.message).not.toContain('launcher-custom-root-');
+    } finally {
+      fs.rmSync(customScratch, { recursive: true, force: true });
+    }
+  });
+
   it('reports a program that does not exist as the typed 127 failure', async () => {
     const error = await launch('/nonexistent/program', [], { networkIsolated: false }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SandboxedProcessError);

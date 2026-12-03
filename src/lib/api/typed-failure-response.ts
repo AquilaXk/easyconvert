@@ -1,11 +1,57 @@
 import type { NextResponse } from 'next/server';
 import { HTTP_SERVICE_UNAVAILABLE } from '../refusal-codes';
 import { spoofCheckRefusal } from '../security/file-guard';
-import { EngineMissingError, typedFailureOf } from '../types';
+import { maskServerText } from '../security/server-paths';
+import { EngineMissingError, JOB_TIMEOUT_STATUS, typedFailureOf } from '../types';
 import { createEngineUnavailableResponse, createProblemDetailsResponse } from './problem-details';
 
+const HTTP_BAD_REQUEST_MIN = 400;
 const HTTP_INTERNAL_SERVER_ERROR = 500;
-const INTERNAL_ERROR_DETAIL = 'Internal conversion error';
+export const INTERNAL_ERROR_DETAIL = 'Internal conversion error';
+const PUBLIC_SERVER_STATUSES: ReadonlySet<number> = new Set([HTTP_SERVICE_UNAVAILABLE, JOB_TIMEOUT_STATUS]);
+
+function isPublicFailureStatus(status: number | undefined): boolean {
+  return (
+    typeof status === 'number' &&
+    Number.isFinite(status) &&
+    ((status >= HTTP_BAD_REQUEST_MIN && status < HTTP_INTERNAL_SERVER_ERROR) || PUBLIC_SERVER_STATUSES.has(status))
+  );
+}
+
+/**
+ * Public failure reason returned by job status routes. Classified 4xx refusals, 503 engine unavailability,
+ * 504 job timeouts, and explicit cancellations keep their masked message. Unclassified failures (`failedStatus === undefined`)
+ * and explicit 500 server faults return `INTERNAL_ERROR_DETAIL` so raw engine banners or internal paths never leak.
+ */
+export function publicJobFailedReason(params: {
+  state: string;
+  failedReason: string | undefined;
+  failedStatus: number | undefined;
+  attemptsMade?: number;
+}): string | undefined {
+  const { state, failedReason, failedStatus, attemptsMade } = params;
+  if (failedReason === undefined) return undefined;
+  if (state === 'cancelled') return maskServerText(failedReason);
+  if (isPublicFailureStatus(failedStatus)) return maskServerText(failedReason);
+  const isUnclassifiedOrServerFault =
+    state === 'failed' ||
+    state === 'delayed' ||
+    ((state === 'waiting' || state === 'active') && (attemptsMade ?? 0) > 0) ||
+    (typeof failedStatus === 'number' && failedStatus >= HTTP_INTERNAL_SERVER_ERROR);
+  return isUnclassifiedOrServerFault ? INTERNAL_ERROR_DETAIL : maskServerText(failedReason);
+}
+
+/**
+ * Public failure text for an error caught during async tool execution: typed refusals, 503 unavailability,
+ * and 504 timeouts keep their masked message, while unclassified crashes and 500 faults return `INTERNAL_ERROR_DETAIL`.
+ */
+export function publicErrorFailureMessage(error: unknown): string {
+  const typed = typedFailureOf(error);
+  if (typed && isPublicFailureStatus(typed.status)) {
+    return maskServerText(error instanceof Error ? error.message : String(error));
+  }
+  return INTERNAL_ERROR_DETAIL;
+}
 
 /** The fields a typed failure adds to its problem (the engines a pair offers), declared by its class as `problemExtensions`. */
 function problemExtensionsOf(error: unknown): Record<string, unknown> {
