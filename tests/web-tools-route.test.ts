@@ -25,6 +25,7 @@ import { ANONYMOUS_DAILY_CREDITS } from '../src/lib/plan-limits';
 import { MAX_EXTRACTED_BYTES, MAX_EXTRACTED_ENTRIES, MAX_TOOL_FILES, MAX_TOOL_OPTIONS_CHARS, MAX_TOOL_OUTPUT_BYTES } from '../src/lib/tools/tool-names';
 import { assertToolInput, fileOutput, parseToolOptions, WebToolRefusal } from '../src/lib/tools/web-tools';
 import { rotatePdfPages } from '../src/lib/conversions';
+import { craftZip } from './helpers/zip-craft';
 
 /**
  * The tool routes of the web application: one run is one conversion (a merge of five files costs one, a failed run costs
@@ -183,9 +184,13 @@ describe('create archive', () => {
 
 describe('extract archive', () => {
   async function zipOf(entries: Record<string, string | Buffer>): Promise<Buffer> {
-    const zip = new JSZip();
-    for (const [name, content] of Object.entries(entries)) zip.file(name, content);
-    return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    return craftZip(
+      Object.entries(entries).map(([name, content]) => ({
+        name,
+        data: typeof content === 'string' ? Buffer.from(content, 'utf8') : content,
+        method: 8,
+      }))
+    );
   }
 
   it('lists each file with its bytes and charges one conversion', async () => {

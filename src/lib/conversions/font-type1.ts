@@ -53,12 +53,21 @@ export function isType1Format(format: string): boolean {
   return format === 'pfa' || format === 'pfb';
 }
 
+const HEX_DECODE_TABLE = (() => {
+  const table = new Int8Array(256).fill(-1);
+  for (const byte of [0x20, 0x09, 0x0a, 0x0d, 0x0c, 0x00]) table[byte] = -2;
+  for (let byte = 0x30; byte <= 0x39; byte++) table[byte] = byte - 0x30;
+  for (let byte = 0x41; byte <= 0x46; byte++) table[byte] = byte - 0x41 + 10;
+  for (let byte = 0x61; byte <= 0x66; byte++) table[byte] = byte - 0x61 + 10;
+  return table;
+})();
+
 function isWhitespace(byte: number): boolean {
-  return byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d || byte === 0x0c || byte === 0x00;
+  return HEX_DECODE_TABLE[byte] === -2;
 }
 
 function isHexDigit(byte: number): boolean {
-  return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66);
+  return HEX_DECODE_TABLE[byte] >= 0;
 }
 
 function startsWithFontSignature(text: Buffer): boolean {
@@ -118,14 +127,14 @@ function decodeHexRun(data: Buffer): Buffer {
   const bytes = Buffer.alloc(data.length >> 1);
   let length = 0;
   let high = -1;
-  for (const character of data) {
-    if (isWhitespace(character)) continue;
-    if (!isHexDigit(character)) break;
-    const digit = Number.parseInt(String.fromCharCode(character), 16);
+  for (let i = 0; i < data.length; i++) {
+    const digit = HEX_DECODE_TABLE[data[i]];
+    if (digit === -2) continue;
+    if (digit < 0) break;
     if (high < 0) {
       high = digit;
     } else {
-      bytes[length++] = high * 16 + digit;
+      bytes[length++] = (high << 4) | digit;
       high = -1;
     }
   }
