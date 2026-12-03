@@ -556,6 +556,7 @@ Security
 505. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#505-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
 506. [Pin AES-256-GCM parameters, confine html-image-fetch with Landlock ABI v6, harden containers and stateless webslim, and add Trivy and Semgrep CI gates](#506-pin-aes-256-gcm-parameters-confine-html-image-fetch-with-landlock-abi-v6-harden-containers-and-stateless-webslim-and-add-trivy-and-semgrep-ci-gates)
 507. [Collect V8 LCOV coverage across CI test and conformance shards and merge into a validated artifact](#507-collect-v8-lcov-coverage-across-ci-test-and-conformance-shards-and-merge-into-a-validated-artifact)
+509. [Switch OCI deploys to sudo without docker group membership, isolate html-image-fetch behind an AF_UNIX gate, and close residual hardening items](#509-switch-oci-deploys-to-sudo-without-docker-group-membership-isolate-html-image-fetch-behind-an-af_unix-gate-and-close-residual-hardening-items)
 
 ---
 
@@ -14884,5 +14885,44 @@ Security
   - Each `tests` shard and `conformance` part pays a small fixed V8 remap cost (~3 to 5 s) at shard exit.
 - **Verified by**: `tests/ci-merge-lcov.test.ts`, `tests/ci-workflows.test.ts`, `tests/container-ci-job.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/ci-test-shards.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/ci-docs-only-filter.test.ts`, `tests/policy-decisions-numbering.test.ts`, live end-to-end Vitest V8 LCOV merges across real `jsdom`, `node`, heap/worker, and `registry-engine-conformance.test.ts` runs (`1,324` `src/` files), `npm run build`, `npm run guard:lockfile`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
 - **Revisit when**: QA disables SonarCloud Automatic Analysis on `AquilaXk_easyconvert` and adds `SONAR_TOKEN` to repository secrets, enabling the follow-up cutover to `sonar-project.properties` and pinned `SonarSource/sonarqube-scan-action`.
+
+---
+
+## 509. Switch OCI deploys to sudo without docker group membership, isolate html-image-fetch behind an AF_UNIX gate, and close residual hardening items
+
+- **Status**: Implemented (follow-up to entry 506), decided 2026-12-03.
+- **Decision**:
+  1. **Least-privilege `sudo` OCI deploy without `docker` group membership (`.github/workflows/deploy-oci.yml`, `deploy/oci/deploy.sh`, `deploy/oci/easyconvert-deploy.sudoers`, `docs/deploy-oci.md`)**:
+     - Remove `docker/login-action` from the self-hosted `deploy` job so `easyconvert-deploy` needs no `docker` group membership.
+     - Keep `env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"` in `easyconvert-deploy.sudoers` while excluding `SOURCE_DIR` and `DOCKER_CONFIG`.
+     - Stage the short-lived registry token under `umask 077` in `$RUNNER_TEMP/ghcr.token` and remove it in an `always()` cleanup step.
+     - Validate `GHCR_USERNAME` and `GHCR_TOKEN_FILE` inside `deploy.sh` with `verify_caller_file` (canonical regular non-symlink file owned by `SUDO_UID` with mode `0600` or `0400`, re-checked on `/proc/self/fd/8` on Linux).
+     - Perform `docker login` inside an ephemeral `root:root` `0700` `DOCKER_CONFIG` directory for `pin()` digest pulls only, then call `docker logout` and delete the directory immediately and in the exit trap.
+     - Add `deploy.sh stage <checkout-dir>` (root-only, refusing `SUDO_USER == easyconvert-deploy`) to install `root:root` manifests into `/opt/easyconvert/{bin,source}`, and `deploy.sh check-staged <checkout-dir>` as an unprivileged preflight drift check in the workflow before secret handling.
+  2. **Network-isolated `html-image-fetch-child` behind a host-side `AF_UNIX` SSRF gate (`src/lib/conversions/html-image-fetch.ts`, `src/lib/conversions/html-image-fetch-child.ts`, `src/lib/conversions/html-image-fetch-core.ts`, `src/lib/conversions/html-image-types.ts`, `src/lib/security/capture-gate.ts`)**:
+     - Remove `networkIsolated: false` and `keepNetwork: true` from `html-image-fetch.ts` so the child runs with `networkIsolated: true`, Landlock file confinement, and zero direct access to container `backend` or `egress` interfaces.
+     - Reuse the existing host-side `AF_UNIX` HTTP/CONNECT SSRF gate (`startCaptureGate` in `src/lib/security/capture-gate.ts`) rather than introducing a second proxy server.
+     - Create one `0700` temp directory and `0600` `AF_UNIX` socket per `ImageFetchSession`, pass the path via `EASYCONVERT_IMAGE_GATE_SOCKET`, and fail closed in `html-image-fetch-child.ts` if the socket variable is missing or invalid.
+     - Route plain HTTP requests as absolute-form requests over the `AF_UNIX` socket and HTTPS requests through HTTP `CONNECT` plus `tls.connect` with `rejectUnauthorized: true`, SNI for hostnames, and IP SAN verification for IP literals.
+     - Strip any upstream `x-capture-gate` header inside `capture-gate.ts` so origins cannot forge gate refusals, and emit explicit `x-capture-gate` refusal reasons on gate-originated `502` responses (`peer`, `limit`, `connect-timeout`, `unreachable`, `upstream`).
+     - Tear down the gate server and socket directory on session close, child stop, abort, idle expiry, and process exit.
+  3. **Residual hardening items (`src/app/api/tools/jobs/route.ts`, `src/lib/conversions/pdf-fonts.ts`, `src/lib/conversions/office/spreadsheet-functions.ts`, `native/pid-init/pid-init.c`)**:
+     - Map `QueueUnavailableError` from `hasLiveQueueWorker()` and queued dispatch in `POST /api/tools/jobs` to HTTP `503` `application/problem+json` with `Retry-After: 5` via `queueErrorResponse()`, while releasing any local sync slot on error.
+     - Pass `getSanitizedEnvironment()` to the `fc-list` `execFile` call in `src/lib/conversions/pdf-fonts.ts`.
+     - Guard formula property traversal in `lookupFormulajs()` with `Object.hasOwn` to block inherited prototype properties such as `constructor` and `toString`.
+     - Replace `strcpy` with length-checked `memcpy` in `parse_rlimit()` in `native/pid-init/pid-init.c`.
+- **Why**:
+  - Keeping `easyconvert-deploy` out of the `docker` group removes root-equivalent container escape via the Docker socket if the runner user is compromised.
+  - Rejecting `DOCKER_CONFIG` through `sudo` prevents Docker CLI `credsStore`, `credHelpers`, and plugin execution as `root`.
+  - Removing `keepNetwork: true` from `html-image-fetch-child` prevents a compromised image fetcher from contacting container `backend` or `egress` peers directly, forcing every hop through the host SSRF gate.
+  - Reusing `src/lib/security/capture-gate.ts` keeps SSRF lookup, IP blocking, port filtering, and peer re-verification in one audited owner.
+  - Consistent `503` handling, sanitized `fc-list` environment, own-property formula lookup, and bounded `memcpy` close the remaining findings from the prior security review.
+- **Trade-offs**:
+  - Deploying manifest or script updates on an OCI host requires a root operator to run `/opt/easyconvert/bin/deploy.sh stage <checkout>` before the runner workflow executes.
+  - Each `ImageFetchSession` creates one short-lived host `AF_UNIX` listener until session close or idle expiry.
+  - `keepNetwork` stays in `src/lib/security/process-sandbox.ts` because `src/lib/storage/adapters/sftp.ts` still uses it for SFTP operations.
+- **Verified by**: `tests/oci-deploy.test.ts`, `tests/ci-workflows.test.ts`, `tests/batch-concurrency-and-fetch-headers.test.ts`, `tests/html-image-session.test.ts`, `tests/html-image-fetch.test.ts`, `tests/capture-gate-ssrf.test.ts`, `tests/html-external-images-load.test.ts`, `tests/html-external-images.test.ts`, `tests/scale-out-control-plane.test.ts`, `tests/pdf-unicode-text-writers.test.ts`, `tests/spreadsheet-formula-safety.test.ts`, `tests/policy-decisions-numbering.test.ts`, live Linux 6.8 `unshare -r -n` and `pid-init --confine --require` HTTP and HTTPS `AF_UNIX` verification, Linux `cc -O2 -Wall -Wextra -Werror` `pid-init` build and `--rlimit` boundary checks, macOS and Ubuntu `visudo -cf`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, and `npm run lint`.
+- **Revisit when**: The OCI host migration removes `easyconvert-deploy` from the `docker` group and verifies a live `sudo` deploy run, or `sftp.ts` also moves off `keepNetwork`.
+
 
 

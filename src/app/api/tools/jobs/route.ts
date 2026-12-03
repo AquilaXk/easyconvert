@@ -9,6 +9,7 @@ import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { isMultipartBody, readMultipartForm, releaseMultipartForm, formText } from '@/lib/api/multipart-body';
 import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { refusalCodeOf } from '@/lib/refusal-codes';
 import { STORAGE_OBJECT_NOT_FOUND, mayUseStorageKeyAsJobInput } from '@/lib/api-keys/owner-access';
 import type { User } from '@/lib/auth/types';
@@ -304,6 +305,8 @@ async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<Ne
     if (!(err instanceof JobCancelledError)) {
       await deleteToolJob(jobId).catch(() => undefined);
     }
+    const queueProblem = queueErrorResponse(err, instanceUri);
+    if (queueProblem) return queueProblem;
     return typedFailureProblem(err, instanceUri);
   }
 }
@@ -422,6 +425,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     return codedRefusal(415, 'unsupported_media_type', 'Expected application/json or multipart/form-data.');
   }
 
+  let releaseSlotOnce: (() => void) | undefined;
   try {
     let parsed: ParsedToolJobInputs | NextResponse;
     try {
@@ -445,7 +449,6 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
 
     const queueOnly = isQueueOnlyWebMode();
     const liveWorker = await hasLiveQueueWorker();
-    let releaseSlotOnce: (() => void) | undefined;
     if (queueOnly || liveWorker) {
       const room = await mayEnqueue(caller.id, caller.tier);
       if (!room.allowed) return concurrencyLimitResponse(room.limit, instanceUri);
@@ -519,6 +522,11 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
       releaseSlot: releaseSlotOnce ?? (() => undefined),
     });
     return NextResponse.json({ success: true, id: jobId, status: 'queued' }, { status: 201 });
+  } catch (err: unknown) {
+    releaseSlotOnce?.();
+    const queueProblem = queueErrorResponse(err, instanceUri);
+    if (queueProblem) return queueProblem;
+    throw err;
   } finally {
     await releaseMultipartForm(req);
   }

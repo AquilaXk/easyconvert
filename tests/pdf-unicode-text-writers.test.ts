@@ -476,6 +476,45 @@ describe('In-process text-to-PDF writers embed covering Unicode fonts and no bra
     } finally {
       vi.useRealTimers();
       vi.resetModules();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  oracleTest('spawns fc-list with a sanitized environment stripped of secrets and proxy tokens', ['fc-list'], async () => {
+    const realFcList = requireOracleTool('fc-list');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-list-env-'));
+    const capturedEnv = path.join(dir, 'env.txt');
+    const wrapper = path.join(dir, 'fc-list');
+    fs.writeFileSync(wrapper, `#!/bin/sh\nenv > '${capturedEnv}'\nexec '${realFcList}' "$@"\n`, { mode: 0o755 });
+
+    vi.resetModules();
+    vi.stubEnv('JWT_SECRET', 'super-secret-jwt-value');
+    vi.stubEnv('REDIS_URL', 'redis://:secretpass@127.0.0.1:6379');
+    vi.stubEnv('SECRET_TOKEN', 'must-not-reach-fc-list');
+    try {
+      const fonts = await import('../src/lib/conversions/pdf-fonts');
+      await withEnvValue('FC_LIST_PATH', wrapper, async () => {
+        await fonts.loadFontCoverageIndex();
+      });
+      const envText = fs.readFileSync(capturedEnv, 'utf-8');
+      const envMap: Record<string, string> = {};
+      for (const line of envText.split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq > 0) envMap[line.slice(0, eq)] = line.slice(eq + 1);
+      }
+      expect(envMap.JWT_SECRET).toBeUndefined();
+      expect(envMap.REDIS_URL).toBeUndefined();
+      expect(envMap.SECRET_TOKEN).toBeUndefined();
+      expect(envMap.HTTP_PROXY).toBe('http://127.0.0.1:0');
+      expect(envMap.HTTPS_PROXY).toBe('http://127.0.0.1:0');
+      expect(envMap.TZ).toBe('UTC');
+      expect(envText).not.toContain('super-secret-jwt-value');
+      expect(envText).not.toContain('secretpass');
+      expect(envText).not.toContain('must-not-reach-fc-list');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

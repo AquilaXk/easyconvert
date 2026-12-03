@@ -6,7 +6,7 @@ import {
   SpreadsheetDagEngine,
   SpreadsheetFormulaEvaluator,
 } from '../src/lib/conversions/office/spreadsheet-formula';
-import { spreadsheetFunctionTable } from '../src/lib/conversions/office/spreadsheet-functions';
+import { lookupFormulajs, spreadsheetFunctionTable } from '../src/lib/conversions/office/spreadsheet-functions';
 import { PayloadLimitError } from '../src/lib/types';
 import { expectNoHang } from './helpers/timing';
 
@@ -26,6 +26,13 @@ describe('function allowlist', () => {
   it('does not reach members of Object.prototype through a function name', () => {
     for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
       expect(evaluate(`${name}(1)`)).toBe('#NAME?');
+      expect(lookupFormulajs(name)).toBeUndefined();
+    }
+    for (const dotted of ['MODE.constructor', 'MODE.__proto__', 'MODE.toString', 'MODE.valueOf', 'STDEV.hasOwnProperty']) {
+      expect(lookupFormulajs(dotted)).toBeUndefined();
+    }
+    for (const valid of ['SUM', 'MODE.SNGL', 'STDEV.S', 'PERCENTILE.INC']) {
+      expect(typeof lookupFormulajs(valid)).toBe('function');
     }
     expect(Object.getPrototypeOf(spreadsheetFunctionTable().functions)).toBeNull();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();

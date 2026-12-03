@@ -103,10 +103,11 @@ const NUMBER_LIST_FUNCTIONS: ReadonlySet<string> = new Set([
   'SKEW', 'SKEW.P', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'RANK.EQ', 'RANK.AVG',
 ]);
 
-function lookupFormulajs(name: string): SpreadsheetFunction | undefined {
+export function lookupFormulajs(name: string): SpreadsheetFunction | undefined {
   let node: unknown = formulajs;
   for (const part of name.split('.')) {
     if (node === null || (typeof node !== 'object' && typeof node !== 'function')) return undefined;
+    if (!Object.hasOwn(node, part)) return undefined;
     node = (node as Record<string, unknown>)[part];
   }
   return typeof node === 'function' ? (node as SpreadsheetFunction) : undefined;

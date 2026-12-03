@@ -41,6 +41,7 @@ import * as selectedStorage from '../src/lib/storage/selected-storage';
 import { executeResumableCloudConversion, type ResumableTiming } from '../src/lib/edge/pipelines/resumable-cloud-pipeline';
 import { POST as postToolJob } from '../src/app/api/tools/jobs/route';
 import { GET as getToolJobRoute, DELETE as deleteToolJobRoute } from '../src/app/api/tools/jobs/[id]/route';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { typedFailureOf } from '../src/lib/types';
 
 class SharedMemoryTusStore implements TusSessionStore {
@@ -719,6 +720,54 @@ describe('Scale-Out Web control plane, S3-native TUS, leader locks, and Redis HA
     } finally {
       fs.rmSync(dirA, { recursive: true, force: true });
       fs.rmSync(dirB, { recursive: true, force: true });
+    }
+  });
+
+  it('returns 503 Retry-After problem+json without leaking Redis details when POST /api/tools/jobs hits QueueUnavailableError in hasLiveQueueWorker() or queue-only with no worker', async () => {
+    type RedisClient = NonNullable<ReturnType<typeof redisKeyStore.getRedisClient>>;
+    const prevRedis = redisKeyStore.getRedisClient();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    resetLocalLiveWorkersForTests();
+    vi.stubEnv('EASYCONVERT_WORKER_ENABLED', 'false');
+
+    const makeToolReq = () => {
+      const form = new FormData();
+      form.set('tool', 'archive-create');
+      form.set('options', JSON.stringify({ format: 'zip' }));
+      form.append('files', new File([Buffer.from('payload')], 'note.txt', { type: 'text/plain' }));
+      return new NextRequest('http://localhost:3000/api/tools/jobs', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.88' },
+        body: form,
+      });
+    };
+
+    try {
+      const zcount = vi.fn().mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:6379'));
+      const brokenRedis = {
+        eval: vi.fn().mockResolvedValue([1, 100, 0]),
+        zcount,
+      } as unknown as RedisClient;
+      redisKeyStore.setRedisClient(brokenRedis);
+
+      const res = await postToolJob(makeToolReq());
+      expect(zcount).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      expect(res.headers.get('content-type')).toContain('application/problem+json');
+      const body = await res.text();
+      expect(body).not.toContain('127.0.0.1:6379');
+
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      redisKeyStore.setRedisClient(null);
+      const resQueueOnly = await postToolJob(makeToolReq());
+      expect(resQueueOnly.status).toBe(503);
+      expect(resQueueOnly.headers.get('retry-after')).toBe('5');
+      expect(resQueueOnly.headers.get('content-type')).toContain('application/problem+json');
+    } finally {
+      redisKeyStore.setRedisClient(prevRedis);
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
     }
   });
 });

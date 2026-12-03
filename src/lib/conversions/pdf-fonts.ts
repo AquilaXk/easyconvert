@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
+import { getSanitizedEnvironment } from '../security/process-sandbox';
 import { ConversionFailedError, EngineUnavailableError, FontCoverageError } from '../types';
 import { reportConversionWarning } from './conversion-warnings';
 import { hasComplexTextScript } from './ctl';
@@ -367,7 +368,14 @@ function queryFontconfig(): Promise<IndexedFontFace[] | null> {
     execFile(
       binary,
       ['--format', FONTCONFIG_FORMAT],
-      { encoding: 'utf-8', timeout: FONTCONFIG_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: FONTCONFIG_MAX_OUTPUT_BYTES, windowsHide: true },
+      {
+        encoding: 'utf-8',
+        timeout: FONTCONFIG_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        maxBuffer: FONTCONFIG_MAX_OUTPUT_BYTES,
+        windowsHide: true,
+        env: getSanitizedEnvironment(),
+      },
       (error, stdout) => resolve(error ? null : parseFontconfigListing(stdout))
     );
   });

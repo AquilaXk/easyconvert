@@ -346,10 +346,12 @@ static int add_limit(const char *spec) {
   for (size_t i = 0; i < sizeof RLIMIT_NAMES / sizeof RLIMIT_NAMES[0]; i++) {
     if (strlen(RLIMIT_NAMES[i].name) != (size_t)(equals - spec) || strncmp(spec, RLIMIT_NAMES[i].name, (size_t)(equals - spec)) != 0) continue;
     char soft[32], hard[32];
-    if ((size_t)(colon - equals - 1) >= sizeof soft || strlen(colon + 1) >= sizeof hard) return -1;
-    memcpy(soft, equals + 1, (size_t)(colon - equals - 1));
-    soft[colon - equals - 1] = '\0';
-    strcpy(hard, colon + 1);
+    size_t soft_len = (size_t)(colon - equals - 1);
+    size_t hard_len = strlen(colon + 1);
+    if (soft_len >= sizeof soft || hard_len >= sizeof hard) return -1;
+    memcpy(soft, equals + 1, soft_len);
+    soft[soft_len] = '\0';
+    memcpy(hard, colon + 1, hard_len + 1);
     struct rlimit limit;
     if (parse_limit(soft, &limit.rlim_cur) != 0 || parse_limit(hard, &limit.rlim_max) != 0) return -1;
     limits[limit_count].name = RLIMIT_NAMES[i].name;
