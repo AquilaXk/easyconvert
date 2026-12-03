@@ -23,7 +23,7 @@ The host nginx terminates TLS for `convert.aquilaxk.site` and proxies to `127.0.
 | `deploy/oci/nginx-easyconvert.conf` | nginx site for the domain |
 | `deploy/oci/apparmor-easyconvert` | AppArmor profile of the worker containers (`userns` allowed for per-job sandboxes) |
 | `deploy/oci/apparmor-easyconvert-web` | AppArmor profile of the web container (`deny userns`, stateless control plane) |
-| `deploy/oci/docker-user-firewall.sh` | Host `DOCKER-USER` iptables rules dropping OCI IMDS (`169.254.169.254/32`) and cross-bridge traffic to sibling services |
+| `deploy/oci/docker-user-firewall.sh` | Host `DOCKER-USER` iptables rules dropping OCI IMDS (`169.254.169.254/32`) and cross-bridge traffic to sibling services, and `INPUT` rules dropping new connections from containers to the host itself (entry 514) |
 | `deploy/oci/deploy.sh` | Deploy, rollback, reconcile, guard and sweep, run by the workflow (needs bash 4.4 or later; the host has 5.2) |
 | `deploy/oci/env-allowlist.txt` | The keys the env secret may carry |
 | `deploy/oci/prometheus.yml` | Internal Prometheus scrape and alerting config for `web:9464` and `worker:9465` |

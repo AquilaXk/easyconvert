@@ -66,7 +66,9 @@ beforeAll(async () => {
   page.drawImage(await doc.embedPng(png), { x: 0, y: 0, width: PAGE_WIDTH_PT, height: PAGE_HEIGHT_PT });
   scanPdf = path.join(workDir, 'scan.pdf');
   fs.writeFileSync(scanPdf, await doc.save());
-});
+  // Building the fixture embeds a page-sized PNG, which the PDF library decodes in JavaScript: it overran vitest's default
+  // 10 s hook timeout twice on loaded CI runners (2026-12-03), so the hook gets the reference tools' bound.
+}, REFERENCE_TIMEOUT_MS);
 
 afterAll(() => {
   fs.rmSync(workDir, { recursive: true, force: true });

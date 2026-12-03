@@ -209,7 +209,10 @@ describe('the OCR budget scales with the pages', () => {
       await warmEngine();
       vi.stubEnv(OCR_PAGE_BUDGET_ENV, String(DEADLINE_PAGE_BUDGET_MS));
       mocks.renderer = (pageCount) => fakeRenderer(pageCount, () => 400);
-      const jobDeadlineMs = 10_000;
+      // A deadline of 20 s leaves 2 s between the reserve (90%) and the deadline for the pages in flight to be killed and
+      // unwound. At 10 s the 1 s left was overrun by 0.28 s on a loaded CI runner (2026-12-03, run 47141611814), where
+      // killing a page's processes and unwinding took longer than the timers' own lateness; production deadlines are minutes.
+      const jobDeadlineMs = 20_000;
       const reserve = ocrDocumentBudgetMs(CHEAP_PAGES, jobDeadlineMs);
       expect(reserve).toBe(Math.floor(jobDeadlineMs * OCR_JOB_DEADLINE_SHARE));
       // The bound is the reserve plus the slack the other cases use: measured against the guard switched off, which

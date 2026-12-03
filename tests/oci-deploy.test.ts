@@ -3178,14 +3178,14 @@ describe('deploy/oci/docker-user-firewall.sh against stateful iptables stand-ins
       file,
       `#!/usr/bin/env bash
 set -euo pipefail
-STATE=${JSON.stringify(stateFile)}
+STATE_BASE=${JSON.stringify(stateFile)}
 LOG=${JSON.stringify(opLog)}
 TOOL=${JSON.stringify(name)}
 while [ "\${1:-}" = "-w" ]; do shift 2; done
 action="\${1:-}"
 chain="\${2:-}"
 shift 2 || exit 2
-[ "$chain" = "DOCKER-USER" ] || exit 2
+case "$chain" in DOCKER-USER) STATE="$STATE_BASE" ;; INPUT) STATE="$STATE_BASE.input" ;; *) exit 2 ;; esac
 canonical() {
   local s="$*"
   s="\${s//ESTABLISHED,RELATED/RELATED,ESTABLISHED}"
@@ -3193,8 +3193,8 @@ canonical() {
 }
 case "$action" in
   -S)
-    printf '%s\\n' '-N DOCKER-USER'
-    while IFS= read -r l; do [ -n "$l" ] && printf -- '-A DOCKER-USER %s\\n' "$l"; done < "$STATE"
+    if [ "$chain" = "INPUT" ]; then printf '%s\\n' '-P INPUT ACCEPT'; else printf '%s\\n' '-N DOCKER-USER'; fi
+    while IFS= read -r l; do [ -n "$l" ] && printf -- '-A %s %s\\n' "$chain" "$l"; done < "$STATE"
     ;;
   -C)
     target="$(canonical "$*")"
@@ -3203,7 +3203,7 @@ case "$action" in
   -I)
     pos="$1"; shift
     rule="$(canonical "$*")"
-    printf '%s -I %s %s\\n' "$TOOL" "$pos" "$rule" >> "$LOG"
+    printf '%s -I %s %s %s\\n' "$TOOL" "$chain" "$pos" "$rule" >> "$LOG"
     awk -v p="$pos" -v r="$rule" 'BEGIN{i=0} {i++; if(i==p) print r; print} END{if(p>i) print r}' "$STATE" > "$STATE.tmp"
     mv "$STATE.tmp" "$STATE"
     ;;
@@ -3230,6 +3230,9 @@ esac
     mkdirSync(binDir, { recursive: true });
     writeFileSync(v4State, '-j RETURN\n');
     writeFileSync(v6State, '-j RETURN\n');
+    for (const state of [v4State, v6State]) {
+      writeFileSync(`${state}.input`, '-m state --state RELATED,ESTABLISHED -j ACCEPT\n-p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT\n-j REJECT --reject-with icmp-host-prohibited\n');
+    }
     writeFileSync(opLog, '');
     makeIptablesStub('iptables', v4State);
     makeIptablesStub('ip6tables', v6State);
@@ -3264,6 +3267,21 @@ esac
     expect(v4Lines.some((l) => l.includes('-s 10.0.0.0/8 -d 172.30.240.0/24') && l.includes('-j DROP'))).toBe(true);
     expect(v4Lines[v4Lines.length - 1]).toBe('-j RETURN');
     expect(readFileSync(v6State, 'utf8')).toContain('-d fd00:c1::a9fe:a9fe/128');
+
+    // Containers reach no host port: replies on a bridge pass, everything else from a bridge is dropped ahead of the host's SSH rule.
+    for (const state of [v4State, v6State]) {
+      const input = readFileSync(`${state}.input`, 'utf8').split('\n').filter(Boolean);
+      expect(input[0]).toContain('-i br-+ -m conntrack --ctstate RELATED,ESTABLISHED');
+      expect(input[0]).toContain('-j ACCEPT');
+      expect(input[1]).toContain('-i br-+');
+      expect(input[1]).toContain('easyconvert-host-input-drop');
+      expect(input[1]).toContain('-j DROP');
+      expect(input.slice(2)).toEqual([
+        '-m state --state RELATED,ESTABLISHED -j ACCEPT',
+        '-p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT',
+        '-j REJECT --reject-with icmp-host-prohibited',
+      ]);
+    }
 
     const after = runFw('--check');
     expect(after.status, after.stderr).toBe(0);
