@@ -26,6 +26,8 @@ export const COORDINATES_OF: Readonly<Record<number, number>> = {
   [QUADRATIC_TO]: QUADRATIC_COORDINATES,
   [CLOSE]: 0,
 };
+/** The segments of an open line subpath: its `m` and its `l`. */
+const LINE_SEGMENTS = 2;
 /** Points that count as one place. */
 const COINCIDENT = 0.01;
 /** A side this far (points) from the axis is not axis-aligned. */
@@ -207,6 +209,8 @@ function buildPathShape(
 export class ShapeCollector {
   readonly shapes: PdfContentShape[] = [];
   private coordinates = 0;
+  /** The slanted lines of the path operator being recorded: segments (codes with coordinates) that become one shape. */
+  private slanted: number[] = [];
   /** The classifier of pdfminer.six: it puts what it makes of a subpath in `items`. */
   private readonly analyzer = new PDFLayoutAnalyzer();
   private readonly items = new LTContainer([0, 0, 0, 0]);
@@ -244,11 +248,13 @@ export class ShapeCollector {
     this.graphicState.linewidth = state.lineWidth;
     const fill = paint.fill && state.fill !== null && state.fillAlpha > 0 ? state.fill : undefined;
     const drawn: ShapesDrawn = { fill: [], stroke: [] };
+    this.slanted = [];
     for (const subpath of subpaths) {
       const [fillDrawn, strokeDrawn] = this.paintSubpath(subpath, paint, state, fill, z);
       drawn.fill.push(fillDrawn);
       drawn.stroke.push(strokeDrawn);
     }
+    this.addSlantedLines(paint, state, z);
     return drawn;
   }
 
@@ -263,8 +269,11 @@ export class ShapeCollector {
   private paintSubpath(subpath: Subpath, paint: Paint, state: ShapeState, fill: number | undefined, z: number): [boolean, boolean] {
     if (!subpath.segments || this.full()) return [false, false];
     const item = this.classify(subpath, paint);
-    // A line is a rule, and the rule collector draws it.
-    if (!item || item instanceof LTLine) return [false, false];
+    if (item instanceof LTLine) {
+      this.noteSlantedLine(item, paint);
+      return [false, false];
+    }
+    if (!item) return [false, false];
     const box = { x0: item.x0, y0: item.y0, x1: item.x1, y1: item.y1 };
     if (isEmptyBox(box) && !subpath.curved) return [false, false];
     if (item instanceof LTRect) {
@@ -281,6 +290,25 @@ export class ShapeCollector {
     this.coordinates += path.length;
     this.add(buildPathShape(hull, path, fill, stroke, state, loop), z);
     return [false, stroke !== undefined];
+  }
+
+  /** A line that is not horizontal or vertical is no rule (the rule collector keeps axis lines only): the stroke of the path operator draws it. */
+  private noteSlantedLine(line: LTLine, paint: Paint): void {
+    if (!paint.stroke) return;
+    const [[x0, y0], [x1, y1]] = line.pts;
+    if (near(x0, x1) || near(y0, y1) || Math.hypot(x1 - x0, y1 - y0) < SPECK) return;
+    this.slanted.push(MOVE_TO, x0, y0, LINE_TO, x1, y1);
+    // A closed subpath strokes its line again on the way back (`m l h`, or the line drawn out and back), and that is how the source draws it.
+    if ((line.original_path?.length ?? 0) > LINE_SEGMENTS) this.slanted.push(LINE_TO, x0, y0);
+  }
+
+  /** The slanted lines of one stroke operator (a hatch is one operator with a hundred of them) as one open stroked path, in their own colour and width, however thin. */
+  private addSlantedLines(paint: Paint, state: ShapeState, z: number): void {
+    if (this.slanted.length === 0 || !paint.stroke || state.stroke === null || this.full()) return;
+    const path = this.slanted;
+    this.slanted = [];
+    this.coordinates += path.length;
+    this.add(buildPathShape(extentOf(path), path, undefined, state.stroke, state, false), z);
   }
 
   private addRectangle(box: { x0: number; y0: number; x1: number; y1: number }, fill: number, state: ShapeState, z: number): void {

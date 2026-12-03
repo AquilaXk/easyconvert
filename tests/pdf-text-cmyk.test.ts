@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { analyzePdfPagesInProcess } from '../src/lib/conversions/pdf-text-geometry';
 import { withAdobeCmyk } from '../src/lib/conversions/pdf-text-cmyk';
+import { onePagePdf } from './helpers/one-page-pdf';
 
 /**
  * DeviceCMYK colours of fills, strokes and the alternate space of a Separation colour reach the shapes through the PDFium table
@@ -11,27 +12,8 @@ import { withAdobeCmyk } from '../src/lib/conversions/pdf-text-cmyk';
  * pdf.js's own polynomial gives (0.9647, 0.9608, 0, 0) as (23, 45, 151).
  */
 
-function onePage(content: string, resources = ''): Buffer {
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << ${resources} >> >>`,
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-  ];
-  let out = '%PDF-1.4\n';
-  const offsets: number[] = [];
-  objects.forEach((body, index) => {
-    offsets.push(out.length);
-    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}`;
-  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
-}
-
 async function shapesOf(content: string, resources = ''): Promise<{ fill?: number; stroke?: number }[]> {
-  const result = await analyzePdfPagesInProcess(onePage(content, resources), { geometry: 'none', content: true, colour: true });
+  const result = await analyzePdfPagesInProcess(onePagePdf(content, { resources }), { geometry: 'none', content: true, colour: true });
   return result.content[0].shapes ?? [];
 }
 

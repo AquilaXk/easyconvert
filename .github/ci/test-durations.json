@@ -951,6 +951,7 @@
   "tests/pdf-compress.test.ts": 6.2,
   "tests/pdf-content-colour.test.ts": 0.7,
   "tests/pdf-content-shapes-classes.test.ts": 0,
+  "tests/pdf-content-slanted-lines.test.ts": 1.0,
   "tests/pdf-damaged-with-password.test.ts": 0.8,
   "tests/pdf-decrypt-output-cleanup.test.ts": 0,
   "tests/pdf-delete-count-abort.test.ts": 0.3,
