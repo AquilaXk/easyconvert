@@ -148,7 +148,7 @@ configure() {
 
 # The tasks of this job; the S3 test server only when the job runs tests that read it.
 select_tasks() {
-  tasks=(apt pip verapdf epubcheck calibre libredwg libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc cjpegli onnxocr raw)
+  tasks=(apt pip verapdf epubcheck calibre libredwg libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)
   if [ "$libreoffice_suite" = true ]; then
     tasks+=(libreoffice)
   fi
@@ -609,9 +609,10 @@ verify_bench_python_modules() {
   echo "python3 with pytz: $(command -v python3)"
 }
 
-# Runs the tasks that need what the others installed, under the same limits.
+# Runs the tasks that need what the others installed, under the same limits: the jpegli build runs CMake's pkg_check_modules, which
+# needs the pkg-config that the apt task installs (built beside it, it failed on a runner image without one).
 run_dependent_tasks() {
-  run_tasks djvulibre
+  run_tasks djvulibre cjpegli
 }
 
 main() {
