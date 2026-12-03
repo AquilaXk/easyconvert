@@ -6,6 +6,8 @@
 // Styling lives in src/styles/landing.css under the `.lp` namespace.
 // No scroll-driven or pointer-driven motion.
 import SiteJsonLd from './SiteJsonLd.astro';
+import LucideIcon from './LucideIcon.astro';
+import type { LucideName } from '../data/lucide';
 import '../styles/landing.css';
 import { GITHUB_URL, getStarCount, formatStarCount } from '../data/github-stars';
 import {
@@ -57,6 +59,38 @@ const curlCommand = [
 	'  -F "targetFormat=pdf" \\',
 	'  -o response.json',
 ].join('\n');
+
+// The conversion flow, from the README sections "Highlights", "API" and "Architecture".
+const flow: { icon: LucideName; title: string; body: string }[] = [
+	{
+		icon: 'upload',
+		title: t('Upload', '업로드'),
+		body: t(
+			'Send the file and the targetFormat in a multipart request. Large files go through tus 1.0.0 resumable uploads or presigned direct multipart uploads.',
+			'파일과 targetFormat을 멀티파트 요청으로 보냅니다. 큰 파일은 tus 1.0.0 이어올리기나 사전 서명 직접 멀티파트 업로드를 씁니다.',
+		),
+	},
+	{
+		icon: 'arrow-right-left',
+		title: t('Convert', '변환'),
+		body: t(
+			'The web app checks quota and queues the work in Redis. Workers run each conversion in a sandboxed child process.',
+			'웹 앱이 쿼터를 확인하고 작업을 Redis에 쌓습니다. 워커가 변환마다 샌드박스 자식 프로세스를 띄워 처리합니다.',
+		),
+	},
+	{
+		icon: 'download',
+		title: t('Download', '다운로드'),
+		body: t(
+			'The response carries a downloadUrl, or the converted bytes with ?raw=true. A result is deleted 10 minutes after its first complete download or 1 hour after conversion.',
+			'응답에 downloadUrl이 담기고, ?raw=true를 보내면 변환된 바이트를 바로 받습니다. 변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다.',
+		),
+	},
+];
+const flowApi = t(
+	'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs, with retries, progress, and HMAC-SHA256 signed webhooks.',
+	'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 큐에 넣고, 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+);
 
 // README "Highlights", in README order.
 const features = [
@@ -188,6 +222,24 @@ const docsMap = [
 				<li>{t(`${categoryCount} categories`, `카테고리 ${categoryCount}개`)}</li>
 				<li class="lp-chip-more"><a href={`${prefix}reference/formats/`}>{t('All formats', '전체 포맷')}</a></li>
 			</ul>
+		</div>
+	</section>
+
+	<section class="lp-section lp-flow" id="how-it-works">
+		<h2 class="lp-section-title">{t('How a conversion runs', '변환이 진행되는 순서')}</h2>
+		<ol class="lp-steps">
+			{flow.map((step) => (
+				<li class="lp-step">
+					<span class="lp-step-icon"><LucideIcon name={step.icon} size={20} /></span>
+					<h3>{step.title}</h3>
+					<p>{step.body}</p>
+				</li>
+			))}
+		</ol>
+		<p class="lp-flow-api"><LucideIcon name="terminal" size={16} /> <span>{flowApi}</span></p>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+			<a class="lp-inline-link" href={`${prefix}reference/architecture/`}>{t('Architecture', '아키텍처')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
 		</div>
 	</section>
 
