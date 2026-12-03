@@ -680,3 +680,6 @@ footer.sl-flex { border-top: 1px dashed var(--cl-border); }
     border: 1px solid CanvasText;
   }
 }
+
+/* "Last updated" line under a docs page: gray-4 on the dark page is 4.17:1, below AA for 14px text */
+footer .meta :is(p, time) { color: var(--sl-color-gray-3); }
