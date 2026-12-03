@@ -358,3 +358,37 @@ describe('XmlSaxParser streaming and XML 1.0 / Namespaces 1.0 edge cases', () =>
     }
   });
 });
+
+describe('XmlSaxParser namespace scopes', () => {
+  it('resolves prefixes declared on ancestors and shadowed below, and refuses an unbound prefix', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const opened: [string, string][] = [];
+    const errors: string[] = [];
+    const parser = new XmlSaxParser({ xmlns: true });
+    parser.on('opentag', (tag) => opened.push([tag.name, tag.uri]));
+    parser.on('error', (e) => errors.push(e.message));
+    parser.write('<r xmlns:a="u1" xmlns="d"><a:x xmlns:a="u2"><a:y/></a:x><a:z/><toString/></r>').close();
+    expect(opened).toEqual([['r', 'd'], ['a:x', 'u2'], ['a:y', 'u2'], ['a:z', 'u1'], ['toString', 'd']]);
+    const bad = new XmlSaxParser({ xmlns: true });
+    const badErrors: string[] = [];
+    bad.on('error', (e) => badErrors.push(e.message));
+    bad.write('<r><constructor:x/></r>').close();
+    expect(badErrors.join(' ')).toMatch(/unbound namespace prefix "constructor"/);
+  });
+
+  it('keeps a declaring element as cheap as its own declarations: 16,000 prefixes over 16,000 declaring children', async () => {
+    const { XmlSaxParser } = await import('../src/lib/xml/sax-parser');
+    const { expectNoHang } = await import('./helpers/timing');
+    const n = 16_000;
+    const decls = Array.from({ length: n }, (_, i) => ` xmlns:p${i}="u${i}"`).join('');
+    const children = '<c xmlns:z="u"/>'.repeat(n);
+    let opened = 0;
+    // A copy of every binding per declaring element (N^2 property copies) took 2.4 s at 4,000 and grows fourfold per doubling.
+    await expectNoHang('16,000 declaring children under 16,000 bindings', () => {
+      const parser = new XmlSaxParser({ xmlns: true });
+      parser.on('opentag', () => { opened += 1; });
+      parser.write(`<r${decls}>${children}</r>`).close();
+    });
+    expect(opened).toBe(n + 1);
+  });
+});

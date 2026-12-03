@@ -284,6 +284,13 @@ type EventHandlerMap = {
   end?: () => void;
 };
 
+/** Property descriptors of an element's own prefix bindings; defined, not assigned, so a binding can shadow a frozen ancestor's. */
+function ownBindings(nsLocal: Record<string, string>): PropertyDescriptorMap {
+  const descriptors: PropertyDescriptorMap = {};
+  for (const prefix of Object.keys(nsLocal)) descriptors[prefix] = { value: nsLocal[prefix], enumerable: true };
+  return descriptors;
+}
+
 const ROOT_NS_SCOPE: Record<string, string> = Object.freeze(
   Object.assign(Object.create(null) as Record<string, string>, { '': '' })
 );
@@ -866,13 +873,16 @@ export class XmlSaxParser<TNs extends boolean = false> {
     const decls = this.collectNsDeclarations(rawAttrs);
     if (!decls) return null;
 
+    // A scope inherits its parent's bindings through the prototype chain, as saxes does, so an element that declares a prefix
+    // costs its own declarations and not a copy of every binding in scope (a copy made N siblings under N bindings quadratic).
+    // The chain ends at the null-prototype root, so `in` never sees an Object.prototype member.
     const scope: Record<string, string> = decls.hasDecls
-      ? Object.assign(Object.create(null) as Record<string, string>, parentScope, decls.nsLocal)
+      ? (Object.create(parentScope, ownBindings(decls.nsLocal)) as Record<string, string>)
       : parentScope;
     const resolvePrefix = (prefix: string): string | undefined => {
       if (prefix === 'xml') return XML_NS_URI;
       if (prefix === 'xmlns') return XMLNS_NS_URI;
-      return Object.prototype.hasOwnProperty.call(scope, prefix) ? scope[prefix] : undefined;
+      return prefix in scope ? scope[prefix] : undefined;
     };
 
     const elSplit = splitQName(name);
