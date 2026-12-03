@@ -162,8 +162,7 @@ describe('the report', () => {
   it('shows the gate, the counts, the stop, the families and the jobs that are not ok, with table cells escaped', () => {
     const gate = evaluateGate(failing, baselineOf());
     const markdown = renderMarkdown(failing, gate, baselineOf());
-    expect(markdown).toContain('# Production probe: daily');
-    expect(markdown).toContain('Gate: **fail**');
+    expect(markdown.split('\n').slice(0, 3)).toEqual(['# Production probe: daily', '', 'Gate: **fail**']);
     expect(markdown).toContain('- Jobs: 3 run of 3 planned, 2 ok, 1 not ok, 0 throttled');
     expect(markdown).toContain('**Stopped**: time-cap: the time cap of 40 min is spent');
     expect(markdown).toContain('Results deleted on the server after download: 2 of 3, 1 left to the retention sweep');
@@ -176,7 +175,7 @@ describe('the report', () => {
   it('says so when no baseline was read, and passes a clean run', () => {
     const clean = report([job('a->b')]);
     const markdown = renderMarkdown(clean, evaluateGate(clean, emptyBaseline()), emptyBaseline());
-    expect(markdown).toContain('Gate: **pass** (no baseline pairs: only completeness and corpus reachability were judged)');
+    expect(markdown.split('\n')[2]).toBe('Gate: **pass** (no baseline pairs: only completeness and corpus reachability were judged)');
     expect(markdown).toContain('- Baseline: none');
   });
 

@@ -1050,7 +1050,7 @@ describe('the production probe workflow', () => {
   it('runs the probe script with strict tools, so a missing reader fails the run', () => {
     const run = byName('Probe production').run ?? '';
     expect(run).toContain('--strict-tools');
-    expect(run).toContain('npx tsx bench/production/run.ts');
+    expect(run.trim().split('\n').at(-1)).toBe('npx tsx bench/production/run.ts "${args[@]}"');
   });
 
   it('picks the weekly mode for the Sunday schedule, the input for a manual run and the daily mode otherwise', () => {

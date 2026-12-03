@@ -37,7 +37,7 @@ describe('the map', () => {
     expect(MAP.scope.test('src/lib/workers/cpu-pool.ts')).toBe(true);
     expect(MAP.scope.test('src/lib/jobs/artifact-helpers.ts')).toBe(true);
     expect(MAP.scope.test('src/lib/queue/graph/node-executor.ts')).toBe(true);
-    for (const outside of ['src/app/api/convert/route.ts', 'src/components/Upload.tsx', 'src/lib/registry.ts', 'src/lib/jobs/graph.ts', 'src/lib/queue/graph/scheduler.ts', 'bench/realworld/run.ts', 'bench/README.md', 'tests/x.test.ts', 'docs/a.md']) {
+    for (const outside of ['src/app/api/convert/route.ts', 'src/components/Upload.tsx', 'src/lib/registry.ts', 'src/lib/jobs/graph.ts', 'src/lib/queue/graph/scheduler.ts', 'bench/realworld/run.ts', 'bench/production/run.ts', 'bench/production/baseline.json', 'bench/README.md', 'tests/x.test.ts', 'docs/a.md']) {
       expect(MAP.scope.test(outside), outside).toBe(false);
     }
   });
@@ -351,7 +351,7 @@ describe('the files of the benchmark itself', () => {
       const relative = `${dir}/${entry.name}`;
       return entry.isDirectory() ? walkBench(relative) : [relative];
     });
-  const benchFiles = walkBench('bench').filter((file) => !file.startsWith('bench/realworld/') && !file.endsWith('.md'));
+  const benchFiles = walkBench('bench').filter((file) => !file.startsWith('bench/realworld/') && !file.startsWith('bench/production/') && !file.endsWith('.md'));
   const everything = { benchmarked: [...BENCH_FAMILIES], unmapped: [], unclassified: [] };
 
   it('leaves no file of the harness, its corpus or the parity scripts without a rule', () => {
