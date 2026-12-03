@@ -6,9 +6,9 @@
  *         isolated job servers, and writes the shard report.
  *   merge --out DIR [--update-baseline] REPORT...
  *         Merges every shard report, writes corpus.json and corpus.md, and gates: exit 1 on a crash, hang, bad output
- *         or refusal-rate regression.
+ *         or refusal-rate regression, or on too many unreachable source files (report.ts MAX_UNAVAILABLE_*).
  *
- * Exit codes: 0 pass, 1 gate failed, 2 the run itself failed (bad arguments, a fetch or digest failure).
+ * Exit codes: 0 pass, 1 gate failed, 2 the run itself failed (bad arguments).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +18,7 @@ import { ArgumentError, commit, EXIT_ERROR, EXIT_GATE, EXIT_PASS, flag, positive
 import { judgeJobs } from './judge';
 import { readManifest } from './manifest';
 import { DEFAULT_PER_FILE, planJobs, shardJobs } from './plan';
-import { BASELINE_PATH, buildBaseline, evaluate, type JobRecord, mergeShards, readBaseline, readKnownFailures, readKnownRefusals, readShard, renderMarkdown, REPORT_SCHEMA, type ShardReport } from './report';
+import { BASELINE_PATH, buildBaseline, evaluate, type JobRecord, mergeShards, readBaseline, readKnownFailures, readKnownRefusals, readShard, renderMarkdown, REPORT_SCHEMA, type ShardReport, unavailableOutcome } from './report';
 
 const DEFAULT_DEADLINE_MS = 180_000;
 const DEFAULT_HEAP_MB = 3072;
@@ -46,7 +46,7 @@ async function runShard(args: string[]): Promise<number> {
   if (limit !== undefined) jobs = jobs.slice(0, positiveInt(limit, 1, '--limit'));
   const fileCount = new Set(jobs.map((job) => job.file.id)).size;
   console.log(`shard ${shard + 1}/${shards}: ${jobs.length} jobs over ${fileCount} files`);
-  const { records } = await judgeJobs(jobs, {
+  const { records, unavailable } = await judgeJobs(jobs, {
     cacheDir,
     workers,
     deadlineMs,
@@ -54,9 +54,9 @@ async function runShard(args: string[]): Promise<number> {
     env: { ...process.env, REALWORLD_PDFINFO: toolPath('pdfinfo'), REALWORLD_IDENTIFY: toolPath('identify') },
     batchFiles: Math.max(1, fileCount),
     deleteAfterJudged: false,
-    collectFetchErrors: false,
+    collectFetchErrors: true,
   });
-  const report: ShardReport = { schema: REPORT_SCHEMA, shard, shards, commit: commit(), jobs: records };
+  const report: ShardReport = { schema: REPORT_SCHEMA, shard, shards, commit: commit(), jobs: records, unavailable };
   fs.writeFileSync(out, JSON.stringify(report));
   console.log(`wrote ${out}`);
   return EXIT_PASS;
@@ -67,11 +67,14 @@ function runMerge(args: string[]): number {
   const update = args.includes('--update-baseline');
   const reports = args.filter((arg) => arg !== '--update-baseline');
   if (reports.length === 0) throw new ArgumentError('merge needs shard report files');
-  const jobs = mergeShards(reports.map(readShard));
-  const gate = evaluate(jobs, readBaseline(), readKnownFailures(), readKnownRefusals());
+  const shards = reports.map(readShard);
+  const jobs = mergeShards(shards);
+  const unavailable = unavailableOutcome(shards, jobs);
+  const judged = evaluate(jobs, readBaseline(), readKnownFailures(), readKnownRefusals());
+  const gate = { ...judged, pass: judged.pass && unavailable.pass };
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, 'corpus.json'), JSON.stringify({ schema: REPORT_SCHEMA, gate, jobs }));
-  const markdown = renderMarkdown(jobs, gate);
+  fs.writeFileSync(path.join(outDir, 'corpus.json'), JSON.stringify({ schema: REPORT_SCHEMA, gate, unavailable, jobs }));
+  const markdown = renderMarkdown(jobs, gate, undefined, unavailable);
   fs.writeFileSync(path.join(outDir, 'corpus.md'), markdown);
   console.log(markdown);
   if (update) {

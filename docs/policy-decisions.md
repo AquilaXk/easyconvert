@@ -560,6 +560,7 @@ Security
 509. [Redact sandbox errors before truncation, hide unclassified 500 failure text, fix tool refusal retries and /en routing, classify 0-stream FFmpeg errors, and avoid double archive-extract storage](#509-redact-sandbox-errors-before-truncation-hide-unclassified-500-failure-text-fix-tool-refusal-retries-and-en-routing-classify-0-stream-ffmpeg-errors-and-avoid-double-archive-extract-storage)
 510. [Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining](#510-resolve-sonarcloud-quality-gate-blockers-harden-ci-scanner-exclusions-eliminate-http-boundary-backtracking-regexes-and-optimize-bzip2-block-planning-and-bit-stream-joining)
 511. [Switch OCI deploys to sudo without docker group membership, isolate html-image-fetch behind an AF_UNIX gate, and close residual hardening items](#511-switch-oci-deploys-to-sudo-without-docker-group-membership-isolate-html-image-fetch-behind-an-af_unix-gate-and-close-residual-hardening-items)
+512. [Let the nightly real-world corpus gate pass when a few source hosts are unreachable](#512-let-the-nightly-real-world-corpus-gate-pass-when-a-few-source-hosts-are-unreachable)
 
 ---
 
@@ -14998,3 +14999,22 @@ Security
   - `keepNetwork` stays in `src/lib/security/process-sandbox.ts` because `src/lib/storage/adapters/sftp.ts` still uses it for SFTP operations.
 - **Verified by**: `tests/private-images.test.ts`, `tests/oci-deploy.test.ts`, `tests/ci-workflows.test.ts`, `tests/batch-concurrency-and-fetch-headers.test.ts`, `tests/html-image-session.test.ts`, `tests/html-image-fetch.test.ts`, `tests/capture-gate-ssrf.test.ts`, `tests/html-external-images-load.test.ts`, `tests/html-external-images.test.ts`, `tests/scale-out-control-plane.test.ts`, `tests/tool-jobs-atomic-and-bundle-hardening.test.ts`, `tests/pdf-unicode-text-writers.test.ts`, `tests/spreadsheet-formula-safety.test.ts`, `tests/policy-decisions-numbering.test.ts`, live Linux 6.8 `unshare -r -n` and `pid-init --confine --require` HTTP and HTTPS `AF_UNIX` verification, live Linux 6.12.76 (Landlock ABI v6, `seccomp-worker.json`) `pid-init --userns-net --confine --require` `dist/html-image-fetch-child.js` HTTP and HTTPS `AF_UNIX` pathname fetch and internal-host refusal verification, Linux `cc -O2 -Wall -Wextra -Werror` `pid-init` build and `--rlimit` boundary checks, macOS and Ubuntu 24.04 `visudo -cf` plus live `sudo` `always_set_home`/`!setenv`/`env_keep` enforcement checks, `actionlint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts`, `npx tsc --noEmit`, and `npm run lint`.
 - **Revisit when**: The OCI host migration removes `easyconvert-deploy` from the `docker` group and verifies a live `sudo` deploy run, or `sftp.ts` also moves off `keepNetwork`.
+
+---
+
+## 512. Let the nightly real-world corpus gate pass when a few source hosts are unreachable
+
+- **Status**: Implemented, decided 2026-12-04.
+- **Decision**:
+  1. `bench/realworld/run.ts` `runShard` passes `collectFetchErrors: true` to `judgeJobs`. A file that cannot be fetched (or whose bytes differ from the manifest digest) is written to the shard report's optional `unavailable` list (`file`, `reason`) instead of aborting the shard. The report schema stays 1: reports without the field still read, and `readShard` rejects a malformed list.
+  2. `runMerge` lists the unreachable files under "Sources unreachable" in `corpus.md` and in `corpus.json`. The gate passes while the unreachable files are at most `MAX_UNAVAILABLE_SHARE` (1%) of the files planned in the run (judged plus unreachable) and at most `MAX_UNAVAILABLE_FILES` (10). Above either bound the gate fails and the markdown states the reason.
+  3. Jobs of an unreachable file have no record, so `evaluate` never sees them: they are neither missing nor a refusal regression.
+  4. The regression corpus workflow (`bench/realworld/regression/`) is unchanged.
+- **Why**:
+  - Two nightly runs failed on someone else's server, not on our code: on 2026-11-28 a mirror of a GNU package timed out after 7 attempts, and on 2026-12-03 a university data repository dropped the socket after 7 attempts. The throw left that shard without a report, and `realworld-gate` failed with "got 9 of 10 shard reports", hiding the verdicts of thousands of healthy jobs.
+  - One or two hosts down for a night is an outage; the bounds keep a mass outage or a broken fetch path (wrong proxy, DNS, digest drift) failing the gate.
+- **Trade-offs**:
+  - A pair whose only file is unreachable for a night is not exercised that night.
+  - Missing jobs shift a pair's refusal rate slightly; the 2-point tolerance and the 20-job minimum absorb it.
+- **Verified by**: `tests/realworld-unreachable.test.ts`, `tests/realworld-corpus.test.ts`.
+- **Revisit when**: A host stays unreachable for several nights (replace the source) or the manifest grows enough that 10 files is too tight.

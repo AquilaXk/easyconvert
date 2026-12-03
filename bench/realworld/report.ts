@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FORMAT_REGISTRY } from '../../src/lib/registry';
+import type { UnavailableFile } from './judge';
 import { FATAL_VERDICTS, VERDICT_ORDER, type Verdict } from './verdict';
 
 export const BASELINE_PATH = path.join(__dirname, 'baseline.json');
@@ -15,6 +16,13 @@ export const REPORT_SCHEMA = 1;
 export const REFUSAL_RATE_TOLERANCE = 0.02;
 /** Pairs with fewer jobs than this are reported but not gated on refusal rate. */
 export const MIN_JOBS_FOR_RATE_GATE = 20;
+/**
+ * Files whose source host could not be reached may be at most this share of the files planned in the run before the gate
+ * fails. One or two hosts down for a night is an outage of someone else's server; a larger share is a broken fetch path.
+ */
+export const MAX_UNAVAILABLE_SHARE = 0.01;
+/** ... and at most this many files, so a large corpus does not let a dozen unreachable files pass unnoticed. */
+export const MAX_UNAVAILABLE_FILES = 10;
 const DETAIL_ROWS = 200;
 
 export interface JobRecord {
@@ -32,6 +40,18 @@ export interface ShardReport {
   shards: number;
   commit: string;
   jobs: JobRecord[];
+  /** Files of the shard that could not be fetched; their jobs have no record. Absent in reports written before the field existed. */
+  unavailable?: UnavailableFile[];
+}
+
+/** How the unreachable files weigh on the gate. */
+export interface UnavailableOutcome {
+  files: UnavailableFile[];
+  /** Files planned in the run: judged ones plus the unreachable ones. */
+  planned: number;
+  pass: boolean;
+  /** Why the gate fails; absent when it passes. */
+  reason?: string;
 }
 
 export interface PairStats {
@@ -98,7 +118,25 @@ function percentile(sorted: readonly number[], q: number): number {
 export function readShard(file: string): ShardReport {
   const report = JSON.parse(fs.readFileSync(file, 'utf8')) as ShardReport;
   if (report.schema !== REPORT_SCHEMA || !Array.isArray(report.jobs)) throw new Error(`${file}: not a corpus shard report (schema ${REPORT_SCHEMA})`);
+  if (report.unavailable !== undefined && !(Array.isArray(report.unavailable) && report.unavailable.every(isUnavailableFile))) {
+    throw new Error(`${file}: the unavailable list of the shard report is malformed`);
+  }
   return report;
+}
+
+function isUnavailableFile(value: unknown): value is UnavailableFile {
+  const entry = value as Partial<UnavailableFile> | null;
+  return typeof entry === 'object' && entry !== null && typeof entry.file === 'string' && entry.file !== '' && typeof entry.reason === 'string';
+}
+
+/** Every file the shards could not fetch, and whether that many may pass the gate. */
+export function unavailableOutcome(shards: readonly ShardReport[], jobs: readonly JobRecord[]): UnavailableOutcome {
+  const files = shards.flatMap((shard) => shard.unavailable ?? []);
+  const planned = new Set(jobs.map((job) => job.file)).size + files.length;
+  const limit = Math.min(MAX_UNAVAILABLE_FILES, planned * MAX_UNAVAILABLE_SHARE);
+  if (files.length <= limit) return { files, planned, pass: true };
+  const reason = `${files.length} of ${planned} files were unreachable, more than ${MAX_UNAVAILABLE_FILES} files or ${MAX_UNAVAILABLE_SHARE * 100}% of the run`;
+  return { files, planned, pass: false, reason };
 }
 
 /** All jobs of the shards; refuses shards of different runs or a missing shard. */
@@ -264,7 +302,14 @@ function regressionRows(regressions: GateResult['refusalRegressions']): string[]
   return ['', '## Refusal-rate regressions', '', '| Pair | Baseline | Now |', '|---|---|---|', ...rows];
 }
 
-export function renderMarkdown(jobs: readonly JobRecord[], gate: GateResult, title = 'Real-world corpus run'): string {
+function unavailableRows(outcome: UnavailableOutcome): string[] {
+  if (outcome.files.length === 0) return [];
+  const rows = outcome.files.map((entry) => `| ${cell(entry.file)} | ${cell(entry.reason)} |`);
+  const failed = outcome.reason === undefined ? [] : [`Gate fails: ${outcome.reason}.`, ''];
+  return ['', '## Sources unreachable (not judged, not gating up to the bound)', '', ...failed, '| File | Reason |', '|---|---|', ...rows];
+}
+
+export function renderMarkdown(jobs: readonly JobRecord[], gate: GateResult, title = 'Real-world corpus run', unavailable?: UnavailableOutcome): string {
   const totals = emptyCounts();
   for (const job of jobs) totals[job.verdict]++;
   const summary = VERDICT_ORDER.map((v) => `${v} ${totals[v]}`).join(', ');
@@ -279,6 +324,7 @@ export function renderMarkdown(jobs: readonly JobRecord[], gate: GateResult, tit
     ...knownRows(gate.known),
     ...knownRefusalRows(gate.knownRefusals),
     ...regressionRows(gate.refusalRegressions),
+    ...(unavailable === undefined ? [] : unavailableRows(unavailable)),
   ];
   return `${lines.join('\n')}\n`;
 }

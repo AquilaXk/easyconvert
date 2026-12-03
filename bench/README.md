@@ -651,6 +651,11 @@ npm run bench:realworld -- merge --out realworld-results realworld-shard-*.json 
   `pdfinfo` or ImageMagick `identify`).
 - **Gate:** any crash, hang or bad output fails, and so does a pair whose refusal rate grew more than 2 points over
   `bench/realworld/baseline.json` (pairs with at least 20 jobs).
+  A file whose source host cannot be reached (after the fetch retries) is written to the shard report's `unavailable`
+  list, is not judged, and is listed under "Sources unreachable" in `corpus.md`. The gate still passes while at most
+  1% of the run's files and at most 10 files are unreachable (`MAX_UNAVAILABLE_SHARE`, `MAX_UNAVAILABLE_FILES` in
+  `bench/realworld/report.ts`); above either bound it fails. A file whose bytes differ from the manifest digest is also
+  listed as unreachable.
 - **Triage:** reduce each failing file to a minimal input, commit it under `tests/fixtures/regressions/` with a failing
   test, then fix the reader.
 
