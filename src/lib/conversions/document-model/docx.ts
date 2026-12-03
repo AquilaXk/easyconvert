@@ -5,7 +5,7 @@ import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
 import { uniqueAnchors } from './anchors';
 import { effectExtentPadEmu, NS_WPG, NS_WPS, pointsToEmu, shadowEffectXml, wordShapeAnchor } from './shape-xml';
-import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from './word-shape-batch';
+import { FURNITURE_SHAPE_BATCH_THRESHOLD, PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from './word-shape-batch';
 import { escapeXmlText } from './xml-text';
 import type {
   Block,
@@ -954,7 +954,7 @@ function furniturePartXml(
   state: PackageState,
   pageFlow = false
 ): string {
-  const shapesXml = shapes.length > 0 ? wordParagraphShapesXml(shapes, () => state.drawingId(), false) : '';
+  const shapesXml = shapes.length > 0 ? wordParagraphShapesXml(shapes, () => state.drawingId(), shapes.length > FURNITURE_SHAPE_BATCH_THRESHOLD) : '';
   const namespaces = shapes.length > 0 ? DOCUMENT_NAMESPACES : `xmlns:w="${NS_W}" xmlns:r="${NS_R}"`;
   if (lines.length === 0) {
     return `${XML_HEADER}<w:${tag} ${namespaces}><w:p><w:pPr>${FILLER_SPACING}</w:pPr>${shapesXml}</w:p></w:${tag}>`;

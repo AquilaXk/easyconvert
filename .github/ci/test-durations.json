@@ -1537,7 +1537,7 @@
   "tests/website-capture-web-ui.test.ts": 1.1,
   "tests/website-capture.test.ts": 0.7,
   "tests/winansi-tounicode-cmap.test.ts": 0.1,
-  "tests/word-shape-batch-kinds.test.ts": 0.1,
+  "tests/word-shape-batch-budget.test.ts": 0.1,
   "tests/workbench-options-capabilities.test.ts": 0.2,
   "tests/worker-7z-extraction-containment.test.ts": 17,
   "tests/worker-avifenc-packaging.test.ts": 0,

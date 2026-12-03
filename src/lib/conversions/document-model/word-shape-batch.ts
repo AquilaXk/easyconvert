@@ -35,6 +35,11 @@ import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shap
  * has the table. (One file of 238 shapes takes 14 s for its 104,000 table cells, which no budget of shapes changes.)
  */
 export const PAGE_SHAPE_BATCH_THRESHOLD = 3_000;
+/**
+ * Shapes of a header or footer above which they batch (entry 483's count). They are set again on every page, so the layout cost of
+ * a run is its size times the pages, and the document-wide budget above, which counts the body once, does not cover them.
+ */
+export const FURNITURE_SHAPE_BATCH_THRESHOLD = 32;
 /** Paragraph-relative shape count above which a non-`pageFlow` paragraph's shapes batch. */
 export const FLOW_SHAPE_BATCH_THRESHOLD = 512;
 
@@ -187,21 +192,6 @@ function uniformOpaqueColor(shape: PageShape): string | null {
   return null;
 }
 
-/**
- * What a reader that counts drawings sees a shape as: a rectangle is a box, a path of straight lines a line (stroked) or a polygon (filled),
- * a path with a curve a curve. A drawing that holds shapes of two kinds is counted as one drawing of one kind, so batches keep to one kind.
- */
-function kindOf(shape: PageShape): 'box' | 'line' | 'curve' | 'poly' {
-  if (shape.kind !== 'path' || !shape.path) return 'box';
-  let at = 0;
-  while (at < shape.path.length) {
-    const code = shape.path[at++];
-    if (code === CURVE_TO || code === QUADRATIC_TO) return 'curve';
-    at += COORDINATES_OF[code] ?? 0;
-  }
-  return shape.fill === undefined ? 'line' : 'poly';
-}
-
 function styleKeyOf(shape: PageShape): string | null {
   if (shape.gradient !== undefined || shape.pattern !== undefined || shape.shadow !== undefined || shape.alpha !== undefined || shape.strokeAlpha !== undefined) {
     return null;
@@ -209,7 +199,7 @@ function styleKeyOf(shape: PageShape): string | null {
   const fill = shape.fill?.toUpperCase() ?? '';
   const stroke = shape.stroke?.toUpperCase() ?? '';
   const strokeEmu = stroke === '' ? '' : String(Math.max(pointsToEmu(shape.strokeWidthPt ?? 0), 1));
-  return `${fill}|${stroke}|${strokeEmu}|${shape.dashed ? '1' : '0'}|${kindOf(shape)}`;
+  return `${fill}|${stroke}|${strokeEmu}|${shape.dashed ? '1' : '0'}`;
 }
 
 /**
