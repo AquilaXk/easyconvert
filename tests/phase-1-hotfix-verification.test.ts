@@ -23,7 +23,7 @@ import {
 import { convertVectorCad } from '../src/lib/conversions/vector-cad';
 import { convertImage } from '../src/lib/conversions/image';
 import { convertData } from '../src/lib/conversions/data';
-import JSZip from 'jszip';
+import { craftZip, zipCrc32 } from './helpers/zip-craft';
 import {
   extractZipArchive,
   ARCHIVE_SECURITY_LIMITS,
@@ -738,13 +738,17 @@ describe('Phase 1: Edge Stability, Security Hardening, and Critical Hotfixes', (
   // =========================================================================
   describe('8. Hardened Archive Decompression Bomb Defense & Stream Chunking', () => {
     it('aborts stream early and throws when archive compression ratio exceeds security limits', async () => {
-      const zip = new JSZip();
       // 40 MiB of zeros compresses down to a few tens of kilobytes (> 1000:1 ratio, exceeding 100:1 limit) and is past the 32 MiB output the ratio is judged from
-      zip.file('bomb.bin', Buffer.alloc(40 * 1024 * 1024, 0));
-      const zipBuffer = await zip.generateAsync({
-        type: 'nodebuffer',
-        compression: 'DEFLATE',
-      });
+      const hugeZeroes = Buffer.alloc(40 * 1024 * 1024, 0);
+      const zipBuffer = craftZip([
+        {
+          name: 'bomb.bin',
+          rawPayload: zlib.deflateRawSync(hugeZeroes, { level: 9 }),
+          uncompressedSize: hugeZeroes.length,
+          crc: zipCrc32(hugeZeroes),
+          method: 8,
+        },
+      ]);
 
       await expect(extractZipArchive(zipBuffer)).rejects.toThrow(
         /Archive bomb detected: compression ratio.*exceeds 100:1 limit/

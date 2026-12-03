@@ -556,6 +556,7 @@ Security
 505. [Clarify PDF/A, OCR, and watermark API contracts, enforce additionalProperties: false on option sub-objects, unify HTTP 409 #conflict type, and accept ID3v2-prefixed FLAC](#505-clarify-pdfa-ocr-and-watermark-api-contracts-enforce-additionalproperties-false-on-option-sub-objects-unify-http-409-conflict-type-and-accept-id3v2-prefixed-flac)
 506. [Pin AES-256-GCM parameters, confine html-image-fetch with Landlock ABI v6, harden containers and stateless webslim, and add Trivy and Semgrep CI gates](#506-pin-aes-256-gcm-parameters-confine-html-image-fetch-with-landlock-abi-v6-harden-containers-and-stateless-webslim-and-add-trivy-and-semgrep-ci-gates)
 507. [Collect V8 LCOV coverage across CI test and conformance shards and merge into a validated artifact](#507-collect-v8-lcov-coverage-across-ci-test-and-conformance-shards-and-merge-into-a-validated-artifact)
+508. [Cut over SonarCloud to CI-based scanning with merged V8 LCOV coverage and harden coverage-sensitive tests](#508-cut-over-sonarcloud-to-ci-based-scanning-with-merged-v8-lcov-coverage-and-harden-coverage-sensitive-tests)
 
 ---
 
@@ -14869,7 +14870,7 @@ Security
 
 ## 507. Collect V8 LCOV coverage across CI test and conformance shards and merge into a validated artifact
 
-- **Status**: Implemented (stage 1 of sharded LCOV reporting; SonarCloud scanner cutover remains gated on external `SONAR_TOKEN` and Automatic Analysis toggle), decided 2026-12-03.
+- **Status**: Implemented (stage 1 LCOV collection live; stage 2 SonarCloud cutover landed in entry 508), decided 2026-12-03.
 - **Decision**:
   1. **V8 coverage provider (`package.json`, `vitest.config.ts`)**: Add `@vitest/coverage-v8@4.1.12` (MIT, `vitest-dev/vitest`) as a dev dependency matching `vitest@^4.1.12`. Configure `test.coverage` with `provider: 'v8'`, `enabled: false` by default, `include: ['src/**/*.{ts,tsx}']`, `exclude: ['src/**/*.d.ts']`, and `reporter: ['json', 'lcovonly', 'text-summary']`.
   2. **Zero-dependency bounded LCOV merger (`scripts/ci-merge-lcov.mjs`)**: Merge shard `lcov.info` files in a single pass with O(1) map lookups, strict bounds (`MAX_INPUT_FILES=128`, `MAX_INPUT_BYTES_PER_FILE=32 MB`, `MAX_TOTAL_INPUT_BYTES=256 MB`, `MAX_SOURCE_FILES=20000`, `MAX_WALK_DEPTH=4`, `MAX_WALK_ENTRIES=10000`), symlink refusal across input discovery, `src/` path components, and output files, canonical repository-relative `SF:src/...` verification, line-keyed `(line, name, intra-line index)` `FN`/`FNDA` pairing with fail-closed orphan `FNDA` rejection, saturating hit counters, and fail-closed `--expected` shard count and non-zero covered-line checks. Follow `SonarSource/SonarJS` `LCOVParser.java` line and branch semantics and `istanbul-reports/lib/lcovonly/index.js` output formatting.
@@ -14884,5 +14885,24 @@ Security
   - Each `tests` shard and `conformance` part pays a small fixed V8 remap cost (~3 to 5 s) at shard exit.
 - **Verified by**: `tests/ci-merge-lcov.test.ts`, `tests/ci-workflows.test.ts`, `tests/container-ci-job.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/ci-test-shards.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/ci-docs-only-filter.test.ts`, `tests/policy-decisions-numbering.test.ts`, live end-to-end Vitest V8 LCOV merges across real `jsdom`, `node`, heap/worker, and `registry-engine-conformance.test.ts` runs (`1,324` `src/` files), `npm run build`, `npm run guard:lockfile`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
 - **Revisit when**: QA disables SonarCloud Automatic Analysis on `AquilaXk_easyconvert` and adds `SONAR_TOKEN` to repository secrets, enabling the follow-up cutover to `sonar-project.properties` and pinned `SonarSource/sonarqube-scan-action`.
+
+---
+
+## 508. Cut over SonarCloud to CI-based scanning with merged V8 LCOV coverage and harden coverage-sensitive tests
+
+- **Status**: Implemented (completes stage 2 cutover after entry 507), decided 2026-12-03.
+- **Decision**:
+  1. **SonarCloud CI configuration (`sonar-project.properties`, `README.md`, `README.ko.md`)**: Replace `.sonarcloud.properties` with `sonar-project.properties` once Automatic Analysis is off. Set `sonar.organization=aquilaxk`, `sonar.projectKey=AquilaXk_easyconvert`, `sonar.coverage.exclusions=src/**/*.d.ts`, and `sonar.javascript.lcov.reportPaths=coverage/lcov.info`, and remove `sonar.coverage.exclusions=**`.
+  2. **CI scanner integration (`.github/workflows/ci.yml`, `tests/ci-workflows.test.ts`)**: Set `fetch-depth: 0` on checkout and increase `coverage` job timeout to `20` minutes. Run `SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16` (`v8.5.1`) after the merged LCOV upload with `SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}`, gated to repository pushes and same-repo pull requests.
+  3. **V8-coverage test and fixture hardening (`tests/helpers/zip-craft.ts`, `src/lib/conversions/font-type1.ts`, tests, `scripts/anti-cheat-baseline.json`, `.github/workflows/ci.yml`)**: Replace pure-JS CRC-32 with `zlib.crc32` in `zip-craft.ts`, build 40 MiB to 300 MiB bomb test archives through native `zlib.deflateRawSync`, decode PFA hex bytes via a static `HEX_DECODE_TABLE` LUT in `font-type1.ts`, replace pixel `.set([...])` array allocations with direct typed writes in `tests/image-colour-direct-memo.test.ts`, convert legacy `/W` array timing assertions in `tests/pdf-text-standard-glyph-order.test.ts` to `expectWithinHangGuard` (ratcheting down three G7 baseline entries), set explicit 30 s timeouts on multi-megabyte host-budget cases, and pass `--testTimeout=15000` on CI `--coverage` shards.
+- **Why**:
+  - First CI V8 coverage run (`46934605257`) hit 5 s timeouts and one tight 2 s wall-clock bound across 7 files because V8 coverage instrumentation slows tight pure-JS loops (`JSZip`/pako compression of 40 MiB to 300 MiB fixtures, per-byte `parseInt(String.fromCharCode(...))`, pixel array allocations, and 200k-range scans).
+  - Native `node:zlib` archive assembly and the static LUT eliminate pure-JS fixture and decoder bottlenecks without reducing any payload size or security assertion.
+  - Using `fetch-depth: 0` gives SonarCloud complete git blame data so new-code LCOV metrics match the actual changed lines.
+- **Trade-offs**:
+  - Fork pull requests skip `SonarSource/sonarqube-scan-action` because GitHub does not expose `secrets.SONAR_TOKEN` to untrusted fork workflows, while pushes to `main` and same-repo branches always fail closed if the scan fails.
+  - CI shards running under V8 coverage use a `15000` ms default test timeout instead of `5000` ms while preserving job-level `20`-minute timeouts and `expectWithinHangGuard` / `G7` bounds.
+- **Verified by**: V8 `--coverage` runs of all 7 hardened test files plus `tests/archive-zip-hardening.test.ts` on macOS Node 24 (`253` passed, `11` skipped external-oracle cases), `ORACLE_STRICT_MODE=1` `tests/font-type1-reader.test.ts` (`35` passed, `0` skipped) and `ORACLE_STRICT_MODE=1 npm run bench:quality -- --parity --family font` (`286` rows `PASS`, `0` failures) in Linux Lima VM `default`, `tests/ci-workflows.test.ts`, `tests/ci-merge-lcov.test.ts`, `tests/ci-docs-only-filter.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `tests/web-font-licenses.test.ts` (`266` passed, `0` skipped), `npx tsc --noEmit`, `npm run lint`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `guard:code-smells`, diff-scoped `jscpd` (`0` duplicates in `src/lib/conversions/font-type1.ts`), and `actionlint` (zero warnings on modified lines; pre-existing `SC2034` on `ci.yml:619`).
+- **Revisit when**: Upstream `@vitest/coverage-v8` lowers tight-loop instrumentation overhead enough to restore the 5 s shard default timeout.
 
 

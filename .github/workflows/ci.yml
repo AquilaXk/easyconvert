@@ -307,7 +307,7 @@ jobs:
         run: |
           mapfile -t files < <(node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT")
           echo "shard $SHARD/$SHARD_COUNT: ${#files[@]} files"
-          npx --no-install vitest run "${files[@]}" --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          npx --no-install vitest run "${files[@]}" --testTimeout=15000 --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
           mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"
 
       - name: Upload the per-file durations
@@ -852,18 +852,19 @@ jobs:
     uses: ./.github/workflows/sharp-libvips.yml
 
   # Merges the per-shard V8 LCOV reports from the 6 test shards and 4 conformance parts into one
-  # repository-relative `coverage/lcov.info` artifact with fail-closed shard count and path validation
-  # (docs/policy-decisions.md, entry 507). SonarCloud CI-based scanning attaches here once `SONAR_TOKEN`
-  # is configured and SonarCloud Automatic Analysis is disabled.
+  # repository-relative `coverage/lcov.info` artifact with fail-closed shard count and path validation,
+  # then runs the CI SonarCloud scanner (docs/policy-decisions.md, entries 507 and 508).
   coverage:
     needs: [changes, tests, conformance]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -896,6 +897,12 @@ jobs:
             coverage/coverage-summary.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Scan and report coverage to SonarCloud
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   # The required check. The heavy jobs may be skipped only when `changes` found documentation-only edits; any
   # other skipped, cancelled or failed job fails the gate. Parity quality runs when a conversion family changed.

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import JSZip from 'jszip';
+import { craftZip, zipCrc32 } from './helpers/zip-craft';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { convertFile } from '../src/lib/conversions';
 import { buildOpenXpsPackage } from '../src/lib/conversions/openxps';
@@ -335,10 +337,42 @@ describe('XPS package limits', () => {
     // Five distinct pages of 60 MiB each (an XML comment, which deflates to a few dozen KiB) are 300 MiB: more than the 256 MiB budget.
     const comment = `<!--${'x'.repeat(60 * MEBIBYTE)}-->`;
     const bigPage = `<FixedPage xmlns="${FIXED_NS}" Width="800" Height="1000">${comment}</FixedPage>`;
+    const bigPageBytes = Buffer.from(bigPage, 'utf-8');
+    const deflatedPage = zlib.deflateRawSync(bigPageBytes);
+    const pageCrc = zipCrc32(bigPageBytes);
     const pageNames = ['1', '2', '3', '4', '5'].map((name) => `Pages/${name}.fpage`);
-    const parts: Record<string, string> = { 'Documents/1/FixedDoc.fdoc': fixedDocument(pageNames) };
-    for (const name of pageNames) parts[`Documents/1/${name}`] = bigPage;
-    const xps = await xpsOfParts(['/Documents/1/FixedDoc.fdoc'], parts);
+    const xps = craftZip([
+      {
+        name: '[Content_Types].xml',
+        data: Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>', 'utf-8'),
+        method: 8,
+      },
+      {
+        name: '_rels/.rels',
+        data: Buffer.from(
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" Target="/FixedDocSeq.fdseq"/></Relationships>',
+          'utf-8'
+        ),
+        method: 8,
+      },
+      {
+        name: 'FixedDocSeq.fdseq',
+        data: Buffer.from(`<FixedDocumentSequence xmlns="${FIXED_NS}"><DocumentReference Source="/Documents/1/FixedDoc.fdoc"/></FixedDocumentSequence>`, 'utf-8'),
+        method: 8,
+      },
+      {
+        name: 'Documents/1/FixedDoc.fdoc',
+        data: Buffer.from(fixedDocument(pageNames), 'utf-8'),
+        method: 8,
+      },
+      ...pageNames.map((name) => ({
+        name: `Documents/1/${name}`,
+        rawPayload: deflatedPage,
+        uncompressedSize: bigPageBytes.length,
+        crc: pageCrc,
+        method: 8,
+      })),
+    ]);
     expect(xps.length).toBeLessThan(MEBIBYTE);
     const refusal = await readXpsPages(xps).catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(DecompressionLimitError);
