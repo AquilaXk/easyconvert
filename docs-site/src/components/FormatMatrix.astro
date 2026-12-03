@@ -1,0 +1,35 @@
+---
+// Format matrix generated from docs/generated/registry-stats.json at build time.
+// Same columns as the README table; the rows carry the category id as anchor.
+import { getCategories } from '../data/registry-stats';
+
+interface Props {
+	locale?: 'ko';
+}
+const { locale } = Astro.props;
+const categories = getCategories(locale);
+const head = locale === 'ko'
+	? { category: '카테고리', count: '포맷 수', extensions: '지원 확장자' }
+	: { category: 'Category', count: 'Format Count', extensions: 'Supported Extensions' };
+---
+
+<div class="ecv-table-wrap" tabindex="0" role="region" aria-label={head.extensions}>
+	<table>
+		<thead>
+			<tr>
+				<th class="ecv-col-nowrap">{head.category}</th>
+				<th class="ecv-col-nowrap" style="text-align: end">{head.count}</th>
+				<th>{head.extensions}</th>
+			</tr>
+		</thead>
+		<tbody>
+			{categories.map((category) => (
+				<tr id={category.id}>
+					<td class="ecv-col-nowrap"><strong>{category.label}</strong> (<code>{category.id}</code>)</td>
+					<td class="ecv-col-nowrap" style="text-align: end">{category.count}</td>
+					<td class="ecv-col-prose">{category.formats.join(', ')}</td>
+				</tr>
+			))}
+		</tbody>
+	</table>
+</div>

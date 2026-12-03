@@ -34,6 +34,8 @@ interface FixtureOverrides {
   dockerfileWorker?: string;
   tsSdkPkg?: Record<string, unknown>;
   pySdkToml?: string;
+  docsSitePackageJson?: Record<string, unknown>;
+  docsSiteLockfile?: Record<string, unknown>;
 }
 
 function writeFileEnsureDir(filePath: string, content: string): void {
@@ -146,6 +148,12 @@ function createFixtureWorkspace(overrides: FixtureOverrides = {}): string {
       2
     )
   );
+  if (overrides.docsSitePackageJson !== undefined) {
+    writeFileEnsureDir(path.join(dir, 'docs-site/package.json'), JSON.stringify(overrides.docsSitePackageJson, null, 2));
+  }
+  if (overrides.docsSiteLockfile !== undefined) {
+    writeFileEnsureDir(path.join(dir, 'docs-site/package-lock.json'), JSON.stringify(overrides.docsSiteLockfile, null, 2));
+  }
   writeFileEnsureDir(
     path.join(dir, 'sdk/python/pyproject.toml'),
     overrides.pySdkToml ??
@@ -427,5 +435,69 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     const res = runGuard(dir);
     expect(res.status).toBe(2);
     expect(res.stderr).toContain('scripts/symlinked/Cargo.lock.pinned: Cargo lockfile must not be a symlink');
+  });
+
+  describe('the lockfile of docs-site/ (the project page build)', () => {
+    const docsPackageJson = { name: 'fixture-docs', version: '0.0.1', dependencies: { astro: '7.4.7' }, devDependencies: { esbuild: '0.28.2' } };
+    const docsLockfile = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+      name: 'fixture-docs',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'fixture-docs', version: '0.0.1', dependencies: { astro: '7.4.7' }, devDependencies: { esbuild: '0.28.2' } },
+        'node_modules/astro': { version: '7.4.7', resolved: 'https://registry.npmjs.org/astro/-/astro-7.4.7.tgz', integrity: VALID_SHA512, license: 'MIT' },
+        'node_modules/esbuild': { version: '0.28.2', resolved: 'https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz', integrity: VALID_SHA512, dev: true, license: 'MIT' },
+        ...overrides,
+      },
+    });
+
+    it('audits it with the rules of the root lockfile and counts its entries', () => {
+      const dir = createFixtureWorkspace({ docsSitePackageJson: docsPackageJson, docsSiteLockfile: docsLockfile() });
+      const res = runGuard(dir);
+      expect(res.stderr).toBe('');
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain('5 npm entries (3 dev), 2 Python hash pins');
+    });
+
+    it('refuses a package that does not resolve from the npm registry or has no sha512 digest', () => {
+      const dir = createFixtureWorkspace({
+        docsSitePackageJson: docsPackageJson,
+        docsSiteLockfile: docsLockfile({
+          'node_modules/astro': { version: '7.4.7', resolved: 'https://evil.example.org/astro.tgz', integrity: 'sha1-deadbeef', license: 'MIT' },
+        }),
+      });
+      const res = runGuard(dir);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain('docs-site/package-lock.json "node_modules/astro": resolved URL must use https://registry.npmjs.org/');
+      expect(res.stderr).toContain('docs-site/package-lock.json "node_modules/astro": missing or non-sha512 integrity digest');
+    });
+
+    it('refuses drift between docs-site/package.json and its lockfile', () => {
+      const dir = createFixtureWorkspace({
+        docsSitePackageJson: { ...docsPackageJson, dependencies: { astro: '7.5.0' } },
+        docsSiteLockfile: docsLockfile(),
+      });
+      const res = runGuard(dir);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain('docs-site/package-lock.json root dependencies.astro (7.4.7) differs from package.json (7.5.0)');
+    });
+
+    it('applies the dev dependency licence list to its dev packages', () => {
+      const dir = createFixtureWorkspace({
+        docsSitePackageJson: docsPackageJson,
+        docsSiteLockfile: docsLockfile({
+          'node_modules/esbuild': { version: '0.28.2', resolved: 'https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz', integrity: VALID_SHA512, dev: true, license: 'WTFPL' },
+        }),
+      });
+      const res = runGuard(dir);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain('dev dependency esbuild@0.28.2: licence "WTFPL" is not allowed');
+    });
+
+    it('fails closed when docs-site/package.json has no lockfile next to it', () => {
+      const dir = createFixtureWorkspace({ docsSitePackageJson: docsPackageJson });
+      const res = runGuard(dir);
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain('docs-site/package-lock.json');
+    });
   });
 });

@@ -1,0 +1,334 @@
+---
+// Landing page shared by the two localized home pages: plain hero, API
+// example, highlights, format categories, docs map. Every sentence comes
+// from the README, README.ko or the generated registry stats; counts are
+// read from `docs/generated/registry-stats.json` at build time.
+// Styling lives in src/styles/landing.css under the `.lp` namespace.
+// No scroll-driven or pointer-driven motion.
+import SiteJsonLd from './SiteJsonLd.astro';
+import '../styles/landing.css';
+import { GITHUB_URL, getStarCount, formatStarCount } from '../data/github-stars';
+import {
+	API_DOCS_URL,
+	SERVICE_URL,
+	categoryCount,
+	formatCount,
+	getCategories,
+	group,
+	pairCount,
+} from '../data/registry-stats';
+
+interface Props {
+	locale?: 'ko';
+}
+const { locale } = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const prefix = locale ? `${base}${locale}/` : base;
+
+/** Select copy: English at the root, Korean under /ko. */
+const t = (en: string, ko: string): string => (locale === 'ko' ? ko : en);
+
+const starCount = await getStarCount();
+const starLocale = locale || 'en';
+const githubCta = t('Star on GitHub', 'GitHub 스타 누르기');
+const starLabel = t('Star on GitHub, {count} stars', 'GitHub 스타 누르기, 스타 {count}개');
+const githubAccessibleName = starCount === null ? githubCta
+	: starLabel.replace('{count}', new Intl.NumberFormat(starLocale).format(starCount));
+
+// Official GitHub Invertocat mark, the same path Starlight ships for its `github` icon.
+const GITHUB_MARK_PATH =
+	'M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z';
+
+const copyText = t('Copy', '복사');
+const copiedText = t('Copied', '복사됨');
+const copyFailedText = t('Copy failed', '복사 실패');
+
+const formats = group(formatCount);
+const pairs = group(pairCount);
+const categories = getCategories(locale);
+const SAMPLE_FORMATS = 8;
+
+// README "Quick start / API": the synchronous convert call.
+const curlCommand = [
+	'curl -X POST https://convert.aquilaxk.site/api/v1/convert \\',
+	'  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \\',
+	'  -F "file=@report.docx" \\',
+	'  -F "targetFormat=pdf" \\',
+	'  -o response.json',
+].join('\n');
+
+// README "Highlights", in README order.
+const features = [
+	{
+		title: t('Formats and categories', '포맷과 카테고리'),
+		body: t(
+			`${formats} formats across ${categoryCount} categories (${pairs} source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D.`,
+			`${categoryCount}개 카테고리 ${formats}개 포맷 지원. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 ${pairs}개 변환 쌍을 지원합니다.`,
+		),
+		href: `${prefix}reference/formats/`,
+	},
+	{
+		title: t('Sandboxed engines', '샌드박스 엔진'),
+		body: t(
+			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines.',
+			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, veraPDF는 작업마다 격리된 샌드박스에서 외부 도구로 실행합니다. 일부 포맷은 프로세스 안의 TypeScript 엔진이 처리합니다.',
+		),
+		href: `${prefix}reference/architecture/`,
+	},
+	{
+		title: t('Searchable OCR', '검색 가능한 OCR'),
+		body: t(
+			'Scanned input becomes a PDF with a searchable text layer.',
+			'스캔한 입력을 텍스트 레이어가 있는 PDF로 바꿉니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('PDF/A output', 'PDF/A 출력'),
+		body: t(
+			'Every PDF/A result is validated with veraPDF against the requested level.',
+			'모든 PDF/A 결과를 요청한 수준에 맞춰 veraPDF로 검증합니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Synchronous and queued conversion', '동기 변환과 큐 변환'),
+		body: t(
+			'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs on a Redis-backed queue with retries, progress, and HMAC-SHA256 signed webhooks.',
+			'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 Redis 기반 큐에 넣습니다. 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Large uploads', '큰 파일 업로드'),
+		body: t(
+			'tus 1.0.0 resumable uploads and presigned direct multipart uploads, with S3, OCI, or local storage behind them.',
+			'tus 1.0.0 이어올리기와 사전 서명 직접 멀티파트 업로드를 지원합니다. 저장소는 S3, OCI, 로컬 디스크 중에서 고릅니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Fails closed', '잘못된 입력은 거부'),
+		body: t(
+			'Zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs are refused with HTTP 400 or 422. There is no silent fallback.',
+			'0바이트 파일, 위조된 매직 바이트, 손상된 헤더, 지원하지 않는 변환 쌍은 HTTP 400 또는 422로 거부합니다. 조용한 대체 처리는 없습니다.',
+		),
+		href: `${prefix}project/security/`,
+	},
+	{
+		title: t('Scheduled deletion', '정해진 시점에 삭제'),
+		body: t(
+			'A result is deleted 10 minutes after its first complete download or 1 hour after conversion. An upload is deleted 10 minutes after the last job that reads it.',
+			'변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다. 업로드는 그 파일을 읽는 마지막 작업이 끝나고 10분 뒤에 삭제합니다.',
+		),
+		href: `${prefix}project/security/`,
+	},
+	{
+		title: t('Localized UI and pair pages', '다국어 화면과 포맷 쌍 페이지'),
+		body: t(
+			'Pages such as /pdf-to-docx, /png-to-webp, and /mp4-to-mp3, and API reference pages generated from the OpenAPI 3.1 document.',
+			'/pdf-to-docx, /png-to-webp, /mp4-to-mp3 같은 페이지와 OpenAPI 3.1 문서에서 만든 API 문서 페이지를 제공합니다.',
+		),
+		href: SERVICE_URL,
+	},
+];
+
+// docs map for the closing sitemap band (also the mobile path to every section)
+const docsMap = [
+	{
+		label: t('Getting Started', '시작하기'),
+		links: [
+			{ label: 'API', href: `${prefix}getting-started/api/` },
+			{ label: t('Self-hosting', '직접 운영하기'), href: `${prefix}getting-started/self-hosting/` },
+		],
+	},
+	{
+		label: t('Reference', '레퍼런스'),
+		links: [
+			{ label: t('Formats', '포맷'), href: `${prefix}reference/formats/` },
+			{ label: t('Architecture', '아키텍처'), href: `${prefix}reference/architecture/` },
+		],
+	},
+	{
+		label: t('Project', '프로젝트'),
+		links: [
+			{ label: t('Security and Privacy', '보안과 개인정보'), href: `${prefix}project/security/` },
+			{ label: t('License', '라이선스'), href: `${prefix}project/license/` },
+			{ label: t('Live service', '서비스 바로가기'), href: SERVICE_URL },
+			{ label: t('API reference', 'API 문서'), href: API_DOCS_URL },
+			{ label: 'GitHub', href: GITHUB_URL },
+		],
+	},
+];
+---
+
+{/* Site-name markup: Landing only renders on the locale home pages, so this is
+    the one place Google should see a WebSite entity. */}
+<SiteJsonLd locale={locale} />
+
+<div class="lp not-content">
+	<section class="lp-hero">
+		<div class="lp-hero-copy">
+			<h1 id="_top">{t('The open-source file conversion service', '오픈소스 파일 변환 서비스')}</h1>
+			<p class="lp-sub">{t(
+				`With a web app and an HTTP API. EasyConvert converts files across ${formats} file formats and ${pairs} conversion pairs in ${categoryCount} categories.`,
+				`웹 앱과 HTTP API를 함께 제공합니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
+			)}</p>
+			<div class="lp-cta">
+				<a class="lp-btn-primary" href={SERVICE_URL}>
+					<span>{t('Live service', '서비스 바로가기')}</span>
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+				</a>
+				<a class="lp-btn-ghost" href={API_DOCS_URL}>{t('API reference', 'API 문서')}</a>
+			</div>
+			<ul class="lp-chips" aria-label={t('At a glance', '한눈에 보기')}>
+				<li>{t(`${formats} formats`, `포맷 ${formats}개`)}</li>
+				<li>{t(`${pairs} conversion pairs`, `변환 쌍 ${pairs}개`)}</li>
+				<li>{t(`${categoryCount} categories`, `카테고리 ${categoryCount}개`)}</li>
+				<li class="lp-chip-more"><a href={`${prefix}reference/formats/`}>{t('All formats', '전체 포맷')}</a></li>
+			</ul>
+		</div>
+	</section>
+
+	<section class="lp-section lp-quick" id="quickstart">
+		<h2 class="lp-section-title">{t('Convert a file with one request', '요청 한 번으로 파일 변환')}</h2>
+		<div class="lp-terminal">
+			<div class="lp-terminal-bar">
+				<span class="lp-terminal-bar-left"><span>bash</span></span>
+				<span class="lp-copy-wrap">
+					<button type="button" class="lp-copy-btn" data-copy={curlCommand} data-label-copy={copyText} data-label-copied={copiedText} data-label-failed={copyFailedText}>
+						<svg class="lp-copy-ico lp-copy-ico-idle" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>
+						<svg class="lp-copy-ico lp-copy-ico-ok" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+						<span class="lp-copy-label">{copyText}</span>
+					</button>
+					<span class="lp-copy-status" role="status"></span>
+				</span>
+			</div>
+			<pre><code><span class="lp-prompt">$ </span>{curlCommand}</code></pre>
+		</div>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+			<a class="lp-inline-link" href={API_DOCS_URL}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+		</div>
+	</section>
+
+	<section class="lp-section lp-features">
+		<h2 class="lp-section-title">{t('Highlights', '주요 기능')}</h2>
+		<ul class="lp-feature-grid">
+			{features.map((feature) => (
+				<li class="lp-feature">
+					<h3><a href={feature.href}>{feature.title}</a></h3>
+					<p>{feature.body}</p>
+				</li>
+			))}
+		</ul>
+	</section>
+
+	<section class="lp-section lp-formats" id="formats">
+		<h2 class="lp-section-title">{t('Supported formats', '지원 포맷')}</h2>
+		<ul class="lp-feature-grid">
+			{categories.map((category) => (
+				<li class="lp-feature">
+					<h3><a href={`${prefix}reference/formats/#${category.id}`}>{category.label}</a> <span class="lp-count">{category.count}</span></h3>
+					<p class="lp-ext">{category.formats.slice(0, SAMPLE_FORMATS).join(', ')}{category.formats.length > SAMPLE_FORMATS ? ` +${category.formats.length - SAMPLE_FORMATS}` : ''}</p>
+				</li>
+			))}
+		</ul>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}reference/formats/`}>{t('Full format list', '전체 포맷 목록')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+		</div>
+	</section>
+
+	<div class="lp-github-row">
+		<a class="lp-github-cta" href={GITHUB_URL} aria-label={githubAccessibleName}
+			data-gh-stars-label={starLabel} data-gh-stars-locale={starLocale}>
+			<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={GITHUB_MARK_PATH} /></svg>
+			<span>{githubCta}</span>
+			{starCount !== null && <span data-gh-stars={starCount}>{formatStarCount(starCount)}</span>}
+		</a>
+	</div>
+
+	<!-- docs sitemap band: every section reachable from the landing -->
+	<section class="lp-next" id="docs-map" aria-label={t('Documentation map', '문서 맵')}>
+		<h2>{t('Explore the docs', '문서 살펴보기')}</h2>
+		<div class="lp-next-grid">
+			{docsMap.map((entry) => (
+				<div class="lp-next-col">
+					<h3>{entry.label}</h3>
+					<ul>
+						{entry.links.map((link) => (
+							<li><a href={link.href}>{link.label}</a></li>
+						))}
+					</ul>
+				</div>
+			))}
+		</div>
+	</section>
+</div>
+
+<script>
+	// Quickstart terminal copy controls: copy runnable commands only (comments omitted),
+	// with synchronous legacy textarea fallback, external role="status" live region, and
+	// VoiceOver duplicate-announcement guard.
+	const copyTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+	let lastCopyStatus = '';
+	const legacyCopy = (text: string): boolean => {
+		const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const field = Object.assign(document.createElement('textarea'), { value: text });
+		field.setAttribute('readonly', '');
+		field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+		document.body.append(field);
+		field.select();
+		try {
+			return document.execCommand('copy');
+		} catch {
+			return false;
+		} finally {
+			field.remove();
+			previousFocus?.focus({ preventScroll: true });
+		}
+	};
+	const reportCopy = (btn: HTMLButtonElement, ok: boolean) => {
+		const label = btn.querySelector<HTMLElement>('.lp-copy-label');
+		const status = btn.nextElementSibling instanceof HTMLElement ? btn.nextElementSibling : null;
+		clearTimeout(copyTimers.get(btn));
+		btn.removeAttribute('data-copied');
+		btn.removeAttribute('data-failed');
+		void btn.offsetWidth;
+		const msg = ok ? (btn.dataset.labelCopied ?? 'Copied') : (btn.dataset.labelFailed ?? 'Copy failed');
+		btn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+		if (label) label.textContent = msg;
+		if (status) {
+			let announce = msg;
+			if (announce === lastCopyStatus) announce += '\u00A0';
+			lastCopyStatus = announce;
+			status.textContent = '';
+			requestAnimationFrame(() => { status.textContent = announce; });
+		}
+		copyTimers.set(btn, setTimeout(() => {
+			btn.removeAttribute('data-copied');
+			btn.removeAttribute('data-failed');
+			if (label) label.textContent = btn.dataset.labelCopy ?? 'Copy';
+			if (status) status.textContent = '';
+		}, 2000));
+	};
+	document.querySelectorAll<HTMLButtonElement>('.lp-copy-btn').forEach((btn) => {
+		btn.addEventListener('click', async () => {
+			const text = btn.dataset.copy ?? '';
+			if (!text) return;
+			let ok = false;
+			if (navigator.clipboard?.writeText) {
+				try {
+					await navigator.clipboard.writeText(text);
+					ok = true;
+				} catch {
+					ok = legacyCopy(text);
+				}
+			} else {
+				ok = legacyCopy(text);
+			}
+			reportCopy(btn, ok);
+		});
+	});
+</script>

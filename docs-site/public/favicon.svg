@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="36 28 440 440" width="32" height="32" fill="none">
+  <defs>
+    <linearGradient id="eci_base" x1="52.49" y1="40.74" x2="464.76" y2="456.76" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2664EB"/><stop offset="26%" stop-color="#2952D8"/><stop offset="52%" stop-color="#332699"/><stop offset="80%" stop-color="#6D2DCB"/><stop offset="100%" stop-color="#8D31E3"/>
+    </linearGradient>
+    <linearGradient id="eci_face" x1="341.08" y1="128.44" x2="326.09" y2="368.31" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8AF4FF"/><stop offset="52%" stop-color="#76DFFE"/><stop offset="100%" stop-color="#2FB3FA"/>
+    </linearGradient>
+    <linearGradient id="eci_bevel" x1="296.86" y1="128.44" x2="296.86" y2="366.81" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1EB7F8"/><stop offset="50%" stop-color="#55CEFD"/><stop offset="100%" stop-color="#8DF3FE"/>
+    </linearGradient>
+    <clipPath id="eci_chevron">
+      <path d="M 283.36 126.84 A 1.20 1.20 0 0 1 285.41 125.99 L 405.71 246.52 A 2.10 2.10 0 0 1 405.71 249.48 L 285.41 370.00 A 1.20 1.20 0 0 1 283.36 369.15 L 283.36 293.41 A 1.05 1.05 0 0 1 283.67 292.67 L 327.17 249.16 A 1.65 1.65 0 0 0 327.17 246.83 L 283.67 203.33 A 1.05 1.05 0 0 1 283.36 202.59 Z"/>
+    </clipPath>
+  </defs>
+  <rect x="36" y="28" width="440" height="440" rx="106.96" fill="url(#eci_base)"/>
+  <path d="M 170.30 127.57 A 12.37 12.37 0 0 1 179.05 123.94 L 236.14 123.94 A 19.11 19.11 0 0 1 255.25 143.06 L 255.25 352.94 A 19.11 19.11 0 0 1 236.14 372.05 L 145.82 372.05 A 19.11 19.11 0 0 1 126.70 352.94 L 126.70 176.29 A 12.37 12.37 0 0 1 130.32 167.54 Z" fill="#FFFFFF"/>
+  <g clip-path="url(#eci_chevron)">
+    <path d="M 283.36 126.84 A 1.20 1.20 0 0 1 285.41 125.99 L 405.71 246.52 A 2.10 2.10 0 0 1 405.71 249.48 L 285.41 370.00 A 1.20 1.20 0 0 1 283.36 369.15 L 283.36 293.41 A 1.05 1.05 0 0 1 283.67 292.67 L 327.17 249.16 A 1.65 1.65 0 0 0 327.17 246.83 L 283.67 203.33 A 1.05 1.05 0 0 1 283.36 202.59 Z" fill="url(#eci_face)"/>
+    <path d="M 281.86 122.44 L 337.71 248.00 L 281.86 373.55 L 280.37 373.55 L 280.37 122.44 Z" fill="url(#eci_bevel)"/>
+  </g>
+</svg>
