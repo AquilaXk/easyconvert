@@ -45,6 +45,15 @@ export function withAdobeCmyk(workerSource: string): string | null {
 async function load(): Promise<void> {
   const hooks = globalThis as HookGlobals;
   if (hooks.pdfjsWorker !== undefined) return;
+  try {
+    await loadPatchedWorker(hooks);
+  } catch {
+    // A thread that cannot write or import the copy (no writable temp directory, a missing package) keeps pdf.js's own conversion.
+    delete hooks.easyconvertCmykToRgb;
+  }
+}
+
+async function loadPatchedWorker(hooks: HookGlobals): Promise<void> {
   const manifest = createRequire(path.join(process.cwd(), 'package.json')).resolve('pdfjs-dist/package.json');
   const patched = withAdobeCmyk(fs.readFileSync(path.join(path.dirname(manifest), WORKER_FILE), 'utf8'));
   // A pdf.js release whose colour code differs keeps its own conversion.
