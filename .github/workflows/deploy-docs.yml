@@ -1,7 +1,7 @@
 name: Deploy Docs to GitHub Pages
 
 # Builds the project page in docs-site/ and publishes it to GitHub Pages. It runs when a push to main changes the
-# site, its workflow, or the generated registry stats that the formats page reads, and by hand. Policy decision 515.
+# site, its workflow, or the generated registry stats that the formats page reads, and by hand. Policy decision 516.
 on:
   push:
     branches: [main]

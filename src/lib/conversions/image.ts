@@ -10,7 +10,7 @@ import { flattenColour, isNeutralColour, letterboxColour, OPAQUE_IMAGE_TARGETS, 
 import { buildTiffOptions } from './image-tiff-options';
 import { assertPsdTargetDimensions, encodePsd, type PsdChannels } from './psd-writer';
 import { decodeBmp, encodeBmp8 } from './bmp';
-import { jpegPipelineOf } from './image-jpeg-pipeline';
+import { encodeJpegFromPipeline } from './image-jpeg-pipeline';
 import { buildJpegPdf, planJpegPassthrough } from './pdf-jpeg-passthrough';
 import { choosesPngFilter, classifyContent, classifyRaster, eightBitPngOptions, palettePngLevel, quantizesInScript, writesPalettePng, type ContentClass, type Raster } from './image-content';
 import {
@@ -62,7 +62,7 @@ import { decodePlainPngForTarget, type DecodedForTarget } from './image-decoded-
 import { hasSrgbPrimaries, isSrgbProfile, srgb16LutsFromProfile } from './icc-srgb';
 import { EIGHT_BIT_ONLY_TARGETS, reducesAtEncode, roundedToEightBits, SHARP_SIXTEEN_BIT_DEPTH } from './image-depth';
 import { applyDevelopmentCurve } from './image-development-curve';
-import { pinBaseImageThreads, withPipelineThreads } from './image-threads';
+import { pinBaseImageThreads } from './image-threads';
 import { assertAnimatableOptions, assertPixelBudgetBeforeDecode, encodeBmp8Output, encodeGifOutput, encodeIconPng, oklabPaletteRaster } from './image-palette-output';
 import { writePalettePng } from './png-palette-quantizer';
 import { encodeAvif, PQ_AVIF_CICP } from './image-avif-pipeline';
@@ -1842,8 +1842,7 @@ async function convertImage(
             { quality }
           );
         } else {
-          const jpeg = await jpegPipelineOf(pipeline, { options, content, inputSpace, background, decoded, source: src, resize: resizeOptions });
-          outputBuffer = await withPipelineThreads(() => jpeg.toBuffer());
+          outputBuffer = await encodeJpegFromPipeline(pipeline, { options, content, inputSpace, background, decoded, source: src, resize: resizeOptions });
         }
         mimeType = 'image/jpeg';
         break;
