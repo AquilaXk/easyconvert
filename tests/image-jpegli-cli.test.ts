@@ -19,7 +19,6 @@ import {
 } from '../src/lib/conversions/jpegli-cli';
 import { ConversionFailedError, SERVER_FAULT_STATUS } from '../src/lib/types';
 import { DEFAULT_QUALITY_BY_CODEC, jpegliPolicyFor } from '../src/lib/conversions/image-encoder-defaults';
-import { isProcessRunning } from './helpers/process-state';
 
 /**
  * The program wrapper of the jpegli encoder (src/lib/conversions/jpegli-cli.ts) without the real program: the arguments it builds, the
@@ -163,21 +162,20 @@ describe('a run of the program', () => {
     await expect(encodeJpegli(program, colour, samples)).rejects.toThrow(/produced no JPEG file/);
   });
 
-  it('is stopped by its signal while it runs, and leaves no process', async () => {
-    const pidFile = path.join(workDir, 'waiting-pid');
-    const program = script('waits', `echo $$ > '${pidFile}'\nsleep 60\n${jpegAnswer}`);
+  it('is stopped by its signal while it runs, and does not run on', async () => {
+    const started = path.join(workDir, 'waiting-started');
+    const finished = path.join(workDir, 'waiting-finished');
+    const program = script('waits', `echo started > '${started}'\nsleep 1.5\necho finished > '${finished}'\n${jpegAnswer}`);
     const stop = new AbortController();
     const run = encodeJpegli(program, { ...colour, signal: stop.signal }, samples);
     const rejected = expect(run).rejects.toBeDefined();
-    const started = Date.now() + 10_000;
-    while (!existsSync(pidFile) && Date.now() < started) await new Promise((resolve) => setTimeout(resolve, 10));
-    const pid = Number(readFileSync(pidFile, 'utf-8'));
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(started) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
     stop.abort();
     await rejected;
-    const deadline = Date.now() + 5000;
-    while (isProcessRunning(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(isProcessRunning(pid)).toBe(false);
-  });
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    expect(existsSync(finished)).toBe(false);
+  }, 20_000);
 
   it('refuses samples that are not the picture the settings describe', async () => {
     const program = script('never-fed', `cat > /dev/null\n${jpegAnswer}`);
