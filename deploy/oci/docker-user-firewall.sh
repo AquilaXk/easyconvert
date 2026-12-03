@@ -156,20 +156,18 @@ desired_input_specs() {
 
 status=0
 has_v6_docker_user() { command -v ip6tables >/dev/null 2>&1 && ip6tables -w "$IPT_WAIT" -S DOCKER-USER >/dev/null 2>&1; }
+# The host's IPv6 INPUT is guarded whenever ip6tables can read it, whether or not Docker manages IPv6 forwarding.
+has_v6_input() { command -v ip6tables >/dev/null 2>&1 && ip6tables -w "$IPT_WAIT" -S INPUT >/dev/null 2>&1; }
 if [ "$MODE" = "--apply" ]; then
   apply_chain iptables DOCKER-USER desired_v4_specs
   apply_chain iptables INPUT desired_input_specs
-  if has_v6_docker_user; then
-    apply_chain ip6tables DOCKER-USER desired_v6_specs
-    apply_chain ip6tables INPUT desired_input_specs
-  fi
+  if has_v6_docker_user; then apply_chain ip6tables DOCKER-USER desired_v6_specs; fi
+  if has_v6_input; then apply_chain ip6tables INPUT desired_input_specs; fi
 else
   check_chain iptables DOCKER-USER desired_v4_specs 0 || status=1
   check_chain iptables INPUT desired_input_specs 0 || status=1
-  if has_v6_docker_user; then
-    check_chain ip6tables DOCKER-USER desired_v6_specs 0 || status=1
-    check_chain ip6tables INPUT desired_input_specs 0 || status=1
-  fi
+  if has_v6_docker_user; then check_chain ip6tables DOCKER-USER desired_v6_specs 0 || status=1; fi
+  if has_v6_input; then check_chain ip6tables INPUT desired_input_specs 0 || status=1; fi
   if [ "$status" -ne 0 ]; then
     echo "docker-user-firewall: required DOCKER-USER or INPUT rules are missing, stale, or out of order; run with --apply as root and persist via netfilter-persistent save" >&2
     exit 1
