@@ -38,6 +38,12 @@ export const MAX_PATH_LENGTH = 1024;
 
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
+/**
+ * A branch count below zero: V8 block coverage subtracts a nested block's count from its parent's, and the subtraction can go
+ * below zero when the counts were sampled at different times (seen as `BRDA:...,-3` in a conformance shard). The branch was
+ * not observed as taken, so it is merged as 0 (not taken). Line and function counts stay strict.
+ */
+const NEGATIVE_INT_PATTERN = /^-\d+$/;
 const BRANCH_TOKEN_PATTERN = /^[0-9A-Za-z_.-]{1,64}$/;
 const DA_CHECKSUM_PATTERN = /^[0-9A-Za-z+/=_-]{1,128}$/;
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
@@ -258,7 +264,7 @@ function parseBrdaRecord(fileRecord, suffix, where) {
   if (!BRANCH_TOKEN_PATTERN.test(block) || !BRANCH_TOKEN_PATTERN.test(branch)) {
     throw new LcovMergeError(`${where}: invalid BRDA block/branch "${suffix}"`);
   }
-  const taken = takenRaw === '-' ? null : parseStrictNonNegativeInt(takenRaw, `${where} BRDA taken`);
+  const taken = takenRaw === '-' ? null : NEGATIVE_INT_PATTERN.test(takenRaw) && takenRaw.length <= 20 ? 0 : parseStrictNonNegativeInt(takenRaw, `${where} BRDA taken`);
   const key = `${line}\0${block}\0${branch}`;
   const existing = fileRecord.branches.get(key);
   if (existing === undefined) {

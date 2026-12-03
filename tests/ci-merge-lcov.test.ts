@@ -317,6 +317,18 @@ describe('parseAndMergeLcov, serializeLcov, and summarizeCoverage', () => {
   });
 });
 
+describe('negative branch counts from V8 block coverage', () => {
+  it('merges a negative BRDA taken count as a branch not taken, and keeps negative line hits refused', () => {
+    const repo = makeFakeRepo(['src/a.ts']);
+    const merged = new Map();
+    parseAndMergeLcov('SF:src/a.ts\nDA:1,1\nBRDA:1,0,0,-3\nBRDA:1,0,1,2\nend_of_record\n', merged, { root: repo });
+    const branches = [...merged.values()][0].branches;
+    expect([...branches.values()].map((b) => b.taken)).toEqual([0, 2]);
+    expect(() => parseAndMergeLcov('SF:src/a.ts\nDA:1,-3\nend_of_record\n', new Map(), { root: repo })).toThrow(LcovMergeError);
+    expect(() => parseAndMergeLcov('SF:src/a.ts\nBRDA:1,0,0,-\u00313x\nend_of_record\n', new Map(), { root: repo })).toThrow(LcovMergeError);
+  });
+});
+
 describe('discoverLcovFiles and mergeLcovFiles bounds', () => {
   it('refuses symlinks, excessive directory depth, and more than MAX_INPUT_FILES inputs', () => {
     const dir = makeTempDir('lcov-discover-');
