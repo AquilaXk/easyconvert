@@ -4,7 +4,8 @@
 // from the README, README.ko or the generated registry stats; counts are
 // read from `docs/generated/registry-stats.json` at build time.
 // Styling lives in src/styles/landing.css under the `.lp` namespace.
-// No scroll-driven or pointer-driven motion.
+// No scroll-driven or pointer-driven motion. The one looping demo video
+// stops for `prefers-reduced-motion` (script at the bottom).
 import SiteJsonLd from './SiteJsonLd.astro';
 import LucideIcon from './LucideIcon.astro';
 import type { LucideName } from '../data/lucide';
@@ -50,6 +51,32 @@ const formats = group(formatCount);
 const pairs = group(pairCount);
 const categories = getCategories(locale);
 const SAMPLE_FORMATS = 8;
+
+// Product media under public/media/. Screenshots are 1440x640 CSS px at 2x
+// (the demo video is 1280x640); light and dark variants follow the site theme.
+const media = `${base}media/`;
+const shots = [
+	{
+		name: 'workspace-picker',
+		alt: t(
+			'EasyConvert workspace after uploading photo-b.png, with the target format list open',
+			'photo-b.png를 올린 뒤 변환할 형식 목록이 열린 EasyConvert 작업 화면',
+		),
+		caption: t('Pick a target format', '변환할 형식 선택'),
+	},
+	{
+		name: 'workspace-done',
+		alt: t(
+			'EasyConvert workspace showing a finished PNG to WEBP conversion with a Download button',
+			'PNG를 WEBP로 바꾼 변환이 끝나 다운로드 버튼이 보이는 EasyConvert 작업 화면',
+		),
+		caption: t('Download the result', '결과 다운로드'),
+	},
+];
+const demoLabel = t(
+	'Screen recording: upload photo-b.png, choose WEBP, convert, and download',
+	'화면 녹화: photo-b.png를 올리고 WEBP를 고른 뒤 변환해 다운로드',
+);
 
 // README "Quick start / API": the synchronous convert call.
 const curlCommand = [
@@ -225,6 +252,27 @@ const docsMap = [
 		</div>
 	</section>
 
+	<section class="lp-media" aria-label={t('Product demo', '제품 데모')}>
+		<video class="lp-demo" autoplay muted loop playsinline preload="metadata"
+			poster={`${media}demo-poster.webp`} width="1280" height="640" aria-label={demoLabel}>
+			<source src={`${media}demo.webm`} type="video/webm" />
+			<source src={`${media}demo.mp4`} type="video/mp4" />
+		</video>
+	</section>
+
+	<section class="lp-section lp-shots" id="web-app">
+		<h2 class="lp-section-title">{t('The web app', '웹 앱')}</h2>
+		<div class="lp-shot-grid">
+			{shots.map((shot) => (
+				<figure class="lp-shot">
+					<img class="lp-shot-light" src={`${media}${shot.name}-light.webp`} width="1440" height="640" alt={shot.alt} loading="lazy" decoding="async" />
+					<img class="lp-shot-dark" src={`${media}${shot.name}-dark.webp`} width="1440" height="640" alt={shot.alt} loading="lazy" decoding="async" />
+					<figcaption>{shot.caption}</figcaption>
+				</figure>
+			))}
+		</div>
+	</section>
+
 	<section class="lp-section lp-flow" id="how-it-works">
 		<h2 class="lp-section-title">{t('How a conversion runs', '변환이 진행되는 순서')}</h2>
 		<ol class="lp-steps">
@@ -318,6 +366,17 @@ const docsMap = [
 		</div>
 	</section>
 </div>
+
+<script>
+	// Reduced motion: keep the poster frame and let the viewer start the demo.
+	const demo = document.querySelector<HTMLVideoElement>('.lp-demo');
+	if (demo && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		demo.pause();
+		demo.removeAttribute('autoplay');
+		demo.loop = false;
+		demo.controls = true;
+	}
+</script>
 
 <script>
 	// Quickstart terminal copy controls: copy runnable commands only (comments omitted),

@@ -324,6 +324,32 @@ html:lang(ko) .lp :is(h1, h2, h3, p, li, summary) { word-break: keep-all; overfl
   .lp-step-icon { position: absolute; inset-block-start: 0; inset-inline-start: calc(var(--bullet-size) + 1rem); margin: 0; align-items: center; height: var(--bullet-size); }
 }
 
+/* ---- product media -------------------------------------------------------- */
+.lp-media {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding-inline: clamp(1rem, 3vw, 3rem);
+  padding-bottom: clamp(2rem, 6vh, 4rem);
+}
+.lp-demo,
+.lp-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--cl-border);
+  border-radius: 0.75rem;
+  background: var(--cl-surface);
+}
+.lp-shot-grid { display: grid; gap: 2rem 1.5rem; grid-template-columns: minmax(0, 1fr); }
+.lp-shot { margin: 0; }
+.lp-shot figcaption { margin-top: 0.625rem; text-align: center; color: var(--cl-muted-fg); font-size: var(--sl-text-sm); }
+.lp .lp-shot-dark { display: none; }
+:root[data-theme='dark'] .lp .lp-shot-light { display: none; }
+:root[data-theme='dark'] .lp .lp-shot-dark { display: block; }
+@media (min-width: 64rem) {
+  .lp-shot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* ---- phones: 16px copy, 44px targets, commands wrap ------------------------- */
 @media (max-width: 48rem) {
   .lp-section,
