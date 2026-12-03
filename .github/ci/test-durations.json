@@ -366,6 +366,8 @@
   "tests/docx-writer-structure.test.ts": 5.3,
   "tests/download-all-zip-unavailable.test.ts": 0,
   "tests/download-filename-header.test.ts": 1.2,
+  "tests/download-href.test.ts": 0.5,
+  "tests/download-link-blob-type.test.ts": 1.5,
   "tests/drawingml-scene-graph-affine.test.ts": 0.4,
   "tests/dxf-bitmap-font-text.test.ts": 2,
   "tests/dxf-clip-region.test.ts": 7,

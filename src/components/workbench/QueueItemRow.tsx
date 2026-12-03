@@ -8,6 +8,7 @@ import { ConversionQueueItem } from '@/lib/types';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
 import { resolveCompletedDownloadFilename } from '@/lib/download-filename';
 import { maxFileBytes } from '@/lib/plan-limits';
+import { useDownloadHref } from '@/hooks/useDownloadHref';
 import { useViewerPlan } from '@/hooks/useViewerPlan';
 import { useFileTooLargeMessage, useFormatBytes } from '../i18n/format';
 import { useConversionFailureWording } from '../i18n/error-wording';
@@ -95,6 +96,7 @@ function RowProgress({ item }: Readonly<{ item: ConversionQueueItem }>) {
 function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem; isBusy: boolean }>) {
   const t = useTranslations('queue.row');
   const formatBytes = useFormatBytes();
+  const downloadHref = useDownloadHref(item.resultUrl);
   if (isBusy) return <RowProgress item={item} />;
   if (item.status === 'completed') {
     return (
@@ -104,7 +106,7 @@ function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem
         {item.unchanged && <span className="text-xs text-ink-3">{t('unchanged')}</span>}
         {item.resultUrl && (
           <a
-            href={item.resultUrl}
+            href={downloadHref}
             download={resolveCompletedDownloadFilename(item)}
             className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-9 px-4 rounded-xs text-sm font-medium"
           >

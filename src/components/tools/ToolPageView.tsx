@@ -13,6 +13,7 @@ import { QuotaExhaustedActions } from '@/components/workbench/QuotaExhaustedActi
 import { MAIN_FILE_INPUT_ID, useHeroUpload, type HeroOperation } from '@/components/hero/useHeroUpload';
 import { useFileTooLargeMessage, useFormatBytes } from '@/components/i18n/format';
 import { useConversionFailureWording } from '@/components/i18n/error-wording';
+import { useDownloadHref } from '@/hooks/useDownloadHref';
 import { isSingleFileTool, useToolRun, type ToolFileItem } from '@/hooks/useToolRun';
 import { useRefreshViewerPlan, useViewerPlan } from '@/hooks/useViewerPlan';
 import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
@@ -101,6 +102,7 @@ function ResultRow({ file, label }: Readonly<{ file: ToolResultFile; label: stri
   const t = useTranslations('queue.row');
   const tResult = useTranslations('tools.result');
   const formatBytes = useFormatBytes();
+  const downloadHref = useDownloadHref(file.url);
   return (
     <div className={ROW_CLASS}>
       <div className="size-11 flex items-center justify-center rounded-xs bg-sunken shrink-0">
@@ -110,7 +112,7 @@ function ResultRow({ file, label }: Readonly<{ file: ToolResultFile; label: stri
         <p className="text-[15px] font-semibold text-ink truncate" title={file.name}>{file.name}</p>
         <p className="mt-0.5 text-xs text-ink-3 tabular-nums">{formatBytes(file.size)}</p>
       </div>
-      <a href={file.url} download={file.name} aria-label={tResult('downloadName', { name: label })} className={DOWNLOAD_CLASS}>
+      <a href={downloadHref} download={file.name} aria-label={tResult('downloadName', { name: label })} className={DOWNLOAD_CLASS}>
         <Download aria-hidden="true" className="size-4" /><span>{t('download')}</span>
       </a>
     </div>

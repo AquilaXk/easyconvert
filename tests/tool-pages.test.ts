@@ -298,6 +298,24 @@ describe('a finished run', () => {
     expect(document.querySelector('a[download]')).toBeNull();
   });
 
+  it('links the result as an octet-stream blob, so iOS saves the PDF instead of showing it', async () => {
+    const host = await mountSlug(ConverterPageView, 'rotate-pdf');
+    await inQueue(host, [pdf('book.pdf')]);
+    buttonNamed('Rotate')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].settle(pdfAnswer());
+    await vi.waitFor(() => expect(summary()).toBe('Done'));
+
+    const made = vi.mocked(URL.createObjectURL).mock;
+    const typedUrl = made.results[0].value as string;
+    expect((made.calls[0][0] as Blob).type).toBe('application/pdf');
+    await vi.waitFor(() => expect(document.querySelector('a[download]')?.getAttribute('href')).not.toBe(typedUrl));
+    const link = document.querySelector<HTMLAnchorElement>('a[download]')!;
+    expect(link.getAttribute('download')).toBe('book-rotated.pdf');
+    expect(link.getAttribute('href')).toBe(made.results.at(-1)!.value);
+    expect((made.calls.at(-1)![0] as Blob).type).toBe('application/octet-stream');
+  });
+
   it('keeps its result when the options are applied unchanged', async () => {
     const host = await mountSlug(ConverterPageView, 'rotate-pdf');
     await inQueue(host, [pdf('book.pdf')]);

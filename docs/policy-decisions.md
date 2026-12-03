@@ -561,6 +561,7 @@ Security
 510. [Resolve SonarCloud Quality Gate blockers, harden CI scanner exclusions, eliminate HTTP-boundary backtracking regexes, and optimize bzip2 block planning and bit-stream joining](#510-resolve-sonarcloud-quality-gate-blockers-harden-ci-scanner-exclusions-eliminate-http-boundary-backtracking-regexes-and-optimize-bzip2-block-planning-and-bit-stream-joining)
 511. [Switch OCI deploys to sudo without docker group membership, isolate html-image-fetch behind an AF_UNIX gate, and close residual hardening items](#511-switch-oci-deploys-to-sudo-without-docker-group-membership-isolate-html-image-fetch-behind-an-af_unix-gate-and-close-residual-hardening-items)
 512. [Let the nightly real-world corpus gate pass when a few source hosts are unreachable](#512-let-the-nightly-real-world-corpus-gate-pass-when-a-few-source-hosts-are-unreachable)
+513. [Link the download of a browser-made result as an octet-stream blob](#513-link-the-download-of-a-browser-made-result-as-an-octet-stream-blob)
 
 ---
 
@@ -15018,3 +15019,21 @@ Security
   - Missing jobs shift a pair's refusal rate slightly; the 2-point tolerance and the 20-job minimum absorb it.
 - **Verified by**: `tests/realworld-unreachable.test.ts`, `tests/realworld-corpus.test.ts`.
 - **Revisit when**: A host stays unreachable for several nights (replace the source) or the manifest grows enough that 10 files is too tight.
+
+## 513. Link the download of a browser-made result as an octet-stream blob
+
+- **Status**: Implemented, decided 2026-12-04.
+- **Decision**:
+  1. The Download link of a finished queue row (`QueueItemRow`) and of a tool result (`ToolPageView`) takes its `href` from `useDownloadHref`. For a `blob:` result URL it reads the blob once, makes a second object URL of the same bytes typed `application/octet-stream` (`Blob.slice(0, size, type)` shares the bytes, nothing is copied), and links that. The `download` filename is unchanged.
+  2. The typed result URL stays the one the queue owns, frees and fetches for the ZIP bundle. The extra URL is freed when the link unmounts (row removed, result replaced, page left) or the result URL changes.
+  3. A result URL that is not a `blob:` URL (a stored result under `/api/storage/file/`, a bundle ticket) is linked as it is: the server already answers with `Content-Disposition: attachment`. The server-result links of the website capture result and the job history are unchanged.
+  4. The link points at the typed result URL until the re-typed one is ready (a few milliseconds after the row shows Done), so a tap in that window behaves as before.
+- **Why**:
+  - iOS and iPadOS WebKit ignore `download` on a link to a blob of a type the viewer can show (PDF, images, audio, video) and open the file in the viewer. A PNG to PDF conversion on an iPhone opened the PDF preview instead of saving it. A blob of `application/octet-stream` is never shown, so the browser saves it under the `download` name. Chrome, Firefox and desktop Safari save it the same way.
+  - The href is ready before the tap, so the browser follows the link inside the user's gesture. A fetch in the click handler would lose the gesture on iOS.
+  - One hook at the link covers every client path that yields a blob (server fallback, canvas, audio, OPFS, WebCodecs, OCR, unchanged file) without a second URL on each queue item, so session persistence (server results only) is unaffected.
+- **Trade-offs**:
+  - One extra object URL per finished row while the row is mounted. It holds no copy of the bytes.
+  - The typed URL is linked for the first moment after completion.
+- **Verified by**: `tests/download-href.test.ts`, `tests/download-link-blob-type.test.ts`, `tests/tool-pages.test.ts`, `e2e/stubbed.spec.ts`.
+- **Revisit when**: A target WebKit version saves typed blobs on `download`, or a download path builds its link without a React component.

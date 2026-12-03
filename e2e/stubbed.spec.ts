@@ -62,6 +62,11 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     });
 
     const downloadLink = page.locator('a[download]').first();
+    // iOS WebKit shows a link to a typed blob it can display instead of saving it; the link must hold an octet-stream blob.
+    await expect(downloadLink).toBeVisible();
+    await expect
+      .poll(() => downloadLink.evaluate(async (a) => (await (await fetch((a as HTMLAnchorElement).href)).blob()).type))
+      .toBe('application/octet-stream');
     const { suggestedFilename, bytes } = await captureAnchorDownload(page, downloadLink);
     expect(apiConvertCalls).toBe(1);
     expect(suggestedFilename).toBe('probe.ico');
