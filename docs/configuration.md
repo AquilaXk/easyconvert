@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-EasyConvert reads 194 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+EasyConvert reads 195 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -370,6 +370,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `FLUIDSYNTH_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `MIDI_SOUNDFONT_PATH` | file or directory path | none | no | web, worker |
 | `AVIFENC_PATH` | absolute path of an executable (existence is not checked at start-up) | none | no | web, worker |
+| `CJPEGLI_PATH` | absolute path of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `MAGICK_PATH` | absolute path of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `OPJ_DECOMPRESS_PATH` | absolute path of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `DJXL_PATH` | absolute path of an executable (existence is not checked at start-up) | none | no | web, worker |
@@ -425,6 +426,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `FLUIDSYNTH_PATH`: Path of the FluidSynth `fluidsynth` executable that renders MIDI files to WAV; searched in the standard locations when unset.
 - `MIDI_SOUNDFONT_PATH`: Path of the General MIDI SoundFont (`.sf2` or `.sf3`) handed to FluidSynth; searched in the standard locations when unset.
 - `AVIFENC_PATH`: Absolute path of the libavif `avifenc` executable that encodes AVIF; searched in the standard locations when unset. The image library encodes when the tool is not installed, is not an executable file or is older than libavif 1.0.0; a value that is not an absolute path is rejected at start-up.
+- `CJPEGLI_PATH`: Absolute path of the jpegli `cjpegli` executable that encodes JPEG; only `/usr/local/bin/cjpegli-pinned` (the build of `scripts/install-cjpegli.sh`) is searched when unset. The image library encodes when the tool is not installed or is not an executable file; a value that is not an absolute path is rejected at start-up.
 - `MAGICK_PATH`: Absolute path of the ImageMagick executable (`magick`, or `convert` of version 6) that decodes HEIC, HEIF, PSD, XCF, TGA, PCX, DDS, PNM and old-style JPEG TIFF pictures; searched in the standard locations when unset. Those conversions fail with HTTP 503 when the tool is not installed or is not an executable file; a value that is not an absolute path is rejected at start-up.
 - `OPJ_DECOMPRESS_PATH`: Absolute path of the OpenJPEG `opj_decompress` executable that decodes JPEG 2000 (JP2, J2K) pictures; searched in the standard locations when unset. Those conversions fail with HTTP 503 when the tool is not installed or is not an executable file; a value that is not an absolute path is rejected at start-up.
 - `DJXL_PATH`: Absolute path of the libjxl `djxl` executable that decodes JPEG XL (JXL) pictures; searched in the standard locations when unset. Those conversions fail with HTTP 503 when the tool is not installed or is not an executable file; a value that is not an absolute path is rejected at start-up.

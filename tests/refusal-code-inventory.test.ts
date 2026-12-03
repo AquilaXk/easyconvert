@@ -24,6 +24,8 @@ const EXPECTED_CODES: Record<string, ConversionRefusalCode> = {
   AudioResampleFaultError: 'conversion_failed',
   AvifEncoderFailedError: 'conversion_failed',
   AvifEncoderFaultError: 'conversion_failed',
+  JpegliEncoderFailedError: 'conversion_failed',
+  JpegliEncoderFaultError: 'conversion_failed',
   BmpDecodeError: 'conversion_failed',
   CadGeometryError: 'conversion_failed',
   CffCharStringError: 'conversion_failed',
