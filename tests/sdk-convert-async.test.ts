@@ -169,6 +169,8 @@ describe('the TypeScript client over a stub server', () => {
   });
 
   it('typechecks the SDK sources against the generated types', async () => {
-    await promisify(execFile)(TSC, ['-p', SDK_DIR, '--noEmit']);
+    const { stdout, stderr } = await promisify(execFile)(TSC, ['-p', SDK_DIR, '--noEmit']);
+    expect(stdout).toBe('');
+    expect(stderr).toBe('');
   }, 60_000);
 });

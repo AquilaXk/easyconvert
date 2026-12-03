@@ -27,7 +27,7 @@ export const MAX_ACTOR_ID_CHARS = 512;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BROWSER_UA_PREFIX_RE = /^Mozilla\/\d/i;
 const AUTOMATED_USER_AGENT_RE =
-  /headlesschrome|phantomjs|playwright|puppeteer|selenium|webdriver|cypress|chrome-lighthouse|lighthouse|google-inspectiontool|apis-google|mediapartners-google|adsbot-google|feedfetcher|facebookexternalhit|facebot|ia_archiver|whatsapp|bytespider|ahrefs|semrush|mj12bot|dotbot|petalbot|pingdom|uptimerobot|statuscake|checkly|datadog|newrelic|gtmetrix|ptst|yandex|baiduspider|sogou|crawler|spider|slurp|scraper|archiver|\bbot\b|[a-z]+bot\b|\b(?:curl|wget|httpie|node|nodejs|node-fetch|undici|axios|superagent|python-requests|python-urllib|python-httpx|aiohttp|urllib|go-http-client|okhttp|libwww-perl|mechanize|scrapy|postmanruntime|insomnia|powershell|yeti|deno|bun)\b/i;
+  /headlesschrome|phantomjs|playwright|puppeteer|selenium|webdriver|cypress|chrome-lighthouse|lighthouse|google-inspectiontool|apis-google|mediapartners-google|adsbot-google|feedfetcher|facebookexternalhit|facebot|ia_archiver|whatsapp|bytespider|ahrefs|semrush|mj12bot|dotbot|petalbot|pingdom|uptimerobot|statuscake|checkly|datadog|newrelic|gtmetrix|ptst|yandex|baiduspider|sogou|crawler|spider|slurp|scraper|archiver|\bbot\b|[a-z]bot\b|\b(?:curl|wget|httpie|node|nodejs|node-fetch|undici|axios|superagent|python-requests|python-urllib|python-httpx|aiohttp|urllib|go-http-client|okhttp|libwww-perl|mechanize|scrapy|postmanruntime|insomnia|powershell|yeti|deno|bun)\b/i;
 const DIGITS_ONLY_RE = /^\d+$/;
 
 export type ActivityActorScope = 'user' | 'anon';

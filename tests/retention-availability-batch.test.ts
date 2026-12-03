@@ -20,4 +20,34 @@ describe('availability of a list of results through a ledger without a batch rea
     expect(answers.map((answer) => answer?.state)).toEqual(['available', undefined, undefined, undefined]);
     expect(reads).toEqual(['conversions/u1/a.json', 'conversions/u1/missing.json']);
   });
+
+  it('returns all-undefined when no keys are retained, uses getMany when supported, and falls back safely on getMany errors', async () => {
+    const policy = resolveRetentionPolicy({});
+    const now = Date.now();
+    const recordA = newRecord('conversions/u1/a.json', now, policy);
+    const batchCalls: string[][] = [];
+    setRetentionLedger({
+      get: async () => undefined,
+      getMany: async (keys: readonly string[]) => {
+        batchCalls.push([...keys]);
+        return keys.map((key) => (key === 'conversions/u1/a.json' ? recordA : undefined));
+      },
+    } as unknown as RetentionLedger);
+
+    expect(await resultAvailabilities([undefined, 'uploads/u1/raw.bin'], now)).toEqual([undefined, undefined]);
+    expect(batchCalls).toEqual([]);
+
+    const batch = await resultAvailabilities(['conversions/u1/a.json', 'uploads/u1/raw.bin', 'conversions/u1/b.json'], now);
+    expect(batch.map((entry) => entry?.state)).toEqual(['available', undefined, undefined]);
+    expect(batchCalls).toEqual([['conversions/u1/a.json', 'conversions/u1/b.json']]);
+
+    setRetentionLedger({
+      get: async () => undefined,
+      getMany: async () => {
+        throw new Error('redis down');
+      },
+    } as unknown as RetentionLedger);
+    const failed = await resultAvailabilities(['conversions/u1/a.json', 'conversions/u1/b.json'], now);
+    expect(failed).toEqual([undefined, undefined]);
+  });
 });

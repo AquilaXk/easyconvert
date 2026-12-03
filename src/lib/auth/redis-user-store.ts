@@ -217,6 +217,17 @@ function withCurrentTier(record: UserRecord): UserRecord {
  * memory (local development and tests). With a Redis client every step that fails throws AuthStoreUnavailableError and is
  * never answered from memory: a process-local copy would accept a revoked session or a stale session version.
  */
+function hasRedisHashTag(prefix: string): boolean {
+  let open = prefix.indexOf('{');
+  while (open !== -1) {
+    const close = prefix.indexOf('}', open + 1);
+    if (close === -1) return false;
+    if (close > open + 1) return true;
+    open = prefix.indexOf('{', close + 1);
+  }
+  return false;
+}
+
 export class RedisUserStore {
   private readonly keyPrefix: string;
   private isConnectedToRedis = false;
@@ -228,7 +239,7 @@ export class RedisUserStore {
 
   constructor(options: RedisUserStoreOptions = {}) {
     const rawPrefix = options.keyPrefix || 'easyconvert:{user}:';
-    if (!/\{[^}]+\}/.test(rawPrefix)) {
+    if (!hasRedisHashTag(rawPrefix)) {
       if (rawPrefix.includes('user')) {
         this.keyPrefix = rawPrefix.replace(/user/g, '{user}');
       } else {

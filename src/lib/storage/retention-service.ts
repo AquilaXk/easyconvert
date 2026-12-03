@@ -335,18 +335,23 @@ export async function resultAvailability(key: string, now: number = Date.now()):
 export async function resultAvailabilities(keys: readonly (string | undefined)[], now: number = Date.now()): Promise<(ResultAvailability | undefined)[]> {
   const covered = keys.flatMap((key, position) => (key !== undefined && isRetainedKey(key) ? [{ key, position }] : []));
   const states: (ResultAvailability | undefined)[] = keys.map(() => undefined);
-  if (covered.length === 0) return states;
-  const ledger = getRetentionLedger();
-  if (!ledger.getMany) {
-    const answers = await Promise.all(covered.map(({ key }) => resultAvailability(key, now)));
-    covered.forEach(({ position }, at) => (states[position] = answers[at]));
-    return states;
-  }
-  try {
-    const records = await ledger.getMany(covered.map(({ key }) => key));
-    covered.forEach(({ position }, at) => (states[position] = availabilityOf(records[at], now)));
-  } catch (error) {
-    console.warn('[Retention] Could not read the records of a list of results; serving them from storage:', error);
+  if (covered.length > 0) {
+    const ledger = getRetentionLedger();
+    if (ledger.getMany) {
+      try {
+        const records = await ledger.getMany(covered.map(({ key }) => key));
+        covered.forEach(({ position }, at) => {
+          states[position] = availabilityOf(records[at], now);
+        });
+      } catch (error) {
+        console.warn('[Retention] Could not read the records of a list of results; serving them from storage:', error);
+      }
+    } else {
+      const answers = await Promise.all(covered.map(({ key }) => resultAvailability(key, now)));
+      covered.forEach(({ position }, at) => {
+        states[position] = answers[at];
+      });
+    }
   }
   return states;
 }

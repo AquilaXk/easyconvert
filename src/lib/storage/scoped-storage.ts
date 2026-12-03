@@ -32,7 +32,7 @@ export function scopeStorageObjects(backend: IStorageBackend): ScopedStorage {
     storage,
     async releaseAll(): Promise<void> {
       const pending = opened.splice(0);
-      await Promise.all(pending.map((stored) => stored.release?.().catch(() => undefined)));
+      await Promise.all(pending.flatMap((stored) => (stored.release ? [stored.release().catch(() => undefined)] : [])));
     },
   };
 }

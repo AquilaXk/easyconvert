@@ -19,7 +19,7 @@ export const MAX_MULTIPART_HEADER_PAIRS = 128;
 
 const DEFAULT_PART_MIME = 'application/octet-stream';
 const SCRATCH_PREFIX = 'easyconvert-multipart-';
-const ABORT_SENTINEL = Symbol('multipart-parse-aborted');
+const ABORT_SENTINEL = new Error('Multipart parse aborted');
 
 /** Whether a request declares a `multipart/form-data` body. */
 export const isMultipartBody = (req: Request): boolean =>
@@ -303,7 +303,42 @@ async function buildOrderedFormData(state: MultipartParseState): Promise<FormDat
 }
 
 function hasInvalidEmptyBoundary(contentType: string): boolean {
-  return /;\s*boundary\s*=\s*(?:""\s*(?:;|$)|\s*(?:;|$))/i.test(contentType);
+  let i = 0;
+  const len = contentType.length;
+  let inQuotes = false;
+  while (i < len) {
+    const ch = contentType.charCodeAt(i++);
+    if (inQuotes) {
+      if (ch === 0x5c && i < len) i++;
+      else if (ch === 0x22) inQuotes = false;
+      continue;
+    }
+    if (ch === 0x22) {
+      inQuotes = true;
+      continue;
+    }
+    if (ch !== 0x3b) continue;
+    const paramStart = i;
+    while (i < len) {
+      const c = contentType.charCodeAt(i);
+      if (inQuotes) {
+        if (c === 0x5c && i + 1 < len) i++;
+        else if (c === 0x22) inQuotes = false;
+      } else if (c === 0x22) {
+        inQuotes = true;
+      } else if (c === 0x3b) {
+        break;
+      }
+      i++;
+    }
+    const segment = contentType.slice(paramStart, i);
+    const eq = segment.indexOf('=');
+    if (eq === -1) continue;
+    if (segment.slice(0, eq).trim().toLowerCase() !== 'boundary') continue;
+    const value = segment.slice(eq + 1).trim();
+    if (value === '' || value === '""') return true;
+  }
+  return false;
 }
 
 function createBusboyParser(contentType: string): MultipartStreamParser {

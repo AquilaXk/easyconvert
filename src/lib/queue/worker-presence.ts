@@ -162,7 +162,7 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
     try {
       const rawMap = await redis.hgetall(key);
       const staleIds: string[] = [];
-      for (const workerId of Object.keys(rawMap ?? {}).sort().slice(0, MAX_ENGINE_HASH_SCAN)) {
+      for (const workerId of Object.keys(rawMap ?? {}).sort((a, b) => a.localeCompare(b)).slice(0, MAX_ENGINE_HASH_SCAN)) {
         const parsed = parseStoredWorkerEngines(rawMap[workerId], minUpdatedAt);
         if (parsed === null) {
           staleIds.push(workerId);

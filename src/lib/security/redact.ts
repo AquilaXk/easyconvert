@@ -110,7 +110,15 @@ const SECRET_KEY_WORDS: ReadonlySet<string> = new Set(['password', 'passwd', 'pa
 /** Names that match the rules above but hold no credential. */
 const HARMLESS_KEY_NAMES: ReadonlySet<string> = new Set(['haswebhooksecret']);
 
-const TRAILING_DIGITS = /\d+$/;
+function stripTrailingDigits(value: string): string {
+  let end = value.length;
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code < 0x30 || code > 0x39) break;
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
 
 export class RedactionLimitError extends Error {
   constructor(reason: string) {
@@ -136,7 +144,7 @@ export function isSecretKey(key: string): boolean {
   if (HARMLESS_KEY_NAMES.has(normalized)) {
     return false;
   }
-  const stem = normalized.replace(TRAILING_DIGITS, '');
+  const stem = stripTrailingDigits(normalized);
   if (
     SECRET_KEY_NAMES.has(normalized) ||
     SECRET_KEY_NAMES.has(stem) ||
@@ -144,7 +152,7 @@ export function isSecretKey(key: string): boolean {
   ) {
     return true;
   }
-  return keyWords(key).some((word) => SECRET_KEY_WORDS.has(word.replace(TRAILING_DIGITS, '')));
+  return keyWords(key).some((word) => SECRET_KEY_WORDS.has(stripTrailingDigits(word)));
 }
 
 // `:\/\/` is how a URL looks inside a JSON string written by an encoder that escapes slashes.

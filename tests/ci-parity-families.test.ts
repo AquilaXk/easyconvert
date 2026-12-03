@@ -387,9 +387,6 @@ describe('the files of the benchmark itself', () => {
     ['the rendering helpers of the CAD and vector families', 'bench/vector-raster.ts', ['cad', 'vector']],
     ['the PDF stamp reference', 'bench/pdf-stamp.ts', ['pdf-ops']],
     ['the stamp ink oracle', 'bench/pdf-ink.ts', ['pdf-ops']],
-    ['the CAD ink oracle', 'bench/cad-ink.ts', ['cad']],
-    ['the metafile reader', 'bench/metafile-check.ts', ['vector']],
-    ['the rendering helpers of the CAD and vector families', 'bench/vector-raster.ts', ['cad', 'vector']],
   ])('sends %s to its families', (_name, file, families) => {
     expect(classify(file)).toEqual({ benchmarked: families, unmapped: [], unclassified: [] });
   });

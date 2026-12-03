@@ -141,7 +141,7 @@ export class WasmModuleCache {
         }
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB cache'));
     });
   }
 
@@ -165,7 +165,7 @@ export class WasmModuleCache {
       const store = tx.objectStore(this.STORE_NAME);
       const req = store.put(module, id);
       req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error('Failed to write WebAssembly module to IndexedDB'));
     });
   }
 }

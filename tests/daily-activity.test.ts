@@ -527,4 +527,12 @@ describe('bounds and error paths for activity queries', () => {
     expect(errored.available).toBe(false);
     expect(errored.days.every((day) => day.browserDau === null && day.conversionDau === null && day.conversions === null)).toBe(true);
   });
+
+  it('detects alphabetic bot suffixes linearly without backtracking on long User-Agent headers', () => {
+    expect(isLikelyBrowserUserAgent('Mozilla/5.0 (compatible; CustomBot/1.0)')).toBe(false);
+    expect(isLikelyBrowserUserAgent('Mozilla/5.0 (compatible; Abbot/1.0)')).toBe(false);
+    expect(isLikelyBrowserUserAgent('Mozilla/5.0 (compatible; RoboticsBrowser/1.0)')).toBe(true);
+    expect(isLikelyBrowserUserAgent(`Mozilla/5.0 ${'a'.repeat(MAX_USER_AGENT_CHARS - 12)}`)).toBe(true);
+    expect(isLikelyBrowserUserAgent(`Mozilla/5.0 ${'a'.repeat(MAX_USER_AGENT_CHARS)}`)).toBe(false);
+  });
 });

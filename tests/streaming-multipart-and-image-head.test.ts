@@ -752,5 +752,32 @@ describe('Streaming multipart disk spill, route cleanup, and adversarial bounds'
     const oversizedHeader = `Content-Disposition: form-data; name="a"\r\nX-Pad: ${'x'.repeat(66 * 1024)}\r\n\r\nv\r\n--abc--\r\n`;
     singleChunkOversizedHeader.end(Buffer.from(`--abc\r\n${oversizedHeader}`));
     expect((await singleChunkErr).message).toMatch(/header block exceeds maximum size/i);
+
+    // Empty and quoted-empty boundaries (including heavily whitespace-padded headers) are refused linearly,
+    // while a quoted non-boundary parameter containing `; boundary=` does not trigger a false positive.
+    for (const badContentType of [
+      'multipart/form-data; boundary=',
+      'multipart/form-data; boundary=""',
+      `multipart/form-data; boundary=${' '.repeat(20_000)}; charset=utf-8`,
+    ]) {
+      const badReq = new NextRequest(`${BASE_URL}/api/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': badContentType },
+        body: '--x--\r\n',
+      });
+      const parsed = await readMultipartForm(badReq);
+      expect(parsed.malformed).toBeInstanceOf(Error);
+      expect(parsed.malformed?.message).toMatch(/boundary/i);
+    }
+
+    const quotedParamReq = new NextRequest(`${BASE_URL}/api/convert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/form-data; note="; boundary= ;"; boundary="real-b"' },
+      body: '--real-b\r\nContent-Disposition: form-data; name="targetFormat"\r\n\r\npdf\r\n--real-b--\r\n',
+    });
+    const parsedQuoted = await readMultipartForm(quotedParamReq);
+    expect(parsedQuoted.malformed).toBeUndefined();
+    expect(parsedQuoted.form?.get('targetFormat')).toBe('pdf');
+    await releaseMultipartForm(quotedParamReq);
   });
 });

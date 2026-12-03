@@ -118,7 +118,9 @@ export function isPrivateOrRestrictedHost(hostname: string): boolean {
   if (!hostname || typeof hostname !== 'string') return true;
   const raw = hostname.toLowerCase().trim();
   const unbracketed = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
-  const clean = unbracketed.replace(/\.+$/, '');
+  let cleanEnd = unbracketed.length;
+  while (cleanEnd > 0 && unbracketed.charCodeAt(cleanEnd - 1) === 0x2e) cleanEnd--;
+  const clean = cleanEnd === unbracketed.length ? unbracketed : unbracketed.slice(0, cleanEnd);
 
   if (
     !clean ||

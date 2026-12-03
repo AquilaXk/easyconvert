@@ -126,7 +126,7 @@ async function storedInputRefusal(
   if (uniqueGraphKeys.length > 0) {
     const plan = planOfCaller(caller);
     const limit = maxFileBytes(plan);
-    const infos = await Promise.all(uniqueGraphKeys.map((key) => statKey(key)));
+    const infos = await Promise.all(uniqueGraphKeys.map(async (key) => statKey(key)));
     for (const info of infos) {
       if (info && info.size > limit) {
         return { status: 413, message: fileTooLargeMessage(plan, info.size, isBillingConfigured()), title: 'Payload Too Large' };

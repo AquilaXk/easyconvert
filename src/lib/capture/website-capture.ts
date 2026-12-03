@@ -290,6 +290,11 @@ function finish(report: DriverReport, dir: string, format: string, refusals: Rea
 
 /** A file name from the host and path of the URL: letters, digits, dots and dashes only. */
 function safeName(url: URL): string {
-  const base = `${url.hostname}${url.pathname}`.replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  const collapsed = `${url.hostname}${url.pathname}`.replace(/[^A-Za-z0-9.-]+/g, '-');
+  let start = 0;
+  while (start < collapsed.length && collapsed.charCodeAt(start) === 0x2d) start++;
+  let end = collapsed.length;
+  while (end > start && collapsed.charCodeAt(end - 1) === 0x2d) end--;
+  const base = collapsed.slice(start, end).slice(0, 80);
   return base === '' ? 'capture' : base;
 }

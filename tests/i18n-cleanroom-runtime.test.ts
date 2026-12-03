@@ -204,5 +204,8 @@ describe('clean-room routing middleware and href localization', () => {
 
     const root = handle(new NextRequest('https://example.com/'));
     expect(root.headers.get('x-middleware-rewrite')).toBe('https://example.com/en');
+
+    const manySlashes = handle(new NextRequest(`https://example.com/pricing${'/'.repeat(20_000)}`));
+    expect(manySlashes.headers.get('x-middleware-rewrite')).toBe('https://example.com/en/pricing');
   });
 });

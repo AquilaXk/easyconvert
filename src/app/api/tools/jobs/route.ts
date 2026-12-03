@@ -228,7 +228,6 @@ async function cleanupTemporaryUploads(refs: readonly StoredInputFileRef[] | und
 interface QueuedToolDispatchInput {
   caller: User;
   jobId: string;
-  initialState: ToolJobState;
   parsed: ParsedToolJobInputs;
   options: WebToolOptions;
   reservationId: string | undefined;
@@ -238,7 +237,7 @@ interface QueuedToolDispatchInput {
 }
 
 async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<NextResponse> {
-  const { caller, jobId, initialState, parsed, options, reservationId, queueOnly, liveWorker, instanceUri } = input;
+  const { caller, jobId, parsed, options, reservationId, queueOnly, liveWorker, instanceUri } = input;
   const stagedInlineKeys: string[] = [];
   try {
     await withReservedUnit(reservationId, async (reserved) => {
@@ -499,7 +498,6 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
       return await dispatchQueuedToolJob({
         caller,
         jobId,
-        initialState,
         parsed,
         options,
         reservationId: unit.reservationId,

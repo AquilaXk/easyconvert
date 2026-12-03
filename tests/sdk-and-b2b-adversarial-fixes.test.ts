@@ -657,10 +657,12 @@ describe('P0-2: Official TypeScript & Python SDKs + Hygiene', () => {
       `assert EasyConvertClient.verify_webhook_signature(${JSON.stringify(payload)}, ${JSON.stringify(rotatedStdSig)}, ${ts}, ${JSON.stringify(secret)}, delivery_id=${JSON.stringify(deliveryId)}) is True`,
       `assert EasyConvertClient.verify_webhook_signature(${JSON.stringify(payload)}, ${JSON.stringify(rotatedStdSig)}, ${ts}, "wrong", delivery_id=${JSON.stringify(deliveryId)}) is False`,
       `assert EasyConvertClient.verify_webhook_signature(${JSON.stringify(payload)}, "sha256=" + ${JSON.stringify(legacyHex)}, ${ts}, ${JSON.stringify(secret)}) is True`,
+      'print("PYTHON_SDK_OK")',
     ].join('\n');
 
     for (const bin of pythonBins) {
-      execFileSync(bin, ['-I', '-c', pyScript], { stdio: 'pipe' });
+      const stdout = execFileSync(bin, ['-I', '-c', pyScript], { encoding: 'utf8', stdio: 'pipe' });
+      expect(stdout.trim()).toBe('PYTHON_SDK_OK');
     }
   });
 });

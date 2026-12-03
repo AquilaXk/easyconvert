@@ -82,7 +82,7 @@ function normalizePathname(pathname: string): string {
   // `/en/\evil.com` can never parse as a protocol-relative cross-origin URL under WHATWG URL rules,
   // then trim trailing slashes on non-root paths (`trailingSlash: false`).
   const collapsed = pathname.replace(/[\\/]+/g, '/');
-  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+  const trimmed = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 

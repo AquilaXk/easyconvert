@@ -251,7 +251,10 @@ const PAIRS: ReadonlyArray<readonly [Container, string]> = [
 describe('dfont and MacBinary font containers convert through convertFile', () => {
   const originalTables = readSfntTables(ALPHA_TTF);
   const originalNumGlyphs = 4; // .notdef plus the glyphs for A, B and C
-  expect(originalTables.get('maxp')!.readUInt16BE(4)).toBe(originalNumGlyphs);
+
+  beforeAll(() => {
+    expect(originalTables.get('maxp')!.readUInt16BE(4)).toBe(originalNumGlyphs);
+  });
 
   it.each(PAIRS)('%s -> %s keeps outlines, names and the character set', async (source, target) => {
     const result = await convert(wrap(source, [ALPHA_TTF]), source, target);

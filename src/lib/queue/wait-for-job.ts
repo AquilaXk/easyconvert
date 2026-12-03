@@ -151,7 +151,9 @@ export function rehydrateQueuedJobFailure(info: RehydrateQueuedFailureInfo): Err
 }
 
 async function jobStateOf(job: Job<ConversionJobData, ConversionJobResult>): Promise<JobState> {
-  return typeof job.getState === 'function' ? await job.getState() : job.state;
+  if (typeof job.getState !== 'function') return job.state;
+  const stateOrPromise: JobState | Promise<JobState> = job.getState();
+  return Promise.resolve(stateOrPromise);
 }
 
 async function tryReadTargetJob(
