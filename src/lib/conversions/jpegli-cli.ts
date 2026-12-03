@@ -14,7 +14,7 @@ import type { ChromaSubsampling } from './image-encoder-defaults';
 
 /**
  * JPEG written by `cjpegli`, the command-line encoder of jpegli (the libjpeg-compatible encoder of the JPEG XL project, BSD-3-Clause), run
- * as an external executable under the process sandbox (docs/policy-decisions.md, entry 514). The caller prepares the pixels
+ * as an external executable under the process sandbox (docs/policy-decisions.md, entry 515). The caller prepares the pixels
  * (orientation, resize, colour handling) and hands the 8-bit samples over as a binary PNM stream on the program's standard input, which has
  * no header worth parsing and no compression to pay for; the JPEG comes back on the standard output. No file is written, and the program
  * is started before the samples exist (`startJpegli`), so the start of the sandbox overlaps the decode of the picture. The encoder writes
@@ -240,7 +240,7 @@ function looksLikeJpeg(data: Buffer): boolean {
  * The JPEG of `samples` written by the program at `cjpegli`: the picture goes in on the standard input as one binary PNM stream and the
  * file comes out through a spool file of this process, so no byte of either crosses a pipe. The program is started from the launcher
  * helper, whose fork costs the same whatever this process holds, which is 1.5 to 4.5 ms less than a start from a worker of 270 to 370 MB
- * for a 0.3 to 2.8 MP photograph (entry 514). The file has no EXIF, XMP, JFIF or profile segment.
+ * for a 0.3 to 2.8 MP photograph (entry 515). The file has no EXIF, XMP, JFIF or profile segment.
  */
 export async function encodeJpegli(cjpegli: string, settings: JpegliSettings, samples: JpegliSamples): Promise<Buffer> {
   const args = cjpegliArguments(settings);

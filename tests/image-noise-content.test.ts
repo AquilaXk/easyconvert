@@ -9,7 +9,7 @@ import { jpegOptionsFor, jpegTableDependsOnNoise } from '../src/lib/conversions/
  * ramp, so no expectation depends on the code under test. White noise reads 1, a ramp reads near 0, a photograph in between.
  */
 
-// These tests read the tables of the image library's JPEG encoder; a machine that has the jpegli program writes the PNG photographs of quality 90 and above with that (entry 514), so the program is pointed at a file that is not there.
+// These tests read the tables of the image library's JPEG encoder; a machine that has the jpegli program writes the PNG photographs of quality 90 and above with that (entry 515), so the program is pointed at a file that is not there.
 process.env.CJPEGLI_PATH = '/nonexistent/cjpegli';
 
 const MIX_MULTIPLIER = 0x45d9f3b;

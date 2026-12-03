@@ -11,7 +11,7 @@ import { interface16 } from './helpers/graphic-parity';
 import { skipWithoutTools } from './helpers/strict-skip';
 
 /**
- * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 514 of docs/policy-decisions.md). The oracles are
+ * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 515 of docs/policy-decisions.md). The oracles are
  * sharp's reader for the shape of the file (size, components, metadata) and the library encoder's own file of the same conversion: the program
  * is the only thing that differs between a run with it and a run without it, so every metadata block and the pixel size must agree between the
  * two. The program writes a colour photograph decoded from a PNG at quality 88 and above and nothing else.

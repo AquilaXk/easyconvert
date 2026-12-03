@@ -52,7 +52,7 @@ function heldRasterOf(request: JpegRequest): Raster | null {
 
 /**
  * The JPEG of a prepared pipeline: a colour photograph decoded from a PNG at quality 88 and above goes to the jpegli program when it is installed
- * and takes the picture (entry 514), and everything else, and every picture the program does not take, to the image library with the options of
+ * and takes the picture (entry 515), and everything else, and every picture the program does not take, to the image library with the options of
  * `jpegPipelineOf`.
  */
 export async function encodeJpegFromPipeline(pipeline: Sharp, request: JpegRequest): Promise<Buffer> {
