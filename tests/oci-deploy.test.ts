@@ -1274,6 +1274,7 @@ case "$1" in
     if [ -n "\${STUB_DOCKER_CONFIG_LOG:-}" ]; then
       printf 'pull config=%s ref=%s\\n' "\${DOCKER_CONFIG:-}" "\${@: -1}" >> "$STUB_DOCKER_CONFIG_LOG"
     fi
+    if [ -n "\${STUB_HANG_PULL:-}" ]; then echo $$ > "$STUB_HANG_MARK"; exec sleep 20; fi
     [ -n "\${STUB_FAIL_PULL:-}" ] && exit 1
     ref="\${@: -1}"
     mkdir -p "$STUB_PULLED"
@@ -2376,28 +2377,35 @@ exec /usr/bin/install "\${args[@]}"`
         'stat',
         `follow=0
 if [ "\${1:-}" = "-L" ]; then follow=1; shift; fi
-fmt=""
-target=""
-if [ "$1" = "-c" ] || [ "$1" = "-f" ]; then fmt="$2"; target="$3"; else exec /usr/bin/stat "$@"; fi
+flag="\${1:-}"
+fmt="\${2:-}"
+target="\${3:-}"
+if [ "$flag" != "-c" ] && [ "$flag" != "-f" ]; then exec /usr/bin/stat "$@"; fi
+if [ "$fmt" = "%u" ]; then exec /usr/bin/stat "$@"; fi
 lookup="$target"
 if [ "$follow" -eq 1 ]; then
   lookup="$(/usr/bin/readlink -f "$target" 2>/dev/null || printf '%s' "$target")"
 fi
-real_perm="$(/usr/bin/stat -c '%a' "$lookup" 2>/dev/null || /usr/bin/stat -f '%Lp' "$lookup")"
+owner="0:0"
+if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$lookup" = "$STUB_NONROOT_PATH" ]; then
+  owner="1000:1000"
+elif [ -n "\${STUB_USER_OWNED_PATH:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH" ]; then
+  owner="1000:1000"
+elif [ -n "\${STUB_USER_OWNED_PATH_2:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH_2" ]; then
+  owner="1000:1000"
+fi
+perm_for() {
+  case "$lookup" in
+    "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*)
+      if [ "$flag" = "-c" ]; then /usr/bin/stat -c '%a' "$lookup"; else /usr/bin/stat -f '%Lp' "$lookup"; fi ;;
+    *) echo "755" ;;
+  esac
+}
 case "$fmt" in
-  '%u:%g')
-    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$lookup" = "$STUB_NONROOT_PATH" ]; then
-      echo "1000:1000"
-    elif [ -n "\${STUB_USER_OWNED_PATH:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH" ]; then
-      echo "1000:1000"
-    else
-      echo "0:0"
-    fi ;;
-  '%a'|'%Lp')
-    case "$lookup" in
-      "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*) echo "$real_perm" ;;
-      *) echo "755" ;;
-    esac ;;
+  '%u:%g') echo "$owner" ;;
+  '%a'|'%Lp') perm_for ;;
+  '%u:%g:%a'|'%u:%g:%Lp') printf '%s:%s\\n' "$owner" "$(perm_for)" ;;
+  '%s'|'%z') exec /usr/bin/stat "$flag" "$fmt" "$lookup" ;;
   *) exec /usr/bin/stat "$@" ;;
 esac`
       );
@@ -2636,7 +2644,7 @@ esac`
       expect(doc).toContain('sudo gpasswd -d easyconvert-deploy docker');
     });
 
-    it('uses an ephemeral root-owned DOCKER_CONFIG for GHCR_TOKEN_FILE login/pull, logs out and deletes it immediately, and refuses unsafe token files', () => {
+    it('uses an ephemeral root-owned DOCKER_CONFIG for GHCR_TOKEN_FILE login/pull and deletes it on success, pull failure, and SIGTERM cancel', async () => {
       const tokenFile = path.join(realSandbox, 'ghcr.token');
       writeFileSync(tokenFile, 'ghs_ephemeral_token_value_12345\n');
       chmodSync(tokenFile, 0o600);
@@ -2644,45 +2652,12 @@ esac`
       const attackerDockerCfg = path.join(realSandbox, 'attacker-docker-cfg');
       mkdirSync(attackerDockerCfg, { mode: 0o755 });
 
-      // Update the stat stub ownership check via STUB_USER_OWNED_PATH pattern (comma-free: also accept tokenFile).
-      writeFileSync(
-        path.join(sudoBin, 'stat'),
-        `#!/usr/bin/env bash
-follow=0
-if [ "\${1:-}" = "-L" ]; then follow=1; shift; fi
-fmt=""
-target=""
-if [ "$1" = "-c" ] || [ "$1" = "-f" ]; then fmt="$2"; target="$3"; else exec /usr/bin/stat "$@"; fi
-lookup="$target"
-if [ "$follow" -eq 1 ]; then
-  lookup="$(/usr/bin/readlink -f "$target" 2>/dev/null || printf '%s' "$target")"
-fi
-real_perm="$(/usr/bin/stat -c '%a' "$lookup" 2>/dev/null || /usr/bin/stat -f '%Lp' "$lookup")"
-case "$fmt" in
-  '%u:%g')
-    if [ -n "\${STUB_NONROOT_PATH:-}" ] && [ "$lookup" = "$STUB_NONROOT_PATH" ]; then
-      echo "1000:1000"
-    elif [ "$lookup" = "${sudoEnvFile}" ] || [ "$lookup" = "${tokenFile}" ]; then
-      echo "1000:1000"
-    else
-      echo "0:0"
-    fi ;;
-  '%a'|'%Lp')
-    case "$lookup" in
-      "$STUB_SANDBOX_ROOT"|"$STUB_SANDBOX_ROOT"/*) echo "$real_perm" ;;
-      *) echo "755" ;;
-    esac ;;
-  *) exec /usr/bin/stat "$@" ;;
-esac
-`
-      );
-      chmodSync(path.join(sudoBin, 'stat'), 0o755);
-
       const ok = runSudo(['deploy', ref('1')], {
         GHCR_TOKEN_FILE: tokenFile,
         GHCR_USERNAME: 'AquilaXk',
         DOCKER_CONFIG: attackerDockerCfg,
         STUB_DOCKER_CONFIG_LOG: dockerCfgLog,
+        STUB_USER_OWNED_PATH_2: tokenFile,
       });
       expect(ok.status, ok.stderr).toBe(0);
       expect(ok.stderr).not.toContain('ghs_ephemeral_token_value_12345');
@@ -2705,16 +2680,76 @@ esac
         GHCR_USERNAME: 'AquilaXk',
         STUB_DOCKER_CONFIG_LOG: dockerCfgLog,
         STUB_FAIL_PULL: '1',
+        STUB_USER_OWNED_PATH_2: tokenFile,
       });
       expect(pullFail.status).toBe(1);
       const failLoginCfg = /^login config=(\S+) /.exec(readFileSync(dockerCfgLog, 'utf-8').trim().split('\n')[0])?.[1];
       expect(failLoginCfg).toBeTruthy();
       expect(existsSync(failLoginCfg!)).toBe(false);
 
-      // Group/world-readable token file (0644), non-SUDO_UID owner, multiline token, empty token, and invalid username must fail closed.
+      // SIGTERM during a long docker pull must interrupt immediately and remove both DOCKER_CONFIG and FILTERED_ENV.
+      const cancelTmp = path.join(realSandbox, 'cancel-tmp');
+      mkdirSync(cancelTmp, { mode: 0o700 });
+      writeFileSync(dockerCfgLog, '');
+      const hangMark = path.join(realSandbox, 'pull-hang.pid');
+      const cancelEnv: Record<string, string> = {
+        HOME: process.env.HOME ?? '',
+        TMPDIR: cancelTmp,
+        ...hostEnv({
+          EASYCONVERT_HOME: sudoHome,
+          ENV_FILE: sudoEnvFile,
+          SUDO_USER: 'easyconvert-deploy',
+          SUDO_UID: '1000',
+          STUB_SANDBOX_ROOT: realSandbox,
+          STUB_USER_OWNED_PATH: sudoEnvFile,
+          STUB_USER_OWNED_PATH_2: tokenFile,
+          GHCR_TOKEN_FILE: tokenFile,
+          GHCR_USERNAME: 'AquilaXk',
+          STUB_DOCKER_CONFIG_LOG: dockerCfgLog,
+          STUB_HANG_PULL: '1',
+          STUB_HANG_MARK: hangMark,
+        }),
+        PATH: `${sudoBin}:${bin}:${process.env.PATH ?? ''}`,
+      };
+      delete cancelEnv.SOURCE_DIR;
+      const proc = spawn('bash', [sudoScript, 'deploy', ref('3')], {
+        env: cancelEnv as unknown as NodeJS.ProcessEnv,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let cancelStderr = '';
+      proc.stderr.on('data', (chunk: Buffer) => { cancelStderr += chunk.toString(); });
+      const exited = new Promise<number | null>((resolve) => proc.on('exit', (code) => resolve(code)));
+      try {
+        const deadline = Date.now() + 10_000;
+        while (!existsSync(hangMark) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(existsSync(hangMark), `docker pull stub never started: ${cancelStderr}`).toBe(true);
+        const pullPid = Number(readFileSync(hangMark, 'utf-8').trim());
+        const PULL_CANCEL_HANG_GUARD_MS = 10_000;
+        const started = Date.now();
+        proc.kill('SIGTERM');
+        const code = await Promise.race([exited, new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), PULL_CANCEL_HANG_GUARD_MS))]);
+        expect(code).toBe(130);
+        expect(Date.now() - started).toBeLessThan(PULL_CANCEL_HANG_GUARD_MS);
+        expect(await goneWithin(pullPid)).toBe(true);
+        const cancelLoginCfg = /^login config=(\S+) /.exec(readFileSync(dockerCfgLog, 'utf-8').trim().split('\n')[0])?.[1];
+        expect(cancelLoginCfg).toBeTruthy();
+        expect(existsSync(cancelLoginCfg!)).toBe(false);
+        expect(readdirSync(cancelTmp)).toEqual([]);
+      } finally {
+        if (existsSync(hangMark)) { try { process.kill(Number(readFileSync(hangMark, 'utf-8').trim()), 'SIGKILL'); } catch { /* ended */ } }
+        proc.kill('SIGKILL');
+      }
+    });
+
+    it('refuses unsafe GHCR_TOKEN_FILE (mode, owner, multiline, blank, oversized, NUL bytes), invalid GHCR_USERNAME, and wide ENV_FILE', () => {
+      const tokenFile = path.join(realSandbox, 'ghcr.token');
+      writeFileSync(tokenFile, 'ghs_valid_token\n');
+      chmodSync(tokenFile, 0o600);
+      const tokenEnv = { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk', STUB_USER_OWNED_PATH_2: tokenFile };
+
       writeFileSync(log, '');
       chmodSync(tokenFile, 0o644);
-      const wideToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      const wideToken = runSudo(['deploy', ref('3')], tokenEnv);
       chmodSync(tokenFile, 0o600);
       expect(wideToken.status).toBe(1);
       expect(wideToken.stderr).toContain('GHCR_TOKEN_FILE must not be group/world readable or writable under sudo (found mode 644)');
@@ -2727,17 +2762,28 @@ esac
       expect(wrongOwnerToken.stderr).toContain('GHCR_TOKEN_FILE must be owned by the invoking user (uid 1000, found uid 0)');
 
       writeFileSync(tokenFile, 'line1\nline2\n');
-      const multilineToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      const multilineToken = runSudo(['deploy', ref('3')], tokenEnv);
       expect(multilineToken.status).toBe(1);
       expect(multilineToken.stderr).toContain('GHCR_TOKEN_FILE must contain a single-line token');
 
       writeFileSync(tokenFile, '   \n');
-      const blankToken = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: 'AquilaXk' });
+      const blankToken = runSudo(['deploy', ref('3')], tokenEnv);
       expect(blankToken.status).toBe(1);
       expect(blankToken.stderr).toContain('GHCR_TOKEN_FILE must contain a valid non-empty registry token');
 
+      // Oversized token file (>4096 bytes) and embedded NUL bytes must fail closed.
+      writeFileSync(tokenFile, `${'a'.repeat(5000)}\n`);
+      const hugeToken = runSudo(['deploy', ref('3')], tokenEnv);
+      expect(hugeToken.status).toBe(1);
+      expect(hugeToken.stderr).toContain('GHCR_TOKEN_FILE must contain a valid non-empty registry token');
+
+      writeFileSync(tokenFile, Buffer.from('ghs_abc\0def\n'));
+      const nulToken = runSudo(['deploy', ref('3')], tokenEnv);
+      expect(nulToken.status).toBe(1);
+      expect(nulToken.stderr).toContain('GHCR_TOKEN_FILE must contain a valid non-empty registry token');
+
       writeFileSync(tokenFile, 'ghs_valid_token\n');
-      const badUser = runSudo(['deploy', ref('3')], { GHCR_TOKEN_FILE: tokenFile, GHCR_USERNAME: '--evil-flag' });
+      const badUser = runSudo(['deploy', ref('3')], { ...tokenEnv, GHCR_USERNAME: '--evil-flag' });
       expect(badUser.status).toBe(1);
       expect(badUser.stderr).toContain('GHCR_USERNAME is invalid');
 
@@ -2751,9 +2797,14 @@ esac
       expect(calls().filter((call) => call.startsWith('docker login') || call.startsWith('docker pull'))).toEqual([]);
     });
 
-    it('stages root-owned manifests via stage (refusing easyconvert-deploy and non-root) and detects drift via check-staged', () => {
+    it('stages root-owned manifests via stage (preserving existing current/previous links) and detects drift via check-staged', () => {
       const stageHome = path.join(realSandbox, 'staged-home');
-      mkdirSync(stageHome, { mode: 0o755 });
+      const existingPrev = path.join(stageHome, 'releases', '20261201T000000Z-prev');
+      const existingCurr = path.join(stageHome, 'releases', '20261202T000000Z-curr');
+      mkdirSync(existingPrev, { recursive: true, mode: 0o755 });
+      mkdirSync(existingCurr, { recursive: true, mode: 0o755 });
+      symlinkSync(existingPrev, path.join(stageHome, 'previous'));
+      symlinkSync(existingCurr, path.join(stageHome, 'current'));
 
       // Unprivileged user (without root id stub) is refused by stage.
       const nonRootStage = run(['stage', ROOT], { env: { EASYCONVERT_HOME: stageHome } });
@@ -2765,9 +2816,11 @@ esac
       expect(runnerStage.status).toBe(1);
       expect(runnerStage.stderr).toContain('easyconvert-deploy is not permitted to stage root-owned manifests');
 
-      // Interactive root operator (SUDO_USER=ubuntu) succeeds.
+      // Interactive root operator (SUDO_USER=ubuntu) succeeds while preserving existing current/previous links.
       const operatorStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome, SUDO_USER: 'ubuntu' }, { scriptPath: SCRIPT });
       expect(operatorStage.status, operatorStage.stderr).toBe(0);
+      expect(readlinkSync(path.join(stageHome, 'current'))).toBe(existingCurr);
+      expect(readlinkSync(path.join(stageHome, 'previous'))).toBe(existingPrev);
       expect(statSync(path.join(stageHome, 'bin', 'deploy.sh')).mode & 0o777).toBe(0o755);
       expect(statSync(path.join(stageHome, 'bin', 'env-allowlist.txt')).mode & 0o777).toBe(0o644);
       expect(statSync(path.join(stageHome, 'source', 'docker-compose.prod.yml')).mode & 0o777).toBe(0o644);

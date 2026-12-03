@@ -407,6 +407,7 @@ function handleConnect(rt: GateRuntime, request: http.IncomingMessage, clientSoc
   const port = match ? Number(match[2]) : 0;
   const deny = (reason: GateRefusalReason): void => {
     rt.refuse(host || '(none)', port, reason);
+    clientSocket.resume();
     clientSocket.end(`HTTP/1.1 ${reason === 'malformed' ? BAD_REQUEST : FORBIDDEN} Refused\r\n${REFUSAL_HEADER}: ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   };
   if (!match) {
@@ -593,6 +594,7 @@ export async function startCaptureGate(options: CaptureGateOptions = {}): Promis
 
   server.on('upgrade', (_request, socket: net.Socket) => {
     refuse('(upgrade)', 0, 'method');
+    socket.resume();
     socket.end(`HTTP/1.1 ${FORBIDDEN} Refused\r\n${REFUSAL_HEADER}: method\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   });
   server.on('clientError', (_error, socket) => {

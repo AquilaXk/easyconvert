@@ -16,7 +16,7 @@ import {
   strictSandboxEnabled,
   withoutProcHideNotice,
 } from '../security/process-sandbox';
-import { isBlockedIp } from '../security/ssrf';
+import { isBlockedIp, ssrfSafeLookup } from '../security/ssrf';
 import { EngineUnavailableError } from '../types';
 import { olderThanSource } from '../workers/compiled-worker';
 import {
@@ -127,6 +127,22 @@ function isGateInternalHostName(hostname: string): boolean {
   if (!name.includes('.')) return true;
   return GATE_INTERNAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
 }
+
+/**
+ * Production host-side lookup for the image fetch AF_UNIX gate: refuses single-label and internal-suffix names
+ * (`redis`, `*.localdomain`, `*.intranet`, etc.) fail-closed with `ESSRFBLOCKED` before consulting the host DNS
+ * resolver, then delegates all public-name resolution and IP checks to `ssrfSafeLookup`.
+ */
+export const imageGateLookup: net.LookupFunction = (hostname, options, callback) => {
+  const clean = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+  if (net.isIP(clean) === 0 && isGateInternalHostName(clean)) {
+    const err: NodeJS.ErrnoException = new Error(`SSRF blocked: host ${hostname} is restricted`);
+    err.code = 'ESSRFBLOCKED';
+    callback(err, '', 0);
+    return;
+  }
+  ssrfSafeLookup(hostname, options, callback);
+};
 
 function testGateOptions(rules: ImageFetchTestRules): Partial<CaptureGateOptions> {
   const permitted = new Set((rules.permitAddresses ?? []).map((address) => address.toLowerCase()));
@@ -558,6 +574,7 @@ export class ImageFetchSession {
 
   private async start(reference: string): Promise<FetchedImage> {
     this.throwIfAborted();
+    if (this.closed) throw new ImageFetchRefusal('the image could not be loaded');
     if (!imageFetchEnabled()) throw new ImageFetchRefusal(IMAGES_TURNED_OFF);
     if (this.attempts >= this.limits.maxImages) {
       throw new ImageFetchRefusal(`the limit of ${this.limits.maxImages} images per document was reached`);
@@ -599,6 +616,7 @@ export class ImageFetchSession {
   private async ensureGate(): Promise<{ gate: CaptureGate; dir: string; socketPath: string }> {
     if (this.gate) return this.gate;
     this.throwIfAborted();
+    if (this.closed) throw new ImageFetchRefusal('the image could not be loaded');
     let created: { gateDir: string; socketPath: string } | undefined;
     let started: CaptureGate | undefined;
     try {
@@ -606,6 +624,7 @@ export class ImageFetchSession {
       const rules = testRules;
       started = await startCaptureGate({
         socketPath: created.socketPath,
+        lookup: imageGateLookup,
         connectTimeoutMs: this.limits.connectMs,
         maxConnections: GATE_MAX_CONNECTIONS,
         maxBytes: this.limits.maxTotalBytes * 2 + GATE_OVERHEAD_BYTES,
@@ -668,6 +687,7 @@ export class ImageFetchSession {
         return imageOf(await child.request(request, allowed, timeoutMs + REPLY_ALLOWANCE_MS));
       } catch (error) {
         this.throwIfAborted();
+        if (this.closed) throw new ImageFetchRefusal('the image could not be loaded');
         if (error instanceof ImageFetchRefusal) throw error;
         this.child = null;
         child.kill();
@@ -686,7 +706,7 @@ export class ImageFetchSession {
         this.stopChild();
         throw new ImageFetchRefusal('the image could not be loaded');
       } finally {
-        if (this.child !== null || this.gate !== null) {
+        if (!this.closed && (this.child !== null || this.gate !== null)) {
           this.idleTimer = setTimeout(() => this.stopChild(), IDLE_MS);
           this.idleTimer.unref();
         }

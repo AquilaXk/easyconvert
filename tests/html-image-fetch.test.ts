@@ -542,7 +542,9 @@ describe('AF_UNIX proxySocket transport', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-proxy-core-'));
     const sock = path.join(dir, 'g.sock');
     let nextGateReason: string | null = null;
+    const seenUrls: string[] = [];
     const proxy = http.createServer((req, res) => {
+      seenUrls.push(req.url ?? '');
       if (nextGateReason !== null) {
         res.writeHead(403, { [GATE_REFUSAL_HEADER]: nextGateReason });
         res.end();
@@ -561,7 +563,18 @@ describe('AF_UNIX proxySocket transport', () => {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(png.length) });
       res.end(png);
     });
+    let connectMode: 'refuse' | 'chunked-eof' = 'refuse';
     proxy.on('connect', (_req, socket) => {
+      socket.resume();
+      if (connectMode === 'chunked-eof') {
+        // Send CONNECT 200 split across chunks followed by immediate TCP FIN before TLS completes.
+        socket.write('HTTP/1.1 200 Connection ');
+        setTimeout(() => {
+          socket.write('Established\r\n\r\n');
+          setTimeout(() => socket.end(), 10);
+        }, 10);
+        return;
+      }
       const reason = nextGateReason ?? 'blocked';
       socket.end(`HTTP/1.1 403 Forbidden\r\n${GATE_REFUSAL_HEADER}: ${reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     });
@@ -575,9 +588,17 @@ describe('AF_UNIX proxySocket transport', () => {
         maxRedirects: 3,
         proxySocket: sock,
       };
-      const ok = await fetchImage('http://images.test/ok.png', baseOptions);
+      const ok = await fetchImage('http://images.test/ok.png#ignored-fragment', baseOptions);
       expect(ok.bytes.equals(png)).toBe(true);
+      expect(seenUrls[0]).toBe('http://images.test/ok.png');
       expect(resolveCalls).toEqual([]);
+
+      // Internal hostnames must be refused before contacting the proxy.
+      const beforeInternal = seenUrls.length;
+      const internalErr = await refusal(fetchImage('http://redis/secret.png', baseOptions));
+      expect(internalErr.message).toBe('the host name is not allowed');
+      expect(internalErr.unreachableHost).toBeUndefined();
+      expect(seenUrls.length).toBe(beforeInternal);
 
       const redirectErr = await refusal(fetchImage('http://images.test/redirect.png', baseOptions));
       expect(redirectErr.message).toContain('not a public address');
@@ -607,6 +628,11 @@ describe('AF_UNIX proxySocket transport', () => {
       const tlsBlocked = await refusal(fetchImage('https://images.test/x.png', baseOptions));
       expect(tlsBlocked.message).toContain('not a public address');
       expect(tlsBlocked.unreachableHost).toBeUndefined();
+
+      // Chunked CONNECT 200 followed by immediate EOF must fail cleanly without hanging.
+      connectMode = 'chunked-eof';
+      const eofErr = await refusal(fetchImage('https://images.test/eof.png', baseOptions));
+      expect(eofErr.message).toBe('the server could not be reached');
     } finally {
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
       fs.rmSync(dir, { recursive: true, force: true });

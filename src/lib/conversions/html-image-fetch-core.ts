@@ -328,7 +328,7 @@ function requestHttpViaProxySocket(url: URL, proxySocket: string, signal: AbortS
       {
         socketPath: proxySocket,
         method: 'GET',
-        path: url.href,
+        path: `${url.origin}${url.pathname}${url.search}`,
         headers: requestHeadersFor(url),
         agent: false,
         signal,
@@ -400,6 +400,13 @@ function requestHttpsViaProxySocket(url: URL, proxySocket: string, signal: Abort
         return;
       }
       tunnelSocket = socket;
+      const failTunnel = (): void => {
+        innerReq?.destroy();
+        tlsSocket?.destroy();
+        tunnelSocket?.destroy();
+        finish(() => reject(signal.aborted ? timedOut() : new ImageFetchRefusal('the server could not be reached')));
+      };
+      socket.on('error', failTunnel);
       if (head.length > 0) socket.unshift(head);
       tlsSocket = tls.connect({
         socket,
@@ -409,10 +416,9 @@ function requestHttpsViaProxySocket(url: URL, proxySocket: string, signal: Abort
           : { checkServerIdentity: (_hostname, cert) => tls.checkServerIdentity(host, cert) }),
         ...(environment.ca ? { ca: environment.ca } : {}),
       });
-      tlsSocket.on('error', () => {
-        tlsSocket?.destroy();
-        tunnelSocket?.destroy();
-        finish(() => reject(signal.aborted ? timedOut() : new ImageFetchRefusal('the server could not be reached')));
+      tlsSocket.on('error', failTunnel);
+      tlsSocket.once('close', () => {
+        if (!settled) failTunnel();
       });
       innerReq = http.request(
         {
@@ -476,6 +482,8 @@ export async function fetchImage(reference: string, options: FetchOptions): Prom
   for (let redirects = 0; ; redirects++) {
     let response: Response;
     if (options.proxySocket !== undefined) {
+      const host = bareHostname(url);
+      if (net.isIP(host) === 0 && isInternalHostName(host)) throw new ImageFetchRefusal('the host name is not allowed');
       response = await requestViaProxySocket(url, options.proxySocket, signal);
     } else {
       const addresses = await checkedAddresses(url, signal);

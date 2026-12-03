@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   currentImageFetchSession,
   HTML_IMAGE_FETCH_ENV,
+  imageGateLookup,
   IMAGES_TURNED_OFF,
   ImageFetchRefusal,
   ImageFetchSession,
@@ -515,6 +516,108 @@ describe('fetcher child confinement and fail-closed strict sandbox handling', ()
       if (tlsServer) await new Promise<void>((resolve) => tlsServer!.close(() => resolve()));
       fs.rmSync(certDir, { recursive: true, force: true });
     }
+  });
+
+  it('verifies IPv6 literal HTTPS SAN certificates through AF_UNIX CONNECT and rejects mismatched SAN certs signed by the same CA', async () => {
+    const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fetch-https-v6-'));
+    const caKeyPath = path.join(certDir, 'ca.key');
+    const caCertPath = path.join(certDir, 'ca.pem');
+    const okKeyPath = path.join(certDir, 'ok.key');
+    const okCsrPath = path.join(certDir, 'ok.csr');
+    const okCertPath = path.join(certDir, 'ok.pem');
+    const badKeyPath = path.join(certDir, 'bad.key');
+    const badCsrPath = path.join(certDir, 'bad.csr');
+    const badCertPath = path.join(certDir, 'bad.pem');
+    const okExtPath = path.join(certDir, 'ok.ext');
+    const badExtPath = path.join(certDir, 'bad.ext');
+    let okServer: https.Server | undefined;
+    let badServer: https.Server | undefined;
+    try {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKeyPath, '-out', caCertPath, '-days', '1', '-subj', '/CN=TestImageCA'], { stdio: 'ignore' });
+      execFileSync('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', okKeyPath, '-out', okCsrPath, '-subj', '/CN=::1'], { stdio: 'ignore' });
+      fs.writeFileSync(okExtPath, 'subjectAltName=IP:::1\n');
+      execFileSync('openssl', ['x509', '-req', '-in', okCsrPath, '-CA', caCertPath, '-CAkey', caKeyPath, '-CAcreateserial', '-out', okCertPath, '-days', '1', '-extfile', okExtPath], { stdio: 'ignore' });
+      execFileSync('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', badKeyPath, '-out', badCsrPath, '-subj', '/CN=wrong.example'], { stdio: 'ignore' });
+      fs.writeFileSync(badExtPath, 'subjectAltName=DNS:wrong.example\n');
+      execFileSync('openssl', ['x509', '-req', '-in', badCsrPath, '-CA', caCertPath, '-CAkey', caKeyPath, '-CAcreateserial', '-out', badCertPath, '-days', '1', '-extfile', badExtPath], { stdio: 'ignore' });
+
+      const caCert = fs.readFileSync(caCertPath, 'utf-8');
+      okServer = https.createServer({ key: fs.readFileSync(okKeyPath), cert: fs.readFileSync(okCertPath) }, (_req, res) => {
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(png.length) });
+        res.end(png);
+      });
+      badServer = https.createServer({ key: fs.readFileSync(badKeyPath), cert: fs.readFileSync(badCertPath) }, (_req, res) => {
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(png.length) });
+        res.end(png);
+      });
+      await new Promise<void>((resolve) => okServer!.listen(0, '::1', resolve));
+      await new Promise<void>((resolve) => badServer!.listen(0, '::1', resolve));
+      const okPort = (okServer.address() as net.AddressInfo).port;
+      const badPort = (badServer.address() as net.AddressInfo).port;
+
+      restore?.();
+      restore = overrideImageFetchRules({ permitAddresses: ['::1'], anyPort: true, ca: caCert });
+      const session = new ImageFetchSession();
+      try {
+        const fetched = await session.fetch(`https://[::1]:${okPort}/secure.png`);
+        expect(fetched.mime).toBe('image/png');
+        expect(fetched.bytes.equals(png)).toBe(true);
+        // Same CA, but cert SAN is DNS:wrong.example (not IP:::1): checkServerIdentity must reject it.
+        const mismatch = await refusal(session.fetch(`https://[::1]:${badPort}/secure.png`));
+        expect(mismatch.message).toBe('the server could not be reached');
+      } finally {
+        session.close();
+      }
+    } finally {
+      if (okServer) await new Promise<void>((resolve) => okServer!.close(() => resolve()));
+      if (badServer) await new Promise<void>((resolve) => badServer!.close(() => resolve()));
+      fs.rmSync(certDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses single-label and internal-suffix names in both production imageGateLookup and ImageFetchSession without DNS lookup or exhausting unreachableHost cap', async () => {
+    for (const host of ['redis', 'worker', 'foo.localdomain', 'foo.intranet', 'localhost', 'box.internal', 'router.lan', 'host.home.arpa']) {
+      const err = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+        imageGateLookup(host, { all: true }, (lookupErr) => resolve(lookupErr));
+      });
+      expect(err, host).not.toBeNull();
+      expect(err?.code, host).toBe('ESSRFBLOCKED');
+      expect(err?.message, host).not.toMatch(/could not resolve/);
+    }
+
+    // Production session (no overrideImageFetchRules) must refuse 4 distinct internal names without recording unreachableHost.
+    restore?.();
+    restore = undefined;
+    const session = new ImageFetchSession({ maxUnreachableHosts: 2 });
+    try {
+      for (const u of ['http://redis/a.png', 'http://foo.localdomain/a.png', 'http://foo.intranet/a.png', 'http://localhost/a.png']) {
+        const err = await refusal(session.fetch(u));
+        expect(err.message, u).toBe('the host name is not allowed');
+        expect(err.unreachableHost, u).toBeUndefined();
+      }
+    } finally {
+      session.close();
+    }
+  });
+
+  it('does not create or restart a gate socket when closed mid-fetch or fetched after close()', async () => {
+    server.route('/slow-close.png', () => undefined);
+    const session = new ImageFetchSession();
+    const pending = session.fetch(at('/slow-close.png'));
+    await until(() => server.requests.length === 1 && session.gateSocketPath !== undefined, 'in-flight fetch reached server');
+    const firstGateDir = path.dirname(session.gateSocketPath!);
+    session.close();
+    const midCloseErr = await refusal(pending);
+    expect(midCloseErr.message).toBe('the image could not be loaded');
+    expect(session.childrenStarted).toBe(1);
+    expect(session.gateSocketPath).toBeUndefined();
+    await until(() => !fs.existsSync(firstGateDir), 'first gate dir removed after close');
+
+    // Subsequent fetch on a closed session must refuse immediately without creating a new gate or child.
+    const postCloseErr = await refusal(session.fetch(at('/a.png')));
+    expect(postCloseErr.message).toBe('the image could not be loaded');
+    expect(session.childrenStarted).toBe(1);
+    expect(session.gateSocketPath).toBeUndefined();
   });
 
   it('ignores forged x-capture-gate headers sent by an upstream origin server', async () => {

@@ -103,10 +103,13 @@ const NUMBER_LIST_FUNCTIONS: ReadonlySet<string> = new Set([
   'SKEW', 'SKEW.P', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'RANK.EQ', 'RANK.AVG',
 ]);
 
+const FORBIDDEN_LOOKUP_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function lookupFormulajs(name: string): SpreadsheetFunction | undefined {
   let node: unknown = formulajs;
   for (const part of name.split('.')) {
-    if (node === null || (typeof node !== 'object' && typeof node !== 'function')) return undefined;
+    if (part === '' || FORBIDDEN_LOOKUP_KEYS.has(part)) return undefined;
+    if (node === null || typeof node !== 'object') return undefined;
     if (!Object.hasOwn(node, part)) return undefined;
     node = (node as Record<string, unknown>)[part];
   }

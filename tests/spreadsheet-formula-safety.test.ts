@@ -28,7 +28,7 @@ describe('function allowlist', () => {
       expect(evaluate(`${name}(1)`)).toBe('#NAME?');
       expect(lookupFormulajs(name)).toBeUndefined();
     }
-    for (const dotted of ['MODE.constructor', 'MODE.__proto__', 'MODE.toString', 'MODE.valueOf', 'STDEV.hasOwnProperty']) {
+    for (const dotted of ['MODE.constructor', 'MODE.__proto__', 'MODE.toString', 'MODE.valueOf', 'STDEV.hasOwnProperty', 'SUM.prototype', 'SUM.prototype.constructor', 'MODE.prototype', '']) {
       expect(lookupFormulajs(dotted)).toBeUndefined();
     }
     for (const valid of ['SUM', 'MODE.SNGL', 'STDEV.S', 'PERCENTILE.INC']) {

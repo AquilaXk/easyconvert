@@ -14895,22 +14895,22 @@ Security
   1. **Least-privilege `sudo` OCI deploy without `docker` group membership (`.github/workflows/deploy-oci.yml`, `deploy/oci/deploy.sh`, `deploy/oci/easyconvert-deploy.sudoers`, `docs/deploy-oci.md`)**:
      - Remove `docker/login-action` from the self-hosted `deploy` job so `easyconvert-deploy` needs no `docker` group membership.
      - Keep `env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"` in `easyconvert-deploy.sudoers` while excluding `SOURCE_DIR` and `DOCKER_CONFIG`.
-     - Stage the short-lived registry token under `umask 077` in `$RUNNER_TEMP/ghcr.token` and remove it in an `always()` cleanup step.
-     - Validate `GHCR_USERNAME` and `GHCR_TOKEN_FILE` inside `deploy.sh` with `verify_caller_file` (canonical regular non-symlink file owned by `SUDO_UID` with mode `0600` or `0400`, re-checked on `/proc/self/fd/8` on Linux).
-     - Perform `docker login` inside an ephemeral `root:root` `0700` `DOCKER_CONFIG` directory for `pin()` digest pulls only, then call `docker logout` and delete the directory immediately and in the exit trap.
+     - Stage the short-lived registry token under `umask 077` in `$RUNNER_TEMP/ghcr.token` (removing any stale file first) and remove it in an `always()` cleanup step.
+     - Validate `GHCR_USERNAME` and `GHCR_TOKEN_FILE` inside `deploy.sh` with `verify_caller_file` (canonical regular non-symlink file owned by `SUDO_UID` with mode `0600` or `0400`, re-checking owner and mode on `/proc/self/fd/8` on Linux, bounding size to `4096` bytes, and rejecting embedded NUL bytes).
+     - Perform `docker login` inside an ephemeral `root:root` `0700` `DOCKER_CONFIG` directory for cancellable `child()` `pin()` digest pulls only, install early `INT`/`TERM` cancellation traps so temporary secret files and `DOCKER_CONFIG` are wiped on cancel, and call `docker logout` and delete the directory immediately and in the exit trap.
      - Add `deploy.sh stage <checkout-dir>` (root-only, refusing `SUDO_USER == easyconvert-deploy`) to install `root:root` manifests into `/opt/easyconvert/{bin,source}`, and `deploy.sh check-staged <checkout-dir>` as an unprivileged preflight drift check in the workflow before secret handling.
   2. **Network-isolated `html-image-fetch-child` behind a host-side `AF_UNIX` SSRF gate (`src/lib/conversions/html-image-fetch.ts`, `src/lib/conversions/html-image-fetch-child.ts`, `src/lib/conversions/html-image-fetch-core.ts`, `src/lib/conversions/html-image-types.ts`, `src/lib/security/capture-gate.ts`)**:
      - Remove `networkIsolated: false` and `keepNetwork: true` from `html-image-fetch.ts` so the child runs with `networkIsolated: true`, Landlock file confinement, and zero direct access to container `backend` or `egress` interfaces.
-     - Reuse the existing host-side `AF_UNIX` HTTP/CONNECT SSRF gate (`startCaptureGate` in `src/lib/security/capture-gate.ts`) rather than introducing a second proxy server.
+     - Reuse the existing host-side `AF_UNIX` HTTP/CONNECT SSRF gate (`startCaptureGate` in `src/lib/security/capture-gate.ts`) with `imageGateLookup` rejecting single-label and internal-suffix names (`redis`, `*.localdomain`, `*.intranet`, etc.) fail-closed before host DNS lookup rather than introducing a second proxy server.
      - Create one `0700` temp directory and `0600` `AF_UNIX` socket per `ImageFetchSession`, pass the path via `EASYCONVERT_IMAGE_GATE_SOCKET`, and fail closed in `html-image-fetch-child.ts` if the socket variable is missing or invalid.
-     - Route plain HTTP requests as absolute-form requests over the `AF_UNIX` socket and HTTPS requests through HTTP `CONNECT` plus `tls.connect` with `rejectUnauthorized: true`, SNI for hostnames, and IP SAN verification for IP literals.
+     - Route plain HTTP requests as fragment-free absolute-form requests over the `AF_UNIX` socket and HTTPS requests through HTTP `CONNECT` plus `tls.connect` with `rejectUnauthorized: true`, SNI for hostnames, and IP SAN verification for IP literals.
      - Strip any upstream `x-capture-gate` header inside `capture-gate.ts` so origins cannot forge gate refusals, and emit explicit `x-capture-gate` refusal reasons on gate-originated `502` responses (`peer`, `limit`, `connect-timeout`, `unreachable`, `upstream`).
-     - Tear down the gate server and socket directory on session close, child stop, abort, idle expiry, and process exit.
+     - Tear down the gate server and socket directory on session close, child stop, abort, idle expiry, and process exit, and refuse new or restarted gates once a session is closed.
   3. **Residual hardening items (`src/app/api/tools/jobs/route.ts`, `src/lib/conversions/pdf-fonts.ts`, `src/lib/conversions/office/spreadsheet-functions.ts`, `native/pid-init/pid-init.c`)**:
      - Map `QueueUnavailableError` from `hasLiveQueueWorker()` and queued dispatch in `POST /api/tools/jobs` to HTTP `503` `application/problem+json` with `Retry-After: 5` via `queueErrorResponse()`, while releasing any local sync slot on error.
      - Pass `getSanitizedEnvironment()` to the `fc-list` `execFile` call in `src/lib/conversions/pdf-fonts.ts`.
-     - Guard formula property traversal in `lookupFormulajs()` with `Object.hasOwn` to block inherited prototype properties such as `constructor` and `toString`.
-     - Replace `strcpy` with length-checked `memcpy` in `parse_rlimit()` in `native/pid-init/pid-init.c`.
+     - Guard formula property traversal in `lookupFormulajs()` with `Object.hasOwn`, plain-object traversal, and explicit rejection of `__proto__`, `constructor`, and `prototype`.
+     - Replace `strcpy` with length-checked `memcpy` in `add_limit()` in `native/pid-init/pid-init.c`.
 - **Why**:
   - Keeping `easyconvert-deploy` out of the `docker` group removes root-equivalent container escape via the Docker socket if the runner user is compromised.
   - Rejecting `DOCKER_CONFIG` through `sudo` prevents Docker CLI `credsStore`, `credHelpers`, and plugin execution as `root`.

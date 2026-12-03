@@ -51,7 +51,12 @@ function write(frame: Buffer): Promise<void> {
 
 async function answer(request: ImageFetchRequest): Promise<void> {
   try {
-    if (request.testRules) applyTestRules(request.testRules);
+    if (request.testRules) {
+      applyTestRules(request.testRules);
+    } else if (restoreTestRules) {
+      restoreTestRules();
+      restoreTestRules = undefined;
+    }
     const image = await fetchImage(request.url, {
       maxBytes: request.maxBytes,
       tooLargeReason: request.tooLargeReason,

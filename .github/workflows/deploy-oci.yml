@@ -410,6 +410,7 @@ jobs:
           set -euo pipefail
           [ -n "$EASYCONVERT_ENV" ] || { echo "the environment easyconvert-production has no secret EASYCONVERT_ENV" >&2; exit 1; }
           temp_dir="$(readlink -f "$RUNNER_TEMP")"
+          rm -f -- "$temp_dir/easyconvert.env"
           umask 077
           printf '%s\n' "$EASYCONVERT_ENV" | /opt/easyconvert/bin/deploy.sh filter-env > "$temp_dir/easyconvert.env"
           echo "ENV_FILE=$temp_dir/easyconvert.env" >> "$GITHUB_ENV"
@@ -425,6 +426,7 @@ jobs:
           set -euo pipefail
           [ -n "$GHCR_TOKEN" ] || { echo "GITHUB_TOKEN is empty" >&2; exit 1; }
           temp_dir="$(readlink -f "$RUNNER_TEMP")"
+          rm -f -- "$temp_dir/ghcr.token"
           umask 077
           printf '%s\n' "$GHCR_TOKEN" > "$temp_dir/ghcr.token"
           echo "GHCR_TOKEN_FILE=$temp_dir/ghcr.token" >> "$GITHUB_ENV"

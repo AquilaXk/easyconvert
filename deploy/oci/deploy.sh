@@ -104,6 +104,9 @@ PAGE_FILE=""
 FILTERED_ENV=""
 PENDING_RELEASE=""
 DOCKER_CFG_DIR=""
+PINNED_IMAGE=""
+STAT_GNU=0
+stat -c '%u' / > /dev/null 2>&1 && STAT_GNU=1
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
@@ -121,7 +124,16 @@ cleanup_exit() {
   [ -z "$DOCKER_CFG_DIR" ] || rm -rf -- "$DOCKER_CFG_DIR"
   [ -z "$PENDING_RELEASE" ] || rm -rf -- "$PENDING_RELEASE"
 }
+
+# Ensures SIGINT/SIGTERM before deploy() installs its rollback trap still stops any active child (such as docker pull)
+# and triggers cleanup_exit via EXIT so temporary secret files and DOCKER_CFG_DIR are never orphaned in /tmp.
+cancelled_early() {
+  trap '' INT TERM
+  stop_child
+  exit 130
+}
 trap cleanup_exit EXIT
+trap cancelled_early INT TERM
 
 # Keys of the allowlist, one per line. A line of the raw env that is not KEY=VALUE for one of them is dropped. The job log is public, so
 # a dropped line is named by its number and never by any of its text: a line that looks like a key may be the part of a secret value
@@ -308,17 +320,18 @@ sweep_release() { # sweep_release <release-dir> [--best-effort]
   done < <(worker_services "$dir")
 }
 
-pin() { # pin <repo> <ref>: pull and print repo@digest
+pin() { # pin <repo> <ref>: pull through child() (cancellable) and store repo@digest in PINNED_IMAGE
   local repo="$1" ref="$2" digest
+  PINNED_IMAGE=""
   if [ -n "$DOCKER_CFG_DIR" ]; then
-    DOCKER_CONFIG="$DOCKER_CFG_DIR" docker pull --quiet "$repo:$ref" > /dev/null \
+    child env DOCKER_CONFIG="$DOCKER_CFG_DIR" docker pull --quiet "$repo:$ref" > /dev/null \
       || die "cannot pull $repo:$ref (the packages are private: pass GHCR_TOKEN_FILE or log in to ghcr.io before this script runs)"
   else
-    docker pull --quiet "$repo:$ref" > /dev/null \
+    child docker pull --quiet "$repo:$ref" > /dev/null \
       || die "cannot pull $repo:$ref (the packages are private: pass GHCR_TOKEN_FILE or log in to ghcr.io before this script runs)"
   fi
   digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$repo:$ref")"
-  case "$digest" in "$repo@sha256:"*) printf '%s' "$digest" ;; *) die "no digest for $repo:$ref" ;; esac
+  case "$digest" in "$repo@sha256:"*) PINNED_IMAGE="$digest" ;; *) die "no digest for $repo:$ref" ;; esac
 }
 
 # Both images carry the commit they were built from (`org.opencontainers.image.revision`), so a tag that moved for one image
@@ -660,15 +673,35 @@ is_sudo_root() {
 }
 
 path_owner() {
-  stat -c '%u:%g' "$1" 2>/dev/null || stat -f '%u:%g' "$1"
+  if [ "$STAT_GNU" -eq 1 ]; then
+    stat -c '%u:%g' "$1"
+  else
+    stat -f '%u:%g' "$1"
+  fi
 }
 
-path_owner_follow() {
-  stat -L -c '%u:%g' "$1" 2>/dev/null || stat -L -f '%u:%g' "$1"
+path_owner_perm() {
+  if [ "$STAT_GNU" -eq 1 ]; then
+    stat -c '%u:%g:%a' "$1"
+  else
+    stat -f '%u:%g:%Lp' "$1"
+  fi
 }
 
-path_perm() {
-  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+path_owner_perm_follow() {
+  if [ "$STAT_GNU" -eq 1 ]; then
+    stat -L -c '%u:%g:%a' "$1"
+  else
+    stat -L -f '%u:%g:%Lp' "$1"
+  fi
+}
+
+path_size_follow() {
+  if [ "$STAT_GNU" -eq 1 ]; then
+    stat -L -c '%s' "$1"
+  else
+    stat -L -f '%z' "$1"
+  fi
 }
 
 sudo_invoking_uid() {
@@ -678,7 +711,7 @@ sudo_invoking_uid() {
   else
     uid="$(id -u "$SUDO_USER" 2>/dev/null || true)"
   fi
-  [[ "$uid" =~ ^[0-9]+$ ]] || die "cannot determine invoking SUDO_UID for ENV_FILE ownership check"
+  [[ "$uid" =~ ^[0-9]+$ ]] || die "cannot determine invoking SUDO_UID for caller file ownership check"
   printf '%s' "$uid"
 }
 
@@ -692,7 +725,7 @@ normalize_abs_path() {
 
 # Verifies that <path> exists, is not a symlink (unless kind=symlink), is owned by root:root, and is not group/world writable.
 verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|file|symlink>
-  local target="$1" kind="$2" owner perm
+  local target="$1" kind="$2" meta owner perm
   if [ "$kind" = "symlink" ]; then
     [ -L "$target" ] || die "$target must be a symlink"
     owner="$(path_owner "$target")" || die "cannot inspect $target"
@@ -705,8 +738,9 @@ verify_root_owned_path() { # verify_root_owned_path <path> <dir|exec|data|file|s
     exec|data|file) [ -f "$target" ] || die "$target must be a regular file" ;;
     *) die "unknown ownership check kind: $kind" ;;
   esac
-  owner="$(path_owner "$target")" || die "cannot inspect $target"
-  perm="$(path_perm "$target")" || die "cannot inspect permissions of $target"
+  meta="$(path_owner_perm "$target")" || die "cannot inspect $target"
+  perm="${meta##*:}"
+  owner="${meta%:*}"
   [ "$owner" = "0:0" ] || die "$target must be owned by root:root (found $owner)"
   case "$kind" in
     data)
@@ -839,7 +873,7 @@ verify_sudo_source_dir() {
 # under sudo, also requires a canonical absolute path without ancestor symlinks, ownership matching SUDO_UID,
 # and mode 0600/0400 so root never reads root-only or shared files on behalf of an unprivileged caller.
 verify_caller_file() { # verify_caller_file <path> <label> [require_private_mode]
-  local target="$1" label="$2" require_private="${3:-0}" norm resolved expected_uid owner_uid perm
+  local target="$1" label="$2" require_private="${3:-0}" norm resolved expected_uid meta owner_uid perm
   if [ -L "$target" ]; then die "$label must not be a symlink"; fi
   if [ ! -f "$target" ] || [ ! -r "$target" ]; then die "$label must be a readable regular file"; fi
   if is_sudo_root; then
@@ -849,13 +883,13 @@ verify_caller_file() { # verify_caller_file <path> <label> [require_private_mode
       die "$label must not traverse symlinks under sudo"
     fi
     expected_uid="$(sudo_invoking_uid)"
-    owner_uid="$(path_owner "$norm")" || die "cannot inspect $norm"
-    owner_uid="${owner_uid%%:*}"
+    meta="$(path_owner_perm "$norm")" || die "cannot inspect $norm"
+    owner_uid="${meta%%:*}"
+    perm="${meta##*:}"
     if [ "$owner_uid" != "$expected_uid" ]; then
       die "$label must be owned by the invoking user (uid $expected_uid, found uid $owner_uid)"
     fi
     if [ "$require_private" -eq 1 ]; then
-      perm="$(path_perm "$norm")" || die "cannot inspect permissions of $norm"
       case "$perm" in
         600|400) ;;
         *) die "$label must not be group/world readable or writable under sudo (found mode $perm)" ;;
@@ -868,8 +902,8 @@ verify_env_file() { # verify_env_file <path>
   verify_caller_file "$1" "ENV_FILE" 1
 }
 
-open_verified_caller_fd8() { # open_verified_caller_fd8 <path> <label>
-  local src="$1" label="$2" invoking_uid="" fd_owner
+open_verified_caller_fd8() { # open_verified_caller_fd8 <path> <label> [require_private_mode]
+  local src="$1" label="$2" require_private="${3:-1}" invoking_uid="" fd_meta fd_owner fd_perm
   if is_sudo_root; then
     src="$(normalize_abs_path "$src")"
     invoking_uid="$(sudo_invoking_uid)"
@@ -880,10 +914,21 @@ open_verified_caller_fd8() { # open_verified_caller_fd8 <path> <label>
       exec 8<&-
       die "$label must be a readable regular file"
     fi
-    fd_owner="$(path_owner_follow /proc/self/fd/8)" || { exec 8<&-; die "cannot inspect opened $label"; }
-    if [ "${fd_owner%%:*}" != "$invoking_uid" ]; then
+    fd_meta="$(path_owner_perm_follow /proc/self/fd/8)" || { exec 8<&-; die "cannot inspect opened $label"; }
+    fd_owner="${fd_meta%%:*}"
+    fd_perm="${fd_meta##*:}"
+    if [ "$fd_owner" != "$invoking_uid" ]; then
       exec 8<&-
-      die "$label ownership changed before read (expected uid $invoking_uid, found uid ${fd_owner%%:*})"
+      die "$label ownership changed before read (expected uid $invoking_uid, found uid $fd_owner)"
+    fi
+    if [ "$require_private" -eq 1 ]; then
+      case "$fd_perm" in
+        600|400) ;;
+        *)
+          exec 8<&-
+          die "$label permissions changed before read (found mode $fd_perm)"
+          ;;
+      esac
     fi
   fi
 }
@@ -892,16 +937,31 @@ open_verified_caller_fd8() { # open_verified_caller_fd8 <path> <label>
 # Under sudo, never reads caller-supplied DOCKER_CONFIG and deletes the temp config immediately after pulling.
 ghcr_login_begin() {
   local token_file="${GHCR_TOKEN_FILE:-}" ghcr_user="${GHCR_USERNAME:-x-access-token}" token="" extra=""
+  local size_target file_size read_rc=0 token_bytes=0
   [ -n "$token_file" ] || return 0
   [[ "$ghcr_user" =~ $GHCR_USERNAME_PATTERN ]] || die "GHCR_USERNAME is invalid"
   verify_caller_file "$token_file" "GHCR_TOKEN_FILE" 1
-  open_verified_caller_fd8 "$token_file" "GHCR_TOKEN_FILE"
-  IFS= read -r token <&8 || true
-  if IFS= read -r extra <&8 || [ -n "$extra" ]; then
+  open_verified_caller_fd8 "$token_file" "GHCR_TOKEN_FILE" 1
+  size_target="$token_file"
+  [ -e /proc/self/fd/8 ] && size_target="/proc/self/fd/8"
+  file_size="$(path_size_follow "$size_target")" || { exec 8<&-; die "cannot inspect GHCR_TOKEN_FILE size"; }
+  if ! [[ "$file_size" =~ ^[0-9]+$ ]] || [ "$file_size" -gt $((GHCR_TOKEN_MAX_BYTES + 2)) ]; then
+    exec 8<&-
+    die "GHCR_TOKEN_FILE must contain a valid non-empty registry token"
+  fi
+  IFS= read -r -n $((GHCR_TOKEN_MAX_BYTES + 3)) token <&8 || read_rc=$?
+  if IFS= read -r -n 1 extra <&8 || [ -n "$extra" ]; then
     exec 8<&-
     die "GHCR_TOKEN_FILE must contain a single-line token"
   fi
   exec 8<&-
+  local LC_ALL=C
+  token_bytes="${#token}"
+  if [ "$read_rc" -eq 0 ]; then
+    [ $((token_bytes + 1)) -eq "$file_size" ] || die "GHCR_TOKEN_FILE must contain a valid non-empty registry token"
+  else
+    [ "$token_bytes" -eq "$file_size" ] || die "GHCR_TOKEN_FILE must contain a valid non-empty registry token"
+  fi
   token="${token%$'\r'}"
   if [ -z "$token" ] || [ "${#token}" -gt "$GHCR_TOKEN_MAX_BYTES" ] || ! [[ "$token" =~ ^[[:graph:]]+$ ]]; then
     die "GHCR_TOKEN_FILE must contain a valid non-empty registry token"
@@ -979,8 +1039,14 @@ stage_manifests() { # stage_manifests <checkout-dir>
 # Unprivileged read-only preflight: fails closed if any file under $HOME_DIR/{bin,source} is missing,
 # symlinked, or differs from the checked-out commit approved by the CI gate.
 check_staged_manifests() { # check_staged_manifests <checkout-dir>
-  local src="${1:-}" spec name rel src_file dst_file drifted=0
+  local src="${1:-}" spec name rel src_file dst_file dir drifted=0
   [ -n "$src" ] && [ -d "$src" ] || die "checkout directory $src must exist"
+  for dir in "$HOME_DIR" "$HOME_DIR/bin" "$HOME_DIR/source"; do
+    if [ -L "$dir" ]; then
+      log "staged manifest drift: $dir must not be a symlink"
+      drifted=1
+    fi
+  done
   for spec in "${BIN_MANIFEST_SPECS[@]}"; do
     name="${spec%%:*}"
     src_file="$src/deploy/oci/$name"
@@ -1033,8 +1099,8 @@ deploy() {
     || die "the env secret sets neither REDIS_PASSWORD (the Redis of this stack) nor REDIS_URL (another Redis)"
 
   ghcr_login_begin
-  worker="$(pin "$WORKER_REPO" "$ref")"
-  web="$(pin "$WEB_REPO" "$ref")"
+  pin "$WORKER_REPO" "$ref"; worker="$PINNED_IMAGE"
+  pin "$WEB_REPO" "$ref"; web="$PINNED_IMAGE"
   ghcr_login_end
   check_pair "$web" "$worker"
   smoke_kind "$web" > /dev/null || die "the smoke of the web image $web is not one this deploy.sh runs: refused before anything starts"
