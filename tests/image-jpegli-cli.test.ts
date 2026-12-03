@@ -21,6 +21,19 @@ import { ConversionFailedError, SERVER_FAULT_STATUS } from '../src/lib/types';
 import { DEFAULT_QUALITY_BY_CODEC, jpegliPolicyFor } from '../src/lib/conversions/image-encoder-defaults';
 
 /**
+ * The stand-in programs below write record files beside the test; the real program writes none and runs with no job directory
+ * (`workDir: null`, tests/image-jpegli-sandbox-scope.test.ts), which leaves it no writable directory where files are confined.
+ */
+const savedConfineFiles = process.env.SANDBOX_CONFINE_FILES;
+beforeAll(() => {
+  process.env.SANDBOX_CONFINE_FILES = 'false';
+});
+afterAll(() => {
+  if (savedConfineFiles === undefined) delete process.env.SANDBOX_CONFINE_FILES;
+  else process.env.SANDBOX_CONFINE_FILES = savedConfineFiles;
+});
+
+/**
  * The program wrapper of the jpegli encoder (src/lib/conversions/jpegli-cli.ts) without the real program: the arguments it builds, the
  * PNM stream it feeds, how it finds and vets a program, how a program that fails or is stopped is reported, and how the metadata
  * segments of the image library's file are put into the program's file. A stand-in script plays the program, reading the standard
