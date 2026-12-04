@@ -65,8 +65,6 @@ export interface SkShapeNode {
   kind: 'shape';
   subpaths: SkSubpath[];
   style: SkStyle;
-  /** True for an arc (an ellipse cut open), the one round shape that takes arrow heads. */
-  openArc: boolean;
 }
 
 export interface SkTextNode {

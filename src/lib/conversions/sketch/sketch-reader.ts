@@ -12,18 +12,20 @@ import {
   MAX_SKETCH_RECORDS,
   MAX_SKETCH_TEXT_CHARS,
 } from './sketch-limits';
-import type {
-  SkDrawing,
-  SkGradientStop,
-  SkGroupNode,
-  SkLayer,
-  SkMatrix,
-  SkNode,
-  SkPage,
-  SkPattern,
-  SkShapeNode,
-  SkStyle,
-  SkSubpath,
+import {
+  SK_CUBIC,
+  SK_LINE,
+  type SkDrawing,
+  type SkGradientStop,
+  type SkGroupNode,
+  type SkLayer,
+  type SkMatrix,
+  type SkNode,
+  type SkPage,
+  type SkPattern,
+  type SkShapeNode,
+  type SkStyle,
+  type SkSubpath,
 } from './sketch-model';
 import { HANDLERS, IGNORED_RECORDS } from './sketch-records';
 import { readSketchMagic, SketchLines, unwrapSketchBytes } from './sketch-source';
@@ -42,6 +44,11 @@ interface OpenBezier {
   intact: boolean;
 }
 
+/** Nodes a rectangle (four corners, four arcs) and an ellipse (four arcs) take against the node limit. */
+const RECTANGLE_NODES = 16;
+const ELLIPSE_NODES = 8;
+const CUBIC_VALUES = 6;
+const POINT_VALUES = 2;
 const BEZIER_RECORDS: ReadonlySet<string> = new Set(['bs', 'bc', 'bn', 'bC']);
 const BEZIER_START = /^\s*b\s*\(/;
 const DEFAULT_GRADIENT_DIRECTION: readonly [number, number] = [0, -1];
@@ -110,7 +117,7 @@ export class SketchReader {
   private lineFailed(line: string): void {
     this.lose('lines that are not records of the format were skipped');
     if (this.bezier) this.bezier.intact = false;
-    else if (BEZIER_START.test(line)) this.bezier = { shape: this.newShape([], false), current: null, intact: false };
+    else if (BEZIER_START.test(line)) this.bezier = { shape: this.newShape([]), current: null, intact: false };
   }
 
   private dispatch(record: SkRecord): void {
@@ -269,27 +276,26 @@ export class SketchReader {
 
   // ---- shapes ----
 
-  private newShape(subpaths: SkSubpath[], openArc: boolean): SkShapeNode {
-    return { kind: 'shape', subpaths, style: this.takeStyle(), openArc };
+  private newShape(subpaths: SkSubpath[]): SkShapeNode {
+    return { kind: 'shape', subpaths, style: this.takeStyle() };
   }
 
   addRectangle(m: SkMatrix, radius1: number, radius2: number): void {
     const style = this.takeStyle();
     if (m[0] === 0 && m[1] === 0 && m[2] === 0 && m[3] === 0) return;
-    this.chargeNodes(16);
-    this.place({ kind: 'shape', subpaths: [rectanglePath(m, radius1, radius2)], style, openArc: false });
+    this.chargeNodes(RECTANGLE_NODES);
+    this.place({ kind: 'shape', subpaths: [rectanglePath(m, radius1, radius2)], style });
   }
 
   addEllipse(m: SkMatrix, range: { start: number; end: number; kind: EllipseKind } | null): void {
     const style = this.takeStyle();
     if (m[0] === 0 && m[1] === 0 && m[2] === 0 && m[3] === 0) return;
-    this.chargeNodes(8);
-    const { path, openArc } = ellipsePath(m, range);
-    this.place({ kind: 'shape', subpaths: [path], style, openArc });
+    this.chargeNodes(ELLIPSE_NODES);
+    this.place({ kind: 'shape', subpaths: [ellipsePath(m, range)], style });
   }
 
   startBezier(): void {
-    this.bezier = { shape: this.newShape([], false), current: null, intact: true };
+    this.bezier = { shape: this.newShape([]), current: null, intact: true };
   }
 
   /** A node record: `bs` is a line (or the first node), `bc` a curve; a sub-path that starts with a curve starts at its end point. */
@@ -379,7 +385,7 @@ export class SketchReader {
 /** Closes a sub-path: a final line that repeats the node before it is dropped; the closing segment is the line back to the start. */
 function closeSubpath(path: SkSubpath): void {
   const count = path.ops.length;
-  if (count >= 3 && path.ops[count - 1] === 1) {
+  if (count >= 3 && path.ops[count - 1] === SK_LINE) {
     const end = endPointAt(path, count - 1);
     const before = endPointAt(path, count - 2);
     if (end[0] === before[0] && end[1] === before[1]) {
@@ -392,8 +398,8 @@ function closeSubpath(path: SkSubpath): void {
 
 function endPointAt(path: SkSubpath, index: number): [number, number] {
   let at = 0;
-  for (let i = 0; i < index; i++) at += path.ops[i] === 2 ? 6 : 2;
-  const size = path.ops[index] === 2 ? 6 : 2;
+  for (let i = 0; i < index; i++) at += path.ops[i] === SK_CUBIC ? CUBIC_VALUES : POINT_VALUES;
+  const size = path.ops[index] === SK_CUBIC ? CUBIC_VALUES : POINT_VALUES;
   return [path.pts[at + size - 2], path.pts[at + size - 1]];
 }
 

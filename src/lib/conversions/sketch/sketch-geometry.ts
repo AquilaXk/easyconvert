@@ -77,7 +77,7 @@ const TAU_NORMALISE = (angle: number): number => ((angle % TWO_PI) + TWO_PI) % T
  * The outline of the ellipse the matrix makes of the unit circle. A full ellipse is closed; an arc runs counter-clockwise from `start`
  * to `end` (radians, in the unit circle before the matrix) and is open (kind 0), closed by its chord (kind 1) or by the centre (kind 2).
  */
-export function ellipsePath(m: SkMatrix, range: { start: number; end: number; kind: EllipseKind } | null): { path: SkSubpath; openArc: boolean } {
+export function ellipsePath(m: SkMatrix, range: { start: number; end: number; kind: EllipseKind } | null): SkSubpath {
   const frame: EllipseFrame = { cx: m[4], cy: m[5], ax: m[0], ay: m[1], bx: m[2], by: m[3] };
   const path = emptySubpath();
   const start = range ? TAU_NORMALISE(range.start) : 0;
@@ -90,12 +90,12 @@ export function ellipsePath(m: SkMatrix, range: { start: number; end: number; ki
   appendArc(path, frame, start, end);
   if (full) {
     path.closed = true;
-    return { path, openArc: false };
+    return path;
   }
   const kind = range?.kind ?? 2;
   if (kind === 2) lineTo(path, frame.cx, frame.cy);
   path.closed = kind !== 0;
-  return { path, openArc: kind === 0 };
+  return path;
 }
 
 /**
@@ -211,9 +211,4 @@ export function includeSubpath(extent: Extent, path: SkSubpath): void {
       at += 2;
     }
   }
-}
-
-/** The number of nodes of a sub-path. */
-export function nodeCount(path: SkSubpath): number {
-  return path.ops.length;
 }
