@@ -448,8 +448,13 @@ function buildLattice(
   let cells = gridCells(grid, budget);
   let owner = ownersOf(cells, rows, cols);
   if (cutsAtOpenEdge(grid, owner, items, budget)) {
-    cells = gridCells(grid, budget, true);
-    owner = ownersOf(cells, rows, cols);
+    const closed = gridCells(grid, budget, true);
+    const closedOwner = ownersOf(closed, rows, cols);
+    // Only a grid that leaves no run cut is taken: a map or a figure framed by lines that run through its labels has none, and keeps its cells.
+    if (!cutsAtOpenEdge(grid, closedOwner, items, budget)) {
+      cells = closed;
+      owner = closedOwner;
+    }
   }
   const members: PdfContentItem[][] = cells.map(() => []);
   const remaining: PdfContentItem[] = [];
