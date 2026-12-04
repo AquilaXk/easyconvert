@@ -450,12 +450,6 @@
         "file lists of LibreOffice core, Apache POI, Tika, Scribus and UniConvertor at pinned commits"
       ]
     },
-    "dwf": {
-      "reason": "One Autodesk DWF file is published (Tika testDWF2010.dwf).",
-      "searched": [
-        "file lists of Tika, LibreOffice core, Apache POI and the Open Preservation Foundation format corpus at pinned commits"
-      ]
-    },
     "sk": {
       "reason": "No sK1 or Sketch file with the .sk extension was found in any collection searched.",
       "searched": [

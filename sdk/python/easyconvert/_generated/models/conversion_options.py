@@ -115,6 +115,9 @@ class ConversionOptions:
             and 2010, and a drawing it cannot write whole at one of them answers 422 with the records it would lose; every
             other value answers 422 with the reason. No file is written in another release. A drawing of a newer release
             saved as an older one says so in the warnings of the result.
+        all_layouts (bool | Unset): DWF only: convert every sheet (layout) of the file and not only the first one in
+            plot order, which a viewer opens (default false). The sheets are the pages of the PDF; every other target
+            writes one file for each sheet in a ZIP archive when the file has more than one.
         vectorize (ConversionOptionsVectorize | Unset): Raster image to SVG vector tracing options. Only the values you
             set are sent to the tracer (overriding the preset), with --optimize 2 enabled by default. Animated GIF/WebP and
             multi-page TIFF/ICO/PSD files are traced from their primary/first frame.
@@ -300,6 +303,7 @@ class ConversionOptions:
     tone_map: ToneMap | Unset = UNSET
     output_unit: OutputUnit | Unset = UNSET
     autocad_version: AutocadVersion | Unset = UNSET
+    all_layouts: bool | Unset = UNSET
     vectorize: ConversionOptionsVectorize | Unset = UNSET
     page: int | Unset = UNSET
     pages: str | Unset = UNSET
@@ -476,6 +480,8 @@ class ConversionOptions:
         autocad_version: str | Unset = UNSET
         if not isinstance(self.autocad_version, Unset):
             autocad_version = self.autocad_version.value
+
+        all_layouts = self.all_layouts
 
         vectorize: dict[str, Any] | Unset = UNSET
         if not isinstance(self.vectorize, Unset):
@@ -784,6 +790,8 @@ class ConversionOptions:
             field_dict["outputUnit"] = output_unit
         if autocad_version is not UNSET:
             field_dict["autocadVersion"] = autocad_version
+        if all_layouts is not UNSET:
+            field_dict["allLayouts"] = all_layouts
         if vectorize is not UNSET:
             field_dict["vectorize"] = vectorize
         if page is not UNSET:
@@ -1100,6 +1108,8 @@ class ConversionOptions:
             autocad_version = UNSET
         else:
             autocad_version = AutocadVersion(_autocad_version)
+
+        all_layouts = d.pop("allLayouts", UNSET)
 
         _vectorize = d.pop("vectorize", UNSET)
         vectorize: ConversionOptionsVectorize | Unset
@@ -1497,6 +1507,7 @@ class ConversionOptions:
             tone_map=tone_map,
             output_unit=output_unit,
             autocad_version=autocad_version,
+            all_layouts=all_layouts,
             vectorize=vectorize,
             page=page,
             pages=pages,

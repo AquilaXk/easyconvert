@@ -328,8 +328,7 @@ describe.skipIf(skipWithoutTools('gs', 'pdftocairo', 'soffice', 'rsvg-convert') 
 /** Entries 454, 458 and 460 offer EMF and WMF for CorelDRAW, CGM, EMF, WMF, PostScript, Illustrator and EPS sources, and entries 466 and 468 WMF and CGM for DXF and DWG: what entry 187 left out and those entries kept out is listed. */
 describe('the pairs left out of entry 187 stay out of the registry', () => {
   const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
-    dwf: ['cgm', 'wmf'],
-    // DXF and DWG to CGM and WMF are offered since entries 466 and 468; DWF has no reader.
+    // DXF, DWG and DWF to CGM and WMF are offered since entries 466, 468 and 523.
     sk: ['emf', 'wmf'],
     sk1: ['emf', 'wmf'],
   };

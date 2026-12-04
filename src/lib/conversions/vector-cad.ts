@@ -35,6 +35,7 @@ import { encodeStl as pureEncodeStl, encodeObj as pureEncodeObj } from '../edge/
 import { MAX_SVG_INPUT_CHARS } from './svg-geometry';
 import { normalizeSvgBufferForRendering } from './svg-render-normalize';
 import { hasSvgText, outlineSvgText } from './svg-text-outlines';
+import { convertDwfSource } from './cad-dwf';
 import { dxfDrawingToSvg, dxfSvgDeclaredSize, parseDxfDrawing, renderDxfDrawingToPdf } from './cad-dxf';
 import { decodeDxfBytes } from './cad-dxf-text';
 import { convertDwgToDxf } from './cad-dwg';
@@ -342,6 +343,13 @@ export async function convertVectorCad(
     return convertDwgSource(inputBuffer, tgt, options, baseName);
   }
 
+  // 5b. DWF Source: the sheets of the file are drawn from its own geometry (cad-dwf.ts); WMF and CGM are written from the PDF of the sheet by the worker's page route.
+  if (src === 'dwf') {
+    return convertDwfSource(inputBuffer, tgt, options, baseName, (svg, written, name) =>
+      convertSvgSource(svg, tgt, options, name.replace(/\.[^.]+$/, ''), { ...written, pngCompressionLevel: DXF_PNG_COMPRESSION_LEVEL })
+    );
+  }
+
   // 6. EPS / PS Source
   if (src === 'eps' || src === 'ps') {
     return convertPostScriptSource(inputBuffer, src, tgt);
@@ -374,7 +382,6 @@ export async function convertVectorCad(
 
 /** The answer for a format that no reader exists for, by source: refused, never drawn from a placeholder. */
 const NO_READER_REFUSALS: Readonly<Record<string, string>> = {
-  dwf: 'DWF files cannot be converted: no reader of DWF 6 (W2D) or DWFx files is included in the worker, so the file is refused instead of drawn from a placeholder.',
   sk: 'Sketch and Skencil (.sk) files cannot be converted: no reader for them is included in the worker (the office suite does not import the format), so the file is refused instead of drawn from a placeholder.',
   sk1: 'sK1 (.sk1) files cannot be converted: no reader for them is included in the worker (the office suite does not import the format), so the file is refused instead of drawn from a placeholder.',
 };

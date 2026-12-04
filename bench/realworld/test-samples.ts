@@ -3,10 +3,14 @@
  * exactly one of them (tests/regression-corpus-manifest-real.test.ts), so an id finds one file whichever manifest holds it.
  */
 import fs from 'node:fs';
-import { MANIFEST_PATH, type CorpusFile } from './manifest';
+import path from 'node:path';
+import { MANIFEST_PATH, readManifest, type CorpusFile } from './manifest';
 import { readRegressionManifest } from './regression/manifest';
+
+/** The DWFx files: DWFx is no registry format, so these files cannot be in the real-world corpus that every registry format's samples are converted from. */
+const DWFX_MANIFEST_PATH = path.join(__dirname, '..', 'dwf', 'manifest.json');
 
 export function readTestSampleFiles(): CorpusFile[] {
   const realWorld = (JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as { files: CorpusFile[] }).files;
-  return [...realWorld, ...readRegressionManifest().files];
+  return [...realWorld, ...readRegressionManifest().files, ...readManifest(DWFX_MANIFEST_PATH).files];
 }

@@ -51,6 +51,23 @@ describe('CAD options contract', () => {
     expect(document.components.schemas.ConversionOptions.properties.autocadVersion.enum).toEqual([...AUTOCAD_VERSIONS]);
   });
 
+  it.each([true, false])('accepts the DWF option allLayouts %j', (allLayouts) => {
+    const result = validateOrProblem(ConversionOptionsSchema, { allLayouts });
+    expect(result.ok).toBe(true);
+    expect(result.data).toEqual({ allLayouts });
+  });
+
+  it.each(['true', 'yes', 1, 0, null, {}])('rejects the DWF option allLayouts %j with a 422', (allLayouts) => {
+    const result = validateOrProblem(ConversionOptionsSchema, { allLayouts });
+    expect(result.ok).toBe(false);
+    expect(result.response?.status).toBe(422);
+  });
+
+  it('lists allLayouts as a boolean in the OpenAPI document', async () => {
+    const document = (await (await getOpenApiSpec()).json()) as { components: { schemas: { ConversionOptions: { properties: Record<string, { type?: string }> } } } };
+    expect(document.components.schemas.ConversionOptions.properties.allLayouts.type).toBe('boolean');
+  });
+
   it('treats a removed option like any unknown key: the request is valid and the key is left alone', () => {
     const result = validateOrProblem(ConversionOptionsSchema, { uSamples: 8, allowOpenMesh: true, quality: 80 });
     expect(result.ok).toBe(true);

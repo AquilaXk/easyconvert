@@ -130,6 +130,8 @@ export interface ConversionOptions {
   // CAD options
   outputUnit?: 'mm' | 'cm' | 'm' | 'in';
   autocadVersion?: import('./conversions/cad-release-options').AutocadVersion;
+  /** DWF: convert every sheet (layout) of the file and not only the first one in plot order (the reference's `all_layouts`). */
+  allLayouts?: boolean;
   /** Raster to SVG: the tracer's preset, fitting mode and filters (src/lib/conversions/raster-vectorize-options.ts). */
   vectorize?: VectorizeOptions;
   // Document & PDF options
@@ -138,10 +140,7 @@ export interface ConversionOptions {
   multiPageOutput?: 'zip' | 'first';
   pageCount?: number;
   password?: string;
-  /**
-   * PDF editing (watermark, merge, unlock, page operations, optimize): the caller states that they may edit the document, which lifts the owner
-   * restrictions of a PDF that has no open password or is opened with its user password. Only `true` counts.
-   */
+  /** PDF editing (watermark, merge, unlock, page operations, optimize): only `true` states that they may edit the document, which lifts the owner restrictions of a PDF that opens without a password or with its user password. */
   confirmEditRights?: boolean;
   /** Merge: the open password of each input, by position (`null` for an input that has none). */
   passwords?: Array<string | null>;

@@ -808,13 +808,16 @@ describe('what the in-process engine no longer pretends to read', () => {
   });
 });
 
-describe('DWF, which has no reader in the worker', () => {
-  it('a real .dwf file is refused with the reason for every target the registry offers', async (ctx) => {
+describe('DWF, read by the translation of the ezdwf parser (entry 523)', () => {
+  it('a real .dwf file converts to every target the registry offers that the in-process engine writes, and the others go to the page route', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'tika-testdwf2010.dwf');
-    for (const target of getFormatByExtension('dwf')?.targetFormats ?? []) {
-      const failure = await dispatchConversion(bytes, 'dwf', target, {}, 'testDWF2010.dwf').catch((error: unknown) => error);
-      expect(failure, `dwf -> ${target}`).toBeInstanceOf(CadGeometryUnavailableError);
-      expect((failure as Error).message, `dwf -> ${target}`).toMatch(/no reader of DWF 6 \(W2D\) or DWFx files is included in the worker/);
+    const targets = getFormatByExtension('dwf')?.targetFormats ?? [];
+    expect(targets).toContain('wmf');
+    for (const target of targets.filter((candidate) => candidate !== 'cgm' && candidate !== 'wmf' && candidate !== 'dwg')) {
+      const result = await dispatchConversion(bytes, 'dwf', target, {}, 'testDWF2010.dwf');
+      expect(result.filename, `dwf -> ${target}`).toBe(`testDWF2010.${target}`);
+      expect(result.size, `dwf -> ${target}`).toBe(result.buffer.length);
+      expect(result.buffer.length, `dwf -> ${target}`).toBeGreaterThan(0);
     }
-  });
+  }, 120_000);
 });

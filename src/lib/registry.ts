@@ -2600,9 +2600,9 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     mimeType: 'drawing/x-dwf',
     category: 'cad',
     description: 'Autodesk compact vector format for distributing CAD engineering data.',
-    targetFormats: ['dxf', 'pdf', 'bmp', 'eps', 'gif', 'jpg', 'png', 'tiff', 'svg'],
+    targetFormats: ['dxf', 'pdf', 'bmp', 'eps', 'gif', 'jpg', 'png', 'tiff', 'svg', 'cgm', 'dwg', 'wmf'],
     optionsSchema: {},
-    available: false,
+    available: true,
   },
   emf: {
     id: 'emf',

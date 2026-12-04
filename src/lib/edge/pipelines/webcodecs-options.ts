@@ -33,7 +33,7 @@ const NOT_ABOUT_MEDIA = [
   'quality', 'optimizePng', 'fit', 'stripMetadata', 'background', 'dpi', 'layout', 'colorDepth', 'colors', 'palette', 'dither',
   'quantizer', 'ditherMethod', 'useWebGpu', 'gpuAcceleration', 'falseColorSuppression', 'allowEmbeddedPreview',
   'demosaicMethod', 'kelvin', 'tint', 'highlightReconstruction', 'targetColorSpace', 'outputDepth', 'gainMap', 'tiffCompression', 'kernel',
-  'outputUnit', 'autocadVersion', 'vectorize', 'page', 'pages', 'multiPageOutput',
+  'outputUnit', 'autocadVersion', 'allLayouts', 'vectorize', 'page', 'pages', 'multiPageOutput',
   'pageCount', 'password', 'confirmEditRights', 'passwords', 'orientation', 'preserveTables', 'language', 'ocrEnabled', 'ocrLanguage', 'ocrMode',
   'ocrDensityThreshold', 'ocrDetectOrientation', 'ocrDeskew', 'ocrEngineMarkup', 'clientEdgeMode', 'margin', 'validateMagicBytes', 'delimiter', 'encoding', 'bom',
   'escapeFormulas', 'hasHeaders', 'sheetMode', 'sheetIndex', 'range', 'lineEnding', 'recalculate',

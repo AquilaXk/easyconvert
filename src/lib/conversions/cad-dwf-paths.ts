@@ -1,0 +1,436 @@
+import type { NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, Point2D, Rgba } from './vendor/ezdwf/normalized';
+
+/**
+ * What a sheet of a DWF file is drawn from, shared by the SVG, PDF and DXF writers: the page of the sheet in points, the outline of every
+ * entity as moves, lines and cubic curves, and its pen and fill (entry 523 of docs/policy-decisions.md).
+ */
+
+export type PathCommand =
+  | { op: 'M'; x: number; y: number }
+  | { op: 'L'; x: number; y: number }
+  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+  | { op: 'Z' };
+
+export type Rgb = readonly [number, number, number];
+
+/** Points of a unit of the paper: millimetre, centimetre, inch and the XPS device-independent pixel (1/96 inch). */
+const POINTS_PER_UNIT: Readonly<Record<string, number>> = {
+  mm: 72 / 25.4,
+  millimeters: 72 / 25.4,
+  millimetres: 72 / 25.4,
+  cm: 72 / 2.54,
+  in: 72,
+  inch: 72,
+  inches: 72,
+  dip: 0.75,
+  pt: 1,
+  points: 1,
+};
+
+/** The long side of a sheet that has no paper (a DWF stream of release 0.xx), in points. */
+export const UNPAPERED_LONG_SIDE_PT = 1000;
+/** The margin around the content of a sheet that has no paper, as a share of its long side. */
+const UNPAPERED_MARGIN_SHARE = 0.02;
+const FULL_TURN = 2 * Math.PI;
+const MAX_ARC_STEP = Math.PI / 2;
+
+export interface SheetPage {
+  /** The paper rectangle in the units of the sheet: the first corner is the bottom left (y points up). */
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  /** Points of one unit of the sheet. */
+  scale: number;
+  widthPt: number;
+  heightPt: number;
+  background: Rgb;
+  /** Whether the file states the paper (an ePlot page) and not only its content. */
+  paper: boolean;
+}
+
+const WHITE: Rgb = [255, 255, 255];
+
+/** The ratio of light ink above which a sheet with no paper is drawn on black: such a stream was plotted for a black screen. */
+const LIGHT_INK_SHARE = 0.5;
+const LIGHT_CHANNEL = 200;
+
+function isLight(color: Rgba | null): boolean {
+  return color !== null && color[0] >= LIGHT_CHANNEL && color[1] >= LIGHT_CHANNEL && color[2] >= LIGHT_CHANNEL;
+}
+
+function drawsOnBlack(sheet: NormalizedSheet): boolean {
+  let light = 0;
+  let total = 0;
+  for (const entity of sheet.entities) {
+    if (entity.geometry.kind === 'image') continue;
+    total += 1;
+    if (isLight(inkColor(entity, entity.style.color))) light += 1;
+  }
+  return total > 0 && light / total > LIGHT_INK_SHARE;
+}
+
+/** The page of a sheet: its paper when the file gives one, else its content box with a margin, in points. */
+export function sheetPage(sheet: NormalizedSheet): SheetPage {
+  const unitScale = sheet.units === null ? undefined : POINTS_PER_UNIT[sheet.units.toLowerCase()];
+  if (sheet.paperBounds !== null) {
+    const [minX, minY, maxX, maxY] = sheet.paperBounds;
+    const scale = unitScale ?? POINTS_PER_UNIT.mm;
+    const background: Rgb = sheet.backgroundColor ?? WHITE;
+    return { minX, minY, maxX, maxY, scale, widthPt: (maxX - minX) * scale, heightPt: (maxY - minY) * scale, background, paper: true };
+  }
+  const [minX, minY, maxX, maxY] = sheet.contentBounds ?? [0, 0, 1, 1];
+  const longest = Math.max(maxX - minX, maxY - minY, Number.MIN_VALUE);
+  const margin = longest * UNPAPERED_MARGIN_SHARE;
+  const scale = UNPAPERED_LONG_SIDE_PT / (longest * (1 + 2 * UNPAPERED_MARGIN_SHARE));
+  const box = { minX: minX - margin, minY: minY - margin, maxX: maxX + margin, maxY: maxY + margin };
+  return {
+    ...box,
+    scale,
+    widthPt: (box.maxX - box.minX) * scale,
+    heightPt: (box.maxY - box.minY) * scale,
+    background: drawsOnBlack(sheet) ? [0, 0, 0] : WHITE,
+    paper: false,
+  };
+}
+
+/** A point of the sheet on the page in points, y pointing down. */
+export function toPage(page: SheetPage, point: Point2D): Point2D {
+  return { x: (point.x - page.minX) * page.scale, y: (page.maxY - point.y) * page.scale };
+}
+
+function cubicArc(center: Point2D, xAxis: Point2D, yAxis: Point2D, start: number, sweep: number, commands: PathCommand[]): void {
+  const steps = Math.max(1, Math.ceil(Math.abs(sweep) / MAX_ARC_STEP - 1e-9));
+  const step = sweep / steps;
+  const k = (4 / 3) * Math.tan(step / 4);
+  const at = (t: number): Point2D => ({ x: center.x + xAxis.x * Math.cos(t) + yAxis.x * Math.sin(t), y: center.y + xAxis.y * Math.cos(t) + yAxis.y * Math.sin(t) });
+  const derivative = (t: number): Point2D => ({ x: -xAxis.x * Math.sin(t) + yAxis.x * Math.cos(t), y: -xAxis.y * Math.sin(t) + yAxis.y * Math.cos(t) });
+  for (let index = 0; index < steps; index += 1) {
+    const t0 = start + index * step;
+    const t1 = t0 + step;
+    const p0 = at(t0);
+    const p1 = at(t1);
+    const d0 = derivative(t0);
+    const d1 = derivative(t1);
+    commands.push({ op: 'C', x1: p0.x + k * d0.x, y1: p0.y + k * d0.y, x2: p1.x - k * d1.x, y2: p1.y - k * d1.y, x: p1.x, y: p1.y });
+  }
+}
+
+const degrees = (value: number): number => (value * Math.PI) / 180;
+
+/** The commands of an ellipse or one of its arcs: parameters in degrees, the sweep running from the start angle to the end angle. */
+export function ellipseCommands(center: Point2D, xAxis: Point2D, yAxis: Point2D, startDegrees: number, endDegrees: number, closed: boolean): PathCommand[] {
+  const start = degrees(startDegrees);
+  const sweep = closed ? FULL_TURN : degrees(endDegrees - startDegrees);
+  const first = { x: center.x + xAxis.x * Math.cos(start) + yAxis.x * Math.sin(start), y: center.y + xAxis.y * Math.cos(start) + yAxis.y * Math.sin(start) };
+  const commands: PathCommand[] = [{ op: 'M', x: first.x, y: first.y }];
+  cubicArc(center, xAxis, yAxis, start, sweep, commands);
+  if (closed) commands.push({ op: 'Z' });
+  return commands;
+}
+
+function polyline(points: readonly Point2D[], closed: boolean): PathCommand[] {
+  if (points.length === 0) return [];
+  const commands: PathCommand[] = [{ op: 'M', x: points[0].x, y: points[0].y }];
+  for (let index = 1; index < points.length; index += 1) commands.push({ op: 'L', x: points[index].x, y: points[index].y });
+  if (closed) commands.push({ op: 'Z' });
+  return commands;
+}
+
+/** A poly-Bezier of W2D: a start point and groups of three points (two controls and an end). */
+function polyBezier(points: readonly Point2D[]): PathCommand[] {
+  if (points.length === 0) return [];
+  const commands: PathCommand[] = [{ op: 'M', x: points[0].x, y: points[0].y }];
+  for (let index = 1; index + 2 < points.length; index += 3) {
+    commands.push({ op: 'C', x1: points[index].x, y1: points[index].y, x2: points[index + 1].x, y2: points[index + 1].y, x: points[index + 2].x, y: points[index + 2].y });
+  }
+  return commands;
+}
+
+/** The triangles a strip of points makes: every three consecutive points. */
+function triangleStrip(points: readonly Point2D[]): PathCommand[] {
+  const commands: PathCommand[] = [];
+  for (let index = 0; index + 2 < points.length; index += 1) commands.push(...polyline([points[index], points[index + 1], points[index + 2]], true));
+  return commands;
+}
+
+/** The commands of the figures of an XPS or glyph path, the arcs as cubic curves. */
+export function figureCommands(figures: readonly NormalizedPathFigure[]): PathCommand[] {
+  const commands: PathCommand[] = [];
+  for (const figure of figures) {
+    commands.push({ op: 'M', x: figure.start.x, y: figure.start.y });
+    for (const segment of figure.segments) {
+      switch (segment.kind) {
+        case 'line':
+          commands.push({ op: 'L', x: segment.end.x, y: segment.end.y });
+          break;
+        case 'cubic_bezier':
+          commands.push({ op: 'C', x1: segment.control1.x, y1: segment.control1.y, x2: segment.control2.x, y2: segment.control2.y, x: segment.end.x, y: segment.end.y });
+          break;
+        case 'quadratic_bezier': {
+          const previous = lastPoint(commands, figure.start);
+          commands.push({
+            op: 'C',
+            x1: previous.x + (2 / 3) * (segment.control.x - previous.x),
+            y1: previous.y + (2 / 3) * (segment.control.y - previous.y),
+            x2: segment.end.x + (2 / 3) * (segment.control.x - segment.end.x),
+            y2: segment.end.y + (2 / 3) * (segment.control.y - segment.end.y),
+            x: segment.end.x,
+            y: segment.end.y,
+          });
+          break;
+        }
+        case 'elliptical_arc':
+          cubicArc(segment.center, segment.xAxis, segment.yAxis, degrees(segment.startAngleDegrees), degrees(segment.sweepAngleDegrees), commands);
+          break;
+      }
+    }
+    if (figure.closed) commands.push({ op: 'Z' });
+  }
+  return commands;
+}
+
+function lastPoint(commands: readonly PathCommand[], fallback: Point2D): Point2D {
+  for (let index = commands.length - 1; index >= 0; index -= 1) {
+    const command = commands[index];
+    if (command.op !== 'Z') return { x: command.x, y: command.y };
+  }
+  return fallback;
+}
+
+/** The marker of a draw-polymarker point: a small cross of this size in points, drawn at the point. */
+export const MARKER_HALF_SIZE_PT = 1;
+
+/** What an entity draws as a path, or null for the text and the picture, which are drawn on their own. */
+export function geometryCommands(geometry: NormalizedGeometry): PathCommand[] | null {
+  switch (geometry.kind) {
+    case 'line':
+    case 'polyline':
+      return polyline(geometry.points, false);
+    case 'polygon':
+      return polyline(geometry.points, true);
+    case 'polymarker':
+      return geometry.points.flatMap((point) => polyline([point, point], false));
+    case 'poly_bezier':
+      return polyBezier(geometry.points);
+    case 'polytriangle':
+    case 'textured_polytriangle':
+      return triangleStrip(geometry.points);
+    case 'gouraud_polyline':
+      return polyline(geometry.points.map((entry) => entry.point), false);
+    case 'gouraud_polytriangle':
+      return triangleStrip(geometry.points.map((entry) => entry.point));
+    case 'contour_set':
+      return geometry.contours.flatMap((contour) => polyline(contour, true));
+    case 'circle':
+      return ellipseCommands(geometry.center, geometry.xAxis, geometry.yAxis, 0, 360, true);
+    case 'arc':
+      return ellipseCommands(geometry.center, geometry.xAxis, geometry.yAxis, geometry.startAngleDegrees, geometry.endAngleDegrees, false);
+    case 'ellipse':
+      return ellipseCommands(geometry.center, geometry.xAxis, geometry.yAxis, geometry.startAngleDegrees, geometry.endAngleDegrees, geometry.closed);
+    case 'path':
+      return figureCommands(geometry.figures);
+    case 'text':
+    case 'image':
+      return null;
+  }
+}
+
+/** A piece of a Gouraud-shaded entity: a triangle filled with the mean of the colours of its corners, or a segment stroked with the colour of its first end. */
+export interface ColoredPart {
+  commands: PathCommand[];
+  color: Rgb;
+  alpha: number;
+  filled: boolean;
+  points: Point2D[];
+}
+
+const meanOf = (values: readonly number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
+
+/** The coloured pieces of a Gouraud triangle strip or polyline; null for any other geometry. */
+export function gouraudParts(geometry: NormalizedGeometry): ColoredPart[] | null {
+  if (geometry.kind === 'gouraud_polytriangle') {
+    const parts: ColoredPart[] = [];
+    for (let index = 0; index + 2 < geometry.points.length; index += 1) {
+      const corners = [geometry.points[index], geometry.points[index + 1], geometry.points[index + 2]];
+      const points = corners.map((corner) => corner.point);
+      parts.push({
+        commands: polyline(points, true),
+        color: [0, 1, 2].map((channel) => Math.round(meanOf(corners.map((corner) => corner.color[channel])))) as unknown as Rgb,
+        alpha: meanOf(corners.map((corner) => corner.color[3])) / 255,
+        filled: true,
+        points,
+      });
+    }
+    return parts;
+  }
+  if (geometry.kind === 'gouraud_polyline') {
+    const parts: ColoredPart[] = [];
+    for (let index = 0; index + 1 < geometry.points.length; index += 1) {
+      const from = geometry.points[index];
+      const points = [from.point, geometry.points[index + 1].point];
+      parts.push({ commands: polyline(points, false), color: [from.color[0], from.color[1], from.color[2]], alpha: from.color[3] / 255, filled: false, points });
+    }
+    return parts;
+  }
+  return null;
+}
+
+export interface EntityInk {
+  stroke: { color: Rgb; alpha: number; width: number; dash: number[]; cap: 'butt' | 'round' | 'square'; join: 'miter' | 'round' | 'bevel' } | null;
+  fill: { color: Rgb; alpha: number; evenOdd: boolean } | null;
+}
+
+const BLACK: Rgb = [0, 0, 0];
+/** The thinnest stroke drawn, in points: a W2D weight of 0 is the thinnest line the device draws. */
+export const HAIRLINE_PT = 0.25;
+
+const DASHES: ReadonlyArray<readonly [RegExp, number[]]> = [
+  [/^dotted$|^iso_dot$|^sparse_dot$/i, [1, 3]],
+  [/^dash_dot$|^iso_dash_dot$/i, [6, 2, 1, 2]],
+  [/dot/i, [6, 2, 1, 2, 1, 2]],
+  [/long/i, [12, 4]],
+  [/short/i, [3, 2]],
+  [/dash/i, [6, 3]],
+];
+
+function dashOf(pattern: string | null): number[] {
+  if (pattern === null || pattern === '' || /^solid$/i.test(pattern) || pattern.startsWith('index:')) return [];
+  return DASHES.find(([test]) => test.test(pattern))?.[1] ?? [];
+}
+
+const CAPS: Readonly<Record<string, 'butt' | 'round' | 'square'>> = { butt: 'butt', round: 'round', square: 'square', flat: 'butt' };
+const JOINS: Readonly<Record<string, 'miter' | 'round' | 'bevel'>> = { miter: 'miter', round: 'round', bevel: 'bevel' };
+
+function rgbOf(color: Rgba | null): Rgb {
+  return color === null ? BLACK : [color[0], color[1], color[2]];
+}
+
+const CUBE_LEVELS = [0, 51, 102, 153, 204, 255];
+const GRAY_STEPS = [0, 13, 26, 40, 53, 67, 80, 93, 107, 120, 134, 147, 161, 174, 187, 201, 214, 228, 241, 255];
+/** The ten system colours at the start of the Windows palette and the ten at its end, as red, green, blue. */
+const PALETTE_FIRST: readonly Rgb[] = [[0, 0, 0], [128, 0, 0], [0, 128, 0], [128, 128, 0], [0, 0, 128], [128, 0, 128], [0, 128, 128], [192, 192, 192], [192, 220, 192], [166, 202, 240]];
+const PALETTE_LAST: readonly Rgb[] = [[255, 251, 240], [160, 160, 164], [128, 128, 128], [255, 0, 0], [0, 255, 0], [255, 255, 0], [0, 0, 255], [255, 0, 255], [0, 255, 255], [255, 255, 255]];
+
+let defaultPalette: Rgb[] | null = null;
+
+/**
+ * The colour map of a W2D stream that selects colours by index and never defines a map: the 256-colour Windows palette that the preset dictionary of the
+ * compressed blocks of the format carries (`appendBinaryColorMap` of vendor/ezdwf/w2d-compression.ts holds it as blue, green, red bytes): ten system
+ * colours, the 6 x 6 x 6 colour cube, twenty greys and ten system colours. Index 0 is black and index 255 white.
+ */
+export function defaultIndexedColor(index: number): Rgb | null {
+  if (defaultPalette === null) {
+    const palette: Rgb[] = [...PALETTE_FIRST];
+    for (const red of CUBE_LEVELS) for (const green of CUBE_LEVELS) for (const blue of CUBE_LEVELS) palette.push([red, green, blue]);
+    for (const gray of GRAY_STEPS) palette.push([gray, gray, gray]);
+    palette.push(...PALETTE_LAST);
+    defaultPalette = palette;
+  }
+  return defaultPalette[index] ?? null;
+}
+
+/** The colour an entity draws in: the colour the file states, else the entry of the default palette its colour index names, else black. */
+function inkColor(entity: NormalizedEntity, color: Rgba | null): Rgba | null {
+  if (color !== null || entity.style.colorIndex === null) return color;
+  const entry = defaultIndexedColor(entity.style.colorIndex);
+  return entry === null ? null : [entry[0], entry[1], entry[2], 255];
+}
+
+/**
+ * The pen and the fill of an entity. A W2D entity strokes its outline and fills it only when the fill mode of the stream is on; an XPS path strokes
+ * with its stroke brush and fills with its fill brush. The width is in points.
+ */
+export function entityInk(entity: NormalizedEntity, page: SheetPage): EntityInk {
+  const style = entity.style;
+  const isXps = entity.resourceRole === 'xps fixed page';
+  const alpha = (color: Rgba | null): number => (color === null ? 1 : (color[3] / 255) * style.opacity);
+  const strokeSource = inkColor(entity, style.strokeColor ?? style.color);
+  const fillSource = inkColor(entity, style.fillColor ?? style.color);
+  const widthPt = Math.max((isXps ? (style.strokeThickness ?? 0) : (style.nominalStrokeWidth ?? 0)) * (isXps ? page.scale : page.scale), HAIRLINE_PT);
+  const stroke: EntityInk['stroke'] = {
+    color: rgbOf(strokeSource),
+    alpha: alpha(strokeSource),
+    width: widthPt,
+    dash: isXps ? style.strokeDashArray.map((value) => value * page.scale) : dashOf(style.linePattern),
+    cap: CAPS[(style.strokeStartLineCap ?? '').toLowerCase()] ?? (isXps ? 'butt' : 'round'),
+    join: JOINS[(style.strokeLineJoin ?? '').toLowerCase()] ?? 'round',
+  };
+  if (isXps) {
+    const fillColor = style.fillColor;
+    return { stroke: style.strokeColor === null ? null : stroke, fill: fillColor === null ? null : { color: rgbOf(fillColor), alpha: alpha(fillColor), evenOdd: false } };
+  }
+  const geometry = entity.geometry.kind;
+  const alwaysFilled = geometry === 'contour_set' || geometry === 'polytriangle' || geometry === 'textured_polytriangle' || geometry === 'gouraud_polytriangle';
+  const closedShape = ['polygon', 'circle', 'ellipse'].includes(geometry);
+  const filled = alwaysFilled || (style.fill && closedShape);
+  if (filled) return { stroke: null, fill: { color: rgbOf(fillSource), alpha: alpha(fillSource), evenOdd: geometry === 'contour_set' } };
+  return { stroke, fill: null };
+}
+
+const mapPoint = (point: Point2D, dx: number, dy: number, scale: number): Point2D => ({ x: (point.x + dx) * scale, y: (point.y + dy) * scale });
+const mapVector = (vector: Point2D, scale: number): Point2D => ({ x: vector.x * scale, y: vector.y * scale });
+
+function mapGeometry(geometry: NormalizedGeometry, dx: number, dy: number, scale: number): NormalizedGeometry {
+  const point = (value: Point2D): Point2D => mapPoint(value, dx, dy, scale);
+  switch (geometry.kind) {
+    case 'line':
+      return { kind: 'line', points: [point(geometry.points[0]), point(geometry.points[1])] };
+    case 'polyline':
+    case 'polymarker':
+    case 'polygon':
+    case 'poly_bezier':
+    case 'polytriangle':
+    case 'textured_polytriangle':
+      return { kind: geometry.kind, points: geometry.points.map(point) };
+    case 'gouraud_polyline':
+    case 'gouraud_polytriangle':
+      return { kind: geometry.kind, points: geometry.points.map((entry) => ({ point: point(entry.point), color: entry.color })) };
+    case 'contour_set':
+      return { kind: 'contour_set', contours: geometry.contours.map((contour) => contour.map(point)) };
+    case 'circle':
+      return { ...geometry, center: point(geometry.center), xAxis: mapVector(geometry.xAxis, scale), yAxis: mapVector(geometry.yAxis, scale) };
+    case 'arc':
+    case 'ellipse':
+      return { ...geometry, center: point(geometry.center), xAxis: mapVector(geometry.xAxis, scale), yAxis: mapVector(geometry.yAxis, scale) };
+    case 'text':
+      return {
+        kind: 'text',
+        position: point(geometry.position),
+        text: geometry.text,
+        bounds: geometry.bounds === null ? null : [point(geometry.bounds[0]), point(geometry.bounds[1]), point(geometry.bounds[2]), point(geometry.bounds[3])],
+      };
+    case 'image':
+      return { kind: 'image', image: { ...geometry.image, min: point(geometry.image.min), max: point(geometry.image.max) } };
+    case 'path':
+      return geometry;
+  }
+}
+
+/**
+ * A sheet that has no paper in the file (a DWF stream of release 0.xx, whose coordinates are 32-bit logical units that run into the billions) in the
+ * coordinates of its page: the corner of its content at the origin and its long side `UNPAPERED_LONG_SIDE_PT` units, which is what a DXF of the sheet holds.
+ * A sheet with paper is returned as it is.
+ */
+export function onPage(sheet: NormalizedSheet): NormalizedSheet {
+  if (sheet.paperBounds !== null) return sheet;
+  const page = sheetPage(sheet);
+  const dx = -page.minX;
+  const dy = -page.minY;
+  const scale = page.scale;
+  return {
+    ...sheet,
+    units: 'pt',
+    paperBounds: [0, 0, page.widthPt, page.heightPt],
+    contentBounds: null,
+    entities: sheet.entities.map((entity) => ({
+      ...entity,
+      geometry: mapGeometry(entity.geometry, dx, dy, scale),
+      style: {
+        ...entity.style,
+        fontHeight: entity.style.fontHeight === null ? null : entity.style.fontHeight * scale,
+        nominalStrokeWidth: entity.style.nominalStrokeWidth === null ? null : entity.style.nominalStrokeWidth * scale,
+      },
+    })),
+  };
+}

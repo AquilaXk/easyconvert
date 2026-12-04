@@ -439,6 +439,8 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   msg: () => buildCompoundFile([{ name: '__properties_version1.0', data: Buffer.alloc(32) }, { name: '__substg1.0_0037001F', data: Buffer.from('Probe\u0000', 'utf16le') }]),
   ndjson: () => NDJSON_TEXT,
   jsonl: () => NDJSON_TEXT,
+  // A DWF stream of release 0.55 written from the W2D record layouts (a line, a circle and a text): the reader of entry 523 draws it.
+  dwf: () => Buffer.from("(DWF V00.55)(Line 0 0 1000 500)(Circle 500 250 200)(Text 100 100 'probe')", 'latin1'),
   // The pictures that command-line decoders read (docs/policy-decisions.md, section 38) are judged by their format, not by their name:
   // a PNG under their name is refused, so each needs a file of its own. The small ones are in fixtures/images (a HEIC written by
   // libheif's encoder, JPEG 2000 written by OpenJPEG's, the Netpbm, TGA, PCX and DDS ones written from the format documents);
@@ -749,6 +751,7 @@ async function probeInputs(source: string): Promise<Buffer[]> {
 const NATIVE_ENGINE_PAIRS: Readonly<Record<string, readonly string[]>> = {
   ai: ['dxf', 'emf', 'svg', 'wmf'],
   csv: ['jpg', 'png', 'xls'],
+  dwf: ['cgm', 'wmf'],
   dwg: ['cgm', 'wmf'],
   dxf: ['cgm', 'wmf'],
   azw: ['azw3', 'lrf', 'mobi', 'oeb', 'pdb'],
@@ -952,9 +955,9 @@ function isTranscoderPair(category: string, target: string): boolean {
 
 // The list holds every pair of the four archive sources that no engine reads (ace, alz, arc, rz):
 // the registry advertises them, the converter refuses them with a typed error instead of wrapping the file, and no tool of
-// the CI image can write a sample to prove a route. The drawing sources dwf, sk and sk1 are listed for the same reason:
+// the CI image can write a sample to prove a route. The drawing sources sk and sk1 are listed for the same reason:
 // no reader of them is included in the worker, so each one is refused with its typed reason. A reader for one of these
-// sources removes its pairs from the list.
+// sources removes its pairs from the list (the DWF reader of entry 523 removed the pairs of dwf).
 const INCONCLUSIVE_ALLOWLIST: readonly string[] = JSON.parse(
   readFileSync(path.resolve(__dirname, 'registry-engine-conformance.inconclusive.json'), 'utf-8')
 );
@@ -1157,7 +1160,6 @@ describe.runIf(IS_FIRST_PART)('withdrawn pairs stay withdrawn', () => {
     dmg: ['iso'],
     docx: ['hwp', 'hwpx', 'pages', 'xps'],
     dps: ['swf'],
-    dwf: ['cgm', 'dwg', 'wmf'],
     fods: ['json'],
     gif: ['aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma'],
     ibooks: ['epub', 'pdf', 'txt'],
@@ -1646,7 +1648,7 @@ describe('native-engine pairs route through the dispatcher', () => {
    * A DXF or DWG drawing written as WMF or CGM from the page of the PDF the in-process engine writes of it (entries 466 and 468): Poppler draws
    * the page, after `dwg2dxf` for a DWG. tests/cad-wmf-real-samples.test.ts and tests/cad-cgm-real-samples.test.ts convert real drawings and read them back.
    */
-  const DRAWING_SOURCES = new Set(['dxf', 'dwg']);
+  const DRAWING_SOURCES = new Set(['dxf', 'dwg', 'dwf']);
   /** Targets of a PDF that the office suite writes from the DOCX or PPTX the in-process converter writes of it. */
   const BRIDGED_PDF_TARGETS = new Set(['doc', 'ppt', 'xls']);
   /** Page targets beyond jpg and png: the encoded rasters, PostScript, EPS and DXF are written from the rendered PDF pages. */
@@ -1835,6 +1837,7 @@ describe('native-engine pairs route through the dispatcher', () => {
     if (XPS_SOURCES.has(source)) return emptyZipPackage();
     if (DJVU_SOURCES.has(source)) return singlePage(64, 64);
     if (source === 'dxf') return DXF_SEED;
+    if (source === 'dwf') return EXTRA_PROBES.dwf();
     if (source === 'dwg') return Buffer.concat([Buffer.from('AC1015', 'latin1'), Buffer.alloc(OLE_SECTOR_BYTES)]);
     return Buffer.concat([OLE_SIGNATURE, Buffer.alloc(OLE_SECTOR_BYTES - OLE_SIGNATURE.length)]);
   }
