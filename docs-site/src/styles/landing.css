@@ -331,21 +331,28 @@ html:lang(ko) .lp :is(h1, h2, h3, p, li, summary) { word-break: keep-all; overfl
   padding-inline: clamp(1rem, 3vw, 3rem);
   padding-bottom: clamp(2rem, 6vh, 4rem);
 }
-.lp-demo,
-.lp-shot img {
-  display: block;
-  width: 100%;
-  height: auto;
+.lp-window {
+  overflow: hidden;
   border: 1px solid var(--cl-border);
   border-radius: 0.75rem;
   background: var(--cl-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--cl-fg) 6%, transparent), 0 12px 32px -12px color-mix(in srgb, var(--cl-fg) 22%, transparent);
+}
+.lp-window img,
+.lp-window video { display: block; width: 100%; height: auto; }
+/* The poster is a CSS background so it follows the site theme before the video has a frame. */
+.lp-demo-frame {
+  aspect-ratio: 1280 / 728;
+  background: var(--poster-light) center / cover no-repeat;
 }
 .lp-shot-grid { display: grid; gap: 2rem 1.5rem; grid-template-columns: minmax(0, 1fr); }
 .lp-shot { margin: 0; }
 .lp-shot figcaption { margin-top: 0.625rem; text-align: center; color: var(--cl-muted-fg); font-size: var(--sl-text-sm); }
+.lp-shot-phone { justify-self: center; width: min(100%, 15rem); align-self: center; }
 .lp .lp-shot-dark { display: none; }
 :root[data-theme='dark'] .lp .lp-shot-light { display: none; }
 :root[data-theme='dark'] .lp .lp-shot-dark { display: block; }
+:root[data-theme='dark'] .lp-demo-frame { background-image: var(--poster-dark); }
 @media (min-width: 64rem) {
   .lp-shot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

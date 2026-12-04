@@ -52,30 +52,47 @@ const pairs = group(pairCount);
 const categories = getCategories(locale);
 const SAMPLE_FORMATS = 8;
 
-// Product media under public/media/. Screenshots are 1440x640 CSS px at 2x
-// (the demo video is 1280x640); light and dark variants follow the site theme.
+// Product media under public/media/. Stills are 1440x820 CSS px at 2x, the demo
+// video is 1280x728, the phone still is 390x844; each has a light and a dark
+// variant that follows the site theme (see landing.css and the script below).
 const media = `${base}media/`;
 const shots = [
 	{
 		name: 'workspace-picker',
 		alt: t(
-			'EasyConvert workspace after uploading photo-b.png, with the target format list open',
-			'photo-b.png를 올린 뒤 변환할 형식 목록이 열린 EasyConvert 작업 화면',
+			'EasyConvert workspace with five uploaded files and the target format list open on the video file, showing the Images, Archives, Video and Audio categories',
+			'파일 5개를 올리고 동영상 파일의 변환 형식 목록을 연 EasyConvert 작업 화면. 이미지, 압축 파일, 동영상, 오디오 분류가 보입니다',
 		),
-		caption: t('Pick a target format', '변환할 형식 선택'),
+		caption: t('Choose a target format for each file', '파일마다 변환할 형식 선택'),
+	},
+	{
+		name: 'workspace-converting',
+		alt: t(
+			'EasyConvert workspace while converting: some files are done with sizes and Download buttons, one shows a progress bar',
+			'변환 중인 EasyConvert 작업 화면. 완료된 파일은 크기와 다운로드 버튼이 보이고 한 파일은 진행률 막대가 보입니다',
+		),
+		caption: t('Convert all files at once', '모든 파일을 한 번에 변환'),
 	},
 	{
 		name: 'workspace-done',
 		alt: t(
-			'EasyConvert workspace showing a finished PNG to WEBP conversion with a Download button',
-			'PNG를 WEBP로 바꾼 변환이 끝나 다운로드 버튼이 보이는 EasyConvert 작업 화면',
+			'EasyConvert workspace with five finished conversions, each with its output size and a Download button, and a Download All button',
+			'변환 5건이 끝나 파일마다 결과 크기와 다운로드 버튼이 보이고 전체 다운로드 버튼이 있는 EasyConvert 작업 화면',
 		),
-		caption: t('Download the result', '결과 다운로드'),
+		caption: t('Download each result or all as a zip', '결과를 하나씩 또는 zip으로 다운로드'),
 	},
 ];
+const mobileShot = {
+	name: 'workspace-done-mobile',
+	alt: t(
+		'EasyConvert on a phone: finished conversions with Download buttons and a Download All button',
+		'휴대폰에서 본 EasyConvert. 변환이 끝난 파일의 다운로드 버튼과 전체 다운로드 버튼이 보입니다',
+	),
+	caption: t('The same flow on a phone', '휴대폰에서도 같은 흐름'),
+};
 const demoLabel = t(
-	'Screen recording: upload photo-b.png, choose WEBP, convert, and download',
-	'화면 녹화: photo-b.png를 올리고 WEBP를 고른 뒤 변환해 다운로드',
+	'Screen recording: add five files, choose a target format for each, convert them all, and download the results',
+	'화면 녹화: 파일 5개를 올리고 파일마다 변환 형식을 골라 한 번에 변환한 뒤 결과를 다운로드',
 );
 
 // README "Quick start / API": the synchronous convert call.
@@ -253,11 +270,10 @@ const docsMap = [
 	</section>
 
 	<section class="lp-media" aria-label={t('Product demo', '제품 데모')}>
-		<video class="lp-demo" autoplay muted loop playsinline preload="metadata"
-			poster={`${media}demo-poster.webp`} width="1280" height="640" aria-label={demoLabel}>
-			<source src={`${media}demo.webm`} type="video/webm" />
-			<source src={`${media}demo.mp4`} type="video/mp4" />
-		</video>
+		<div class="lp-window lp-demo-frame" style={`--poster-light:url(${media}demo-poster-light.webp);--poster-dark:url(${media}demo-poster-dark.webp)`}>
+			<video class="lp-demo" autoplay muted loop playsinline preload="metadata" width="1280" height="728" aria-label={demoLabel}
+				data-src={media} data-light="demo-light" data-dark="demo-dark"></video>
+		</div>
 	</section>
 
 	<section class="lp-section lp-shots" id="web-app">
@@ -265,11 +281,20 @@ const docsMap = [
 		<div class="lp-shot-grid">
 			{shots.map((shot) => (
 				<figure class="lp-shot">
-					<img class="lp-shot-light" src={`${media}${shot.name}-light.webp`} width="1440" height="640" alt={shot.alt} loading="lazy" decoding="async" />
-					<img class="lp-shot-dark" src={`${media}${shot.name}-dark.webp`} width="1440" height="640" alt={shot.alt} loading="lazy" decoding="async" />
+					<div class="lp-window">
+						<img class="lp-shot-light" src={`${media}${shot.name}-light.webp`} width="1440" height="820" alt={shot.alt} loading="lazy" decoding="async" />
+						<img class="lp-shot-dark" src={`${media}${shot.name}-dark.webp`} width="1440" height="820" alt={shot.alt} loading="lazy" decoding="async" />
+					</div>
 					<figcaption>{shot.caption}</figcaption>
 				</figure>
 			))}
+			<figure class="lp-shot lp-shot-phone">
+				<div class="lp-window">
+					<img class="lp-shot-light" src={`${media}${mobileShot.name}-light.webp`} width="390" height="844" alt={mobileShot.alt} loading="lazy" decoding="async" />
+					<img class="lp-shot-dark" src={`${media}${mobileShot.name}-dark.webp`} width="390" height="844" alt={mobileShot.alt} loading="lazy" decoding="async" />
+				</div>
+				<figcaption>{mobileShot.caption}</figcaption>
+			</figure>
 		</div>
 	</section>
 
@@ -368,13 +393,26 @@ const docsMap = [
 </div>
 
 <script>
-	// Reduced motion: keep the poster frame and let the viewer start the demo.
+	// Demo video: pick the light or dark recording from the site theme and follow later
+	// theme changes. With `prefers-reduced-motion` no source is attached, so the CSS
+	// poster stays and nothing plays.
 	const demo = document.querySelector<HTMLVideoElement>('.lp-demo');
-	if (demo && matchMedia('(prefers-reduced-motion: reduce)').matches) {
-		demo.pause();
-		demo.removeAttribute('autoplay');
-		demo.loop = false;
-		demo.controls = true;
+	if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		let current = '';
+		const attach = () => {
+			const variant = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+			if (variant === current) return;
+			current = variant;
+			const stem = `${demo.dataset.src}${demo.dataset[variant]}`;
+			demo.replaceChildren(
+				Object.assign(document.createElement('source'), { src: `${stem}.webm`, type: 'video/webm' }),
+				Object.assign(document.createElement('source'), { src: `${stem}.mp4`, type: 'video/mp4' }),
+			);
+			demo.load();
+			void demo.play().catch(() => {});
+		};
+		attach();
+		new MutationObserver(attach).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	}
 </script>
 
