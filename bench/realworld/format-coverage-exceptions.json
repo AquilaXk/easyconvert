@@ -456,18 +456,6 @@
         "file lists of Tika, LibreOffice core, Apache POI and the Open Preservation Foundation format corpus at pinned commits"
       ]
     },
-    "sk": {
-      "reason": "No sK1 or Sketch file with the .sk extension was found in any collection searched.",
-      "searched": [
-        "file lists of the sK1 project (uniconvertor, sk1-wx), LibreOffice core, Tika and Scribus at pinned commits"
-      ]
-    },
-    "sk1": {
-      "reason": "No sK1 drawing was found; the sK1 project repositories ship no sample drawings.",
-      "searched": [
-        "file lists of the sK1 project (uniconvertor, sk1-wx), LibreOffice core, Tika and Scribus at pinned commits"
-      ]
-    },
     "psb": {
       "reason": "No Photoshop large document (.psb) with a usable licence was found; the .psd files of the test suites are standard documents.",
       "searched": [
