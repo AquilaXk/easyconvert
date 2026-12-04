@@ -59,6 +59,7 @@ class SvgBuilder {
   private readonly defs: string[] = [];
   private readonly body: string[] = [];
   private readonly clipIds = new Map<string, string>();
+  private run: { style: string; data: string[] } | null = null;
 
   constructor(
     private readonly page: SheetPage,
@@ -83,10 +84,10 @@ class SvgBuilder {
     return wrapped;
   }
 
-  private pathElement(commands: readonly PathCommand[], entity: NormalizedEntity): string {
+  private pathParts(commands: readonly PathCommand[], entity: NormalizedEntity): { data: string; style: string } {
     const ink = entityInk(entity, this.page);
     const scale = this.userScale;
-    const attributes: string[] = [`d="${commandsToPathData(commands, this.page, scale)}"`];
+    const attributes: string[] = [];
     if (ink.fill !== null) {
       attributes.push(`fill="${hex(ink.fill.color)}"`);
       if (ink.fill.alpha < 1) attributes.push(`fill-opacity="${num(ink.fill.alpha)}"`);
@@ -100,7 +101,31 @@ class SvgBuilder {
       if (ink.stroke.alpha < 1) attributes.push(`stroke-opacity="${num(ink.stroke.alpha)}"`);
       if (ink.stroke.dash.length > 0) attributes.push(`stroke-dasharray="${ink.stroke.dash.map((value) => num(value * scale)).join(' ')}"`);
     }
-    return `<path ${attributes.join(' ')}/>`;
+    return { data: commandsToPathData(commands, this.page, scale), style: attributes.join(' ') };
+  }
+
+  /** The element of a pending run of paths that share one pen and have no fill: one `<path>` with the data of all of them. */
+  private flushRun(): void {
+    if (this.run === null) return;
+    this.body.push(`<path d="${this.run.data.join('')}" ${this.run.style}/>`);
+    this.run = null;
+  }
+
+  /** Adds a stroked path to the run it continues, or starts a new run: a drawing of 47,000 lines in a few pens is a few hundred elements, not 47,000. */
+  private addPath(commands: readonly PathCommand[], entity: NormalizedEntity): void {
+    const parts = this.pathParts(commands, entity);
+    const mergeable = entity.clips.length === 0 && entity.localClips.length === 0 && parts.style.includes('fill="none"') && !parts.style.includes('stroke-opacity');
+    if (!mergeable) {
+      this.flushRun();
+      this.body.push(this.wrap(entity, `<path d="${parts.data}" ${parts.style}/>`));
+      return;
+    }
+    if (this.run !== null && this.run.style === parts.style) {
+      this.run.data.push(parts.data);
+      return;
+    }
+    this.flushRun();
+    this.run = { style: parts.style, data: [parts.data] };
   }
 
   private gouraudElement(part: ColoredPart, entity: NormalizedEntity): string {
@@ -143,16 +168,19 @@ class SvgBuilder {
   async add(entity: NormalizedEntity): Promise<void> {
     if (!entity.style.visible) return;
     const geometry = entity.geometry;
+    if (geometry.kind !== 'text' && geometry.kind !== 'image' && gouraudParts(geometry) === null) {
+      const commands = geometryCommands(geometry);
+      if (commands !== null && commands.length > 0) this.addPath(commands, entity);
+      return;
+    }
+    this.flushRun();
     let element: string | null;
     if (geometry.kind === 'text') {
       element = entity.glyphOutline === null ? this.textElement(entity) : this.glyphElement(entity);
     } else if (geometry.kind === 'image') {
       element = await this.imageElement(entity);
-    } else if (gouraudParts(geometry) !== null) {
-      element = (gouraudParts(geometry) as ColoredPart[]).map((part) => this.gouraudElement(part, entity)).join('');
     } else {
-      const commands = geometryCommands(geometry);
-      element = commands === null || commands.length === 0 ? null : this.pathElement(commands, entity);
+      element = (gouraudParts(geometry) as ColoredPart[]).map((part) => this.gouraudElement(part, entity)).join('');
     }
     if (element !== null) this.body.push(this.wrap(entity, element));
   }
@@ -168,6 +196,7 @@ class SvgBuilder {
   }
 
   build(width: number, height: number, title: string): string {
+    this.flushRun();
     const background = `<rect width="${num(width)}" height="${num(height)}" fill="${hex(this.page.background)}"/>`;
     return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${num(width)} ${num(height)}" width="${num(width)}" height="${num(height)}">
