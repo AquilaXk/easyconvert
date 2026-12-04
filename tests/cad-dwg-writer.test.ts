@@ -249,7 +249,9 @@ describe('the wrapper around the writer, with stand-in programs', () => {
     ['13', 'r13', 'AC1012'],
     ['14', 'r14', 'AC1014'],
     ['2000', 'r2000', 'AC1015'],
+    ['2004', 'r2004', 'AC1018'],
     ['2007', 'r2007', 'AC1021'],
+    ['2010', 'r2010', 'AC1024'],
   ] as const;
 
   /** A writer that records its arguments and writes a file of the release it was asked for. */
@@ -257,7 +259,7 @@ describe('the wrapper around the writer, with stand-in programs', () => {
     standIn(
       'dxf2dwg',
       `echo "$@" > "${record}"\nout=""; release=""; while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; if [ "$1" = "--as" ]; then release="$2"; fi; shift; done\n` +
-        'case "$release" in r13) code=AC1012;; r14) code=AC1014;; r2000) code=AC1015;; r2007) code=AC1021;; *) code=AC1032;; esac\n' +
+        'case "$release" in r13) code=AC1012;; r14) code=AC1014;; r2000) code=AC1015;; r2004) code=AC1018;; r2007) code=AC1021;; r2010) code=AC1024;; *) code=AC1032;; esac\n' +
         'printf "$code\\000\\000\\000\\000\\000\\000\\000" > "$out"'
     );
   const convertedAs = (autocadVersion: ConversionOptions['autocadVersion'] | null, writerProgram: string, run: (options: ConversionOptions) => Promise<Buffer>): Promise<Buffer> =>
@@ -298,7 +300,7 @@ describe('the wrapper around the writer, with stand-in programs', () => {
       const failure = await failureOf(convertedAs(version, program, run));
       expect(failure).toBeInstanceOf(UnprocessableCadInputError);
       expect((failure as UnprocessableCadInputError).status).toBe(422);
-      expect(failure.message).toMatch(new RegExp(`^AutoCAD (R)?[0-9.]+ ${format} cannot be written: .+\\. Use autocadVersion 13, 14, 2000, 2007\\.$`));
+      expect(failure.message).toMatch(new RegExp(`^AutoCAD (R)?[0-9.]+ ${format} cannot be written: .+\\. Use autocadVersion 13, 14, 2000, 2004, 2007, 2010\\.$`));
     }
     expect(fs.existsSync(marker)).toBe(false);
   });
@@ -487,13 +489,17 @@ describe.skipIf(!haveTools)('public drawings written as DWG by the pinned writer
   const OTHER_RELEASES = [
     ['13', 'AC1012'],
     ['14', 'AC1014'],
+    ['2004', 'AC1018'],
     ['2007', 'AC1021'],
+    ['2010', 'AC1024'],
   ] as const;
+  /** The writer's file of this drawing (entity records only) does not read back at 2004 and 2010: the read-back check refuses it (below). */
+  const ENTITY_ONLY = 'cad-openscad-export.dxf';
   const DXF_SAMPLES = ['cad-floorplan.dxf', 'cad-text-fonts.dxf', 'cad-openscad-export.dxf'] as const;
   const DWG_SAMPLES = ['dwg-example-r13.dwg', 'dwg-example-2000.dwg', 'dwg-example-2018.dwg', 'dwg-gdal-attribs-2013.dwg'] as const;
 
   for (const [version, code] of OTHER_RELEASES) {
-    for (const id of DXF_SAMPLES) {
+    for (const id of DXF_SAMPLES.filter((sample) => sample !== ENTITY_ONLY || (version !== '2004' && version !== '2010'))) {
       it(`${id} written as an AutoCAD ${version} DWG keeps every entity, its coordinates and its layers`, { timeout: WRITE_TIMEOUT_MS }, async (ctx) => {
         const source = await requireDwgSample(ctx, id);
         const result = await convertVectorCad(source, 'dxf', 'dwg', { autocadVersion: version }, id);
@@ -537,10 +543,23 @@ describe.skipIf(!haveTools)('public drawings written as DWG by the pinned writer
     }
   });
 
+  for (const version of ['2004', '2010'] as const) {
+    it(`refuses the entity-only drawing at AutoCAD ${version} with a 422 that names the release, and returns no file`, { timeout: WRITE_TIMEOUT_MS }, async (ctx) => {
+      const source = await requireDwgSample(ctx, ENTITY_ONLY);
+      const failure = await convertVectorCad(source, 'dxf', 'dwg', { autocadVersion: version }, ENTITY_ONLY).then(
+        () => null,
+        (error: unknown) => error as UnprocessableCadInputError
+      );
+      expect(failure).toBeInstanceOf(UnprocessableCadInputError);
+      expect(failure?.status).toBe(422);
+      expect(failure?.message).toBe(`The DWG writer wrote an AutoCAD ${version} file that the DWG reader cannot read back, so no DWG is returned.`);
+    });
+  }
+
   /**
-   * Why the other values are refused (entry 522): the writer itself, run at that release on the drawing of the evidence, wrote a file the reader
-   * reads back without its records or cannot read back. A bump of the LibreDWG pin that changes one of these results is the cue to measure the
-   * release again and move it in `cad-release-options.ts`.
+   * Why the other values are refused, and what the read-back check refuses at 2004 and 2010 (entry 522): the writer itself, run at that release on
+   * the drawing of the evidence, wrote a file the reader reads back without its records or cannot read back. A bump of the LibreDWG pin that changes
+   * one of these results is the cue to measure the release again and move it in `cad-release-options.ts`.
    */
   const NOT_WRITTEN_WHOLE = [
     ['r2004', 'cad-openscad-export.dxf'],

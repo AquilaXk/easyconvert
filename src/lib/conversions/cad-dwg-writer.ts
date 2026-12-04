@@ -32,7 +32,7 @@ import {
 /**
  * DWG output. The engine has no DWG encoder of its own: `dxf2dwg` of the LibreDWG project (GPL-3.0-or-later, an unmodified
  * separate program built from the same pinned release as the reader) writes the DWG from a DXF. A DWG is written as AutoCAD 2000
- * (release R2000, `AC1015`) unless the request names a release with `autocadVersion`: R13, R14, 2000 and 2007 were measured to keep every
+ * (release R2000, `AC1015`) unless the request names a release with `autocadVersion`: R13, R14, 2000, 2004, 2007 and 2010 were measured to keep every
  * record of public drawings (entries 471 and 522), the other values of the reference's enum are refused with the reason
  * (cad-release-options.ts). A DXF of a chosen release is the DXF the pinned reader writes of the DWG of that release, after the same check.
  *
@@ -347,11 +347,11 @@ async function runWriter(dxf: Buffer, release: CadRelease, options: DwgWriterOpt
 }
 
 /** The DXF the pinned reader writes of the written DWG, or a refusal that says the written file is not one. */
-async function readBackDxf(dwg: Buffer, options: DwgReaderOptions): Promise<Buffer> {
+async function readBackDxf(dwg: Buffer, release: CadRelease, options: DwgReaderOptions): Promise<Buffer> {
   try {
     return await convertDwgToDxf(dwg, options);
   } catch (error) {
-    if (error instanceof UnprocessableCadInputError) throw new UnprocessableCadInputError('The DWG writer wrote a file that the DWG reader cannot read back, so no DWG is returned.');
+    if (error instanceof UnprocessableCadInputError) throw new UnprocessableCadInputError(`The DWG writer wrote an ${release.label} file that the DWG reader cannot read back, so no DWG is returned.`);
     throw error;
   }
 }
@@ -369,7 +369,7 @@ async function writeChecked(dxf: Buffer, release: CadRelease, options: DwgWriter
     throw error;
   }
   const dwg = await runWriter(completeDxfStructure(dxf), release, options);
-  const readBack = await readBackDxf(dwg, options);
+  const readBack = await readBackDxf(dwg, release, options);
   const lost = lostRecords(before, countDxfRecords(readBack));
   if (lost.length > 0) {
     throw new UnprocessableCadInputError(`The DWG writer would lose part of this drawing (${describeLoss(lost)}), so no DWG is returned. Convert the drawing to SVG, PDF or another format that keeps all of it.`);
