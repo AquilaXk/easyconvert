@@ -65,3 +65,24 @@ describe('letters of a curved label in the top band', () => {
     expect(documentToText(model).match(/R/g)?.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('the lines the part is made of', () => {
+  it('are those that most pages have, not those of a cover that stands first', () => {
+    const pages = [
+      withFoot(1, ['Cover of the report']),
+      withFoot(2, ['Cover of the report']),
+      ...[3, 4, 5, 6].map((pageNumber) => withFoot(pageNumber, ['Annual Report 2006', `Page ${pageNumber}`])),
+    ];
+    const { model } = layoutPdf(pages, FONTS, { pages: true });
+    expect(footerText(model)).toContain('Annual Report 2006');
+    expect(footerText(model)).not.toContain('Cover');
+    expect(model.sections.map((section) => section.omitsFooter === true)).toEqual([true, true, false, false, false, false]);
+  });
+
+  it('are those of the earliest page when two sets are as common', () => {
+    const pages = [withFoot(1, ['One kind of footer']), withFoot(2, ['One kind of footer']), withFoot(3, ['Another kind']), withFoot(4, ['Another kind'])];
+    const { model } = layoutPdf(pages, FONTS, { pages: true });
+    expect(footerText(model)).toBe('One kind of footer');
+    expect(model.sections.map((section) => section.omitsFooter === true)).toEqual([false, false, true, true]);
+  });
+});

@@ -691,6 +691,31 @@ interface PageFurniture {
 }
 
 /**
+ * The lines of a band that the writer makes the running header or footer of: those of the first page that has the lines most pages have
+ * (the keys of their lines, page numbers masked), so a cover page or a section with a line of its own is not the text of every page.
+ */
+function runningPart(accepted: ReadonlySet<PageBlock>, candidates: ReadonlyMap<PageBlock, FurnitureBand>, band: FurnitureBand): Paragraph[] {
+  const byPage = new Map<number, Paragraph[]>();
+  for (const block of accepted) {
+    if (candidates.get(block) !== band) continue;
+    const { paragraph } = block as ParagraphEntry;
+    byPage.set(paragraph.pageNumber, [...(byPage.get(paragraph.pageNumber) ?? []), paragraph]);
+  }
+  const signatureOf = (lines: readonly Paragraph[]): string =>
+    lines
+      .map((line) => furnitureKey(line.text))
+      .sort()
+      .join('\n');
+  const pagesBySignature = new Map<string, number[]>();
+  for (const [page, lines] of byPage) {
+    const signature = signatureOf(lines);
+    pagesBySignature.set(signature, [...(pagesBySignature.get(signature) ?? []), page]);
+  }
+  const common = [...pagesBySignature.values()].sort((a, b) => b.length - a.length || Math.min(...a) - Math.min(...b))[0];
+  return common === undefined ? [] : [...(byPage.get(Math.min(...common)) ?? [])].sort((a, b) => a.box.y0 - b.box.y0);
+}
+
+/**
  * Running headers and footers: one-line paragraphs in the top or bottom band of their page that recur on several
  * pages (page numbers masked) or, in a one-page document, are no larger than the body text. They leave the body flow
  * and become the document's page header and footer.
@@ -729,28 +754,23 @@ function splitPageFurniture(blocks: PageBlock[], pages: PdfPageContent[]): PageF
       }
     }
   }
+  // The part the writer makes holds the lines of one page, so a line that none of the part's is like is not furniture: its page would print the
+  // part's text where its own was and the line would be gone. It stays in the body, where its page set it.
+  const part = { header: runningPart(accepted, candidates, 'header'), footer: runningPart(accepted, candidates, 'footer') };
+  const partKeys = new Set((['header', 'footer'] as const).flatMap((band) => part[band].map((paragraph) => `${band}:${furnitureKey(paragraph.text)}`)));
+  for (const block of [...accepted]) {
+    if (!partKeys.has(`${candidates.get(block)}:${furnitureKey((block as ParagraphEntry).paragraph.text)}`)) accepted.delete(block);
+  }
   // A one-page document has no recurrence to show a header or footer by, and a table page has no body text to compare its size with: the line
   // that prints the page's own number in a band is its counter whether or not it is furniture.
   const counters = pageCountersOf(pages.length === 1 ? candidates.keys() : accepted, candidates);
   const headerBareCounters = new Set([...counters].filter(([block, form]) => form === 'bare' && candidates.get(block) === 'header').map(([block]) => block));
   if (accepted.size === 0) return { body: blocks, header: [], footer: [], counters, headerBareCounters, headerPages: new Set(), footerPages: new Set() };
-  const firstPageOf = (band: FurnitureBand): Paragraph[] => {
-    const lines = [...accepted].filter((block) => candidates.get(block) === band).map((block) => (block as ParagraphEntry).paragraph);
-    if (lines.length === 0) return [];
-    const firstPage = Math.min(...lines.map((paragraph) => paragraph.pageNumber));
-    return lines.filter((paragraph) => paragraph.pageNumber === firstPage).sort((a, b) => a.box.y0 - b.box.y0);
-  };
-  // The part the writer makes holds the lines of the first page that has them, so a line that none of the part's is like is not furniture: its page
-  // would print the part's text where its own was and the line would be gone. It stays in the body, where its page set it.
-  const partKeys = new Set((['header', 'footer'] as const).flatMap((band) => firstPageOf(band).map((paragraph) => `${band}:${furnitureKey(paragraph.text)}`)));
-  for (const block of [...accepted]) {
-    if (!partKeys.has(`${candidates.get(block)}:${furnitureKey((block as ParagraphEntry).paragraph.text)}`)) accepted.delete(block);
-  }
   const pagesOf = (band: FurnitureBand): Set<number> => new Set([...accepted].filter((block) => candidates.get(block) === band).map((block) => (block as ParagraphEntry).paragraph.pageNumber));
   return {
     body: blocks.filter((block) => !accepted.has(block)),
-    header: firstPageOf('header'),
-    footer: firstPageOf('footer'),
+    header: part.header,
+    footer: part.footer,
     counters,
     headerBareCounters,
     headerPages: pagesOf('header'),
