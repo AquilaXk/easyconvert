@@ -4,7 +4,7 @@
  * full run, kept as an artifact; a job counts only when both sides ran the same file to the same target.
  */
 import type { UnavailableFile } from '../judge';
-import { evaluate, type GateResult, type JobRecord, knownIssue, type KnownFailure, knownRefusal, type KnownRefusal } from '../report';
+import { boundUnavailable, evaluate, type GateResult, type JobRecord, knownIssue, type KnownFailure, knownRefusal, type KnownRefusal } from '../report';
 import type { Verdict } from '../verdict';
 
 export interface Regression {
@@ -56,6 +56,8 @@ export interface RegressionGate extends GateResult {
   differential: Differential | null;
   /** Corpus files that could not be fetched, or whose bytes differ from the manifest: the corpus is wrong, not the converter. */
   unavailable: UnavailableFile[];
+  /** Why the unavailable files fail the run (more than the bound of `report.ts`); absent when they are within it. */
+  unavailableReason?: string;
 }
 
 function asJob(regression: Regression): JobRecord {
@@ -64,7 +66,8 @@ function asJob(regression: Regression): JobRecord {
 
 /**
  * The gate of a run: any crash, hang or bad output, and any regression, unless a known failure with an issue explains it or, for a
- * refusal, a known refusal does (file, pair and message); and any corpus file that could not be fetched.
+ * refusal, a known refusal does (file, pair and message); and more unfetchable corpus files than the bound of the real-world run
+ * (`MAX_UNAVAILABLE_FILES`, `MAX_UNAVAILABLE_SHARE`): a host down for a night does not fail a run of 20,000 files.
  */
 export function evaluateRegression(
   jobs: readonly JobRecord[],
@@ -86,5 +89,15 @@ export function evaluateRegression(
     else if (refusal !== null) explainedRefusals.push({ regression, reason: refusal.reason });
     else regressions.push(regression);
   }
-  return { ...base, pass: base.pass && regressions.length === 0 && unavailable.length === 0, regressions, knownRegressions, explainedRefusals, differential: result, unavailable: [...unavailable] };
+  const fetched = boundUnavailable([...unavailable], jobs);
+  return {
+    ...base,
+    pass: base.pass && regressions.length === 0 && fetched.pass,
+    regressions,
+    knownRegressions,
+    explainedRefusals,
+    differential: result,
+    unavailable: fetched.files,
+    ...(fetched.reason === undefined ? {} : { unavailableReason: fetched.reason }),
+  };
 }

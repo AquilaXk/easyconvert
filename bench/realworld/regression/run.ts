@@ -8,7 +8,8 @@
  *         takes this shard's share, fetches each batch of files by range requests, judges it and deletes the files again.
  *   merge --out DIR [--previous FILE] [--record-failures] REPORT...
  *         Merges the shard reports, compares them with the result set of the last full run, writes corpus.json and corpus.md,
- *         and exits 1 on a crash, hang, bad output, a file that converted before and does not now, or an unfetchable file.
+ *         and exits 1 on a crash, hang, bad output, a file that converted before and does not now, or more unfetchable
+ *         files than the bound of the real-world run (bench/realworld/report.ts MAX_UNAVAILABLE_*).
  *   stats Prints the composition of the corpus.
  *
  * Exit codes: 0 pass, 1 gate failed, 2 the run itself failed (bad arguments, an unreadable manifest or report).

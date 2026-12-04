@@ -131,7 +131,11 @@ function isUnavailableFile(value: unknown): value is UnavailableFile {
 
 /** Every file the shards could not fetch, and whether that many may pass the gate. */
 export function unavailableOutcome(shards: readonly ShardReport[], jobs: readonly JobRecord[]): UnavailableOutcome {
-  const files = shards.flatMap((shard) => shard.unavailable ?? []);
+  return boundUnavailable(shards.flatMap((shard) => shard.unavailable ?? []), jobs);
+}
+
+/** Whether `files` that could not be fetched, beside the files of `jobs` that were judged, stay within the bound above. */
+export function boundUnavailable(files: UnavailableFile[], jobs: readonly JobRecord[]): UnavailableOutcome {
   const planned = new Set(jobs.map((job) => job.file)).size + files.length;
   const limit = Math.min(MAX_UNAVAILABLE_FILES, planned * MAX_UNAVAILABLE_SHARE);
   if (files.length <= limit) return { files, planned, pass: true };

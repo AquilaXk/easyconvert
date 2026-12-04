@@ -31,7 +31,8 @@ function explainedRefusalRows(gate: RegressionGate): string[] {
 function unavailableRows(gate: RegressionGate): string[] {
   if (gate.unavailable.length === 0) return [];
   const rows = gate.unavailable.map((entry) => `| ${entry.file} | ${cell(entry.reason)} |`);
-  return ['', '## Corpus files that could not be fetched', '', 'The bytes differ from the manifest or the host did not answer: re-pin or remove the file.', '', '| File | Reason |', '|---|---|', ...rows];
+  const verdict = gate.unavailableReason === undefined ? 'Within the bound of the run, so they do not fail it.' : `This fails the run: ${gate.unavailableReason}.`;
+  return ['', '## Corpus files that could not be fetched', '', `The bytes differ from the manifest or the host did not answer: re-pin or remove the file. ${verdict}`, '', '| File | Reason |', '|---|---|', ...rows];
 }
 
 function comparisonLines(gate: RegressionGate, previousCommit: string | null): string[] {
