@@ -27,12 +27,16 @@
  *
  * Glyph names for `cmex10` resolve through the Adobe Glyph List and pdf.js TeX additions
  * (`pdf-glyph-names.ts`, `pdf-glyph-list-pdfjs.ts`, `symbol-font-map.ts`).
+ * The math fonts `cmmi` and `cmsy` of the Word and Distiller subsets read the same way from the BaKoMa `cmmi10` and `cmsy10`
+ * tables of `pdf-bakoma-glyph-order.ts`: the glyph order of every design size is the one of size 10, the widths are scaled by
+ * the design size, so the widths of the subset are checked against the size-10 widths as a ratio.
  * `Wingdings` (226 glyphs), `Wingdings 2` (220), `Wingdings 3` (211), and `Webdings` (227) use
  * factual advance-width fingerprints (`hmtx` in 1/1000 em) and GID-to-symbol-byte runs from their
  * standard TrueType symbol `cmap (3,0)` layout, paired with the Unicode 7.0 pictographic tables
  * already in `symbol-font-map.ts` (UTC L2/11-052, L2/12-368).
  */
 
+import { CMMI10_NAMES, CMMI10_WIDTHS, CMSY10_NAMES, CMSY10_WIDTHS } from './pdf-bakoma-glyph-order';
 import { SPECIAL_PRIVATE_USE_SYMBOLS } from './pdf-glyph-list-pdfjs';
 import { glyphNameToText } from './pdf-glyph-names';
 import type { CidText } from './standard-font-glyph-order';
@@ -52,6 +56,21 @@ const FIRST_MAPPED_GID = 3;
 const PRIVATE_USE_START = 0xe000;
 const PRIVATE_USE_END = 0xf8ff;
 const COMBINING_MARK = /^\p{M}/u;
+/** The key of a `cmmi` or `cmsy` font of any design size (`cmmi7`, `cmsy10`) after `normalizedFontKey`. */
+const MATH_FONT_KEY = /^cm(mi|sy)\d+$/;
+/**
+ * The widest range of the ratios between the widths of a subset of one design size and the size-10 widths. Measured on the
+ * subsets of `govdocs1-002384.pdf`: exactly 1.000 for size 10 and 1.000 to 1.237 (`cmmi7`) and 1.000 to 1.224 (`cmsy7`) for size 7;
+ * the narrower sizes above 10 stay under 1.
+ */
+const MATH_RATIO_MIN = 0.85;
+const MATH_RATIO_MAX = 1.4;
+/**
+ * The glyph names of the BaKoMa math fonts that the Adobe Glyph List does not map, read as the character the glyph draws:
+ * `epsilon1` is the lunate epsilon of TeX's `\epsilon` (cmmi slot 0x0F), drawn as "ϵ" on page 10 of `govdocs1-002384.pdf`
+ * and 405 units wide (`epsilon`, the "ε" of `\varepsilon`, is 466).
+ */
+const MATH_NAME_TEXTS: ReadonlyMap<string, number> = new Map([['epsilon1', 0x03f5]]);
 
 /** Contiguous run `[firstGid, lastGid, firstSymbolByte]` mapping GIDs to single-byte symbol codes. */
 type SymbolGidRun = readonly [firstGid: number, lastGid: number, firstByte: number];
@@ -208,6 +227,8 @@ function normalizedFontKey(name: string | null): string | null {
 
 function resolveCmexGlyph(name: string): number {
   if (name === '') return 0;
+  const named = MATH_NAME_TEXTS.get(name);
+  if (named !== undefined) return named;
   if (name === 'space') return 0x0020;
   if (name === 'hardspace') return 0x00a0;
   const text = glyphNameToText(name);
@@ -222,6 +243,49 @@ function resolveCmexGlyph(name: string): number {
 function cmex10Table(): Uint32Array {
   cmex10CodePoints ??= Uint32Array.from(CMEX10_NAMES, resolveCmexGlyph);
   return cmex10CodePoints;
+}
+
+interface MathFontReference {
+  readonly widths: readonly number[];
+  readonly names: readonly string[];
+}
+
+const MATH_FONTS: ReadonlyMap<string, MathFontReference> = new Map([
+  ['mi', { widths: CMMI10_WIDTHS, names: CMMI10_NAMES }],
+  ['sy', { widths: CMSY10_WIDTHS, names: CMSY10_NAMES }],
+]);
+const mathCodePoints = new Map<MathFontReference, Uint32Array>();
+
+function mathTableOf(reference: MathFontReference): Uint32Array {
+  let table = mathCodePoints.get(reference);
+  if (table === undefined) {
+    table = Uint32Array.from(reference.names, resolveCmexGlyph);
+    mathCodePoints.set(reference, table);
+  }
+  return table;
+}
+
+/** Whether `width` (1/1000 em) is the reference width of a glyph in the ratio band of a design size: both zero, or both above zero. */
+function withinMathRatio(width: number, reference: number): boolean {
+  if (reference === 0 || width === 0) return reference === width;
+  const ratio = width / reference;
+  return ratio >= MATH_RATIO_MIN && ratio <= MATH_RATIO_MAX;
+}
+
+/**
+ * Whether the subset has the glyphs of the size-10 reference, scaled by its design size: the same glyph count, every advance in the
+ * ratio band, the same glyphs of no width, and each /W width of a CID the width of its glyph.
+ */
+function mathWidthsMatchReference(program: Buffer, reference: readonly number[], cidWidths: (first: number, last: number) => Map<number, number>): boolean {
+  const advances = readAdvanceWidths(program);
+  if (advances === null || advances.length !== reference.length) return false;
+  for (let gid = 0; gid < reference.length; gid++) {
+    if (!withinMathRatio(advances[gid] * GLYPH_SPACE_UNITS, reference[gid])) return false;
+  }
+  for (const [cid, width] of cidWidths(FIRST_MAPPED_GID, reference.length - 1)) {
+    if (!(Math.abs(width - advances[cid] * GLYPH_SPACE_UNITS) <= WIDTH_TOLERANCE)) return false;
+  }
+  return true;
 }
 
 function symbolTableOf(spec: SymbolOrderSpec): Uint32Array {
@@ -258,7 +322,7 @@ function widthsMatchReference(
 
 /**
  * Width-verified CID-to-Unicode entries for cmap-less/post-less `Identity-H` composite fonts
- * (`Wingdings`, `Wingdings 2`, `Wingdings 3`, `Webdings`, and BaKoMa `cmex10`).
+ * (`Wingdings`, `Wingdings 2`, `Wingdings 3`, `Webdings`, and BaKoMa `cmex10`, `cmmi` and `cmsy`).
  * Returns `[]` unless both the font name and every `hmtx` and `/W` width match the reference table.
  */
 export function symbolOrderTexts(
@@ -274,6 +338,10 @@ export function symbolOrderTexts(
   if (key === 'cmex10') {
     referenceWidths = CMEX10_WIDTHS;
     codePoints = cmex10Table();
+  } else if (MATH_FONT_KEY.test(key)) {
+    const math = MATH_FONTS.get(key.slice(2, 4)) as MathFontReference;
+    if (!mathWidthsMatchReference(program, math.widths, cidWidths)) return [];
+    return tableEntries(mathTableOf(math), keepIdentity);
   } else {
     const spec = SYMBOL_SPECS.get(key);
     if (spec === undefined) return [];
@@ -281,6 +349,11 @@ export function symbolOrderTexts(
     codePoints = symbolTableOf(spec);
   }
   if (!widthsMatchReference(program, referenceWidths, cidWidths)) return [];
+  return tableEntries(codePoints, keepIdentity);
+}
+
+/** The CIDs of a table that have a character, from the first glyph past .notdef, .null and nonmarkingreturn. */
+function tableEntries(codePoints: Uint32Array, keepIdentity: boolean): CidText[] {
   const entries: CidText[] = [];
   for (let gid = FIRST_MAPPED_GID; gid < codePoints.length; gid++) {
     const cp = codePoints[gid];
