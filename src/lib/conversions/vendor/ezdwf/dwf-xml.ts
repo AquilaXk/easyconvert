@@ -127,6 +127,8 @@ export function readXmlEvents(xml: Uint8Array, document: string): XmlEvent[] {
   } catch (error) {
     throw dwfErrors.invalidXml(document, `invalid UTF-8: ${(error as Error).message}`);
   }
+  // Some writers pad the manifest with NUL bytes after the root element; quick-xml reads them as text outside the root, the SAX parser refuses the character.
+  text = text.replace(/\u0000+$/, '');
   try {
     parser.write(text);
     parser.close();
