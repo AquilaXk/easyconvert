@@ -11,6 +11,19 @@ import { interface16 } from './helpers/graphic-parity';
 import { skipWithoutTools } from './helpers/strict-skip';
 
 /**
+ * The stand-in programs below write record files beside the test; the real program writes none and runs with no job directory
+ * (`workDir: null`, tests/image-jpegli-sandbox-scope.test.ts), which leaves it no writable directory where files are confined.
+ */
+const savedConfineFiles = process.env.SANDBOX_CONFINE_FILES;
+beforeAll(() => {
+  process.env.SANDBOX_CONFINE_FILES = 'false';
+});
+afterAll(() => {
+  if (savedConfineFiles === undefined) delete process.env.SANDBOX_CONFINE_FILES;
+  else process.env.SANDBOX_CONFINE_FILES = savedConfineFiles;
+});
+
+/**
  * JPEG of a photograph through the jpegli program (src/lib/conversions/jpegli-cli.ts, entry 515 of docs/policy-decisions.md). The oracles are
  * sharp's reader for the shape of the file (size, components, metadata) and the library encoder's own file of the same conversion: the program
  * is the only thing that differs between a run with it and a run without it, so every metadata block and the pixel size must agree between the
