@@ -288,6 +288,14 @@ interface Piece {
   carriesSection: boolean;
 }
 
+/** What hangs on a paragraph: the page's shapes and pictures, and the drawings written just before the text and just before the shapes. */
+interface ParagraphDrawings {
+  shapes?: readonly PageShape[];
+  pictures?: readonly ImageBlock[];
+  extra?: string;
+  leading?: string;
+}
+
 /** The relationships and numbering references of one part (document, footnotes or endnotes). */
 class PartWriter {
   readonly relationships: Relationship[] = [];
@@ -351,12 +359,13 @@ class PartWriter {
     const media = this.state.media.get(image.imageId);
     if (!media) return '';
     const relationshipId = this.relate(`${REL_BASE}/image`, media.path, false);
-    const sized = image.widthPt && image.heightPt;
+    const sized = image.widthPt && image.heightPt ? { widthPt: image.widthPt, heightPt: image.heightPt } : undefined;
     const crop = sized && position ? placement?.crop : undefined;
-    const shown = crop ? { x: position!.x + crop.left * image.widthPt!, y: position!.y + crop.top * image.heightPt!, widthPt: image.widthPt! * (1 - crop.left - crop.right), heightPt: image.heightPt! * (1 - crop.top - crop.bottom) } : undefined;
-    const widthEmu = shown ? Math.max(1, Math.round(shown.widthPt * EMU_PER_POINT)) : sized ? Math.round(image.widthPt! * EMU_PER_POINT) : media.widthEmu;
-    const heightEmu = shown ? Math.max(1, Math.round(shown.heightPt * EMU_PER_POINT)) : sized ? Math.round(image.heightPt! * EMU_PER_POINT) : media.heightEmu;
-    const origin = shown ?? position;
+    const visible = sized && crop && position ? { x: position.x + crop.left * sized.widthPt, y: position.y + crop.top * sized.heightPt, widthPt: sized.widthPt * (1 - crop.left - crop.right), heightPt: sized.heightPt * (1 - crop.top - crop.bottom) } : undefined;
+    const shown = visible ?? sized;
+    const widthEmu = shown ? Math.max(1, Math.round(shown.widthPt * EMU_PER_POINT)) : media.widthEmu;
+    const heightEmu = shown ? Math.max(1, Math.round(shown.heightPt * EMU_PER_POINT)) : media.heightEmu;
+    const origin = visible ?? position;
     // The crop is as the page showed the picture; the source rectangle is of the stored pixels, which a mirrored picture shows the other way round.
     const stored = crop && { left: placement?.flipH ? crop.right : crop.left, right: placement?.flipH ? crop.left : crop.right, top: placement?.flipV ? crop.bottom : crop.top, bottom: placement?.flipV ? crop.top : crop.bottom };
     const sourceRect = stored ? `<a:srcRect l="${percentOf(stored.left)}" t="${percentOf(stored.top)}" r="${percentOf(stored.right)}" b="${percentOf(stored.bottom)}"/>` : '';
@@ -446,11 +455,9 @@ class PartWriter {
     runs: readonly Inline[],
     props: ParagraphProperties,
     size?: number,
-    shapes?: readonly PageShape[],
-    extraDrawings?: string,
-    leadingDrawings?: string,
-    pictures?: readonly ImageBlock[]
+    drawings: ParagraphDrawings = {}
   ): string {
+    const { shapes, pictures, extra: extraDrawings, leading: leadingDrawings } = drawings;
     const embedMetafile = (data: Uint8Array): string => this.relate(`${REL_BASE}/image`, this.state.addMetafile(data), false);
     const stacked = pictures?.map((picture) => ({
       z: picture.z ?? 0,
@@ -586,7 +593,7 @@ class PartWriter {
           {
             carriesSection: !block.format?.frame,
             render: (sectPr?: string) =>
-              this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.(), block.pictures),
+              this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, { shapes: block.shapes, pictures: block.pictures, extra: extraDrawings?.(), leading: leadingDrawings?.() }),
           },
         ];
       case 'paragraph':
@@ -594,7 +601,7 @@ class PartWriter {
           {
             carriesSection: !block.format?.frame,
             render: (sectPr?: string) =>
-              this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.(), block.pictures),
+              this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, { shapes: block.shapes, pictures: block.pictures, extra: extraDrawings?.(), leading: leadingDrawings?.() }),
           },
         ];
       case 'list':
