@@ -326,6 +326,11 @@ export interface PdfContentImage {
   shadow?: PdfDropShadow;
   /** In a job that reads colour: the place in the paint order of the page, shared with its rules and shapes. */
   z?: number;
+  /**
+   * The shares (0 to 1) of the image's width and height that the page's clip cut away at each edge, for an image that stands upright on
+   * the page and was clipped by more than a point; `x`, `y`, `width` and `height` are still the whole image's box.
+   */
+  crop?: { left: number; top: number; right: number; bottom: number };
 }
 
 /**

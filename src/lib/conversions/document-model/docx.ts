@@ -5,13 +5,15 @@ import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
 import { uniqueAnchors } from './anchors';
 import { effectExtentPadEmu, NS_WPG, NS_WPS, pointsToEmu, shadowEffectXml, wordShapeAnchor } from './shape-xml';
-import { FURNITURE_SHAPE_BATCH_THRESHOLD, PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from './word-shape-batch';
+import { setPicturesAmongShapes } from './word-page-pictures';
+import { FURNITURE_SHAPE_BATCH_THRESHOLD, PAGE_SHAPE_BATCH_THRESHOLD, wordPageDrawingsXml, wordParagraphShapesXml } from './word-shape-batch';
 import { escapeXmlText } from './xml-text';
 import type {
   Block,
   DocumentImage,
   DocumentModel,
   ImageBlock,
+  ImageCrop,
   ImageFormat,
   Inline,
   ListBlock,
@@ -99,6 +101,9 @@ export interface DocxWriteOptions {
 }
 
 /** Twips of `points`; a length that is not a finite number is a bug upstream and never reaches the XML. */
+/** DrawingML measures a share in thousandths of a percent. */
+const percentOf = (share: number): number => Math.round(share * 100_000);
+
 const twips = (points: number): number => {
   const value = Math.round(points * TWIPS_PER_POINT);
   if (!Number.isFinite(value)) throw new Error(`DOCX length is not a finite number: ${points}`);
@@ -332,13 +337,27 @@ class PartWriter {
     return `<w:r>${props.length > 0 ? `<w:rPr>${props.join('')}</w:rPr>` : ''}${textElements(run.text)}</w:r>`;
   }
 
-  /** A picture in a run, or with `position` a picture set at that place on the page (points from its top left corner) that takes no room from the text. */
-  private drawing(image: NonNullable<Inline['image']>, drawingId: number, position?: NonNullable<ImageBlock['position']>, shadow?: PageDropShadow): string {
+  /**
+   * A picture in a run, or with `position` a picture set at that place on the page (points from its top left corner) that takes no room from the text.
+   * `stackingHeight` puts a picture of a page among the page's shapes (zero, below them all, when absent); `crop` shows the part of it the page did.
+   */
+  private drawing(
+    image: NonNullable<Inline['image']>,
+    drawingId: number,
+    position?: NonNullable<ImageBlock['position']>,
+    shadow?: PageDropShadow,
+    placement?: { stackingHeight?: number; crop?: ImageCrop }
+  ): string {
     const media = this.state.media.get(image.imageId);
     if (!media) return '';
     const relationshipId = this.relate(`${REL_BASE}/image`, media.path, false);
-    const widthEmu = image.widthPt && image.heightPt ? Math.round(image.widthPt * EMU_PER_POINT) : media.widthEmu;
-    const heightEmu = image.widthPt && image.heightPt ? Math.round(image.heightPt * EMU_PER_POINT) : media.heightEmu;
+    const sized = image.widthPt && image.heightPt;
+    const crop = sized && position ? placement?.crop : undefined;
+    const shown = crop ? { x: position!.x + crop.left * image.widthPt!, y: position!.y + crop.top * image.heightPt!, widthPt: image.widthPt! * (1 - crop.left - crop.right), heightPt: image.heightPt! * (1 - crop.top - crop.bottom) } : undefined;
+    const widthEmu = shown ? Math.max(1, Math.round(shown.widthPt * EMU_PER_POINT)) : sized ? Math.round(image.widthPt! * EMU_PER_POINT) : media.widthEmu;
+    const heightEmu = shown ? Math.max(1, Math.round(shown.heightPt * EMU_PER_POINT)) : sized ? Math.round(image.heightPt! * EMU_PER_POINT) : media.heightEmu;
+    const origin = shown ?? position;
+    const sourceRect = crop ? `<a:srcRect l="${percentOf(crop.left)}" t="${percentOf(crop.top)}" r="${percentOf(crop.right)}" b="${percentOf(crop.bottom)}"/>` : '';
     const alt = attr(image.alt);
     const name = `Picture ${drawingId}`;
     const pad = effectExtentPadEmu(shadow);
@@ -354,18 +373,18 @@ class PartWriter {
           pointsToEmu
         )
       : '';
-    const placement = position
-      ? '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>' +
-        `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(position.x * EMU_PER_POINT)}</wp:posOffset></wp:positionH>` +
-        `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round(position.y * EMU_PER_POINT)}</wp:posOffset></wp:positionV>` +
+    const anchoring = position
+      ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${placement?.stackingHeight ?? 0}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>` +
+        `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(origin!.x * EMU_PER_POINT)}</wp:posOffset></wp:positionH>` +
+        `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round(origin!.y * EMU_PER_POINT)}</wp:posOffset></wp:positionV>` +
         `<wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:effectExtent l="${pad}" t="${pad}" r="${pad}" b="${pad}"/><wp:wrapNone/>`
       : `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${widthEmu}" cy="${heightEmu}"/>`;
     return (
-      `<w:r><w:drawing>${placement}<wp:docPr id="${drawingId}" name="${name}" descr="${alt}"/>` +
+      `<w:r><w:drawing>${anchoring}<wp:docPr id="${drawingId}" name="${name}" descr="${alt}"/>` +
       '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       `<a:graphic><a:graphicData uri="${NS_PIC}">` +
       `<pic:pic><pic:nvPicPr><pic:cNvPr id="${drawingId}" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr>` +
-      `<pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:blipFill><a:blip r:embed="${relationshipId}"/>${sourceRect}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
       `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effect}</pic:spPr>` +
       `</pic:pic></a:graphicData></a:graphic></wp:${position ? 'anchor' : 'inline'}></w:drawing></w:r>`
     );
@@ -426,12 +445,20 @@ class PartWriter {
     size?: number,
     shapes?: readonly PageShape[],
     extraDrawings?: string,
-    leadingDrawings?: string
+    leadingDrawings?: string,
+    pictures?: readonly ImageBlock[]
   ): string {
-    const hanging =
-      this.emitAnchoredShapes && shapes
-        ? wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes, (data) => this.relate(`${REL_BASE}/image`, this.state.addMetafile(data), false))
-        : '';
+    const embedMetafile = (data: Uint8Array): string => this.relate(`${REL_BASE}/image`, this.state.addMetafile(data), false);
+    const stacked = pictures?.map((picture) => ({
+      z: picture.z ?? 0,
+      draw: (height: number) => this.drawing({ imageId: picture.imageId, widthPt: picture.widthPt, heightPt: picture.heightPt, alt: picture.alt ?? '' }, height, picture.position, picture.shadow, { stackingHeight: height, crop: picture.crop }),
+    }));
+    let hanging = '';
+    if (this.emitAnchoredShapes && shapes) {
+      hanging = stacked?.length
+        ? wordPageDrawingsXml(shapes, stacked, () => this.state.drawingId(), this.batchPageShapes, embedMetafile)
+        : wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes, embedMetafile);
+    }
     // A column of the page starts with a break in a paragraph of its own, as it would not take the space above the paragraph that follows it.
     const columnBreak = props.format?.columnBreakBefore ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr><w:r><w:br w:type="column"/></w:r></w:p>` : '';
     return `${columnBreak}<w:p>${paragraphProperties(props)}${leadingDrawings ?? ''}${hanging}${extraDrawings ?? ''}${this.runsXml(runs, size, props.style === 'Code')}</w:p>`;
@@ -556,7 +583,7 @@ class PartWriter {
           {
             carriesSection: !block.format?.frame,
             render: (sectPr?: string) =>
-              this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.()),
+              this.paragraph(block.runs, { style: `Heading${Math.min(block.level, HEADING_LEVELS)}`, rtl: block.rtl, shading: block.shading, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.(), block.pictures),
           },
         ];
       case 'paragraph':
@@ -564,7 +591,7 @@ class PartWriter {
           {
             carriesSection: !block.format?.frame,
             render: (sectPr?: string) =>
-              this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.()),
+              this.paragraph(block.runs, { style: quoteStyle, rtl: block.rtl, align: block.align, shading: block.shading, spacerPt: block.spacerPt, fixedSpacer: this.model.pageFlow === true, format: block.format, sectPr }, block.size, block.shapes, extraDrawings?.(), leadingDrawings?.(), block.pictures),
           },
         ];
       case 'list':
@@ -597,7 +624,7 @@ class PartWriter {
           {
             carriesSection: false,
             render: () => {
-              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position, block.shadow);
+              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position, block.shadow, { crop: block.crop });
               // A picture set at its place on the page is held by a paragraph with no height, so the text flows as if it were not there.
               return block.position ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr>${picture}</w:p>` : `<w:p>${picture}</w:p>`;
             },
@@ -641,7 +668,7 @@ class PartWriter {
             positioned
               .map((item) =>
                 item.type === 'image'
-                  ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position, item.shadow)
+                  ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position, item.shadow, { crop: item.crop })
                   : this.tableDrawing(item, this.state.drawingId())
               )
               .join('')
@@ -1158,7 +1185,9 @@ interface SectionRenderContext {
 function renderDocumentSections(ctx: SectionRenderContext): string[] {
   const { model, state, documentPart, furniturePart, uniformBg, emitAnchoredShapes, headerShapes, hasHeader, hasFooter, extraHeaderParts, sectionHeaderRelId } = ctx;
   const bodyParts: string[] = [];
-  model.sections.forEach((section, sectionIndex) => {
+  // The pictures of a page that has shapes are written among them, in the order the page painted them (only where the shapes are written at all).
+  const sections = model.pageFlow && emitAnchoredShapes ? setPicturesAmongShapes(model.sections) : model.sections;
+  sections.forEach((section, sectionIndex) => {
     const widthPt = section.pageWidthPt !== undefined && Number.isFinite(section.pageWidthPt) && section.pageWidthPt > 0 ? section.pageWidthPt : model.pageWidthPt;
     documentPart.setAvailableTwips(twips(widthPt - model.margins.left - model.margins.right));
     const last = sectionIndex === model.sections.length - 1;

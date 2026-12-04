@@ -703,6 +703,33 @@ function imageBox(viewport: Viewport, ctm: Matrix): { x: number; y: number; widt
   return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
 }
 
+/** A clip that cuts less than this (points) from an edge of an image leaves it whole to the eye. */
+const IMAGE_CROP_MIN_PT = 1;
+/** How far (points) the sides of an image may lean for it to stand upright. */
+const IMAGE_UPRIGHT_TOLERANCE_PT = 0.01;
+
+/**
+ * The shares of an image that the clip cuts away at each edge, or undefined when it is not clipped by a point or more, or does not stand
+ * upright on the page (a turned or sheared image has no rectangle to cut). The image stands upright when its first row is its top and
+ * its first column its left edge, as a picture is drawn.
+ */
+function imageCrop(viewport: Viewport, ctm: Matrix, placed: { x: number; y: number; width: number; height: number }, clip: ClipBox | null): PdfContentImage['crop'] {
+  if (clip === null || placed.width <= 0 || placed.height <= 0) return undefined;
+  const at = (u: number, v: number): [number, number] => viewport.convertToViewportPoint(ctm[0] * u + ctm[2] * v + ctm[4], ctm[1] * u + ctm[3] * v + ctm[5]);
+  const [x0, y0] = at(0, 0);
+  const [x1, y1] = at(1, 0);
+  const [x2, y2] = at(0, 1);
+  const upright = Math.abs(y1 - y0) <= IMAGE_UPRIGHT_TOLERANCE_PT && Math.abs(x2 - x0) <= IMAGE_UPRIGHT_TOLERANCE_PT && x1 > x0 && y2 < y0;
+  if (!upright) return undefined;
+  const cut = (edge: number): number => (edge >= IMAGE_CROP_MIN_PT ? edge : 0);
+  const left = cut(clip.x0 - placed.x) / placed.width;
+  const right = cut(placed.x + placed.width - clip.x1) / placed.width;
+  const top = cut(clip.y0 - placed.y) / placed.height;
+  const bottom = cut(placed.y + placed.height - clip.y1) / placed.height;
+  if (left + right >= 1 || top + bottom >= 1 || left + right + top + bottom === 0) return undefined;
+  return { left, top, right, bottom };
+}
+
 function isSupportedShadingIr(ir: unknown): boolean {
   return Array.isArray(ir) && ir[0] === 'RadialAxial' && (ir[1] === 'axial' || ir[1] === 'radial');
 }
@@ -1102,7 +1129,8 @@ class OperatorScanner {
     if (typeof pixelWidth !== 'number' || typeof pixelHeight !== 'number') return;
     const placed = imageBox(this.viewport, this.state.ctm);
     if (boxDisjointFromClip({ x0: placed.x, y0: placed.y, x1: placed.x + placed.width, y1: placed.y + placed.height }, this.state.clip)) return;
-    this.images.push({ ...placed, pixelWidth, pixelHeight, ...(this.colour ? { z: place } : {}) });
+    const crop = imageCrop(this.viewport, this.state.ctm, placed, this.state.clip);
+    this.images.push({ ...placed, pixelWidth, pixelHeight, ...(this.colour ? { z: place } : {}), ...(crop ? { crop } : {}) });
     this.sources.push(named ? { objId: String(args?.[0]) } : { inline: args?.[0] });
   }
 

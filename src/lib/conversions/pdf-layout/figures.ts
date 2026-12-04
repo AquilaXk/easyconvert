@@ -132,6 +132,7 @@ function pageShapeOf(shape: PdfContentShape, hull: Box, top: number | null): Pag
     ...(shape.strokeAlpha === undefined ? {} : { strokeAlpha: shape.strokeAlpha }),
     ...(shape.dashed ? { dashed: true } : {}),
     ...(shape.path ? { path: relativePath(shape.path, hull) } : {}),
+    z: shape.z,
   };
 }
 
