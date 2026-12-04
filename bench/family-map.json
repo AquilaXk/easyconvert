@@ -266,6 +266,10 @@
       "match": "^src/lib/conversions/vendor/clipper2/"
     },
     {
+      "families": ["cad", "vector"],
+      "match": "^src/lib/conversions/vendor/ezdwf/"
+    },
+    {
       "families": ["document", "ebook"],
       "match": "^src/lib/conversions/(epub-reader|document-model/epub)\\.ts$"
     },
