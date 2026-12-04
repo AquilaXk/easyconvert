@@ -48,6 +48,13 @@ describe('a footer that only some pages have', () => {
     expect(text.match(/Annual Report 2006/g)).toHaveLength(1);
   });
 
+  it('sets the lines of a page that has the part and a line of its own as they stand on the page, with no part', () => {
+    const { model } = layoutPdf([pages[0], pages[1], withFoot(3, ['Annual Report 2006', 'Final', 'Draft note']), withFoot(4, ['Draft note'])], FONTS, { pages: true });
+    expect(model.sections.map((section) => section.omitsFooter === true)).toEqual([false, false, true, true]);
+    const framed = model.sections[2].blocks.flatMap((block) => (block.type === 'paragraph' && block.format?.frame ? [block.runs.map((run) => run.text).join('')] : []));
+    expect(framed).toEqual(['Annual Report 2006', 'Final', 'Draft note']);
+  });
+
   it('keeps a page that shows only some of the footer lines on the footer', () => {
     const { model } = layoutPdf([pages[0], pages[1], withFoot(3, ['Annual Report 2006'])], FONTS, { pages: true });
     expect(model.sections.map((section) => section.omitsFooter === true)).toEqual([false, false, false]);

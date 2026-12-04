@@ -688,6 +688,8 @@ interface PageFurniture {
   /** The pages that have a running header line, and the pages that have a footer line, among the lines taken out. */
   headerPages: ReadonlySet<number>;
   footerPages: ReadonlySet<number>;
+  /** The lines of the pages that keep their own header or footer instead of the part: they stand where their page drew them. */
+  standing: ReadonlySet<Paragraph>;
 }
 
 /**
@@ -728,7 +730,7 @@ function splitPageFurniture(blocks: PageBlock[], pages: PdfPageContent[]): PageF
     const band = furnitureBand(block, pageHeights);
     if (band) candidates.set(block, band);
   }
-  if (candidates.size === 0) return { body: blocks, header: [], footer: [], counters: new Map(), headerBareCounters: new Set(), headerPages: new Set(), footerPages: new Set() };
+  if (candidates.size === 0) return { body: blocks, header: [], footer: [], counters: new Map(), headerBareCounters: new Set(), headerPages: new Set(), footerPages: new Set(), standing: new Set() };
   const accepted = new Set<PageBlock>();
   if (pages.length >= PAGE_FURNITURE_MIN_PAGES) {
     const pagesByKey = new Map<string, Set<number>>();
@@ -754,18 +756,29 @@ function splitPageFurniture(blocks: PageBlock[], pages: PdfPageContent[]): PageF
       }
     }
   }
-  // The part the writer makes holds the lines of one page, so a line that none of the part's is like is not furniture: its page would print the
-  // part's text where its own was and the line would be gone. It stays in the body, where its page set it.
+  // The part the writer makes holds the lines of one page, so a page whose lines are not all like the part's would print the part's text where
+  // its own was, and its own would be gone. Such a page leaves the part out and keeps its lines as they stand on the page.
   const part = { header: runningPart(accepted, candidates, 'header'), footer: runningPart(accepted, candidates, 'footer') };
+  const keyOf = (block: PageBlock): string => `${candidates.get(block)}:${furnitureKey((block as ParagraphEntry).paragraph.text)}`;
   const partKeys = new Set((['header', 'footer'] as const).flatMap((band) => part[band].map((paragraph) => `${band}:${furnitureKey(paragraph.text)}`)));
-  for (const block of [...accepted]) {
-    if (!partKeys.has(`${candidates.get(block)}:${furnitureKey((block as ParagraphEntry).paragraph.text)}`)) accepted.delete(block);
+  const standing = new Set<Paragraph>();
+  const bandLinesOfPage = new Map<string, PageBlock[]>();
+  for (const block of accepted) {
+    const key = `${candidates.get(block)}:${(block as ParagraphEntry).paragraph.pageNumber}`;
+    bandLinesOfPage.set(key, [...(bandLinesOfPage.get(key) ?? []), block]);
+  }
+  for (const lines of bandLinesOfPage.values()) {
+    if (lines.every((block) => partKeys.has(keyOf(block)))) continue;
+    for (const block of lines) {
+      accepted.delete(block);
+      standing.add((block as ParagraphEntry).paragraph);
+    }
   }
   // A one-page document has no recurrence to show a header or footer by, and a table page has no body text to compare its size with: the line
   // that prints the page's own number in a band is its counter whether or not it is furniture.
   const counters = pageCountersOf(pages.length === 1 ? candidates.keys() : accepted, candidates);
   const headerBareCounters = new Set([...counters].filter(([block, form]) => form === 'bare' && candidates.get(block) === 'header').map(([block]) => block));
-  if (accepted.size === 0) return { body: blocks, header: [], footer: [], counters, headerBareCounters, headerPages: new Set(), footerPages: new Set() };
+  if (accepted.size === 0) return { body: blocks, header: [], footer: [], counters, headerBareCounters, headerPages: new Set(), footerPages: new Set(), standing };
   const pagesOf = (band: FurnitureBand): Set<number> => new Set([...accepted].filter((block) => candidates.get(block) === band).map((block) => (block as ParagraphEntry).paragraph.pageNumber));
   return {
     body: blocks.filter((block) => !accepted.has(block)),
@@ -775,6 +788,7 @@ function splitPageFurniture(blocks: PageBlock[], pages: PdfPageContent[]): PageF
     headerBareCounters,
     headerPages: pagesOf('header'),
     footerPages: pagesOf('footer'),
+    standing,
   };
 }
 
@@ -818,6 +832,8 @@ interface BodyContext {
   flow?: PageFlow;
   /** The pages whose columns are no equal columns: their paragraphs are frames at their places on the page. */
   framed?: ReadonlySet<number>;
+  /** The header and footer lines of the pages that keep their own: frames at their places on the page. */
+  standing?: ReadonlySet<Paragraph>;
 }
 
 /** Paragraphs of the page block `at` and the ones after it that stand on its page, up to the next table or picture. */
@@ -830,12 +846,15 @@ function runEndOf(blocks: PageBlock[], at: number, samePage: boolean): number {
 
 /** The blocks of the model for the page blocks, in order, with the columns, origin and page of each. */
 function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
-  const { bodySize, levels, headingSizes, ink, flow, framed } = context;
+  const { bodySize, levels, headingSizes, ink, flow, framed, standing } = context;
   const body: BodyBlocks = { model: [], columnsOf: [], origins: [], pageOf: [] };
   // A framed page has its paragraphs where the page had them, so its flow is one column.
   const columnsAt = (page: number, columns: number): number => (framed?.has(page) ? 1 : columns);
-  const formatOf = (paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined =>
-    framed?.has(paragraph.pageNumber) && columns > 1 ? flow?.frameFormat(paragraph, true) : flow?.paragraph(paragraph, columns, marker);
+  const formatOf = (paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined => {
+    if (framed?.has(paragraph.pageNumber) && columns > 1) return flow?.frameFormat(paragraph, true);
+    if (standing?.has(paragraph)) return flow?.frameFormat(paragraph);
+    return flow?.paragraph(paragraph, columns, marker);
+  };
   const push = (block: Block, columns: number, page: number, origin: BlockOrigin | null = null): void => {
     body.model.push(block);
     body.columnsOf.push(columns);
@@ -1028,7 +1047,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   const margins = keeping?.margins ?? marginsOf(layouts);
   // A document of many turned runs sets those of one baseline in one frame, which the office suite opens in a fraction of the time.
   const placed = wrap ? mergeTurnedLines(blocks, (paragraph) => levels.has(paragraph), wrap) : blocks;
-  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
+  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed, standing: furniture.standing });
   if (keeping) joinPictureColumns(body);
   const grids = gridBoxesOf(layouts, ink);
   const furnitureShapes = ink.active ? extractFurnitureShapes(pages, ink, grids, furniture) : undefined;
