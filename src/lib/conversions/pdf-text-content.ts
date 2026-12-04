@@ -282,6 +282,18 @@ function resolvedFont(page: ContentPage, fontId: string): RecoverableFont | null
   return page.commonObjs.has(fontId) ? (page.commonObjs.get(fontId) as RecoverableFont | null) : null;
 }
 
+/**
+ * The size a run is shown at. A Type 3 font has no em: its glyphs are drawn in the units of the font's own `FontMatrix`, and a producer
+ * of bitmap fonts (dvips) sets such a font at a font size of 0.12 with a matrix of `[1 0 0 -1 0 0]` and glyphs a hundred units tall. pdf.js
+ * sets the height of the run's matrix to the glyph height of the font (`FontBBox` height times `FontMatrix[3]`, for a font size of 1
+ * or less, `getCurrentTextTransform` in the worker's evaluator), so the vertical scale of the matrix is the size on the page, where its
+ * horizontal scale is the font size alone and read as 0.12 gives lines 3 twips apart.
+ */
+function runSize(transform: readonly number[], isType3: boolean): number {
+  const [a, b, c, d] = transform;
+  return (isType3 && Math.hypot(c, d)) || Math.hypot(a, b);
+}
+
 function accentFitsBase(accent: PendingOpenSymbolAccent, base: PdfContentItem): boolean {
   if (base.angled || base.vertical || (base.annotation === true) !== accent.annotation) return false;
   const refSize = Math.max(accent.size, base.size);
@@ -356,6 +368,7 @@ function textItemsOf(
   const pendingAccents: PendingOpenSymbolAccent[] = [];
   let unmapped = 0;
   let unmappedType3 = 0;
+  const type3Fonts = new Map<string, boolean>();
   // The font of each item, for the pass over a page that is mostly unmapped.
   const itemFonts: string[] = [];
   // A ligature name makes a glyph several characters long, so the page limit is read again over the recovered text.
@@ -397,14 +410,14 @@ function textItemsOf(
     }
     candidate.str = text;
     if (text.length === 0) continue;
-    const [a, b] = candidate.transform;
     const colors = candidate.annotation === true ? undefined : colours?.of(text);
+    if (!type3Fonts.has(candidate.fontName)) type3Fonts.set(candidate.fontName, resolvedFont(page, candidate.fontName)?.type === TYPE3_FONT);
     items.push({
       text,
       x: geometry.x,
       baseline: geometry.baseline,
       width: geometry.width,
-      size: Math.hypot(a, b),
+      size: runSize(candidate.transform, type3Fonts.get(candidate.fontName) === true),
       font: fonts.indexOf(candidate.fontName, () => describeFont(page, candidate.fontName, style)),
       rtl: candidate.dir === 'rtl' || RTL_LETTER.test(text),
       angled: geometry.angled,
