@@ -90,6 +90,9 @@ const DOCUMENTS: ReadonlyArray<{ id: string; expected: readonly RegExp[]; unmapp
     expected: [/◆\s+Large radius CTC/, /▪\s+Dilepton/],
     unmappedAtMost: 0,
   },
+  // The end-of-proof square of an `MSAM10` subset (slot 4, `squaresolid`) ends each proof of the German topology notes; the 7 glyphs left out
+  // are the line pieces of `LINE10` and the arrow tips of `XYATIP`/`XYBTIP`, which draw no text.
+  { id: 'pdf-pypdf-geotopo.pdf', expected: [/Komplement offener Mengen abgeschlossen\. ■/, /x = y ■/], unmappedAtMost: 7 },
   // The small capitals `Asmall` to `Zsmall` (U+F761 to U+F77A) of a Type 1 font read as the lowercase letters of their keys: the headings of
   // govdocs1-001309 are set letterspaced in `ImprintCUPSmallCaps`, the title of govdocs1-000163 is "S" and "P" followed by small capitals.
   { id: 'govdocs1-001309.pdf', expected: [/^s u m m a r y$/m, /^i n t r o d u c t i o n$/m, /M\. H\. W O L F E# a n d P\. J\. H A N S O N/], unmappedAtMost: 0 },

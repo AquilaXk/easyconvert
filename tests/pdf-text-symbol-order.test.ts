@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InflateBudget } from '../src/lib/conversions/bounded-inflate';
 import { withFontProgramToUnicode } from '../src/lib/conversions/pdf-font-tounicode';
-import { advpMathSymbolTexts, isAdvpMathSymbolFont } from '../src/lib/conversions/pdf-glyph-number-fonts';
+import { advpMathSymbolTexts, amsSymbolTexts, isAdvpMathSymbolFont } from '../src/lib/conversions/pdf-glyph-number-fonts';
 import { linePitch } from '../src/lib/conversions/pdf-layout/paragraphs';
 import type { LayoutLine } from '../src/lib/conversions/pdf-layout/types';
 import { mapOpenSymbolAccent, mapOpenSymbolCharacter } from '../src/lib/conversions/pdf-opensymbol-map';
@@ -276,6 +276,27 @@ describe('advpMathSymbolTexts (AdvP4C4E74 C0/C1 width-verified mapping)', () => 
     expect(
       advpMathSymbolTexts({ baseFont: 'FGDFEG+AdvP4C4E74', differences: hostileDiffs, firstChar: 0, widths: [770] })
     ).toEqual([]);
+  });
+});
+
+describe('amsSymbolTexts (the black square of the AMS Symbols A fonts)', () => {
+  const msam = { baseFont: 'DUGPCC+MSAM10', differences: null, firstChar: 4, widths: [777.8, 777.8, 777.8] };
+
+  it('reads slot 4 of an MSAM font as the black square, which `squaresolid` names and no glyph list maps', () => {
+    expect(amsSymbolTexts(msam)).toEqual([[4, 0x25a0]]);
+    expect(amsSymbolTexts({ ...msam, baseFont: 'MSAM7', firstChar: 0, widths: [0, 0, 0, 0, 889] })).toEqual([[4, 0x25a0]]);
+  });
+
+  it('reads no other slot, no other font, and a slot that the widths do not list', () => {
+    expect(amsSymbolTexts({ ...msam, baseFont: 'DUGPCC+MSBM10' })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, baseFont: 'MSAM10X' })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, firstChar: 5 })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, widths: null })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, firstChar: 0, widths: [0, 0, 0, 0, 0] })).toEqual([]);
+  });
+
+  it('is skipped for the code that the own map already covers', () => {
+    expect(amsSymbolTexts(msam, (code) => code === 4)).toEqual([]);
   });
 });
 

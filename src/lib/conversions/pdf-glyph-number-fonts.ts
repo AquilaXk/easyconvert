@@ -40,6 +40,17 @@ const ADVP_SLOT_MAP: ReadonlyMap<string, readonly [codePoint: number, expectedWi
   ['C1', [0x00b7, 270]], // MIDDLE DOT (OMS slot 1 / MTSY periodcentered)
 ]);
 
+/**
+ * The AMS Symbols A fonts (`MSAM5` to `MSAM10`, one design per size) keep the encoding of `msam.enc`: slot 0x04 is `\blacksquare`, the
+ * glyph `squaresolid`. The font's program says so in its own encoding (`dup 4 /squaresolid put` in the Type 1 file of
+ * pdf-pypdf-geotopo.pdf, whose descriptor lists /CharSet (/angle/measuredangle/squaresolid)), amssymb.sty declares the symbol at that
+ * slot (`\DeclareMathSymbol{\blacksquare}{\mathord}{AMSa}{"04}`), and the page draws the filled square that ends a proof. pdf.js reads the
+ * built-in encoding but no glyph list has `squaresolid`, so the code reads as itself.
+ */
+const AMS_SYMBOL_FONT = /^MSAM\d{1,2}$/;
+const AMS_BLACK_SQUARE_CODE = 0x04;
+const BLACK_SQUARE = 0x25a0;
+
 /** The slice of a simple font dictionary this reading needs. */
 export interface GlyphNumberFont {
   baseFont: string | null;
@@ -137,4 +148,20 @@ export function advpMathSymbolTexts(font: GlyphNumberFont, covered?: (code: numb
     entries.push([current, slot[0]]);
   }
   return entries;
+}
+
+/** Whether `baseFont` (subset tag or not) names an AMS Symbols A font. */
+export function isAmsSymbolFont(baseFont: string | null): boolean {
+  return baseFont !== null && AMS_SYMBOL_FONT.test(baseFont.replace(SUBSET_TAG, ''));
+}
+
+/**
+ * The black square at slot 4 of an AMS Symbols A font whose /Widths lists a glyph there, unless the font's own `/ToUnicode` map covers
+ * the code. The widths differ by design size (777.8 at size 10), so only that the slot has a glyph is checked.
+ */
+export function amsSymbolTexts(font: GlyphNumberFont, covered?: (code: number) => boolean): CodeText[] {
+  if (!isAmsSymbolFont(font.baseFont) || font.firstChar === null || font.widths === null) return [];
+  const width = font.widths[AMS_BLACK_SQUARE_CODE - font.firstChar];
+  if (typeof width !== 'number' || !(width > 0) || covered?.(AMS_BLACK_SQUARE_CODE) === true) return [];
+  return [[AMS_BLACK_SQUARE_CODE, BLACK_SQUARE]];
 }
