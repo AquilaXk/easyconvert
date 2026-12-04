@@ -32,8 +32,8 @@ const MIN_CHECKED = 10;
 const MIN_MATCHING_SHARE = 0.9;
 /** Advent 3B2 math-symbol Type 1 font (`AdvP4C4E74`, OMS/MTSY slots `C0` = minus, `C1` = periodcentered). */
 const ADVP_MATH_SYMBOL_FONT = /^AdvP4C4E74$/;
-const ADVP_MAX_DIFFERENCES = 4096;
-const ADVP_SIMPLE_CODES = 0x100;
+const MAX_DIFFERENCES = 4096;
+const SIMPLE_FONT_CODES = 0x100;
 const ADVP_WIDTH_TOLERANCE = 15;
 const ADVP_SLOT_MAP: ReadonlyMap<string, readonly [codePoint: number, expectedWidth: number]> = new Map([
   ['C0', [0x2212, 770]], // MINUS SIGN (OMS slot 0 / MTSY minus)
@@ -131,9 +131,9 @@ export function isAdvpMathSymbolFont(baseFont: string | null): boolean {
   return baseFont !== null && ADVP_MATH_SYMBOL_FONT.test(baseFont.replace(SUBSET_TAG, ''));
 }
 
-/** The glyph name of each code (0 to 255) that the /Differences array gives, later entries winning; null when the array is longer than ADVP_MAX_DIFFERENCES. */
+/** The glyph name of each code (0 to 255) that the /Differences array gives, later entries winning; null when the array is longer than MAX_DIFFERENCES. */
 function namesByCode(differences: ReadonlyArray<number | string | null> | null): Map<number, string> | null {
-  if (differences === null || differences.length > ADVP_MAX_DIFFERENCES) return null;
+  if (differences === null || differences.length > MAX_DIFFERENCES) return null;
   const byCode = new Map<number, string>();
   let code = 0;
   for (const item of differences) {
@@ -143,7 +143,7 @@ function namesByCode(differences: ReadonlyArray<number | string | null> | null):
     }
     const current = code;
     if (code >= 0) code++;
-    if (typeof item === 'string' && current >= 0 && current < ADVP_SIMPLE_CODES) byCode.set(current, item);
+    if (typeof item === 'string' && current >= 0 && current < SIMPLE_FONT_CODES) byCode.set(current, item);
   }
   return byCode;
 }
