@@ -41,3 +41,4 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
 - PDF to DOCX drops the stencil images (one-bit image masks, CCITT line art) of a page: the chart of `govdocs1-002731` page 26 and the full-page scan mask of `govdocs1-003702` page 1 are not extracted (`paintImageMaskXObject` is not read).
 - PDF to DOCX of `govdocs1-003702` still prints 974 pairs of lines on top of each other (pages 9, 12, 14, 18 and 20 hold 38 to 94 each) where the source has 3; the cause is not looked at.
+- PDF to DOCX of map pages loses most of their labels: `govdocs1-000152` page 61 (Hancock County high-water-mark map) prints the roads and the coast but not the KMSC/KMS_USGS point labels, the county names or the legend text, on main and after entry 525; find where the small rotated or positioned labels are dropped.
