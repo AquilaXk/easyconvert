@@ -1152,23 +1152,22 @@ class OperatorScanner {
     const rgb = state.fill ?? state.ruleFill;
     if (state.smaskDepth > 0 || isEmptyClip(state.clip) || state.fillTransparent || state.fillAlpha <= 0 || rgb === null) return;
     const stencil = { rgb, alpha: state.fillAlpha };
-    const place1 = (ctm: Matrix, mask: unknown): void => {
+    const placeMask = (ctm: Matrix, mask: unknown): void => {
       const { data, width, height } = (mask ?? {}) as { data?: unknown; width?: unknown; height?: unknown };
       if (typeof width !== 'number' || typeof height !== 'number') return;
       this.addImage(ctm, width, height, place, { ...(typeof data === 'string' ? { objId: data } : { inline: mask }), stencil });
     };
     if (fn === ops.paintImageMaskXObject) {
-      place1(state.ctm, args?.[0]);
+      placeMask(state.ctm, args?.[0]);
     } else if (fn === ops.paintImageMaskXObjectRepeat) {
       const matrix = matrixFromList([args?.[1], args?.[2], args?.[3], args?.[4], 0, 0]);
       const positions = args?.[5];
-      if (matrix === null || !ArrayBuffer.isView(positions)) return;
-      const at = positions as unknown as ArrayLike<number>;
-      for (let i = 0; i + 1 < at.length; i += 2) place1(multiply([matrix[0], matrix[1], matrix[2], matrix[3], at[i], at[i + 1]], state.ctm), args?.[0]);
+      if (matrix === null || !isNumberList(positions)) return;
+      for (let i = 0; i + 1 < positions.length; i += 2) placeMask(multiply([matrix[0], matrix[1], matrix[2], matrix[3], positions[i], positions[i + 1]], state.ctm), args?.[0]);
     } else if (fn === ops.paintImageMaskXObjectGroup) {
       for (const mask of Array.isArray(args?.[0]) ? (args[0] as { transform?: unknown }[]) : []) {
         const matrix = matrixFromList(mask.transform);
-        if (matrix !== null) place1(multiply(matrix, state.ctm), mask);
+        if (matrix !== null) placeMask(multiply(matrix, state.ctm), mask);
       }
     }
   }
