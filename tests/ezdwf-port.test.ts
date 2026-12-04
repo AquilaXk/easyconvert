@@ -123,6 +123,27 @@ describe('inspectPackage', () => {
     expect(section.w2dStreams[0].transform?.[12]).toBe(5);
   });
 
+  it('decodes only the first maxSheets sheets in plot order and leaves the others with their descriptor', async () => {
+    const section = (name: string, order: number): string =>
+      `<dwf:Section type="com.autodesk.dwf.ePlot" name="${name}"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="${name}/descriptor.xml"/><dwf:Resource role="2d streaming graphics" mime="application/x-w2d" href="${name}/main.w2d"/></dwf:Toc></dwf:Section>`;
+    const page = (name: string, order: number): string =>
+      `<ePlot:Page xmlns:ePlot="DWF-ePlot:1.2" version="1.2" plotOrder="${order}" name="${name}"><ePlot:Resources><ePlot:GraphicResource role="2d streaming graphics" mime="application/x-w2d" href="${name}/main.w2d"/></ePlot:Resources></ePlot:Page>`;
+    const data = await packageOf({
+      'manifest.xml': `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${section('late', 2)}${section('early', 1)}</dwf:Sections></dwf:Manifest>`,
+      'late/descriptor.xml': page('late', 2),
+      'late/main.w2d': '(W2D V06.00)(Line 0 0 1 1)(Line 0 0 2 2)',
+      'early/descriptor.xml': page('early', 1),
+      'early/main.w2d': '(W2D V06.00)(Line 0 0 3 3)',
+    });
+    const all = await inspectPackage(data, options);
+    expect(all.manifest.sections.map((entry) => entry.w2dStreams[0].entities.length)).toEqual([2, 1]);
+    const first = await inspectPackage(data, options, 1);
+    expect(first.manifest.sections.map((entry) => [entry.name, entry.page?.name, entry.w2dStreams.map((stream) => stream.entities.length)])).toEqual([
+      ['late', 'late', []],
+      ['early', 'early', [1]],
+    ]);
+  });
+
   it('refuses a missing resource, a doctype and a name that leaves the package', async () => {
     await expect(inspectPackage(await packageOf({ 'manifest.xml': manifest, 's1\\descriptor.xml': descriptor }), options)).rejects.toThrow(/is not present in the package/);
     await expect(inspectPackage(await packageOf({ 'manifest.xml': `<!DOCTYPE x [<!ENTITY a "b">]>${manifest}` }), options)).rejects.toThrow(/DOCTYPE/);

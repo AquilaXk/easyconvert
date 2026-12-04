@@ -102,7 +102,8 @@ export async function convertDwfSource(
   if (tgt !== 'pdf' && tgt !== 'svg' && tgt !== 'dxf' && tgt !== 'dwg' && !RASTER_TARGETS.has(tgt)) {
     throw new UnsupportedTargetError(`Unsupported DWF conversion from .dwf to .${tgt}`);
   }
-  const document = await readDwfDocument(input, baseName);
+  // The sheets that are not converted are not decoded: a plot set of 19 sheets and 612,188 entities holds 32,000 in the first.
+  const document = await readDwfDocument(input, baseName, options.allLayouts === true ? Number.POSITIVE_INFINITY : 1);
   reportDiagnostics(document);
   return writeTarget(sheetsOf(document, options), tgt, options, baseName, renderSvg);
 }

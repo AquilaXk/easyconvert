@@ -69,10 +69,10 @@ function inPlotOrder(sheets: NormalizedSheet[]): NormalizedSheet[] {
     .map(({ sheet }) => sheet);
 }
 
-async function readSheets(data: Buffer, format: DwfFormat, name: string): Promise<{ sheets: NormalizedSheet[]; diagnostics: Diagnostic[] }> {
+async function readSheets(data: Buffer, format: DwfFormat, name: string, maxSheets: number): Promise<{ sheets: NormalizedSheet[]; diagnostics: Diagnostic[] }> {
   switch (format.kind) {
     case 'dwf_package': {
-      const pkg = await inspectPackage(data, DWF_PARSE_OPTIONS);
+      const pkg = await inspectPackage(data, DWF_PARSE_OPTIONS, maxSheets);
       return { sheets: normalizePackage(pkg).sheets, diagnostics: pkg.diagnostics };
     }
     case 'dwfx': {
@@ -87,11 +87,14 @@ async function readSheets(data: Buffer, format: DwfFormat, name: string): Promis
   }
 }
 
-/** Reads a DWF or DWFx file. Fails with a typed refusal for a file that is damaged, over a limit, encrypted or without a 2D sheet. */
-export async function readDwfDocument(data: Buffer, name = 'drawing.dwf'): Promise<DwfDocument> {
+/**
+ * Reads a DWF or DWFx file. Fails with a typed refusal for a file that is damaged, over a limit, encrypted or without a 2D sheet. `maxSheets` limits the
+ * sheets of a DWF 6 package that are decoded to the first ones in plot order; the others are returned with no entities, so the count of sheets is the file's.
+ */
+export async function readDwfDocument(data: Buffer, name = 'drawing.dwf', maxSheets = Number.POSITIVE_INFINITY): Promise<DwfDocument> {
   try {
     const format = await detectFormat(data, DWF_PARSE_OPTIONS);
-    const { sheets, diagnostics } = await readSheets(data, format, name);
+    const { sheets, diagnostics } = await readSheets(data, format, name, maxSheets);
     if (sheets.length === 0) {
       throw new UnprocessableCadInputError('The DWF file holds no 2D sheet: it has no ePlot page (a package of 3D models only has nothing to draw).');
     }
