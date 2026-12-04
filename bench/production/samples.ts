@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getFormatByExtension } from '../../src/lib/registry';
 import { ensureCached } from '../realworld/fetch';
+import { runTool } from '../tools';
 import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
 import { MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, type ProbeMode } from './config';
 import type { SampleRef, UnavailableSample } from './types';
@@ -91,6 +92,8 @@ export interface SampleLoaderOptions {
   cacheDir: string;
   /** How many candidates of a format are tried before the format counts as unreachable. */
   attempts: number;
+  /** Why a read file does not suit the pairs it is loaded for (a video with no sound for an audio target), or null when it does. */
+  unsuitable?: (file: string) => string | null;
 }
 
 /**
@@ -103,10 +106,28 @@ export async function loadSample(candidates: readonly SampleCandidate[], options
     try {
       const file = candidate.corpus !== undefined ? await ensureCached(candidate.corpus, options.cacheDir) : candidate.path!;
       fs.accessSync(file, fs.constants.R_OK);
+      const reason = options.unsuitable?.(file) ?? null;
+      if (reason !== null) {
+        unavailable.push({ file: candidate.id, reason });
+        continue;
+      }
       return { sample: { candidate, file }, unavailable };
     } catch (error) {
       unavailable.push({ file: candidate.id, reason: error instanceof Error ? error.message : String(error) });
     }
   }
   return { sample: null, unavailable };
+}
+
+/**
+ * A check that a file has a sound stream, for the pairs whose target is an audio format: a video without one (a Dolby Vision test
+ * clip) cannot give an MP3, and the service rightly refuses it, which the probe would count against the service. Without ffprobe
+ * every file passes.
+ */
+export function needsSoundCheck(ffprobe: string): ((file: string) => string | null) | undefined {
+  if (ffprobe === '') return undefined;
+  return (file) => {
+    const run = runTool(ffprobe, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file]);
+    return run.stdout.toString('utf8').trim() === '' ? 'no audio stream for an audio target' : null;
+  };
 }
