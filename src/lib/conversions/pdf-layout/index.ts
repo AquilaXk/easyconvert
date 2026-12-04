@@ -128,11 +128,16 @@ function photoObstaclesOf(page: PdfPageContent): Box[] {
   return out;
 }
 
+/** The boxes of the shapes of a page that are paths (the lines and areas of a map or a drawing). */
+function figurePathsOf(page: PdfPageContent): Box[] {
+  return (page.shapes ?? []).filter((shape) => shape.path !== undefined).map((shape) => ({ x0: shape.x0, y0: shape.y0, x1: shape.x1, y1: shape.y1 }));
+}
+
 function layoutPage(page: PdfPageContent, fonts: FontList, flows: Counter, bandBase: number): PageLayout {
   const budget = new LayoutBudget(page.pageNumber);
   const vertical = extractVerticalLines(page.items, fonts, budget);
   const photoObstacles = photoObstaclesOf(page);
-  const lattice = detectLatticeTables(visibleRules(page.rules, page.shapes), vertical.rest, fonts, budget, page.pageNumber, photoObstacles);
+  const lattice = detectLatticeTables(visibleRules(page.rules, page.shapes), vertical.rest, fonts, budget, page.pageNumber, photoObstacles, figurePathsOf(page));
   let rows = buildRows(lattice.remaining, fonts, budget);
   rows = detectStreamTables(
     rows,

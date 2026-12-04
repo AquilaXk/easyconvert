@@ -34,6 +34,11 @@ const GRID_SIDE_SLACK_PT = 3;
 /** Where in a text run the point that places it in a cell is taken, as a share of its em above the baseline. */
 const ANCHOR_RISE_EM = 0.3;
 
+/** Labels a cell must hold, paths of the page that must lie in it, and the share of its area its text may cover, for it to hold a figure: a map, whose labels are the page's text. */
+const FIGURE_MIN_LABELS = 12;
+const FIGURE_MIN_PATHS = 100;
+const FIGURE_MAX_TEXT_SHARE = 0.2;
+
 const MIN_STREAM_ROWS = 3;
 /** Cells of a stream table are separated by gaps wider than this many em, finer than the gap that splits columns of text. */
 const CELL_GAP_EM = 0.55;
@@ -333,7 +338,8 @@ export function detectLatticeTables(
   fonts: FontList,
   budget: LayoutBudget,
   pageNumber: number,
-  photos: readonly Box[] = []
+  photos: readonly Box[] = [],
+  figures: readonly Box[] = []
 ): LatticeResult {
   const horizontalRules: Segment[] = [];
   const verticalRules: Segment[] = [];
@@ -377,7 +383,7 @@ export function detectLatticeTables(
     if ((xs.length - 1) * (ys.length - 1) > PDF_LAYOUT_MAX_TABLE_CELLS) continue;
     const grid = gridOf(xs, ys, group.h, group.v, budget);
     tableNumber++;
-    const table = buildLattice(grid, remaining, fonts, budget, pageNumber, tableNumber);
+    const table = buildLattice(grid, remaining, fonts, budget, pageNumber, tableNumber, figures);
     if (table === null || isPhotoFramedLattice(table.table, photos)) continue;
     tables.push(table.table);
     remaining = table.remaining;
@@ -435,13 +441,46 @@ function cutsAtOpenEdge(grid: Grid, owner: number[][], items: PdfContentItem[], 
   return false;
 }
 
+/**
+ * The cells that hold a figure: many labels over many paths of the page, with room between the labels (a cell of text has most of its area
+ * in type). A cell cannot hold what lies across a figure where the page drew it: it sets its lines one under the other, joins the labels
+ * of a baseline into one line and grows by the lines that wrap, so the labels of such a cell are left to the text of the page.
+ * @param owner the cell of each unit of the grid
+ * @param figures boxes of the page's shapes that are paths
+ */
+function figureCells(grid: Grid, cells: GridCell[], owner: number[][], members: PdfContentItem[][], figures: readonly Box[]): Set<number> {
+  const found = new Set<number>();
+  if (figures.length < FIGURE_MIN_PATHS) return found;
+  const candidates = cells.flatMap((cell, index) => {
+    if (members[index].length < FIGURE_MIN_LABELS) return [];
+    const area = (grid.xs[cell.col + cell.colSpan] - grid.xs[cell.col]) * (grid.ys[cell.row + cell.rowSpan] - grid.ys[cell.row]);
+    const type = members[index].reduce((sum, item) => sum + item.width * item.size, 0);
+    return type <= FIGURE_MAX_TEXT_SHARE * area ? [index] : [];
+  });
+  if (candidates.length === 0) return found;
+  const rows = grid.ys.length - 1;
+  const cols = grid.xs.length - 1;
+  const counts = new Map<number, number>(candidates.map((index) => [index, 0]));
+  for (const figure of figures) {
+    const x = (figure.x0 + figure.x1) / 2;
+    const y = (figure.y0 + figure.y1) / 2;
+    if (x < grid.xs[0] || x > grid.xs[cols] || y < grid.ys[0] || y > grid.ys[rows]) continue;
+    const at = owner[Math.min(rows - 1, Math.max(0, upperIndex(grid.ys, y) - 1))][Math.min(cols - 1, Math.max(0, upperIndex(grid.xs, x) - 1))];
+    const count = counts.get(at);
+    if (count !== undefined) counts.set(at, count + 1);
+  }
+  for (const [index, count] of counts) if (count >= FIGURE_MIN_PATHS) found.add(index);
+  return found;
+}
+
 function buildLattice(
   grid: Grid,
   items: PdfContentItem[],
   fonts: FontList,
   budget: LayoutBudget,
   pageNumber: number,
-  tableNumber: number
+  tableNumber: number,
+  figures: readonly Box[]
 ): { table: DetectedTable; remaining: PdfContentItem[] } | null {
   const rows = grid.ys.length - 1;
   const cols = grid.xs.length - 1;
@@ -477,6 +516,10 @@ function buildLattice(
     inside++;
   }
   if (inside === 0) return null;
+  for (const index of figureCells(grid, cells, owner, members, figures)) {
+    remaining.push(...members[index]);
+    members[index] = [];
+  }
 
   const flowBase = 1_000_000 + tableNumber * PDF_LAYOUT_MAX_TABLE_CELLS;
   const content = cells.map((_, index) => cellParagraphs(members[index], fonts, budget, flowBase + index, pageNumber));
