@@ -7,8 +7,7 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-User=easyconvert-deploy
-Group=easyconvert-deploy
+# Root: the script reads the release's .env (root, 0600) and talks to the Docker socket, which the deploy user may not use.
 UMask=0077
 ExecStart=/opt/easyconvert/bin/redis-backup.sh
 # A run is a BGSAVE of a few megabytes; it ends in seconds. The limit stops a hung docker from holding the lock for hours.

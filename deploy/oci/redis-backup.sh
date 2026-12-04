@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Takes a consistent snapshot of the Redis of the production stack, keeps it on the host and removes the ones that are too many or too
-# old (docs/operations/backup-and-restore.md). It runs from the systemd timer in deploy/oci/easyconvert-redis-backup.timer, as the
-# user easyconvert-deploy, and can be run by hand the same way.
+# old (docs/operations/backup-and-restore.md). It runs from the systemd timer in deploy/oci/easyconvert-redis-backup.timer, as
+# root, and can be run by hand the same way (sudo).
 #
 #   redis-backup.sh            back up now, then prune
 #   redis-backup.sh prune      only prune (by age, then by number)
