@@ -546,9 +546,9 @@ function pageKeepingOf(
   bodySize: number,
   wrap?: PageSetup['wrap']
 ): PageKeeping {
-  // The lines a page keeps as its own header or footer are frames: they neither start the page's flow nor make its columns uneven.
+  // The lines a page keeps as its own header or footer are frames: they do not make its columns uneven.
   const flowing = blocks.filter((block) => block.kind !== 'paragraph' || !furniture.standing.has(block.paragraph));
-  const tops = pageTopsOf(flowing, furniture.header, furniture.headerPages, bodySize);
+  const tops = pageTopsOf(blocks, furniture.header, furniture.headerPages, bodySize);
   const margins = pageMarginsOf(measured, tops);
   const pageSizes = new Map(pages.map((page) => [page.pageNumber, { width: page.width, height: page.height }]));
   const pageWidths = new Map(pages.map((page) => [page.pageNumber, page.width]));
