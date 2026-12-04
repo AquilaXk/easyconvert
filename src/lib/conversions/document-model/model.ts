@@ -225,6 +225,8 @@ export interface ListItem {
   value: number;
   /** The marker as the source renders it ("1.1.", "III)", "•") when that differs from the one `levels` gives. */
   marker?: string;
+  /** Em size in points of the item's text, when it differs from the body size (a document read with `pages`). */
+  size?: number;
   format?: ParagraphFormat;
 }
 

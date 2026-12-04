@@ -571,7 +571,7 @@ class PartWriter {
         return block.items.map((item) => ({
           carriesSection: !item.format?.frame,
           render: (sectPr?: string) =>
-            this.paragraph(item.runs, { style: 'ListParagraph', numbering: { level: Math.min(item.level, LIST_LEVELS - 1), id: block.id }, rtl: item.rtl, format: item.format, sectPr }),
+            this.paragraph(item.runs, { style: 'ListParagraph', numbering: { level: Math.min(item.level, LIST_LEVELS - 1), id: block.id }, rtl: item.rtl, format: item.format, sectPr }, item.size),
         }));
       case 'table': {
         const chunks = chunkTableRows(block.rows, MAX_DOCX_TABLE_ROWS);
@@ -897,7 +897,8 @@ function stylesXml(model: DocumentModel, language: string | undefined): string {
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
     '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>' +
     headings +
-    '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:contextualSpacing/></w:pPr></w:style>' +
+    // A document that keeps its pages sets the gap above every paragraph as the page had it, so no style may drop that gap between items of one style.
+    `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:spacing w:after="40"/>${model.pageFlow ? '' : '<w:contextualSpacing/>'}</w:pPr></w:style>` +
     '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:right="720"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>' +
     `<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0"/></w:pPr><w:rPr><w:rFonts w:ascii="${MONOSPACE_FONT}" w:hAnsi="${MONOSPACE_FONT}" w:cs="${MONOSPACE_FONT}"/><w:sz w:val="20"/></w:rPr></w:style>` +
     '<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style>' +
