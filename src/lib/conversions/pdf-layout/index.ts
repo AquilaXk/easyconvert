@@ -90,7 +90,7 @@ function angledParagraphs(items: PdfContentItem[], fonts: FontList, budget: Layo
   const paragraphs: Paragraph[] = [];
   for (const item of angled) {
     const rows = buildRows([{ ...item, angled: false }], fonts, budget);
-    const lines = rows.map((row) => row.segments[0]);
+    const lines = rows.map((row): LayoutLine => ({ ...row.segments[0], angled: true }));
     const found = paragraphsOfFlow(lines, flow, pageNumber, true);
     // A run that reads straight up or down the page is at its place on the page, not in a horizontal box at its baseline.
     const { turn } = item;
@@ -651,8 +651,8 @@ type FurnitureBand = 'header' | 'footer';
 function furnitureBand(entry: ParagraphEntry, pageHeights: Map<number, number>): FurnitureBand | undefined {
   const { paragraph } = entry;
   const height = pageHeights.get(paragraph.pageNumber);
-  // A line turned a quarter (a column label, a rotated page) stands where it is drawn: it is no running header or footer.
-  if (!height || paragraph.lines.length !== 1 || paragraph.lines[0].turn) return undefined;
+  // A line turned a quarter (a column label, a rotated page) or set at an angle (a letter of a river's name along its bend) stands where it is drawn: it is no running header or footer.
+  if (!height || paragraph.lines.length !== 1 || paragraph.lines[0].turn || paragraph.lines[0].angled) return undefined;
   if (paragraph.box.y1 <= height * PAGE_FURNITURE_BAND) return 'header';
   if (paragraph.box.y0 >= height * (1 - PAGE_FURNITURE_BAND)) return 'footer';
   return undefined;
@@ -735,6 +735,12 @@ function splitPageFurniture(blocks: PageBlock[], pages: PdfPageContent[]): PageF
     const firstPage = Math.min(...lines.map((paragraph) => paragraph.pageNumber));
     return lines.filter((paragraph) => paragraph.pageNumber === firstPage).sort((a, b) => a.box.y0 - b.box.y0);
   };
+  // The part the writer makes holds the lines of the first page that has them, so a line that none of the part's is like is not furniture: its page
+  // would print the part's text where its own was and the line would be gone. It stays in the body, where its page set it.
+  const partKeys = new Set((['header', 'footer'] as const).flatMap((band) => firstPageOf(band).map((paragraph) => `${band}:${furnitureKey(paragraph.text)}`)));
+  for (const block of [...accepted]) {
+    if (!partKeys.has(`${candidates.get(block)}:${furnitureKey((block as ParagraphEntry).paragraph.text)}`)) accepted.delete(block);
+  }
   const pagesOf = (band: FurnitureBand): Set<number> => new Set([...accepted].filter((block) => candidates.get(block) === band).map((block) => (block as ParagraphEntry).paragraph.pageNumber));
   return {
     body: blocks.filter((block) => !accepted.has(block)),

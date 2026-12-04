@@ -49,6 +49,8 @@ export interface LayoutLine {
   pageBox?: Box;
   /** The line is turned a quarter and reads up or down the page: its box is the page box. */
   turn?: PdfContentTurn;
+  /** The line is a run set at an angle (a curved label's letter, a stamp), laid out as a line of its own at its place on the page. */
+  angled?: true;
   /** For a list item whose bullet sat apart from its text: where the text starts, which the item's other lines start at. */
   textX0?: number;
   /** The line opens the next column of its page inside a paragraph that continues across columns. */
