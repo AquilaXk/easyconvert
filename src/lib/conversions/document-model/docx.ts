@@ -245,6 +245,18 @@ const POSITIONED_TABLE_WIDTH_SLACK_PT = 2;
 const POSITIONED_TABLE_HEIGHT_SLACK_PT = 4;
 const DEFAULT_TABLE_ROW_HEIGHT_PT = 14;
 
+/** Width in points of a space at the size of a gap run (one point, in a face whose space is a quarter of an em wide). */
+const GAP_RUN_SPACE_PT = 0.25;
+
+/**
+ * A stretch of empty space between two pieces of a line, as a one-point space that the character spacing widens to the gap. A tab would
+ * hold it as well, but the office suite sets none in a frame whose text reads up the page (`w:textDirection` `btLr`).
+ */
+function gapRunXml(gapPt: number): string {
+  const spacing = Math.max(0, Math.round((gapPt - GAP_RUN_SPACE_PT) * TWIPS_PER_POINT));
+  return `<w:r><w:rPr><w:spacing w:val="${spacing}"/><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>`;
+}
+
 /** `w:framePr` for a paragraph set at a place on the page; `w:wrap="none"` disables text wrapping so frames never displace body text or tables. */
 function framePropertiesXml(frame: NonNullable<ParagraphFormat['frame']>): string {
   // A frame that holds a line turned a quarter has the length of the line for its height, which the text must not run past.
@@ -324,6 +336,7 @@ class PartWriter {
 
   private runXml(run: Inline, size: number | undefined, linked: boolean, skipMonospaceFont = false): string {
     if (run.text === '') return '';
+    if (run.gapPt !== undefined) return gapRunXml(run.gapPt);
     const props: string[] = [];
     if (linked) props.push('<w:rStyle w:val="Hyperlink"/>');
     if (run.monospace && !skipMonospaceFont) props.push(`<w:rFonts w:ascii="${MONOSPACE_FONT}" w:hAnsi="${MONOSPACE_FONT}" w:cs="${MONOSPACE_FONT}"/>`);
@@ -946,18 +959,15 @@ function stylesXml(model: DocumentModel, language: string | undefined): string {
 }
 
 /**
- * References to the running header and footer parts; they come first in a section's properties. A section whose page shows no
- * header (or footer) is a title page of its own: its first-page references are the empty part for what it omits and the document's
- * part for the other.
+ * References to the running header and footer parts; they come first in a section's properties. A section whose page shows no header
+ * (or footer) points the default one at the empty part. A title page of its own (`w:titlePg` with first-page references) would do the
+ * same for its first page, but the office suite copies the page description with its headers and footers once more for each such
+ * section, which is 28 of the 33 seconds that a document of 312 such pages takes to print (`govdocs1-002086`).
  */
-function furnitureReferences(model: DocumentModel, section?: Section, hasHeader = false, hasFooter = false, headerRelId = HEADER_RELATIONSHIP_ID): string {
-  const omits = section?.omitsHeader === true || section?.omitsFooter === true;
-  const header = hasHeader ? `<w:headerReference w:type="default" r:id="${headerRelId}"/>` : '';
-  const footer = hasFooter ? `<w:footerReference w:type="default" r:id="${FOOTER_RELATIONSHIP_ID}"/>` : '';
-  if (!omits) return header + footer;
-  const firstHeader = header ? `<w:headerReference w:type="first" r:id="${section?.omitsHeader ? BLANK_HEADER_RELATIONSHIP_ID : headerRelId}"/>` : '';
-  const firstFooter = footer ? `<w:footerReference w:type="first" r:id="${section?.omitsFooter ? BLANK_FOOTER_RELATIONSHIP_ID : FOOTER_RELATIONSHIP_ID}"/>` : '';
-  return header + firstHeader + footer + firstFooter;
+function furnitureReferences(section?: Section, hasHeader = false, hasFooter = false, headerRelId = HEADER_RELATIONSHIP_ID): string {
+  const header = hasHeader ? `<w:headerReference w:type="default" r:id="${section?.omitsHeader ? BLANK_HEADER_RELATIONSHIP_ID : headerRelId}"/>` : '';
+  const footer = hasFooter ? `<w:footerReference w:type="default" r:id="${section?.omitsFooter ? BLANK_FOOTER_RELATIONSHIP_ID : FOOTER_RELATIONSHIP_ID}"/>` : '';
+  return header + footer;
 }
 
 function sectionProperties(
@@ -978,9 +988,9 @@ function sectionProperties(
   const headerDist = section.omitsHeader ? 0 : twips(model.headerDistancePt ?? DEFAULT_FURNITURE_DISTANCE_PT);
   const footerDist = section.omitsFooter ? 0 : twips(model.footerDistancePt ?? DEFAULT_FURNITURE_DISTANCE_PT);
   return (
-    `<w:sectPr>${furnitureReferences(model, section, hasHeader, hasFooter, headerRelId)}${type}<w:pgSz w:w="${width}" w:h="${height}"${orient}/>` +
+    `<w:sectPr>${furnitureReferences(section, hasHeader, hasFooter, headerRelId)}${type}<w:pgSz w:w="${width}" w:h="${height}"${orient}/>` +
     `<w:pgMar w:top="${twips(section.marginTopPt ?? margins.top)}" w:right="${twips(margins.right)}" w:bottom="${twips(margins.bottom)}" w:left="${twips(margins.left)}" w:header="${headerDist}" w:footer="${footerDist}" w:gutter="0"/>` +
-    `${columns}${section.omitsHeader || section.omitsFooter ? '<w:titlePg/>' : ''}</w:sectPr>`
+    `${columns}</w:sectPr>`
   );
 }
 

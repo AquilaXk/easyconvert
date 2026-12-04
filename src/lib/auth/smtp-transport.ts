@@ -3,6 +3,7 @@ import dns from 'node:dns';
 import net from 'node:net';
 import os from 'node:os';
 import tls from 'node:tls';
+import { encodeWord, foldLines } from './vendor/nodemailer/mime-funcs';
 
 /**
  * Clean-room RFC 5321 / RFC 5322 SMTP transport over Node's built-in `net`, `tls`, and `dns` modules.
@@ -65,34 +66,26 @@ function extractEnvelopeAddress(headerAddr: string): string {
   return addr;
 }
 
-/** RFC 2047 section 2: an encoded word is at most 75 characters; `=?UTF-8?B?` and `?=` take 12, so 63 base64 characters, 45 bytes. */
-const ENCODED_WORD_MAX_BYTES = 45;
-/** RFC 5322 section 2.2.3: a long header is folded by a line break before white space. */
-const HEADER_FOLD = '\r\n ';
+/**
+ * The encoded-word length nodemailer writes a header with: 52 characters, so a word and the header name fit the 76-character fold
+ * of RFC 5322 section 2.1.1 (an encoded word may be 75, RFC 2047 section 2).
+ */
+const ENCODED_WORD_LENGTH = 52;
+/** RFC 5322 section 2.1.1: lines of 78 characters at most, 76 as MIME writers keep them. */
+const HEADER_LINE_LENGTH = 76;
 
 /**
- * `text` as RFC 2047 base64 encoded words of UTF-8, each within 75 characters and never splitting a character, folded onto
- * continuation lines. Printable ASCII text is returned as it is.
+ * `text` as RFC 2047 base64 encoded words of UTF-8 (nodemailer's `encodeWord`, `vendor/nodemailer/mime-funcs.ts`): each word holds
+ * whole characters and the words are separated by a space. Printable ASCII text is returned as it is.
  */
 export function encodeHeaderWords(text: string): string {
   if (/^[\x20-\x7e]*$/.test(text)) return text;
-  const words: string[] = [];
-  let chunk: Buffer[] = [];
-  let bytes = 0;
-  const flush = (): void => {
-    if (chunk.length === 0) return;
-    words.push(`=?UTF-8?B?${Buffer.concat(chunk).toString('base64')}?=`);
-    chunk = [];
-    bytes = 0;
-  };
-  for (const character of text) {
-    const encoded = Buffer.from(character, 'utf-8');
-    if (bytes + encoded.length > ENCODED_WORD_MAX_BYTES) flush();
-    chunk.push(encoded);
-    bytes += encoded.length;
-  }
-  flush();
-  return words.join(HEADER_FOLD);
+  return encodeWord(text, 'B', ENCODED_WORD_LENGTH);
+}
+
+/** A header line folded before white space at 76 characters (nodemailer's `foldLines`), continuation lines starting with a space. */
+export function headerLine(name: string, value: string): string {
+  return foldLines(`${name}: ${value}`, HEADER_LINE_LENGTH);
 }
 
 function encodeHeaderSubject(subject: string): string {
@@ -131,9 +124,9 @@ function buildMimePayload(message: SmtpMailMessage, domain: string): { messageId
   const normalizedBody = message.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
   const encodedBody = wrapBase64Lines(Buffer.from(normalizedBody, 'utf-8').toString('base64'));
   const headers = [
-    `From: ${formatFromHeader(message.from)}`,
+    headerLine('From', formatFromHeader(message.from)),
     `To: ${message.to}`,
-    `Subject: ${encodeHeaderSubject(message.subject)}`,
+    headerLine('Subject', encodeHeaderSubject(message.subject)),
     `Date: ${new Date().toUTCString().replace(/GMT$/, '+0000')}`,
     `Message-ID: ${messageId}`,
     'MIME-Version: 1.0',

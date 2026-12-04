@@ -25,6 +25,8 @@ export interface StyledRun {
   subscript?: boolean;
   /** Starts the next column inside a paragraph that continues across columns of its page (empty text). */
   columnBreak?: true;
+  /** Empty space of this width in points that the page left between two runs of a line turned a quarter, which share one frame in the writer (the text is one space). */
+  gapPt?: number;
 }
 
 /** One line of text, or one cell-wide piece of a row, in logical (reading) order. */

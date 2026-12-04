@@ -26,6 +26,7 @@ import { visibleRules } from './hidden-rules';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
 import { assembleLists, bodySizeOf, headingLevels, inlineRuns } from './structure';
+import { mergeTurnedLines } from './turned-lines';
 import { detectLatticeTables, detectStreamTables, tableSegment } from './tables';
 import { extractVerticalLines, turnedBox } from './vertical';
 import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
@@ -994,7 +995,9 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   if (wrap) setFaceWidths(paragraphsIn(blocks), faceWidthPercents(pages, fonts, wrap.metrics));
   const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, bodySize, wrap) : undefined;
   const margins = keeping?.margins ?? marginsOf(layouts);
-  const body = bodyOf(blocks, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
+  // A document of many turned runs sets those of one baseline in one frame, which the office suite opens in a fraction of the time.
+  const placed = wrap ? mergeTurnedLines(blocks, (paragraph) => levels.has(paragraph), wrap) : blocks;
+  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed });
   if (keeping) joinPictureColumns(body);
   const grids = gridBoxesOf(layouts, ink);
   const furnitureShapes = ink.active ? extractFurnitureShapes(pages, ink, grids, furniture) : undefined;

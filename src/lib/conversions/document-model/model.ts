@@ -74,6 +74,8 @@ export interface Inline {
   anchor?: string;
   /** A column break inside a paragraph (`w:br w:type="column"`), with empty text. */
   columnBreak?: true;
+  /** Empty space of this width in points between two pieces of one line (the text is one space), where the page left it and a tab cannot hold it. */
+  gapPt?: number;
 }
 
 /**

@@ -295,6 +295,11 @@ Under the terms of the GNU Lesser General Public License (LGPLv3, Section 4), wh
 - **Compliance**: MIT allows copying with its licence text, which the file carries in its header. The `LICENSE` of docling-parse names no copyright holder (its line `Copyright (c) [year] [fullname]` is the unfilled template) and the repository does not say where the table comes from, so the file records that. The table names Unicode characters for glyphs of a typeface, which a reader can check against the typeface; entry 379 lists the values this project changes after checking them against rendered pages.
 
 
+### MIME encoded words copied from nodemailer (MIT No Attribution)
+- **Role**: the SMTP client writes a non-ASCII Subject and sender name as RFC 2047 encoded words of whole characters, folded onto continuation lines (`src/lib/auth/smtp-transport.ts`).
+- **Source**: `nodemailer/nodemailer` (about 17,700 stars), commit `6be41c7cdcb3b9d696968b04d13ac1a4e390d292`: `encodeWord`, `foldLines` and `splitMimeEncodedString` of `src/mime-funcs/index.ts`, `encode` of `src/base64/index.ts`, and `encode`, `encodeBytes`, `checkRanges` and their tables of `src/qp/index.ts`, copied unchanged into `src/lib/auth/vendor/nodemailer/` (only the import paths differ).
+- **Compliance**: the licence is MIT No Attribution (Copyright (c) 2011-2023 Andris Reinman), which asks for no notice; the copy keeps it as `src/lib/auth/vendor/nodemailer/LICENSE` and names its source in each file.
+
 ### Issue forms copied from Stirling-PDF (MIT)
 - **Role**: the bug report and feature request forms of the repository's issue tracker (`.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`; entry 519 of `docs/policy-decisions.md`).
 - **Source**: `Stirling-Tools/Stirling-PDF`, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`, `.github/ISSUE_TEMPLATE/1-bug.yml` and `2-feature.yml`, copied whole and then adapted to this project in a separate commit. The repository's `LICENSE` puts some directories under other licences; `.github/` is not one of them, so the forms are under its MIT License.
