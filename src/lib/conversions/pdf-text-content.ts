@@ -853,6 +853,7 @@ class OperatorScanner {
   private readonly shapes: ShapeCollector | null;
   private readonly glyphs: GlyphColours | null;
   private readonly showsText: ReadonlySet<number>;
+  private readonly stencilOps: ReadonlySet<number>;
   private readonly images: PdfContentImage[] = [];
   private readonly sources: ImageSource[] = [];
   private readonly softMaskShadows: SoftMaskShadowCandidate[] = [];
@@ -895,6 +896,7 @@ class OperatorScanner {
     this.shapes = colour ? new ShapeCollector(viewport) : null;
     this.glyphs = colour ? new GlyphColours() : null;
     this.showsText = new Set([ops.showText, ops.showSpacedText, ops.nextLineShowText, ops.nextLineSetSpacingShowText]);
+    this.stencilOps = new Set([ops.paintImageMaskXObject, ops.paintImageMaskXObjectRepeat, ops.paintImageMaskXObjectGroup, ops.paintSolidColorImageMask]);
   }
 
   private pushState(): void {
@@ -1123,16 +1125,54 @@ class OperatorScanner {
 
   private image(fn: number, args: unknown[] | undefined, place: number): void {
     if (this.state.smaskDepth > 0 || isEmptyClip(this.state.clip)) return;
-    if (this.images.length >= PDF_CONTENT_MAX_IMAGES_PER_PAGE) return;
     const named = fn === this.ops.paintImageXObject;
     const target = named ? (args as unknown[]) : [undefined, (args?.[0] as { width?: number })?.width, (args?.[0] as { height?: number })?.height];
     const pixelWidth = target[1];
     const pixelHeight = target[2];
     if (typeof pixelWidth !== 'number' || typeof pixelHeight !== 'number') return;
-    const placed = imageBox(this.viewport, this.state.ctm);
+    this.addImage(this.state.ctm, pixelWidth, pixelHeight, place, named ? { objId: String(args?.[0]) } : { inline: args?.[0] });
+  }
+
+  /** Places an image of `pixelWidth` by `pixelHeight` on the unit square of `ctm`; `place` is the operator's place in the paint order. */
+  private addImage(ctm: Matrix, pixelWidth: number, pixelHeight: number, place: number, source: ImageSource): void {
+    if (this.images.length >= PDF_CONTENT_MAX_IMAGES_PER_PAGE) return;
+    const placed = imageBox(this.viewport, ctm);
     if (boxDisjointFromClip({ x0: placed.x, y0: placed.y, x1: placed.x + placed.width, y1: placed.y + placed.height }, this.state.clip)) return;
-    this.images.push({ ...placed, pixelWidth, pixelHeight, ...(this.colour ? { z: place } : {}), ...imageLayout(this.viewport, this.state.ctm, placed, this.state.clip) });
-    this.sources.push(named ? { objId: String(args?.[0]) } : { inline: args?.[0] });
+    this.images.push({ ...placed, pixelWidth, pixelHeight, ...(this.colour ? { z: place } : {}), ...imageLayout(this.viewport, ctm, placed, this.state.clip) });
+    this.sources.push(source);
+  }
+
+  /**
+   * A stencil (image mask) paints the current fill colour where its sample is 0, so it is placed as a picture of that colour and
+   * opacity, as pdf.js draws it (`paintImageMaskXObject` and its three folded forms in src/display/canvas.js). A fill that is a
+   * pattern or a shading has no colour to give it and the stencil is left out.
+   */
+  private stencils(fn: number, args: unknown[] | undefined, place: number): void {
+    const { ops, state } = this;
+    const rgb = state.fill ?? state.ruleFill;
+    if (state.smaskDepth > 0 || isEmptyClip(state.clip) || state.fillTransparent || state.fillAlpha <= 0 || rgb === null) return;
+    const stencil = { rgb, alpha: state.fillAlpha };
+    const place1 = (ctm: Matrix, mask: unknown): void => {
+      const { data, width, height } = (mask ?? {}) as { data?: unknown; width?: unknown; height?: unknown };
+      if (typeof width !== 'number' || typeof height !== 'number') return;
+      this.addImage(ctm, width, height, place, { ...(typeof data === 'string' ? { objId: data } : { inline: mask }), stencil });
+    };
+    if (fn === ops.paintImageMaskXObject) {
+      place1(state.ctm, args?.[0]);
+    } else if (fn === ops.paintImageMaskXObjectRepeat) {
+      const matrix = matrixFromList([args?.[1], args?.[2], args?.[3], args?.[4], 0, 0]);
+      const positions = args?.[5];
+      if (matrix === null || !ArrayBuffer.isView(positions)) return;
+      const at = positions as unknown as ArrayLike<number>;
+      for (let i = 0; i + 1 < at.length; i += 2) place1(multiply([matrix[0], matrix[1], matrix[2], matrix[3], at[i], at[i + 1]], state.ctm), args?.[0]);
+    } else if (fn === ops.paintImageMaskXObjectGroup) {
+      for (const mask of Array.isArray(args?.[0]) ? (args[0] as { transform?: unknown }[]) : []) {
+        const matrix = matrixFromList(mask.transform);
+        if (matrix !== null) place1(multiply(matrix, state.ctm), mask);
+      }
+    } else if (fn === ops.paintSolidColorImageMask) {
+      this.addImage(state.ctm, 1, 1, place, { inline: { data: new Uint8Array([0]) }, stencil });
+    }
   }
 
   private apply(fn: number, args: unknown[] | undefined): void {
@@ -1180,6 +1220,7 @@ class OperatorScanner {
       if (fn === ops.constructPath) this.path(args, i);
       else if (fn === ops.shadingFill) this.shading(args, i);
       else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject) this.image(fn, args, i);
+      else if (this.stencilOps.has(fn)) this.stencils(fn, args, i);
       else this.apply(fn, args);
     }
     if (this.shapes) attachDropShadows(this.shapes.shapes, this.images, this.softMaskShadows);

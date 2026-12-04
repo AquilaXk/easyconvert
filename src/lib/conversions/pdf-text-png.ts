@@ -41,7 +41,7 @@ function chunk(type: string, data: Buffer): Buffer {
   return out;
 }
 
-function finishPng(width: number, height: number, bitDepth: number, colourType: number, rows: Buffer, dpi: number): Buffer {
+function finishPng(width: number, height: number, bitDepth: number, colourType: number, rows: Buffer, dpi: number, palette: Buffer[] = []): Buffer {
   const header = Buffer.alloc(IHDR_DATA_BYTES);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -52,7 +52,7 @@ function finishPng(width: number, height: number, bitDepth: number, colourType: 
   density.writeUInt32BE(pixelsPerMetre, 0);
   density.writeUInt32BE(pixelsPerMetre, 4);
   density[8] = PHYS_UNIT_METRE;
-  return Buffer.concat([SIGNATURE, chunk('IHDR', header), chunk('pHYs', density), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([SIGNATURE, chunk('IHDR', header), ...palette, chunk('pHYs', density), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** The PNG of `samples` (8 bits, `channels` for each pixel, rows in order), or null when the samples are not as many as the size says. */
@@ -69,12 +69,8 @@ export function encodePdfPicturePng(width: number, height: number, channels: Png
   return finishPng(width, height, BIT_DEPTH, COLOUR_TYPE_BY_CHANNELS[channels], rows, dpi);
 }
 
-/**
- * The 1-bit grayscale PNG (colour type 0, bit depth 1) of MSB-first packed `packed` pixels (`0` = black, `1` = white),
- * or null when dimensions, density, or byte count do not match `Math.ceil(width / 8) * height`.
- */
-export function encodePdfPicture1BitPng(width: number, height: number, packed: Uint8Array, dpi: number): Buffer | null {
-  if (!validPngParams(width, height, dpi)) return null;
+/** The rows of a 1-bit PNG, each behind its filter byte, from MSB-first `packed` pixels, or null when `packed` is not `ceil(width / 8) * height` bytes. The padding bits of a row are cleared. */
+function oneBitRows(width: number, height: number, packed: Uint8Array): Buffer | null {
   const rowBytes = Math.ceil(width / 8);
   if (packed.length !== rowBytes * height) return null;
   const tailBits = width & 7;
@@ -88,5 +84,36 @@ export function encodePdfPicture1BitPng(width: number, height: number, packed: U
       rows[at + rowBytes] &= tailMask;
     }
   }
-  return finishPng(width, height, BIT_DEPTH_1, COLOUR_TYPE_BY_CHANNELS[1], rows, dpi);
+  return rows;
+}
+
+/**
+ * The 1-bit grayscale PNG (colour type 0, bit depth 1) of MSB-first packed `packed` pixels (`0` = black, `1` = white),
+ * or null when dimensions, density, or byte count do not match `Math.ceil(width / 8) * height`.
+ */
+export function encodePdfPicture1BitPng(width: number, height: number, packed: Uint8Array, dpi: number): Buffer | null {
+  if (!validPngParams(width, height, dpi)) return null;
+  const rows = oneBitRows(width, height, packed);
+  return rows === null ? null : finishPng(width, height, BIT_DEPTH_1, COLOUR_TYPE_BY_CHANNELS[1], rows, dpi);
+}
+
+/** PNG colour type 3 (indexed) and the largest opacity byte. */
+const COLOUR_TYPE_INDEXED = 3;
+const MAX_ALPHA = 255;
+
+/**
+ * The PNG of an image mask (a stencil) painted in one colour: a palette of one bit, entry 0 the colour with the opacity `alpha`
+ * (0 to 1) where the mask's sample is 0, which is where a PDF paints (ISO 32000-2, 8.9.6.2), and entry 1 fully transparent. `packed`
+ * is the mask as pdf.js decodes it (MSB first, `ceil(width / 8)` bytes a row, `Decode` already applied), and a mask that holds fewer
+ * bytes than its rows need is open (1) from where it stops. Null when the size or the density does not fit.
+ */
+export function encodePdfStencilPng(width: number, height: number, packed: Uint8Array, rgb: number, alpha: number, dpi: number): Buffer | null {
+  if (!validPngParams(width, height, dpi)) return null;
+  const needed = Math.ceil(width / 8) * height;
+  const whole = packed.length >= needed ? packed.subarray(0, needed) : Uint8Array.from({ length: needed }, (_, at) => packed[at] ?? 0xff);
+  const rows = oneBitRows(width, height, whole);
+  if (rows === null) return null;
+  const colour = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff];
+  const palette = [chunk('PLTE', Buffer.from([...colour, ...colour])), chunk('tRNS', Buffer.from([Math.round(Math.min(1, Math.max(0, alpha)) * MAX_ALPHA), 0]))];
+  return finishPng(width, height, BIT_DEPTH_1, COLOUR_TYPE_INDEXED, rows, dpi, palette);
 }

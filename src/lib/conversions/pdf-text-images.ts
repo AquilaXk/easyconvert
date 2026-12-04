@@ -6,6 +6,7 @@ import { mapWithConcurrency } from './ocr-page-batch';
 import { loadPdfLibDocument } from './pdf-lib-load';
 import { pdfjsImageToPng } from './pdf-rasterizer';
 import type { OperatorListLike } from './pdf-text-content';
+import { encodePdfStencilPng } from './pdf-text-png';
 import {
   PDF_CONTENT_MAX_IMAGE_BYTES,
   PDF_CONTENT_MAX_PAGE_STREAM_BYTES,
@@ -177,7 +178,12 @@ class JpegCatalog {
 export interface ImageSource {
   objId?: string;
   inline?: unknown;
+  /** The image is a stencil (an image mask): the colour (0xRRGGBB) and opacity of the fill it is painted in. */
+  stencil?: { rgb: number; alpha: number };
 }
+
+/** The density written into the PNG of a stencil, as for the other pictures made for documents (the unit of the page). */
+const STENCIL_DENSITY = 72;
 
 /** pdf.js's `PDFObjects`: `get(id)` reads a delivered object, `get(id, callback)` calls back once it is delivered. */
 interface ObjectPool {
@@ -275,15 +281,33 @@ export class ImageExtractor {
     return png ? { data: new Uint8Array(png.png), format: 'png' } : null;
   }
 
-  /** The file of the picture a placement paints, or null when pdf.js could not decode it. An object id is encoded once. */
+  /**
+   * The PNG of a stencil in the colour it is painted in. pdf.js delivers the mask as packed bits (1 where the page stays open) and
+   * no colour; a mask it could only draw to a canvas (a bitmap, without bits) has no file.
+   */
+  private encodeStencil(decoded: unknown, image: PdfContentImage, stencil: NonNullable<ImageSource['stencil']>): PictureFile | null {
+    const mask = decoded as { data?: unknown } | null;
+    if (!mask || !ArrayBuffer.isView(mask.data)) return null;
+    assertInputPixels(image.pixelWidth, image.pixelHeight);
+    const bits = new Uint8Array(mask.data.buffer, mask.data.byteOffset, mask.data.byteLength);
+    const png = encodePdfStencilPng(image.pixelWidth, image.pixelHeight, bits, stencil.rgb, stencil.alpha, STENCIL_DENSITY);
+    return png ? { data: new Uint8Array(png), format: 'png' } : null;
+  }
+
+  /** The file of the picture a placement paints, or null when pdf.js could not decode it. An object id is encoded once (a stencil once for each colour). */
   private pictureOf(source: ImageSource, pools: PagePools, image: PdfContentImage): Promise<PictureFile | null> | null {
-    if (source.inline !== undefined) return this.encodePicture(source.inline, image);
+    const { stencil } = source;
+    if (source.inline !== undefined) return stencil ? Promise.resolve(this.encodeStencil(source.inline, image, stencil)) : this.encodePicture(source.inline, image);
     if (source.objId === undefined) return null;
     const { objId } = source;
-    let picture = this.encoded.get(objId);
+    const key = stencil ? `${objId}/${stencil.rgb}/${stencil.alpha}` : objId;
+    let picture = this.encoded.get(key);
     if (picture === undefined) {
-      picture = deliveredPicture(pools, objId).then((decoded) => (decoded === undefined ? null : this.encodePicture(decoded, image)));
-      this.encoded.set(objId, picture);
+      picture = deliveredPicture(pools, objId).then((decoded) => {
+        if (decoded === undefined) return null;
+        return stencil ? this.encodeStencil(decoded, image, stencil) : this.encodePicture(decoded, image);
+      });
+      this.encoded.set(key, picture);
     }
     return picture;
   }
