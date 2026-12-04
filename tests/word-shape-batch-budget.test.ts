@@ -30,12 +30,13 @@ async function documentXml(count: number, headerShapes: PageShape[] = [], part =
 }
 
 describe('the budget of shapes a Word document keeps one by one', () => {
-  it('writes every shape as its own anchor up to the budget and packs them above it', async () => {
+  it('writes every shape as its own anchor up to the budget and one picture above it', async () => {
     const atBudget = await documentXml(PAGE_SHAPE_BATCH_THRESHOLD);
     expect(atBudget.match(/<wp:anchor\b/g)).toHaveLength(PAGE_SHAPE_BATCH_THRESHOLD);
     expect(atBudget).not.toContain('<wpg:wgp>');
+    // Above it the dense page is one picture (tests/word-shape-metafile.test.ts), not one packed group.
     const above = await documentXml(PAGE_SHAPE_BATCH_THRESHOLD + 1);
-    expect(above).toContain('<wpg:wgp>');
+    expect(above).toContain('<pic:pic>');
     expect(above.match(/<wp:anchor\b/g)).toHaveLength(1);
   });
 

@@ -353,7 +353,7 @@
     "rule": "complexity",
     "function": "documentToDocx",
     "count": 1,
-    "maxValue": 46
+    "maxValue": 44
   },
   {
     "file": "src/lib/conversions/document.ts",

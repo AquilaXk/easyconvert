@@ -2,6 +2,7 @@ import { CLOSE, COORDINATES_OF, CURVE_TO, extentOf, LINE_TO, MOVE_TO, QUADRATIC_
 import { isValidDropShadow, VALID_PATTERN_PRESETS } from '../pdf-text-pattern';
 import type { PageShape } from './model';
 import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shapeProperties, wordShapeAnchor } from './shape-xml';
+import { shapesToMetafile } from './word-shape-emf';
 
 /**
  * Dense DrawingML shape batching and grouping for WordprocessingML (`docx.ts`).
@@ -20,6 +21,12 @@ import { effectExtentPadEmu, NS_WPG, NS_WPS, pageShapeContent, pointsToEmu, shap
  *     under even-odd filling; stroke-only batches share one `<a:path fill="none">`.
  *  3. Multi-batch runs wrap inside one `<wpg:wgp>` WordprocessingGroup (`[MS-ODRAWXML]` §2.6.2.1)
  *     so an entire page's background shapes occupy a single `<wp:anchor>`.
+ *
+ * Packing cannot go below one drawing object for each distinct fill, stroke and width that the painter order lets meet, and the
+ * office suite's cost grows with the square of the objects of a document whatever their geometry (entry 520 of
+ * `docs/policy-decisions.md`). So where a writer is given a way to embed a picture (`embedMetafile`), a row of
+ * `PICTURE_RUN_MIN_SHAPES` solid shapes of a page run is written as one Enhanced Metafile instead (`word-shape-emf.ts`): one object
+ * that both readers draw as vectors in the order of the records.
  */
 
 /**
@@ -40,6 +47,12 @@ export const PAGE_SHAPE_BATCH_THRESHOLD = 3_000;
  * a run is its size times the pages, and the document-wide budget above, which counts the body once, does not cover them.
  */
 export const FURNITURE_SHAPE_BATCH_THRESHOLD = 32;
+/**
+ * Solid shapes in a row of one page run above which a document over the budget writes them as one metafile picture and not as
+ * packed shapes. The office suite's cost grows with the square of the drawing objects (entry 520), and packed shapes cannot go
+ * below one object for every distinct fill, stroke and width of a page that the painter order lets meet.
+ */
+export const PICTURE_RUN_MIN_SHAPES = 16;
 /** Paragraph-relative shape count above which a non-`pageFlow` paragraph's shapes batch. */
 export const FLOW_SHAPE_BATCH_THRESHOLD = 512;
 
@@ -574,13 +587,70 @@ function emitDenseRun(run: readonly PageShape[], pageRelative: boolean, nextDraw
   });
 }
 
+const NS_PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+
+/** Solid and opaque: what a metafile can hold. */
+function isMetafileShape(shape: PageShape): boolean {
+  return styleKeyOf(shape) !== null && isValidShape(shape);
+}
+
+/** One metafile picture anchored at its place on the page, or null when the shapes cannot be written as one. */
+function emitMetafilePicture(shapes: readonly PageShape[], nextDrawingId: () => number, embedMetafile: (data: Uint8Array) => string): string | null {
+  const metafile = shapesToMetafile(shapes);
+  if (metafile === null) return null;
+  const id = nextDrawingId();
+  const name = `Shapes ${id}`;
+  const relationshipId = embedMetafile(metafile.data);
+  const body =
+    `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${metafile.widthEmu}" cy="${metafile.heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`;
+  return wrapAnchor({
+    drawingId: id,
+    name,
+    xEmu: pointsToEmu(metafile.xPt),
+    yEmu: pointsToEmu(metafile.yPt),
+    cx: metafile.widthEmu,
+    cy: metafile.heightEmu,
+    pageRelative: true,
+    graphicUri: NS_PIC,
+    graphicBody: body,
+  });
+}
+
+/**
+ * A page run in painter order: each row of solid shapes as one metafile picture, and everything else (a gradient, a pattern, a
+ * shadow, an opacity, a row too short) as the packed shapes of `emitDenseRun`. The anchors take their ids in painter order, which is
+ * the order the office suite and Word stack them in.
+ */
+function emitPictureRun(run: readonly PageShape[], nextDrawingId: () => number, embedMetafile: (data: Uint8Array) => string): string {
+  let xml = '';
+  let start = 0;
+  while (start < run.length) {
+    const solid = isMetafileShape(run[start]);
+    let end = start + 1;
+    while (end < run.length && isMetafileShape(run[end]) === solid) end++;
+    const row = run.slice(start, end);
+    const picture = solid && row.length >= PICTURE_RUN_MIN_SHAPES ? emitMetafilePicture(row, nextDrawingId, embedMetafile) : null;
+    xml += picture ?? emitDenseRun(row, true, nextDrawingId);
+    start = end;
+  }
+  return xml;
+}
+
 /**
  * Serializes all background shapes attached to one WordprocessingML paragraph.
  * When `batchPageShapes` is true (document exceeds `PAGE_SHAPE_BATCH_THRESHOLD` page-relative shapes),
  * every run of two or more page-relative shapes batches into painter-order-preserving `<a:custGeom><a:pathLst>`
- * shapes wrapped in a `<wpg:wgp>` group; sparse documents stay individual `<wp:anchor>` shapes for direct editing.
+ * shapes wrapped in a `<wpg:wgp>` group, and with `embedMetafile` its rows of solid shapes become metafile pictures;
+ * sparse documents stay individual `<wp:anchor>` shapes for direct editing.
  */
-export function wordParagraphShapesXml(shapes: readonly PageShape[], nextDrawingId: () => number, batchPageShapes = false): string {
+export function wordParagraphShapesXml(
+  shapes: readonly PageShape[],
+  nextDrawingId: () => number,
+  batchPageShapes = false,
+  embedMetafile?: (data: Uint8Array) => string
+): string {
   if (shapes.length === 0) return '';
   let xml = '';
   let start = 0;
@@ -593,7 +663,7 @@ export function wordParagraphShapesXml(shapes: readonly PageShape[], nextDrawing
       ? (batchPageShapes && run.length > 1) || run.length > PAGE_SHAPE_BATCH_THRESHOLD
       : run.length > FLOW_SHAPE_BATCH_THRESHOLD;
     if (shouldBatch) {
-      xml += emitDenseRun(run, pageRelative, nextDrawingId);
+      xml += pageRelative && embedMetafile ? emitPictureRun(run, nextDrawingId, embedMetafile) : emitDenseRun(run, pageRelative, nextDrawingId);
     } else {
       for (let i = 0; i < run.length; i++) xml += wordShapeAnchor(run[i], nextDrawingId());
     }

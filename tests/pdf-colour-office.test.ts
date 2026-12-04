@@ -195,7 +195,7 @@ describe('PDF to DOCX keeps colour and shapes', () => {
   });
 
   oracleTest(
-    'batched dense overlapping same-colour shapes render solid in LibreOffice with no even-odd XOR hole',
+    'dense overlapping same-colour shapes written as one metafile render solid in LibreOffice with no even-odd XOR hole',
     ['xmllint', 'soffice', 'pdftoppm'],
     async () => {
       const shapes: PageShape[] = [
@@ -229,8 +229,9 @@ describe('PDF to DOCX keeps colour and shapes', () => {
         pageFlow: true,
       });
       const xml = await partOf(docx, 'word/document.xml');
+      // The dense page is one metafile picture, each shape its own filled path, so overlapping shapes of one colour stay solid.
       expect(xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(1);
-      expect(xml).toContain('<wpg:wgp>');
+      expect(xml).toContain('<pic:pic>');
 
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-shape-batch-lo-'));
       try {

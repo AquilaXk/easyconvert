@@ -136,12 +136,33 @@ class PackageState {
   /** Package-wide number of each cited note, by `kind:id`. */
   readonly noteNumbers = new Map<string, number>();
   readonly anchors = new Set<string>();
+  /** Metafiles of dense shape runs (`word-shape-batch.ts`), by the path inside `word/`. */
+  readonly metafiles = new Map<string, Uint8Array>();
   private nextBookmark = 0;
   private nextDrawing = 0;
 
   drawingId(): number {
     this.nextDrawing += 1;
     return this.nextDrawing;
+  }
+
+  /** The content type of each media extension in the package. */
+  mediaTypes(): Map<string, string> {
+    const types = new Map<string, string>();
+    for (const media of this.media.values()) types.set(media.path.slice(media.path.lastIndexOf('.') + 1), IMAGE_MIME[media.format]);
+    if (this.metafiles.size > 0) types.set('emf', 'image/x-emf');
+    return types;
+  }
+
+  writeMedia(add: (name: string, data: Uint8Array) => void): void {
+    for (const media of this.media.values()) add(`word/${media.path}`, media.data);
+    for (const [path, data] of this.metafiles) add(`word/${path}`, data);
+  }
+
+  addMetafile(data: Uint8Array): string {
+    const path = `media/shapes${this.metafiles.size + 1}.emf`;
+    this.metafiles.set(path, data);
+    return path;
   }
 
   bookmark(name: string): { name: string; id: number } {
@@ -407,7 +428,10 @@ class PartWriter {
     extraDrawings?: string,
     leadingDrawings?: string
   ): string {
-    const hanging = this.emitAnchoredShapes && shapes ? wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes) : '';
+    const hanging =
+      this.emitAnchoredShapes && shapes
+        ? wordParagraphShapesXml(shapes, () => this.state.drawingId(), this.batchPageShapes, (data) => this.relate(`${REL_BASE}/image`, this.state.addMetafile(data), false))
+        : '';
     // A column of the page starts with a break in a paragraph of its own, as it would not take the space above the paragraph that follows it.
     const columnBreak = props.format?.columnBreakBefore ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr><w:r><w:br w:type="column"/></w:r></w:p>` : '';
     return `${columnBreak}<w:p>${paragraphProperties(props)}${leadingDrawings ?? ''}${hanging}${extraDrawings ?? ''}${this.runsXml(runs, size, props.style === 'Code')}</w:p>`;
@@ -1304,8 +1328,7 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   const add = (name: string, data: string | Uint8Array): void => {
     zip.file(name, data, { createFolders: false });
   };
-  const mediaTypes = new Map<string, string>();
-  for (const media of state.media.values()) mediaTypes.set(media.path.slice(media.path.lastIndexOf('.') + 1), IMAGE_MIME[media.format]);
+  const mediaTypes = state.mediaTypes();
   add(
     '[Content_Types].xml',
     contentTypesXml({
@@ -1357,6 +1380,6 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
     add('word/endnotes.xml', endnotes);
     if (endnotePart.relationships.length > 0) add('word/_rels/endnotes.xml.rels', relationshipsXml(endnotePart.relationships));
   }
-  for (const media of state.media.values()) add(`word/${media.path}`, media.data);
+  state.writeMedia(add);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

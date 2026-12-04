@@ -1099,7 +1099,7 @@ describe('the DOCX the pages are written as', () => {
     expect(sparse.xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(12);
     expect(sparse.xml).not.toContain('<wpg:wgp>');
 
-    // Above PAGE_SHAPE_BATCH_THRESHOLD across two pages: both pages batch, including a 4-shape page.
+    // Above PAGE_SHAPE_BATCH_THRESHOLD across two pages: the dense page is one metafile picture and the 4-shape page one packed group.
     const densePage1 = Array.from({ length: PAGE_SHAPE_BATCH_THRESHOLD + 8 }, (_, i) => rect(i * 12, 20, i % 2 === 0 ? '0000FF' : 'FF0000'));
     const smallPage2 = [rect(10, 10, '0000FF'), rect(30, 10, '0000FF'), rect(50, 10, 'FF0000'), rect(70, 10, 'FF0000')];
     const dense = await documentXml([{ ...formatted('p1'), shapes: densePage1 }], (model) => {
@@ -1111,9 +1111,10 @@ describe('the DOCX the pages are written as', () => {
     });
     expect(dense.xml).toContain('xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"');
     expect(dense.xml.match(/<wp:anchor\b/g) ?? []).toHaveLength(2);
-    expect(dense.xml.match(/<wpg:wgp>/g) ?? []).toHaveLength(2);
-    // Disjoint alternating blue and red rects collapse to 2 <wps:wsp> per page (4 total).
-    expect(dense.xml.match(/<wps:wsp>/g) ?? []).toHaveLength(4);
+    expect(dense.xml.match(/<pic:pic>/g) ?? []).toHaveLength(1);
+    expect(dense.xml.match(/<wpg:wgp>/g) ?? []).toHaveLength(1);
+    // Disjoint blue and red rects collapse to 2 <wps:wsp> on the small page.
+    expect(dense.xml.match(/<wps:wsp>/g) ?? []).toHaveLength(2);
   });
 
   it('preserves painter order across overlapping colours and zero-width strokes, separates overlapping fills into distinct a:path layers, and keeps stroked rules as strokes', () => {
