@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { encodeHeaderWords, formatFromHeader } from '../src/lib/auth/smtp-transport';
+import { encodeHeaderWords, formatFromHeader, headerLine } from '../src/lib/auth/smtp-transport';
 
 /**
  * Non-ASCII Subject and From display names of the SMTP client (src/lib/auth/smtp-transport.ts) are RFC 2047 encoded words of at
@@ -13,7 +13,7 @@ function decodedByPython(header: string): string {
   return execFileSync('python3', ['-I', '-c', script], { input: header, encoding: 'utf8' });
 }
 
-const words = (header: string): string[] => header.split('\r\n ');
+const words = (header: string): string[] => header.split(/\s+/).filter((word) => word.startsWith('=?'));
 
 describe('RFC 2047 encoded words of the SMTP headers', () => {
   it('keeps printable ASCII as it is', () => {
@@ -33,6 +33,12 @@ describe('RFC 2047 encoded words of the SMTP headers', () => {
       expect(Buffer.from(word.slice(10, -2), 'base64').toString('utf-8')).not.toContain('�');
     }
     expect(decodedByPython(header)).toBe(subject);
+    // Folded into lines of at most 76 characters, each continuation starting with white space.
+    const lines = headerLine('Subject', header).split('\r\n');
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.every((line) => line.length <= 76)).toBe(true);
+    expect(lines.slice(1).every((line) => line.startsWith(' '))).toBe(true);
+    expect(decodedByPython(headerLine('Subject', header).slice('Subject: '.length).replace(/\r\n/g, ''))).toBe(subject);
   });
 
   it('encodes a non-ASCII display name, quoted or not, and keeps the address', () => {
