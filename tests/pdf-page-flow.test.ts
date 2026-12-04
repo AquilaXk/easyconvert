@@ -635,6 +635,22 @@ describe('the DOCX the pages are written as', () => {
     expect(xml).toMatch(/<w:ind [^>]*\/><w:textDirection w:val="btLr"\/><\/w:pPr>/);
   });
 
+  it('sets the space between two pieces of one turned line as a one-point space spread by character spacing', async () => {
+    const piece = (text: string) => ({ text, bold: false, italic: false, monospace: false });
+    const paragraph: Block = {
+      type: 'paragraph',
+      runs: [piece('Matrix'), { ...piece(' '), gapPt: 9.7 }, piece('Test'), { ...piece(' '), gapPt: 0.1 }],
+      rtl: false,
+      align: 'left',
+      format: { frame: { xPt: 70, yPt: 40, widthPt: 15, heightPt: 400, direction: 'btLr' }, beforePt: 0, lineHeightPt: 15, leftPt: 0, firstLinePt: 0, rightPt: 0 },
+    };
+    const { xml } = await documentXml([paragraph]);
+    // 9.7 points less the quarter point the space holds at one point is 189 twips; a gap of a tenth is the space alone, no spreading below none.
+    expect(xml).toContain('<w:r><w:rPr><w:spacing w:val="189"/><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>');
+    expect(xml).toContain('<w:spacing w:val="0"/>');
+    expect([...xml.matchAll(/<w:t xml:space="preserve">([^<]*)<\/w:t>/g)].map((match) => match[1])).toEqual(['Matrix', ' ', 'Test', ' ']);
+  });
+
   it('gives a table no cell padding, its indent and the exact height of each row, and a section break a paragraph of one point', async () => {
     const cell = { paragraphs: [formatted('cell', { leftPt: 4 })], colSpan: 1, rowSpan: 1, continuation: false, header: false };
     const table: Block = { type: 'table', rows: [[cell], [cell]], columnWidths: [200], bordered: true, indentPt: -3, beforePt: 12, rowHeights: [20, 30] };
@@ -867,7 +883,7 @@ describe('the DOCX the pages are written as', () => {
     expect([...xml.matchAll(/<w:trHeight[^>]*\/>/g)].map((row) => row[0])).toEqual(['<w:trHeight w:val="400" w:hRule="atLeast"/>']);
   });
 
-  it('points the first page of a section that omits the running header at an empty part, and keeps the footer', async () => {
+  it('points the running header of a section that omits it at an empty part, keeps the footer, and makes no title page of the section', async () => {
     const { xml, zip } = await documentXml([formatted('first page')], (model) => {
       model.pageHeader = [[run('Header')]];
       model.pageFooter = [[run('Footer')]];
@@ -877,12 +893,13 @@ describe('the DOCX the pages are written as', () => {
       model.sections.push({ columns: 1, blocks: [formatted('second page')], breakType: 'nextPage' });
     });
     const references = [...xml.matchAll(/<w:sectPr>(.*?)<\/w:sectPr>/g)].map((section) => [...section[1].matchAll(/<w:(header|footer)Reference w:type="(\w+)" r:id="(\w+)"\/>/g)].map((match) => match.slice(1)));
-    // The first section omits the header, so its first page takes the empty part and the footer of the document; the last keeps both.
+    // The first section omits the header, so its pages take the empty part and the footer of the document; the last keeps both.
     expect(references).toEqual([
-      [['header', 'default', 'rIdHeader1'], ['header', 'first', 'rIdHeader2'], ['footer', 'default', 'rIdFooter1'], ['footer', 'first', 'rIdFooter1']],
+      [['header', 'default', 'rIdHeader2'], ['footer', 'default', 'rIdFooter1']],
       [['header', 'default', 'rIdHeader1'], ['footer', 'default', 'rIdFooter1']],
     ]);
-    expect(xml).toContain('<w:titlePg/>');
+    // A title page per section is what makes the office suite copy the page description of each section with its headers and footers.
+    expect(xml).not.toContain('titlePg');
     expect(xml).toContain('w:header="600" w:footer="400"');
     expect(xml).toContain('w:header="0" w:footer="400"');
     expect(await (zip.file('word/header2.xml') as JSZip.JSZipObject).async('string')).not.toContain('Header');

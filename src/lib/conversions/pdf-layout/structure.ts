@@ -93,6 +93,7 @@ export function inlineRuns(runs: StyledRun[]): Inline[] {
     ...(run.fill === undefined ? {} : { shading: run.fill }),
     ...(run.widthPercent === undefined ? {} : { widthPercent: run.widthPercent }),
     ...(run.columnBreak ? { columnBreak: true as const } : {}),
+    ...(run.gapPt === undefined ? {} : { gapPt: run.gapPt }),
   }));
 }
 
