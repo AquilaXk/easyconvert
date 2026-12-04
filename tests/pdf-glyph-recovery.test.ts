@@ -66,12 +66,31 @@ describe('private-use characters', () => {
 
   it('keep the symbol font table first, and leave out the Adobe private-use characters pdf.js has no character for', () => {
     expect(recoverUnmappedGlyphs('', { name: 'Symbol' }).text).toBe('α');
-    expect(recoverUnmappedGlyphs('\uF701', { name: 'CMEX10' })).toEqual({ text: '', unmapped: 3 });
+    expect(recoverUnmappedGlyphs('\uF701\uF760\uF8FF', { name: 'CMEX10' })).toEqual({ text: '', unmapped: 3 });
   });
 
   it('are read from the name of the code when a font names the glyph by an Adobe private-use name', () => {
     const font: RecoverableFont = { name: 'Helvetica', differences: names({ 1: 'parenlefttp', 2: 'copyrightserif', 3: 'AEsmall' }) };
     expect(recoverUnmappedGlyphs('\u0001\u0002\u0003', font)).toEqual({ text: '⎛©', unmapped: 1 });
+  });
+});
+
+describe('the small capitals of the Adobe private-use area', () => {
+  // `Asmall` to `Zsmall` are U+F761 to U+F77A: the Adobe Glyph List puts each at U+F700 plus the code of the lowercase letter whose key draws it.
+  const small = (letters: string): string => [...letters].map((letter) => String.fromCodePoint(0xf700 + letter.charCodeAt(0))).join('');
+
+  it('read as the lowercase letters of the keys that draw them, in a font of any kind', () => {
+    expect(recoverUnmappedGlyphs(small('summary'), { name: 'JAFFKD+ImprintCUPSmallCaps', type: 'Type1' })).toEqual({ text: 'summary', unmapped: 0 });
+    expect(recoverUnmappedGlyphs(small('az'), { name: 'ABCDEF+Garamond' })).toEqual({ text: 'az', unmapped: 0 });
+  });
+
+  it('read by the name of the code when the font writes the glyph as `Asmall`', () => {
+    const font: RecoverableFont = { name: 'YSGFLB+AGaramondPro-Semibold', type: 'Type1', differences: names({ 18: 'Psmall', 19: 'Lsmall' }) };
+    expect(recoverUnmappedGlyphs('\u0012\u0013', font)).toEqual({ text: 'pl', unmapped: 0 });
+  });
+
+  it('leave out the characters next to them: U+F760 and U+F77B, and the small capital AE that has no lowercase letter of its own', () => {
+    expect(recoverUnmappedGlyphs('\uF760\uF77B\uF7E6', { name: 'ABCDEF+Garamond' })).toEqual({ text: '', unmapped: 3 });
   });
 });
 

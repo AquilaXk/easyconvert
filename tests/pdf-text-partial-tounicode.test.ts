@@ -65,10 +65,10 @@ describe('a composite font whose ToUnicode map lacks a code', () => {
 });
 
 describe('a real file with composite fonts whose ToUnicode maps lack codes', () => {
-  it('prints nothing for the cmmi10 code that stood for the epsilon of a formula, where it printed the digit 6', async (ctx) => {
+  it('reads the cmmi10 code that stood for the epsilon of a formula as the lunate epsilon, where it printed the digit 6', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'govdocs1-002384.pdf');
     const text = (await convertFile(bytes, 'pdf', 'txt', {}, 'govdocs1-002384.pdf')).buffer.toString('utf8');
-    expect(text).toMatch(/^\t=\tratio of feed to chip width$/m);
+    expect(text).toMatch(/^ϵ\t=\tratio of feed to chip width$/m);
     expect(text).not.toMatch(/^6\t=\tratio of feed to chip width$/m);
   });
 

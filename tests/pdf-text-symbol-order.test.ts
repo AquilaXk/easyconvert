@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InflateBudget } from '../src/lib/conversions/bounded-inflate';
 import { withFontProgramToUnicode } from '../src/lib/conversions/pdf-font-tounicode';
-import { advpMathSymbolTexts, isAdvpMathSymbolFont } from '../src/lib/conversions/pdf-glyph-number-fonts';
+import { advpMathSymbolTexts, amsSymbolTexts, isAdvpMathSymbolFont, psowstdutchQuoteTexts } from '../src/lib/conversions/pdf-glyph-number-fonts';
 import { linePitch } from '../src/lib/conversions/pdf-layout/paragraphs';
 import type { LayoutLine } from '../src/lib/conversions/pdf-layout/types';
 import { mapOpenSymbolAccent, mapOpenSymbolCharacter } from '../src/lib/conversions/pdf-opensymbol-map';
@@ -11,49 +11,8 @@ import { PDF_TEXT_MAX_CHARS_PER_PAGE, PdfTextGeometryError } from '../src/lib/co
 import { type3GlyphTexts } from '../src/lib/conversions/pdf-type3-tounicode';
 import { readAdvanceWidths } from '../src/lib/conversions/truetype-cmap';
 import { requireRealworldSample } from './helpers/realworld-sample';
+import { syntheticSfnt } from './helpers/synthetic-sfnt';
 import { assertPdfStreamsWithinLimits } from '../src/lib/conversions/pdf-stream-guard';
-
-/**
- * Builds a minimal valid cmap-less, post-less SFNT (`head`, `hhea`, `maxp`, `hmtx`) whose advance widths
- * in 1/1000 em equal `widths`. Used to verify width-matching and fail-closed rejection in `symbolOrderTexts`.
- */
-function syntheticSfnt(widths: readonly number[], unitsPerEm = 1000): Buffer {
-  const head = Buffer.alloc(54);
-  head.writeUInt32BE(0x00010000, 0);
-  head.writeUInt16BE(unitsPerEm, 18);
-  const hhea = Buffer.alloc(36);
-  hhea.writeUInt32BE(0x00010000, 0);
-  hhea.writeUInt16BE(widths.length, 34);
-  const maxp = Buffer.alloc(6);
-  maxp.writeUInt32BE(0x00005000, 0);
-  maxp.writeUInt16BE(widths.length, 4);
-  const hmtx = Buffer.alloc(widths.length * 4);
-  for (let gid = 0; gid < widths.length; gid++) {
-    hmtx.writeUInt16BE(Math.round((widths[gid] * unitsPerEm) / 1000), gid * 4);
-  }
-  const tables: ReadonlyArray<readonly [string, Buffer]> = [
-    ['head', head],
-    ['hhea', hhea],
-    ['hmtx', hmtx],
-    ['maxp', maxp],
-  ];
-  const headerLen = 12 + tables.length * 16;
-  const paddedLen = (n: number): number => (n + 3) & ~3;
-  const totalLen = headerLen + tables.reduce((sum, [, buf]) => sum + paddedLen(buf.length), 0);
-  const out = Buffer.alloc(totalLen);
-  out.writeUInt32BE(0x00010000, 0);
-  out.writeUInt16BE(tables.length, 4);
-  let offset = headerLen;
-  tables.forEach(([tag, buf], index) => {
-    const rec = 12 + index * 16;
-    out.write(tag, rec, 'ascii');
-    out.writeUInt32BE(offset, rec + 8);
-    out.writeUInt32BE(buf.length, rec + 12);
-    buf.copy(out, offset);
-    offset += paddedLen(buf.length);
-  });
-  return out;
-}
 
 const emptyWidths = (): Map<number, number> => new Map();
 
@@ -317,6 +276,46 @@ describe('advpMathSymbolTexts (AdvP4C4E74 C0/C1 width-verified mapping)', () => 
     expect(
       advpMathSymbolTexts({ baseFont: 'FGDFEG+AdvP4C4E74', differences: hostileDiffs, firstChar: 0, widths: [770] })
     ).toEqual([]);
+  });
+});
+
+describe('amsSymbolTexts (the black square of the AMS Symbols A fonts)', () => {
+  const msam = { baseFont: 'DUGPCC+MSAM10', differences: null, firstChar: 4, widths: [777.8, 777.8, 777.8] };
+
+  it('reads slot 4 of an MSAM font as the black square, which `squaresolid` names and no glyph list maps', () => {
+    expect(amsSymbolTexts(msam)).toEqual([[4, 0x25a0]]);
+    expect(amsSymbolTexts({ ...msam, baseFont: 'MSAM7', firstChar: 0, widths: [0, 0, 0, 0, 889] })).toEqual([[4, 0x25a0]]);
+  });
+
+  it('reads no other slot, no other font, and a slot that the widths do not list', () => {
+    expect(amsSymbolTexts({ ...msam, baseFont: 'DUGPCC+MSBM10' })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, baseFont: 'MSAM10X' })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, firstChar: 5 })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, widths: null })).toEqual([]);
+    expect(amsSymbolTexts({ ...msam, firstChar: 0, widths: [0, 0, 0, 0, 0] })).toEqual([]);
+  });
+
+  it('is skipped for the code that the own map already covers', () => {
+    expect(amsSymbolTexts(msam, (code) => code === 4)).toEqual([]);
+  });
+});
+
+describe('psowstdutchQuoteTexts (the opening double quote of the PSOwstdutch fonts)', () => {
+  // govdocs1-001299.pdf: C0127 at code 1 and quotedbl at code 34 are the two quotes of "reserve", 444 wide in the italic and 468 in the roman.
+  const widthsOf = (quote: number): number[] => Array.from({ length: 34 }, (_, index) => (index === 0 || index === 33 ? quote : 0));
+  const italic = { baseFont: 'KGJDEH+PSOwstdutchi', differences: [1, 'C0127', 34, 'quotedbl'], firstChar: 1, widths: widthsOf(444) };
+
+  it('reads C0127 as the left double quotation mark when it is as wide as the quotedbl of the font', () => {
+    expect(psowstdutchQuoteTexts(italic)).toEqual([[1, 0x201c]]);
+    expect(psowstdutchQuoteTexts({ ...italic, baseFont: 'KGJEAK+PSOwstdutch', widths: widthsOf(468) })).toEqual([[1, 0x201c]]);
+  });
+
+  it('reads nothing for a width that differs, no quotedbl, a name that is not C0127, another font, or a code the own map covers', () => {
+    expect(psowstdutchQuoteTexts({ ...italic, widths: widthsOf(444).map((width, index) => (index === 33 ? 500 : width)) })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, differences: [1, 'C0127'] })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, differences: [1, 'C0128', 34, 'quotedbl'] })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, baseFont: 'KGJDEH+PSOwstdutchX' })).toEqual([]);
+    expect(psowstdutchQuoteTexts(italic, (code) => code === 1)).toEqual([]);
   });
 });
 

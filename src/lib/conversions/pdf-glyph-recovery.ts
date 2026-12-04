@@ -37,6 +37,10 @@ import { isSymbolFontName, mapCorporatePuaSymbol, mapSymbolFontCharacter } from 
 // eslint-disable-next-line no-control-regex
 const UNMAPPED_CHARACTER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/u;
 const PRIVATE_USE_BMP_START = 0xe000;
+/** `Asmall` to `Zsmall` of the Adobe Glyph List: U+F700 plus the code of the lowercase letter whose key draws the small capital. */
+const SMALL_CAPITAL_FIRST = 0xf761;
+const SMALL_CAPITAL_LAST = 0xf77a;
+const SMALL_CAPITAL_BASE = 0xf700;
 const PRIVATE_USE_BMP_END = 0xf8ff;
 /** A control code that is the character code of a glyph of a simple font. */
 const SINGLE_BYTE_CODES = 0x100;
@@ -75,8 +79,12 @@ function isPrivateUse(codePoint: number): boolean {
   return codePoint >= PRIVATE_USE_BMP_START && codePoint <= PRIVATE_USE_BMP_END;
 }
 
-/** The character pdf.js gives a private-use character of the Adobe set in its place, or undefined when it has none. */
+/**
+ * The character pdf.js gives a private-use character of the Adobe set in its place, or undefined when it has none; and the lowercase
+ * letter of a small capital `Asmall` to `Zsmall`, which no engine maps (pdf.js and Poppler print the private-use character).
+ */
 function specialPrivateUse(codePoint: number): string | undefined {
+  if (codePoint >= SMALL_CAPITAL_FIRST && codePoint <= SMALL_CAPITAL_LAST) return String.fromCharCode(codePoint - SMALL_CAPITAL_BASE);
   const corporate = mapCorporatePuaSymbol(codePoint);
   if (corporate !== undefined) return corporate;
   const equivalent = SPECIAL_PRIVATE_USE_SYMBOLS[codePoint];
