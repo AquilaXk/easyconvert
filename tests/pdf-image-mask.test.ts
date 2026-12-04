@@ -102,7 +102,7 @@ async function imagesOfList(fnArray: number[], argsArray: unknown[][]) {
       getViewport: () => ({ width: 400, height: 400, convertToViewportPoint: (x: number, y: number) => [x, 400 - y] as [number, number] }),
       commonObjs: { has: () => false, get: () => undefined },
       objs: { has: () => false, get: () => undefined },
-      getOperatorList: async () => ({ fnArray: [OPS.setFillRGBColor, ...fnArray], argsArray: [[255, 0, 0], ...argsArray] }),
+      getOperatorList: async () => ({ fnArray: [OPS.setFillRGBColor, ...fnArray], argsArray: [['#ff0000'], ...argsArray] }),
     },
     { items: [], styles: {} },
     1,
@@ -134,10 +134,27 @@ describe('the operators pdf.js folds stencils into', () => {
     ]);
   });
 
-  it('places a solid stencil, which fills its unit square', async () => {
-    const images = await imagesOfList([OPS.transform, OPS.paintSolidColorImageMask], [[30, 0, 0, 30, 50, 60], []]);
-    expect(images).toHaveLength(1);
-    expect([Math.round(images[0].x), Math.round(images[0].y), Math.round(images[0].width)]).toEqual([50, 310, 30]);
+  it('draws a solid stencil as the filled square it paints, and a thin one as a rule', async () => {
+    const page = await readPageContent(
+      OPS,
+      {
+        getViewport: () => ({ width: 400, height: 400, convertToViewportPoint: (x: number, y: number) => [x, 400 - y] as [number, number] }),
+        commonObjs: { has: () => false, get: () => undefined },
+        objs: { has: () => false, get: () => undefined },
+        getOperatorList: async () => ({
+          fnArray: [OPS.setFillRGBColor, OPS.save, OPS.transform, OPS.paintSolidColorImageMask, OPS.restore, OPS.save, OPS.transform, OPS.paintSolidColorImageMask, OPS.restore],
+          argsArray: [['#ff0000'], [], [30, 0, 0, 30, 50, 60], [], [], [], [0.5, 0, 0, 100, 200, 100], [], []],
+        }),
+      },
+      { items: [], styles: {} },
+      1,
+      new FontTable(),
+      { readOperators: true, imageExtractor: null, unmappedMark: '', colour: true }
+    );
+    expect(page.images).toHaveLength(0);
+    const square = page.shapes?.find((shape) => shape.fill === 0xff0000);
+    expect([square?.x0, square?.y0, square?.x1, square?.y1].map((v) => Math.round(v ?? NaN))).toEqual([50, 310, 80, 340]);
+    expect(page.rules.some((rule) => rule.color === 0xff0000 && Math.abs(rule.y1 - rule.y0) > 90)).toBe(true);
   });
 
   it('leaves a stencil out when the fill is transparent or has no colour', async () => {

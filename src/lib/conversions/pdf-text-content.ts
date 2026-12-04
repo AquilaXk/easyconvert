@@ -896,7 +896,7 @@ class OperatorScanner {
     this.shapes = colour ? new ShapeCollector(viewport) : null;
     this.glyphs = colour ? new GlyphColours() : null;
     this.showsText = new Set([ops.showText, ops.showSpacedText, ops.nextLineShowText, ops.nextLineSetSpacingShowText]);
-    this.stencilOps = new Set([ops.paintImageMaskXObject, ops.paintImageMaskXObjectRepeat, ops.paintImageMaskXObjectGroup, ops.paintSolidColorImageMask]);
+    this.stencilOps = new Set([ops.paintImageMaskXObject, ops.paintImageMaskXObjectRepeat, ops.paintImageMaskXObjectGroup]);
   }
 
   private pushState(): void {
@@ -1144,7 +1144,7 @@ class OperatorScanner {
 
   /**
    * A stencil (image mask) paints the current fill colour where its sample is 0, so it is placed as a picture of that colour and
-   * opacity, as pdf.js draws it (`paintImageMaskXObject` and its three folded forms in src/display/canvas.js). A fill that is a
+   * opacity, as pdf.js draws it (`paintImageMaskXObject` and its two folded forms in src/display/canvas.js). A fill that is a
    * pattern or a shading has no colour to give it and the stencil is left out.
    */
   private stencils(fn: number, args: unknown[] | undefined, place: number): void {
@@ -1170,9 +1170,13 @@ class OperatorScanner {
         const matrix = matrixFromList(mask.transform);
         if (matrix !== null) place1(multiply(matrix, state.ctm), mask);
       }
-    } else if (fn === ops.paintSolidColorImageMask) {
-      this.addImage(state.ctm, 1, 1, place, { inline: { data: new Uint8Array([0]) }, stencil });
     }
+  }
+
+  /** A stencil of one painted pixel (`paintSolidColorImageMask`) fills its unit square, so it is the filled rectangle `0 0 1 1 re f`, and a thin one a rule. */
+  private solidStencil(place: number): void {
+    const square = [PATH_MOVE_TO, 0, 0, PATH_LINE_TO, 1, 0, PATH_LINE_TO, 1, 1, PATH_LINE_TO, 0, 1, PATH_CLOSE];
+    this.path([this.ops.fill, square], place);
   }
 
   private apply(fn: number, args: unknown[] | undefined): void {
@@ -1220,6 +1224,7 @@ class OperatorScanner {
       if (fn === ops.constructPath) this.path(args, i);
       else if (fn === ops.shadingFill) this.shading(args, i);
       else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject) this.image(fn, args, i);
+      else if (fn === ops.paintSolidColorImageMask) this.solidStencil(i);
       else if (this.stencilOps.has(fn)) this.stencils(fn, args, i);
       else this.apply(fn, args);
     }
