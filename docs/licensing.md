@@ -288,6 +288,22 @@ Under the terms of the GNU Lesser General Public License (LGPLv3, Section 4), wh
 - **Source**: `docling-project/docling-parse`, commit `fab61f43a343aedf2591f0c7f73dd3433616de21`, about 350 stars, MIT License, `docling_parse/pdf_resources/glyphs/custom/MathematicalPi/MathematicalPi.dat` (503 lines, SHA-256 `effe9c2ca001d496b4060c8eb84e0b215fa3ded01efc0619cb6cff525d9506f7`). The lines are copied in the same order; only the quoting differs.
 - **Compliance**: MIT allows copying with its licence text, which the file carries in its header. The `LICENSE` of docling-parse names no copyright holder (its line `Copyright (c) [year] [fullname]` is the unfilled template) and the repository does not say where the table comes from, so the file records that. The table names Unicode characters for glyphs of a typeface, which a reader can check against the typeface; entry 379 lists the values this project changes after checking them against rendered pages.
 
+
+### Issue forms copied from Stirling-PDF (MIT)
+- **Role**: the bug report and feature request forms of the repository's issue tracker (`.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`; entry 519 of `docs/policy-decisions.md`).
+- **Source**: `Stirling-Tools/Stirling-PDF`, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`, `.github/ISSUE_TEMPLATE/1-bug.yml` and `2-feature.yml`, copied whole and then adapted to this project in a separate commit. The repository's `LICENSE` puts some directories under other licences; `.github/` is not one of them, so the forms are under its MIT License.
+- **Compliance**: each form keeps a header naming the repository, the commit and the licence. The licence text:
+
+  > MIT License
+  >
+  > Copyright (c) 2025 Stirling PDF Inc.
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ### PDF Painted-Path Classification (original TypeScript; no third-party code)
 - **Role**: `src/lib/conversions/pdfminer-paint-path.ts` classifies ISO 32000-1 §8.5 PDF painted subpaths into lines, axis-aligned rectangles, and general curves for `pdf-content-shapes.ts` (entry 289 of `docs/policy-decisions.md`), verified by original unit tests in `tests/pdfminer-paint-path.test.ts`. Written cleanly from ISO 32000-1; no third-party source code is incorporated, so `NOTICE` carries no entry for it.
 
