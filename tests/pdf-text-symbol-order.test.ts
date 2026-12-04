@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InflateBudget } from '../src/lib/conversions/bounded-inflate';
 import { withFontProgramToUnicode } from '../src/lib/conversions/pdf-font-tounicode';
-import { advpMathSymbolTexts, amsSymbolTexts, isAdvpMathSymbolFont } from '../src/lib/conversions/pdf-glyph-number-fonts';
+import { advpMathSymbolTexts, amsSymbolTexts, isAdvpMathSymbolFont, psowstdutchQuoteTexts } from '../src/lib/conversions/pdf-glyph-number-fonts';
 import { linePitch } from '../src/lib/conversions/pdf-layout/paragraphs';
 import type { LayoutLine } from '../src/lib/conversions/pdf-layout/types';
 import { mapOpenSymbolAccent, mapOpenSymbolCharacter } from '../src/lib/conversions/pdf-opensymbol-map';
@@ -297,6 +297,25 @@ describe('amsSymbolTexts (the black square of the AMS Symbols A fonts)', () => {
 
   it('is skipped for the code that the own map already covers', () => {
     expect(amsSymbolTexts(msam, (code) => code === 4)).toEqual([]);
+  });
+});
+
+describe('psowstdutchQuoteTexts (the opening double quote of the PSOwstdutch fonts)', () => {
+  // govdocs1-001299.pdf: C0127 at code 1 and quotedbl at code 34 are the two quotes of "reserve", 444 wide in the italic and 468 in the roman.
+  const widthsOf = (quote: number): number[] => Array.from({ length: 34 }, (_, index) => (index === 0 || index === 33 ? quote : 0));
+  const italic = { baseFont: 'KGJDEH+PSOwstdutchi', differences: [1, 'C0127', 34, 'quotedbl'], firstChar: 1, widths: widthsOf(444) };
+
+  it('reads C0127 as the left double quotation mark when it is as wide as the quotedbl of the font', () => {
+    expect(psowstdutchQuoteTexts(italic)).toEqual([[1, 0x201c]]);
+    expect(psowstdutchQuoteTexts({ ...italic, baseFont: 'KGJEAK+PSOwstdutch', widths: widthsOf(468) })).toEqual([[1, 0x201c]]);
+  });
+
+  it('reads nothing for a width that differs, no quotedbl, a name that is not C0127, another font, or a code the own map covers', () => {
+    expect(psowstdutchQuoteTexts({ ...italic, widths: widthsOf(444).map((width, index) => (index === 33 ? 500 : width)) })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, differences: [1, 'C0127'] })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, differences: [1, 'C0128', 34, 'quotedbl'] })).toEqual([]);
+    expect(psowstdutchQuoteTexts({ ...italic, baseFont: 'KGJDEH+PSOwstdutchX' })).toEqual([]);
+    expect(psowstdutchQuoteTexts(italic, (code) => code === 1)).toEqual([]);
   });
 });
 

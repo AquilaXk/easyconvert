@@ -3,7 +3,7 @@ import { InflateBudget } from './bounded-inflate';
 import { parseCff } from './font-cff';
 import type { CompositeFontDictionary, PdfDocument, PdfUpdateBase, SimpleFontDictionary } from './pdf-document';
 import { type PdfObjectDefinition, withIncrementalUpdate } from './pdf-incremental-update';
-import { advpMathSymbolTexts, amsSymbolTexts, glyphNumberTexts, isAdvpMathSymbolFont, isAmsSymbolFont } from './pdf-glyph-number-fonts';
+import { glyphNumberTexts, isSlotFont, slotFontTexts } from './pdf-glyph-number-fonts';
 import { type CodeText, numericGlyphNameTexts } from './pdf-numeric-glyph-names';
 import { symbolOrderTexts } from './pdf-text-symbol-order';
 import { PDF_CONTENT_MAX_FONTS } from './pdf-text-types';
@@ -337,16 +337,12 @@ function simpleEntriesBody(entries: MapEntry[]): MapBody | null {
 /**
  * Map completion for a simple font with a partial /ToUnicode stream:
  *  - Type 3 fonts: unmapped character-named glyphs, proportional OT1 ligatures, and typographic punctuation names (`leaderdot`, `thindash`, `thrqtrEMdash`, `emlowln`);
- *  - Advent 3B2 `AdvP4C4E74` Type 1 fonts: width-verified `C0` (`−`) and `C1` (`·`) slots;
- *  - AMS Symbols A `MSAM` fonts: the black square at slot 4.
+ *  - Slot fonts (pdf-glyph-number-fonts.ts): Advent 3B2 `AdvP4C4E74` width-verified `C0` (`−`) and `C1` (`·`), AMS Symbols A `MSAM` slot 4
+ *    (the black square), and the opening double quote `C0127` of `PSOwstdutch`.
  */
 function mapCompletingSimple(font: SimpleFontDictionary, known: Known): MapBody | null {
-  const symbolFont = isAdvpMathSymbolFont(font.baseFont) || isAmsSymbolFont(font.baseFont);
-  if ((font.subtype !== 'Type3' && !symbolFont) || !font.text.trimEnd().endsWith('>>')) return null;
-  const entriesFor = (covered?: (code: number) => boolean): MapEntry[] => {
-    if (font.subtype === 'Type3') return type3GlyphTexts(font, covered);
-    return isAmsSymbolFont(font.baseFont) ? amsSymbolTexts(font, covered) : advpMathSymbolTexts(font, covered);
-  };
+  if ((font.subtype !== 'Type3' && !isSlotFont(font.baseFont)) || !font.text.trimEnd().endsWith('>>')) return null;
+  const entriesFor = (covered?: (code: number) => boolean): MapEntry[] => (font.subtype === 'Type3' ? type3GlyphTexts(font, covered) : slotFontTexts(font, covered));
   const data = font.toUnicodeData();
   if (data === null) return null;
   const { text, coverage } = ownMapOf(data, known);
@@ -359,8 +355,7 @@ function mapCompletingSimple(font: SimpleFontDictionary, known: Known): MapBody 
 function simpleFontBody(font: SimpleFontDictionary, numericEntries: CodeText[], known: Known): MapBody | null {
   if (font.hasToUnicode) return mapCompletingSimple(font, known);
   if (!font.text.startsWith('<<') || !font.text.trimEnd().endsWith('>>')) return null;
-  if (isAdvpMathSymbolFont(font.baseFont)) return simpleEntriesBody(advpMathSymbolTexts(font));
-  if (isAmsSymbolFont(font.baseFont)) return simpleEntriesBody(amsSymbolTexts(font));
+  if (isSlotFont(font.baseFont)) return simpleEntriesBody(slotFontTexts(font));
   if (numericEntries.length > 0) return { entries: numericEntries, gaps: [], own: null };
   const glyphNumbers = glyphNumberTexts(font);
   if (glyphNumbers.length > 0) return { entries: glyphNumbers, gaps: [], own: null };
