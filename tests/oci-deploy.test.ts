@@ -2896,7 +2896,7 @@ describe('operations document and policy entry', () => {
 
   it('names the repair after an interrupted deploy, the residual trust of the docker-group runner and the limits of the public log and the edge log', () => {
     expect(doc).toContain('deploy.sh reconcile');
-    expect(doc).toContain('15 * * * * /opt/easyconvert/bin/deploy.sh reconcile');
+    expect(doc).toContain('`deploy.sh reconcile` at minute 15');
     expect(doc).toContain('/opt/easyconvert/bin/deploy.sh hold');
     expect(doc).toContain('deploy.sh release');
     expect(doc).not.toMatch(/deploy again the ref of the `current` release/);
