@@ -1,87 +1,55 @@
-# Copied from Stirling-Tools/Stirling-PDF .github/ISSUE_TEMPLATE/2-feature.yml at commit 29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93 (MIT License,
+# Adapted from Stirling-Tools/Stirling-PDF .github/ISSUE_TEMPLATE/2-feature.yml at commit 29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93 (MIT License,
 # Copyright (c) 2025 Stirling PDF Inc.; see docs/licensing.md).
-name: Feature Request
-description: Submit a new feature request.
-title: "[Feature Request]: "
+name: Feature request
+description: A new format or conversion, or a change to the web app or the API.
+title: "[Feature]: "
 labels:
   - enhancement
 body:
   - type: markdown
     attributes:
       value: |
-        ## Feature Request
+        Issues are for bug reports and feature requests only. Look at the [supported formats](https://aquilaxk.github.io/easyconvert/reference/formats/) first: the conversion you need may already exist.
 
-        Thank you for taking the time to suggest a new feature!
-
-        This form is for proposing features or enhancements. Please fill out the following sections to help us understand your idea or suggestion.
+  - type: dropdown
+    id: kind
+    validations:
+      required: true
+    attributes:
+      label: What kind of request is it?
+      options:
+        - A new format or conversion
+        - Better output of an existing conversion
+        - A conversion option
+        - Web app
+        - HTTP API
+        - Self-hosting
 
   - type: textarea
     id: feature-description
     validations:
       required: true
     attributes:
-      label: Feature Description
-      description: |
-        Describe the feature you would like to see. Tell us what the feature should do and the problem it would solve.
-
-        Provide a clear and concise description of what you want to happen.
-      placeholder: Provide a detailed description of the desired feature.
-
-  - type: markdown
-    attributes:
-      value: |
-        ## Motivation
+      label: What you would like
+      description: What the feature should do. For a conversion, name the source and target format.
+      placeholder: Convert HEIC photos to PDF with one page per photo.
 
   - type: textarea
     id: motivation
     attributes:
-      label: Why is this feature valuable?
-      description: |
-        Explain why this feature is valuable to you or others. How would it improve the tool or process?
-
-        Describe any relevant scenarios that would benefit from this feature.
-      placeholder: Describe why this feature is important.
-
-  - type: markdown
-    attributes:
-      value: |
-        ## Possible Implementation
-
-  - type: textarea
-    id: implementation
-    attributes:
-      label: Suggested Implementation
-      description: |
-        If you have ideas about how this feature could be implemented, describe them here.
-
-        This section is optional but can be helpful to guide initial discussions.
-      placeholder: Describe how this feature might be implemented.
-
-  - type: markdown
-    attributes:
-      value: |
-        ## Additional Information
-
-  - type: textarea
-    id: additional-info
-    attributes:
-      label: Additional Information
-      description: |
-        If you have any additional information, comments, or resources you think would support or be relevant to your feature request, include them here.
+      label: Why you need it
+      description: The task it would help with, and what you do today instead.
 
   - type: textarea
     id: sample-files
     attributes:
-      label: Example Files
-      description: |
-        If the feature request depends on specific PDFs or other example files, attach them here when available. Remove any sensitive information before sharing.
+      label: Example files
+      description: Attach a file of the format when the request is about one. Remove anything sensitive first.
 
   - type: checkboxes
     id: search-confirmation
     attributes:
-      label: No Duplicate of the Feature
-      description: |
-        Please confirm that you have searched for similar features in our repository and found none that match your request.
+      label: No duplicate
       options:
-        - label: I have verified that there are no existing features requests similar to my request.
+        - label: I searched the existing issues and found no request like this one.
           required: true

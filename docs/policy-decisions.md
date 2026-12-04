@@ -261,6 +261,7 @@ Delivery
 270. [A thumbnail task shows the first page or a frame of any file as JPEG, PNG or WebP, the metadata task reads one grouped report under ExifTool's field names, metadata is written only into a JPEG, a PNG or a PDF without changing anything else in the file, and a public web page is captured as a PDF, a PNG or a JPEG by the browser the image already carries, behind a gate that checks every request](#270-a-thumbnail-task-shows-the-first-page-or-a-frame-of-any-file-as-jpeg-png-or-webp-the-metadata-task-reads-one-grouped-report-under-exiftools-field-names-metadata-is-written-only-into-a-jpeg-a-png-or-a-pdf-without-changing-anything-else-in-the-file-and-a-public-web-page-is-captured-as-a-pdf-a-png-or-a-jpeg-by-the-browser-the-image-already-carries-behind-a-gate-that-checks-every-request)
 517. [Publish a project page from docs-site/ to GitHub Pages](#517-publish-a-project-page-from-docs-site-to-github-pages)
 518. [A PDF written as slides or a Word document keeps its vector shapes as the office suite's own import does: PDFium's CMYK table, one slide size, slanted lines, ruled tables at the places of their rules, and a measured budget of Word shapes](#518-a-pdf-written-as-slides-or-a-word-document-keeps-its-vector-shapes-as-the-office-suites-own-import-does-pdfiums-cmyk-table-one-slide-size-slanted-lines-ruled-tables-at-the-places-of-their-rules-and-a-measured-budget-of-word-shapes)
+519. [Issues take bug reports and feature requests only](#519-issues-take-bug-reports-and-feature-requests-only)
 
 Quality evidence
 
@@ -15177,3 +15178,13 @@ Security
   - The budget of Word shapes is measured on one office suite version and one VM; a document of up to 3,000 shapes may take up to 7.2 s to open there.
 - **Verified by**: `tests/pdf-colour-metrics.test.ts`, `tests/cmyk-to-srgb.test.ts`, `tests/pdf-text-cmyk.test.ts`, `tests/pdf-content-slanted-lines.test.ts`, `tests/pdf-pptx-table-borders.test.ts`, `tests/pdf-to-pptx-layout.test.ts`, `tests/word-shape-batch-kinds.test.ts`, `tests/pdf-page-flow.test.ts`, and `ORACLE_STRICT_MODE=1 npm run bench:quality -- --parity --family document` on the VM (387 checks passed, none failed).
 - **Revisit when**: a conversion needs the geometry cut to the clip, the SSIM of the metric is changed to crop a larger slide instead of stretching it, a pdf.js release changes its colour classes, or the office suite's table layout stops growing a row to its text.
+
+## 519. Issues take bug reports and feature requests only
+
+- **Status**: Implemented, decided 2026-12-04 (QA request: the issue tracker is used only to remove bugs and to request features).
+- **Decision**:
+  1. `.github/ISSUE_TEMPLATE/config.yml` turns blank issues off, so a new issue starts from one of two forms: a bug report (`bug_report.yml`, label `bug`) or a feature request (`feature_request.yml`, label `enhancement`).
+  2. The bug form asks where it happened (web app, HTTP API, self-hosted), the conversion, what went wrong, and optionally steps, sample files, version, the error or API response and browsers. The feature form asks the kind of request (new format or conversion, better output, an option, web app, API, self-hosting), what is wanted and why, and example files. Both ask the reporter to search for duplicates and to remove sensitive data from files.
+  3. The chooser links to private vulnerability reporting (`SECURITY.md`) and to the documentation site instead of a free-form issue, so questions go to the documentation and security reports stay private.
+  4. The maintainer keeps tracking its own work in `TODO.md`; issues are for people outside the project.
+- **Provenance**: the two forms are adapted from Stirling-PDF's issue forms (MIT, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`), copied whole in one commit and changed in the next (`docs/licensing.md`).
