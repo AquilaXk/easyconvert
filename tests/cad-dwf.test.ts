@@ -18,7 +18,7 @@ import { getOracleToolPath } from './helpers/differential-oracle';
 import { skipUnless } from './helpers/strict-skip';
 
 /**
- * Entry 523: the DWF reader. Each real file is pinned by URL and SHA-256 in bench/realworld/manifest.json (the DWF files) and
+ * Entry 524: the DWF reader. Each real file is pinned by URL and SHA-256 in bench/realworld/manifest.json (the DWF files) and
  * bench/dwf/manifest.json (the DWFx files), and the table tests/fixtures/dwf/ezdwf-counts.json holds what the Python package ezdwf reports of it
  * (entities by type, the sheet names, the first texts); the reader here is a translation of the same parser, so the table checks the translation
  * sheet by sheet. The pictures are checked by the text and the geometry they hold, read by tools that are not the writers.

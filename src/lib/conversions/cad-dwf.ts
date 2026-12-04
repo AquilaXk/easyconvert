@@ -9,7 +9,7 @@ import { reportConversionWarning } from './conversion-warnings';
 import type { NormalizedSheet } from './vendor/ezdwf/normalized';
 
 /**
- * DWF to PDF, SVG, DXF, DWG and the raster pictures (entry 523 of docs/policy-decisions.md). A DWF file is plot-ready: its sheets are the layouts of
+ * DWF to PDF, SVG, DXF, DWG and the raster pictures (entry 524 of docs/policy-decisions.md). A DWF file is plot-ready: its sheets are the layouts of
  * the drawing. Without `allLayouts` the first sheet in plot order is converted, the one a viewer opens; with it every sheet is, as the pages of one PDF
  * and as one file each in a ZIP for the other targets. WMF and CGM are the pages of that PDF written by the PDF route (office-suite-route.ts).
  */

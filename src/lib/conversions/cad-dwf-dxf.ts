@@ -4,7 +4,7 @@ import type { NormalizedEntity, NormalizedSheet, Point2D } from './vendor/ezdwf/
 
 /**
  * A sheet of a DWF file as an ASCII DXF (AutoCAD 2000 layout) in the units of the sheet: LINE, LWPOLYLINE, CIRCLE, ARC, ELLIPSE, TEXT, POINT and SOLID
- * entities with the colour of each as a true colour and the nearest index, on the layers the file names (entry 523 of docs/policy-decisions.md). A
+ * entities with the colour of each as a true colour and the nearest index, on the layers the file names (entry 524 of docs/policy-decisions.md). A
  * curve of another kind (a Bezier, an XPS path) is written as a polyline of its flattened points; a picture has no place in the DXF and is left out
  * with a warning. The text is plain ASCII: a character outside it is written as `\U+XXXX`.
  */

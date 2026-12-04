@@ -10,7 +10,7 @@ import { decodeW2d } from './vendor/ezdwf/w2d-decoder';
 
 /**
  * Reading a DWF file: a DWF 6 package, a DWF stream of release 0.17 to 0.55, a bare W2D stream or a DWFx package becomes its sheets, each in the
- * paper coordinates of its page (the reader is the translation of the ezdwf parser in `vendor/ezdwf`, entry 523 of docs/policy-decisions.md).
+ * paper coordinates of its page (the reader is the translation of the ezdwf parser in `vendor/ezdwf`, entry 524 of docs/policy-decisions.md).
  */
 
 /** What the reader returns: the kind of file, its release, its sheets in plot order and what the reader had to leave out. */

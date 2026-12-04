@@ -1,5 +1,7 @@
 import { recordEngineOutput } from '../lib/engine-output';
 import { stageTimeoutMs } from '../lib/conversions/job-time';
+import { sketchToSvg } from '../lib/conversions/sketch';
+import { SKETCH_SOURCES } from './native-route-formats';
 import { safeOutputStem } from '../lib/conversions/page-range';
 import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { ConversionFailedError } from '../lib/types';
@@ -32,6 +34,14 @@ export interface SvgPdfJob {
   input: Buffer | WorkerVfsPayload;
   options: WorkerEngineOptions;
   originalFilename: string;
+}
+
+/**
+ * The SVG text of a source the SVG route draws: the SVG itself, or a Sketch or sK1 drawing read in-process into one. The sheet of a drawing is
+ * sized in points, so the page of the PDF is the page of the drawing.
+ */
+export async function svgTextOfSource(src: string, raw: Buffer): Promise<string> {
+  return SKETCH_SOURCES.has(src) ? sketchToSvg(raw, { sheetUnit: 'pt' }) : raw.toString('utf-8');
 }
 
 /** Writes the drawing as a PDF with the renderer in the sandbox, without network. */

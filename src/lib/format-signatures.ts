@@ -512,6 +512,18 @@ function isCgm(buf: Uint8Array): boolean {
   return (header >= CGM_BEGIN_METAFILE_HEADERS.first && header <= CGM_BEGIN_METAFILE_HEADERS.last) || isClearTextCgm(buf);
 }
 
+/** `##Sketch` and `##sK1`: the header line of a Skencil and an sK1 drawing; the programs also read the file inside a gzip or a bzip2 wrapper. */
+const SKETCH_HEADERS: readonly (readonly number[])[] = [
+  [0x23, 0x23, 0x53, 0x6b, 0x65, 0x74, 0x63, 0x68],
+  [0x23, 0x23, 0x73, 0x4b, 0x31],
+  [0x1f, 0x8b],
+  [0x42, 0x5a, 0x68],
+];
+
+function isSketchDrawing(buf: Uint8Array): boolean {
+  return SKETCH_HEADERS.some((header) => startsWithBytes(buf, header));
+}
+
 /**
  * A Visio file is a compound file whose directory names the `VisioDocument` stream. A directory that lies past the bytes read
  * cannot be searched, so a file that fills the whole header window with no such name is taken on its container signature.
@@ -860,6 +872,8 @@ const OWN_SIGNATURE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean
   emf: isEmf,
   wmf: isWmf,
   cgm: isCgm,
+  sk: isSketchDrawing,
+  sk1: isSketchDrawing,
   vsd: isVisio,
   cdr: isCorelDraw,
   lwp: isLotusWordPro,

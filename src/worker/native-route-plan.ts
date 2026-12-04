@@ -10,10 +10,10 @@ import {
   OFFICE_NATIVE_RESAVE_FORMATS,
   PRESENTATION_HTML_SOURCES,
   RAW_PACKAGING_TARGETS,
-  SVG_SOURCE,
   fixedPageEngineOf,
   isPdfChainTarget,
   isPdfSourceFormat,
+  isSvgRouteSource,
 } from './native-route-formats';
 import type { WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
 
@@ -94,7 +94,7 @@ function pageRoutes({ src, tgt, options }: PlanRequest): PageRoutes {
 function otherRoutes({ src, tgt, options }: PlanRequest): OtherRoutes {
   return {
     rawSensor: allowsRoute(options, BUILT_IN_ENGINE) && IN_PROCESS_RAW_SENSOR_FORMATS.has(src) && !RAW_PACKAGING_TARGETS.has(tgt),
-    svg: allowsRoute(options, 'librsvg') && src === SVG_SOURCE && tgt === PDF_TARGET,
+    svg: allowsRoute(options, 'librsvg') && isSvgRouteSource(src) && tgt === PDF_TARGET,
     raw: allowsRoute(options, 'libraw') && RAW_CAMERA_FORMATS.has(src) && !RAW_PACKAGING_TARGETS.has(tgt),
     ffmpeg: allowsRoute(options, 'ffmpeg') && ffmpegTakes(src, tgt, options),
     sevenZip: allowsRoute(options, '7zip') && ARCHIVE_EXTRACT_FORMATS.has(src) && ARCHIVE_TARGET_FORMATS.has(tgt),

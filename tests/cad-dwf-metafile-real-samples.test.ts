@@ -8,7 +8,7 @@ import { requireRealworldSample } from './helpers/realworld-sample';
 import { skipWithoutTools } from './helpers/strict-skip';
 
 /**
- * Entry 523: a DWF drawing is written as WMF and as binary CGM from the page of the PDF the reader's sheet is drawn as, the route of the DXF and DWG
+ * Entry 524: a DWF drawing is written as WMF and as binary CGM from the page of the PDF the reader's sheet is drawn as, the route of the DXF and DWG
  * drawings of entries 466 and 468. Each drawing is pinned in bench/realworld/manifest.json. The WMF is walked by its records, the CGM by an independent
  * reader of the binary encoding (helpers/cgm-binary-oracle.ts), and the office suite redraws each and is compared with Poppler's picture of the PDF.
  */
@@ -57,7 +57,7 @@ async function topLeft(picture: Buffer, fraction: { x: number; y: number }): Pro
     .toBuffer();
 }
 
-describe.skipIf(toolsMissing)('DWF drawings written as WMF from the page of their PDF (entry 523)', () => {
+describe.skipIf(toolsMissing)('DWF drawings written as WMF from the page of their PDF (entry 524)', () => {
   for (const id of DRAWINGS) {
     it(`${id}: vector records only, drawn by the office suite as Poppler draws the PDF`, async (ctx) => {
       const { bytes } = await requireRealworldSample(ctx, id);
@@ -76,7 +76,7 @@ describe.skipIf(toolsMissing)('DWF drawings written as WMF from the page of thei
   }
 });
 
-describe.skipIf(toolsMissing)('DWF drawings written as CGM from the page of their PDF (entry 523)', () => {
+describe.skipIf(toolsMissing)('DWF drawings written as CGM from the page of their PDF (entry 524)', () => {
   for (const id of DRAWINGS) {
     it(`${id}: one picture of vector elements, drawn by the office suite as Poppler draws the PDF`, async (ctx) => {
       const { bytes } = await requireRealworldSample(ctx, id);
@@ -102,7 +102,7 @@ describe.skipIf(toolsMissing)('DWF drawings written as CGM from the page of thei
   }
 });
 
-describe.skipIf(toolsMissing)('allLayouts for the page route of WMF and CGM (entry 523)', () => {
+describe.skipIf(toolsMissing)('allLayouts for the page route of WMF and CGM (entry 524)', () => {
   for (const target of ['wmf', 'cgm']) {
     it(`${target}: the first sheet by default, a ZIP of one picture for each page of the PDF with allLayouts`, async (ctx) => {
       const { bytes } = await requireRealworldSample(ctx, 'aspose-cad-for-layers-test.dwf');

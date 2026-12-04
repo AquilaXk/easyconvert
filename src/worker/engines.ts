@@ -20,7 +20,7 @@ import { RAW_CAMERA_FORMATS } from '../lib/conversions/raw-formats';
 import { isMediaRoutePair } from '../lib/conversions/route-formats';
 import {
   ARCHIVE_EXTRACT_FORMATS, ARCHIVE_TARGET_FORMATS, ENCODED_RASTER_TARGETS, FIXED_PAGE_SOURCES, HTML_TARGET, ILLUSTRATOR_FORMAT, POPPLER_IMAGE_FORMATS,
-  POSTSCRIPT_TARGETS, PDF_SOURCE_FORMAT, RAW_PACKAGING_TARGETS, IN_PROCESS_RAW_SENSOR_FORMATS, SVG_FORMAT, SVG_SOURCE, isPdfChainTarget, isPdfSourceFormat,
+  POSTSCRIPT_TARGETS, PDF_SOURCE_FORMAT, RAW_PACKAGING_TARGETS, IN_PROCESS_RAW_SENSOR_FORMATS, SVG_FORMAT, isPdfChainTarget, isPdfSourceFormat, isSvgRouteSource,
 } from './native-route-formats';
 import { planNativeRoutes } from './native-route-plan';
 import { FORMAT_REGISTRY } from '../lib/registry';
@@ -74,7 +74,7 @@ import { convertXps, type XpsJob } from './xps-render';
 import { convertWithCalibre } from './ebook-calibre';
 import { convertWithPandoc } from './pandoc-route';
 import { convertSubtitle, isSubtitlePair } from './subtitle-route';
-import { renderSvgAsPdf } from './svg-render';
+import { renderSvgAsPdf, svgTextOfSource } from './svg-render';
 import { HTML_FORMAT, HTML_SOURCES, planTextPdfRoute } from './text-pdf-route';
 import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
 import { illustratorRouteFormat } from './illustrator-route';
@@ -1697,7 +1697,7 @@ export async function convertWithNativeRaw(
 }
 
 /**
- * Writes an SVG as a vector PDF with librsvg's `rsvg-convert` (see svg-render.ts). The SVG is sanitised first and the renderer
+ * Writes an SVG (or a Sketch or sK1 drawing, read into one) as a vector PDF with librsvg's `rsvg-convert` (see svg-render.ts). The SVG is sanitised first and the renderer
  * runs in the sandbox without network. Returns null when the target is not PDF or `rsvg-convert` is missing and the caller
  * did not ask for an error.
  */
@@ -1710,7 +1710,7 @@ export async function convertWithNativeSvg(
 ): Promise<WorkerConversionResult | null> {
   const src = validateFormat(sourceFormat);
   const tgt = validateFormat(targetFormat);
-  if (src !== SVG_SOURCE || tgt !== PDF_SOURCE_FORMAT) return null;
+  if (!isSvgRouteSource(src) || tgt !== PDF_SOURCE_FORMAT) return null;
   const renderer = resolveBinary(BINARY_PATHS.rsvgConvert, process.env.RSVG_CONVERT_PATH);
   if (!renderer) {
     if (options.throwOnUnavailable) {
@@ -1718,7 +1718,7 @@ export async function convertWithNativeSvg(
     }
     return null;
   }
-  const svg = normalizeSvgForRendering(sanitizeSvgDocument(readRawInputBuffer(input).toString('utf-8')));
+  const svg = normalizeSvgForRendering(sanitizeSvgDocument(await svgTextOfSource(src, readRawInputBuffer(input))));
   return renderSvgAsPdf({ svg, renderer, input, options, originalFilename });
 }
 

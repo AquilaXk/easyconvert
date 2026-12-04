@@ -120,6 +120,13 @@ manifest's `sources` array holds the same statements.
 | `imagemagick-tests` | The ImageMagick logo as EPS and the PerlMagick PostScript test input (an EPS and a PS written by fig2dev) at a pinned commit | ImageMagick License (`LICENSE` of the repository) | 3: eps 2, ps |
 | `exiftool-tests` | The PostScript test image of ExifTool (an EPS written by Photoshop 7) at a pinned commit | Perl Artistic License or GPL (`README` of the project). Fetched by digest for testing only, not redistributed | 1: eps |
 | `gnuplot-docs` | The PostScript guide of the gnuplot documentation at a pinned commit | The project's Copyright notice. Fetched by digest for testing only, not redistributed | 1: ps |
+| `qt-doc-diagrams` | The four Skencil drawings of the Qt 4 documentation diagrams (colour saturation bar, house, car, Qt for Embedded Platforms stack) at a pinned commit | The repository ships the LGPL-2.1, LGPL-3.0 and FDL licence texts and GitHub maps no single identifier to it. Fetched by digest for testing only, not redistributed | 4: sk 4 |
+| `warmux-maps` | The Skencil tree map of the Warmux game source at a pinned commit | GPL-2.0 for the repository. Fetched by digest for testing only, not redistributed | 1: sk |
+| `autotrace-tests` | The two Skencil outputs in the output-format tests of the autotrace test suite at a pinned commit | GPL-2.0 for the repository. Fetched by digest for testing only, not redistributed | 2: sk 2 |
+| `onelife-art` | The drawing grid (a Skencil drawing of lines) of the OneLife art documentation at a pinned commit | No licence file of the repository was confirmed. Fetched by digest for testing only, not stored or redistributed | 1: sk |
+| `r74n-icons` | The favicon of the R74n website repository, an sK1 drawing, at a pinned commit | A licence file exists and GitHub maps no single identifier to it. Fetched by digest for testing only, not redistributed | 1: sk1 |
+| `mmmv-notes-logo` | The development version of the mmmv notes logo, an sK1 drawing, at a pinned commit | A licence file exists and GitHub maps no single identifier to it. Fetched by digest for testing only, not redistributed | 1: sk1 |
+| `super-converter-corpus` | A small sK1 drawing written by a third-party converter, not by the sK1 editor, at a pinned commit | MIT for the repository. Also committed as `tests/fixtures/sketch/third-party-superconv.sk1` | 1: sk1 |
 
 ## Regression corpus
 

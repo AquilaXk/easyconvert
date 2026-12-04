@@ -22,6 +22,9 @@ const SVG_SAMPLE =
 const SOURCE_SAMPLES: Record<string, Buffer> = {
   svg: Buffer.from(SVG_SAMPLE, 'utf-8'),
   svgz: zlib.gzipSync(Buffer.from(SVG_SAMPLE, 'utf-8')),
+  // The same triangle as a Sketch and an sK1 drawing: a page of 75 by 75 points is 100 by 100 pixels of a metafile, and the file's y axis runs up.
+  sk: Buffer.from('##Sketch 1 2\ndocument()\nlayout((75,75),0)\nlayer(\'L\',1,1,0,0,(0,0,0))\nfp((1,0,0))\nle()\nb()\nbs(7.5,67.5,0)\nbs(67.5,60,0)\nbs(30,15,0)\nbC()\n'),
+  sk1: Buffer.from('##sK1 1 2\ndocument()\nlayout(\'\',(75,75),0)\npage()\nlayer(\'L\',1,1,0,0,("RGB",0,0,0))\nfp(("RGB",1,0,0))\nle()\nb()\nbs(7.5,67.5,0)\nbs(67.5,60,0)\nbs(30,15,0)\nbC()\n'),
 };
 
 function expectTriangle(ring: { x: number; y: number }[]): void {
@@ -79,11 +82,11 @@ describe('Metafile registry advertises only working conversion pairs', () => {
     const sorted = [...advertised].sort((a, b) => a.localeCompare(b));
     // A PDF, a Visio, CorelDRAW, CGM, EMF or WMF drawing and a presentation (EMF only) reach EMF and WMF through the SVG that Poppler
     // draws from the office suite's PDF, and a page the in-process writers refuse through the office suite (entry 454); the SVG pairs
-    // are written from SVG by the in-process encoders, and a DXF, DWG or DWF drawing as WMF or CGM from the page of the PDF the in-process engine writes (entries 466, 468 and 523). tests/vector-sources-real-samples.test.ts and
+    // are written from SVG by the in-process encoders, and a DXF, DWG or DWF drawing as WMF or CGM from the page of the PDF the in-process engine writes (entries 466, 468 and 524). tests/vector-sources-real-samples.test.ts and
     // tests/office-metafile-real-samples.test.ts convert real files. SVG to CGM is withdrawn (entry 357): the reference offers CGM only from DWF, DWG and DXF, and entry 523 reads DWF.
     expect(sorted).toEqual([
       'ai->emf', 'ai->wmf', 'cdr->emf', 'cdr->wmf', 'cgm->emf', 'cgm->wmf', 'dwf->cgm', 'dwf->wmf', 'dwg->cgm', 'dwg->wmf', 'dxf->cgm', 'dxf->wmf', 'emf->emf', 'emf->wmf', 'eps->emf', 'eps->wmf', 'pdf->emf', 'pdf->wmf', 'pot->emf', 'potx->emf', 'ppt->emf', 'pptm->emf', 'pptx->emf', 'ps->emf', 'ps->wmf',
-      'svg->emf', 'svg->wmf', 'svgz->emf', 'svgz->wmf', 'vsd->emf', 'vsd->wmf', 'wmf->emf', 'wmf->wmf',
+      'sk->emf', 'sk->wmf', 'sk1->emf', 'sk1->wmf', 'svg->emf', 'svg->wmf', 'svgz->emf', 'svgz->wmf', 'vsd->emf', 'vsd->wmf', 'wmf->emf', 'wmf->wmf',
     ]);
   });
 

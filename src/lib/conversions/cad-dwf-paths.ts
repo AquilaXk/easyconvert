@@ -2,7 +2,7 @@ import type { NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, Normal
 
 /**
  * What a sheet of a DWF file is drawn from, shared by the SVG, PDF and DXF writers: the page of the sheet in points, the outline of every
- * entity as moves, lines and cubic curves, and its pen and fill (entry 523 of docs/policy-decisions.md).
+ * entity as moves, lines and cubic curves, and its pen and fill (entry 524 of docs/policy-decisions.md).
  */
 
 export type PathCommand =

@@ -116,8 +116,8 @@ class ConversionOptions:
             other value answers 422 with the reason. No file is written in another release. A drawing of a newer release
             saved as an older one says so in the warnings of the result.
         all_layouts (bool | Unset): DWF only: convert every sheet (layout) of the file and not only the first one in
-            plot order, which a viewer opens (default false). The sheets are the pages of the PDF; every other target
-            writes one file for each sheet in a ZIP archive when the file has more than one.
+            plot order, which a viewer opens (default false). The sheets are the pages of the PDF; every other target writes
+            one file for each sheet in a ZIP archive when the file has more than one.
         vectorize (ConversionOptionsVectorize | Unset): Raster image to SVG vector tracing options. Only the values you
             set are sent to the tracer (overriding the preset), with --optimize 2 enabled by default. Animated GIF/WebP and
             multi-page TIFF/ICO/PSD files are traced from their primary/first frame.

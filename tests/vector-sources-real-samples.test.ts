@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { convertVectorCad } from '../src/lib/conversions/vector-cad';
 import { getFormatByExtension } from '../src/lib/registry';
-import { CadGeometryUnavailableError, ConversionFailedError, EngineUnavailableError } from '../src/lib/types';
+import { CadGeometryUnavailableError, ConversionFailedError, EngineUnavailableError, UnprocessableCadInputError } from '../src/lib/types';
 import { defaultResolver, EZDXF_PSEUDO_TOOL } from '../bench/tools';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { emf, setWindowExtent, wmf } from './helpers/metafile-headers';
@@ -18,8 +18,8 @@ import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { compareImages } from './helpers/vrt-engine';
 
 /**
- * Real Visio, CorelDRAW, Windows metafile (EMF, WMF) and Computer Graphics Metafile files, and the formats that stay
- * refused (DWF, Sketch and sK1). Until #783 the in-process engine took these files for convertible only when their bytes
+ * Real Visio, CorelDRAW, Windows metafile (EMF, WMF) and Computer Graphics Metafile files, and the format that stays
+ * refused (DWF). Until #783 the in-process engine took these files for convertible only when their bytes
  * held the text `<svg`, so every real drawing was refused, and the metafiles were not accepted as sources at all. The
  * office suite's Draw application (Impress for CGM) now imports them and every target the registry offers is written from
  * its PDF export: the page chain for images, SVG and PostScript, and the SVG that Poppler draws for DXF, EMF and WMF.
@@ -785,12 +785,12 @@ describe('what the in-process engine no longer pretends to read', () => {
     expect((failure as EngineUnavailableError).engineName).toBe('soffice');
   });
 
-  it.each(['sk', 'sk1'])('a file named .%s is refused with the reason, whatever its bytes hold', async (extension) => {
+  it.each(['sk', 'sk1'])('a file named .%s whose bytes are not a drawing is refused with a 422, not drawn from the bytes it holds', async (extension) => {
     const svg = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
-    for (const bytes of [svg, Buffer.from('##Sketch 1 2\nlayer(\'Layer 1\')\n')]) {
+    for (const bytes of [svg, Buffer.from('##Sketch 1 2\n'), Buffer.from('##sK1 ')]) {
       const failure = await convertVectorCad(bytes, extension, 'svg', {}, `drawing.${extension}`).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(CadGeometryUnavailableError);
-      expect((failure as Error).message).toMatch(/no reader for them is included in the worker/);
+      expect(failure).toBeInstanceOf(UnprocessableCadInputError);
+      expect((failure as UnprocessableCadInputError).status).toBe(422);
     }
   });
 
@@ -808,7 +808,7 @@ describe('what the in-process engine no longer pretends to read', () => {
   });
 });
 
-describe('DWF, read by the translation of the ezdwf parser (entry 523)', () => {
+describe('DWF, read by the translation of the ezdwf parser (entry 524)', () => {
   it('a real .dwf file converts to every target the registry offers that the in-process engine writes, and the others go to the page route', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'tika-testdwf2010.dwf');
     const targets = getFormatByExtension('dwf')?.targetFormats ?? [];

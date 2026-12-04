@@ -7,7 +7,7 @@ import type { NormalizedClip, NormalizedEntity, NormalizedSheet } from './vendor
 
 /**
  * The sheets of a DWF file as one vector PDF, a page for each sheet at the size of its paper: the paths, fills, text and pictures of the file with
- * its colours and pen widths (entry 523 of docs/policy-decisions.md).
+ * its colours and pen widths (entry 524 of docs/policy-decisions.md).
  */
 
 const MIN_PAGE_PT = 1;

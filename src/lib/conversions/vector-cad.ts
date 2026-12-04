@@ -45,6 +45,8 @@ import { isVectorizePair } from './raster-vectorize-options';
 import { encodeSvgPageToDxf } from './vector-dxf';
 import { isSvg, sanitizeSvgDocument } from '../security/svg-sanitizer';
 import { assertReadableInProcess } from './office/office-suite-sources';
+import { sketchToSvg } from './sketch';
+import { writeMetafilePageWithPictures, type PageRasterRun } from '../../worker/metafile-raster-fallback';
 
 export {
   evaluateCubicBezier,
@@ -327,6 +329,11 @@ export async function convertVectorCad(
     return convertSvgSource(Buffer.from(cleanSvg, 'utf-8'), tgt, options, baseName);
   }
 
+  // 2b. Sketch and sK1 drawings: read by the in-process reader, drawn as the SVG that every other vector target is written from.
+  if (src === 'sk' || src === 'sk1') {
+    return convertSketchSource(inputBuffer, tgt, options, baseName);
+  }
+
   // 3. SVG Source
   if (src === 'svg') {
     const cleanSvg = sanitizeSvgDocument(inputBuffer.toString('utf-8'));
@@ -360,11 +367,6 @@ export async function convertVectorCad(
   // import filters of those formats; the in-process engine has no reader for them (a clear-text CGM excepted).
   assertReadableInProcess(src, inputBuffer);
 
-  // 8. Formats no reader exists for: refused with the reason, never drawn from a placeholder.
-  if (Object.hasOwn(NO_READER_REFUSALS, src)) {
-    throw new CadGeometryUnavailableError(NO_READER_REFUSALS[src]);
-  }
-
   // 9. Clear-text CGM
   if (src === 'cgm') {
     if (inputBuffer.length > MAX_CGM_INPUT_CHARS) {
@@ -380,11 +382,26 @@ export async function convertVectorCad(
   throw new UnsupportedTargetError(`Unsupported Vector/CAD conversion from .${src} to .${tgt}`);
 }
 
-/** The answer for a format that no reader exists for, by source: refused, never drawn from a placeholder. */
-const NO_READER_REFUSALS: Readonly<Record<string, string>> = {
-  sk: 'Sketch and Skencil (.sk) files cannot be converted: no reader for them is included in the worker (the office suite does not import the format), so the file is refused instead of drawn from a placeholder.',
-  sk1: 'sK1 (.sk1) files cannot be converted: no reader for them is included in the worker (the office suite does not import the format), so the file is refused instead of drawn from a placeholder.',
-};
+/** CSS pixels (1/96 inch) per inch, which the pictures of a metafile page are measured in. */
+const CSS_PX_PER_INCH = 96;
+
+/**
+ * A Sketch or sK1 drawing as `tgt`. PostScript holds no transparency, so its page is white. A DXF holds outlines and no paint, so its drawing has solid, opaque fills and no pictures; its text, and
+ * that of an EMF or WMF, is outlines. An EMF or WMF draws what the metafile writers refuse (a dash pattern, an opacity, a mask) as pictures of
+ * those parts of the page, as the metafiles of the other drawings do. Every other target is written from the SVG as an SVG file is.
+ */
+async function convertSketchSource(inputBuffer: Buffer, tgt: string, options: ConversionOptions, baseName: string): Promise<ConversionResult> {
+  const metafile = tgt === 'emf' || tgt === 'wmf';
+  const svg = sanitizeSvgDocument(await sketchToSvg(inputBuffer, { geometryOnly: tgt === 'dxf', sheetUnit: metafile ? 'px' : 'user', paper: tgt === 'eps' || tgt === 'ps' }));
+  const drawing = Buffer.from(svg, 'utf-8');
+  const needsOutlines = (tgt === 'dxf' || metafile) && hasSvgText(svg);
+  const geometry = needsOutlines ? await outlineSvgText(normalizeSvgBufferForRendering(drawing), options.signal) : drawing;
+  if (!metafile) return convertSvgSource(geometry, tgt, options, baseName);
+  // The page picture is drawn at the density the regions are measured at: a device pixel is 1/96 inch, a user unit of the sheet is 1/72.
+  const draw: PageRasterRun = async (_page, dpi) => openLimitedSharp(geometry, { density: (dpi * SVG_USER_UNIT_DPI) / CSS_PX_PER_INCH }).png().toBuffer();
+  const buffer = await writeMetafilePageWithPictures(geometry, tgt, 1, draw);
+  return { buffer, mimeType: `image/${tgt}`, filename: `${baseName}.${tgt}`, size: buffer.length };
+}
 
 /** Resolution an SVG is rendered at when the request names none. */
 const DEFAULT_SVG_RENDER_DPI = 300;

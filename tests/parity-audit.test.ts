@@ -20,11 +20,10 @@ const WITHDRAWN_PAIRS: ReadonlySet<string> = new Set([
   'xlsx->numbers', 'xlsx->xps',
   // Entry 187: pairs the reference offers that the product leaves out, each with the reason measured on real files. Entry 454 offers the PDF,
   // presentation, CorelDRAW, CGM, EMF and WMF sources as EMF and WMF, entry 458 the PostScript files, and entry 460 the Illustrator and EPS files
-  // (entry 459 draws what the writers cannot as bitmap records); what stays withdrawn: no reader of Sketch or sK1 files (entry 42). Entry 523 reads DWF and offers its three pairs. The SVG a
+  // (entry 459 draws what the writers cannot as bitmap records); what stays withdrawn: nothing of DWF, Sketch or sK1, which are read since entries 524 and 523 respectively
+  // and offered as EMF and WMF (Sketch and sK1) and as CGM, DWG and WMF (DWF). The SVG a
   // DXF is drawn as holds text and round line caps that the metafile writers refuse; entries 466 and 468 write WMF and CGM from the drawing's PDF
   // instead, entry 471 writes DWG from a DXF and from a DWG with a separate program of the pinned LibreDWG release, and entry 472 offers EMF as DXF.
-  'sk->emf', 'sk->wmf',
-  'sk1->emf', 'sk1->wmf',
   // Entry 455: the office suite of the image has no Flash export; a raster slide show by FFmpeg is an option that waits for QA.
   'dps->swf',
   // Entry 455: a GIF or WebP holds no audio stream, so every real file would be refused.

@@ -4,7 +4,7 @@ import type { NormalizedClip, NormalizedEntity, NormalizedSheet } from './vendor
 import { figureCommands } from './cad-dwf-paths';
 
 /**
- * A sheet of a DWF file as an SVG document with the colours, pen widths, fills, text and pictures the file states (entry 523 of
+ * A sheet of a DWF file as an SVG document with the colours, pen widths, fills, text and pictures the file states (entry 524 of
  * docs/policy-decisions.md). Every value written is a number or an escaped string and every colour a `#rrggbb` triple, so the document needs no
  * pass through the general sanitizer.
  */
