@@ -329,9 +329,7 @@ describe.skipIf(skipWithoutTools('gs', 'pdftocairo', 'soffice', 'rsvg-convert') 
 describe('the pairs left out of entry 187 stay out of the registry', () => {
   const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
     dwf: ['cgm', 'wmf'],
-    // DXF and DWG to CGM and WMF are offered since entries 466 and 468; DWF has no reader.
-    sk: ['emf', 'wmf'],
-    sk1: ['emf', 'wmf'],
+    // DXF and DWG to CGM and WMF are offered since entries 466 and 468; DWF has no reader. Sketch and sK1 drawings are offered as EMF and WMF since entry 523.
   };
 
   it.each(Object.entries(LEFT_OUT))('.%s does not offer %j', (source, targets) => {

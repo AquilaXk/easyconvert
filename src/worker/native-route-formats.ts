@@ -59,6 +59,10 @@ export const IN_PROCESS_RAW_SENSOR_FORMATS: ReadonlySet<string> = new Set(['x3f'
 
 /** SVG drawings written as PDF: librsvg draws the vectors and the text, so the page stays a vector page. */
 export const SVG_SOURCE = 'svg';
+/** Sketch and sK1 drawings, which the in-process reader turns into an SVG that is written as PDF the same way. */
+export const SKETCH_SOURCES: ReadonlySet<string> = new Set(['sk', 'sk1']);
+/** Whether the SVG route writes the source as PDF: an SVG, or a Sketch or sK1 drawing. */
+export const isSvgRouteSource = (src: string): boolean => src === SVG_SOURCE || SKETCH_SOURCES.has(src);
 
 /** Formats LibreOffice also writes back out: a drawing template is saved again as a normalised template (.otg). */
 export const OFFICE_NATIVE_RESAVE_FORMATS: ReadonlySet<string> = new Set(['odd']);

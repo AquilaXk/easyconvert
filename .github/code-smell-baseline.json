@@ -1589,7 +1589,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 3243
+    "maxValue": 3241
   },
   {
     "file": "src/lib/security/memory-shredder.ts",

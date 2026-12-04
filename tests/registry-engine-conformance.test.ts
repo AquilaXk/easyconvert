@@ -952,9 +952,9 @@ function isTranscoderPair(category: string, target: string): boolean {
 
 // The list holds every pair of the four archive sources that no engine reads (ace, alz, arc, rz):
 // the registry advertises them, the converter refuses them with a typed error instead of wrapping the file, and no tool of
-// the CI image can write a sample to prove a route. The drawing sources dwf, sk and sk1 are listed for the same reason:
-// no reader of them is included in the worker, so each one is refused with its typed reason. A reader for one of these
-// sources removes its pairs from the list.
+// the CI image can write a sample to prove a route. The drawing source dwf is listed for the same reason:
+// no reader of it is included in the worker, so it is refused with its typed reason. A reader for one of these
+// sources removes its pairs from the list (entry 523 did so for sk and sk1).
 const INCONCLUSIVE_ALLOWLIST: readonly string[] = JSON.parse(
   readFileSync(path.resolve(__dirname, 'registry-engine-conformance.inconclusive.json'), 'utf-8')
 );
@@ -1178,8 +1178,6 @@ describe.runIf(IS_FIRST_PART)('withdrawn pairs stay withdrawn', () => {
     pptx: ['key', 'swf', 'xps'],
     prn: ['tsv'],
     qpw: ['tsv'],
-    sk: ['emf', 'wmf'],
-    sk1: ['emf', 'wmf'],
     slk: ['tsv'],
     sxd: ['odp', 'pptx'],
     webp: ['aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma'],

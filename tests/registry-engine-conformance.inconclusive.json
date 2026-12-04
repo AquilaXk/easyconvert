@@ -27,17 +27,5 @@
   "rz->tar",
   "rz->tar.bz2",
   "rz->tar.gz",
-  "rz->zip",
-  "sk->dxf",
-  "sk->eps",
-  "sk->pdf",
-  "sk->png",
-  "sk->ps",
-  "sk->svg",
-  "sk1->dxf",
-  "sk1->eps",
-  "sk1->pdf",
-  "sk1->png",
-  "sk1->ps",
-  "sk1->svg"
+  "rz->zip"
 ]

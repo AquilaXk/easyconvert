@@ -2632,9 +2632,8 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     mimeType: 'application/x-sketch',
     category: 'vector',
     description: 'Vector graphic document format used by Sketch and open vector tools.',
-    targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
+    targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg', 'emf', 'wmf'],
     optionsSchema: {},
-    available: false,
   },
   sk1: {
     id: 'sk1',
@@ -2643,9 +2642,8 @@ export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(O
     mimeType: 'application/x-sk1',
     category: 'vector',
     description: 'Open-source sK1 multi-page vector graphics illustration format.',
-    targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg'],
+    targetFormats: ['dxf', 'pdf', 'eps', 'png', 'ps', 'svg', 'emf', 'wmf'],
     optionsSchema: {},
-    available: false,
   },
   svgz: {
     id: 'svgz',
