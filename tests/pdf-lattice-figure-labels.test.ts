@@ -42,7 +42,7 @@ const textOf = (cell: { paragraphs: { text: string }[] }): string => cell.paragr
 
 describe('a framed cell that holds a map', () => {
   it('leaves the labels with the text of the page and keeps the cells that hold the title and the legend', () => {
-    const { tables, remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, [], paths(150));
+    const { tables, remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, { figures: paths(150) });
     expect(tables).toHaveLength(1);
     expect(remaining.map((item) => item.text).sort()).toEqual(labels.map((item) => item.text).sort());
     const cells = tables[0].rows.flat().filter((cell) => !cell.continuation);
@@ -52,20 +52,20 @@ describe('a framed cell that holds a map', () => {
   });
 
   it('keeps the labels in the cell when the page paints too few paths over it to be a map', () => {
-    const { tables, remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, [], paths(40));
+    const { tables, remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, { figures: paths(40) });
     expect(remaining).toEqual([]);
     expect(tables[0].rows.flat().some((cell) => textOf(cell).includes('KMSC-00'))).toBe(true);
   });
 
   it('keeps the text of a cell that the paths only lie behind, as a table of prose does', () => {
     const prose = Array.from({ length: 16 }, (_, index) => run('The clerks who copied the records each evening used a careful administration that left little to chance in the winter', 5, 30 + index * 26, 480, 12));
-    const { tables, remaining } = detectLatticeTables(rules, [...prose, ...title], fonts, new LayoutBudget(1), 1, [], paths(150));
+    const { tables, remaining } = detectLatticeTables(rules, [...prose, ...title], fonts, new LayoutBudget(1), 1, { figures: paths(150) });
     expect(remaining).toEqual([]);
     expect(tables[0].rows.flat().some((cell) => textOf(cell).includes('clerks'))).toBe(true);
   });
 
   it('keeps the labels where the paths are outside the cell', () => {
-    const { remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, [], paths(150, { x0: 10, y0: 460, x1: 240, y1: 590 }));
+    const { remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, { figures: paths(150, { x0: 10, y0: 460, x1: 240, y1: 590 }) });
     expect(remaining).toEqual([]);
   });
 });

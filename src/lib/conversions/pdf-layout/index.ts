@@ -137,7 +137,7 @@ function layoutPage(page: PdfPageContent, fonts: FontList, flows: Counter, bandB
   const budget = new LayoutBudget(page.pageNumber);
   const vertical = extractVerticalLines(page.items, fonts, budget);
   const photoObstacles = photoObstaclesOf(page);
-  const lattice = detectLatticeTables(visibleRules(page.rules, page.shapes), vertical.rest, fonts, budget, page.pageNumber, photoObstacles, figurePathsOf(page));
+  const lattice = detectLatticeTables(visibleRules(page.rules, page.shapes), vertical.rest, fonts, budget, page.pageNumber, { photos: photoObstacles, figures: figurePathsOf(page) });
   let rows = buildRows(lattice.remaining, fonts, budget);
   rows = detectStreamTables(
     rows,

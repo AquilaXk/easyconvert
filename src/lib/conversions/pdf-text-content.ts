@@ -1202,6 +1202,24 @@ class OperatorScanner {
     this.path([this.ops.fill, square], place);
   }
 
+  /** Follows the font size and the scale of the text matrix, which together are the size glyphs are shown at; whether `fn` is an operator that sets either. */
+  private followTextSize(fn: number, args: unknown[] | undefined): boolean {
+    const { ops } = this;
+    if (fn === ops.setFont) {
+      const size = args?.[1];
+      if (typeof size === 'number' && Number.isFinite(size)) this.state = { ...this.state, fontSize: size };
+    } else if (fn === ops.setTextMatrix) {
+      // pdf.js passes the matrix as one typed array of six numbers, not as six operands.
+      const matrix = args?.[0];
+      if (isNumberList(matrix) && matrix.length >= 2) this.textScale = Math.hypot(matrix[0], matrix[1]);
+    } else if (fn === ops.beginText) {
+      this.textScale = 1;
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   private apply(fn: number, args: unknown[] | undefined): void {
     const { ops, state } = this;
     if (fn === ops.save) {
@@ -1232,15 +1250,8 @@ class OperatorScanner {
     } else if (fn === ops.setLineWidth) {
       const width = args?.[0];
       if (typeof width === 'number' && Number.isFinite(width)) this.state = { ...state, lineWidth: width };
-    } else if (this.glyphs && fn === ops.setFont) {
-      const size = args?.[1];
-      if (typeof size === 'number' && Number.isFinite(size)) this.state = { ...state, fontSize: size };
-    } else if (this.glyphs && fn === ops.setTextMatrix) {
-      // pdf.js passes the matrix as one typed array of six numbers, not as six operands.
-      const matrix = args?.[0];
-      if (isNumberList(matrix) && matrix.length >= 2) this.textScale = Math.hypot(matrix[0], matrix[1]);
-    } else if (this.glyphs && fn === ops.beginText) {
-      this.textScale = 1;
+    } else if (this.glyphs && this.followTextSize(fn, args)) {
+      // the operator set the size glyphs are shown at
     } else if (this.glyphs && this.showsText.has(fn)) {
       this.glyphs.show(args?.[fn === ops.nextLineSetSpacingShowText ? 2 : 0], state.fill, state.stroke, state.textMode, state.fontSize * this.textScale);
     } else {

@@ -251,6 +251,12 @@ function isBoldCell(paragraphs: Paragraph[]): boolean {
   return paragraphs.length > 0 && paragraphs.every((paragraph) => paragraph.lines.every((line) => line.bold));
 }
 
+/** What a page paints besides its text and rules, for the lattice to tell a table from a drawing: boxes of its photographs, and of its shapes that are paths. */
+export interface PageArt {
+  photos?: readonly Box[];
+  figures?: readonly Box[];
+}
+
 export interface LatticeResult {
   tables: DetectedTable[];
   /** Text runs that are not inside a table. */
@@ -338,9 +344,9 @@ export function detectLatticeTables(
   fonts: FontList,
   budget: LayoutBudget,
   pageNumber: number,
-  photos: readonly Box[] = [],
-  figures: readonly Box[] = []
+  art: PageArt = {}
 ): LatticeResult {
+  const { photos = [], figures = [] } = art;
   const horizontalRules: Segment[] = [];
   const verticalRules: Segment[] = [];
   for (const rule of rules) {
@@ -383,7 +389,7 @@ export function detectLatticeTables(
     if ((xs.length - 1) * (ys.length - 1) > PDF_LAYOUT_MAX_TABLE_CELLS) continue;
     const grid = gridOf(xs, ys, group.h, group.v, budget);
     tableNumber++;
-    const table = buildLattice(grid, remaining, fonts, budget, pageNumber, tableNumber, figures);
+    const table = buildLattice(grid, remaining, fonts, budget, { pageNumber, tableNumber, figures });
     if (table === null || isPhotoFramedLattice(table.table, photos)) continue;
     tables.push(table.table);
     remaining = table.remaining;
@@ -478,10 +484,9 @@ function buildLattice(
   items: PdfContentItem[],
   fonts: FontList,
   budget: LayoutBudget,
-  pageNumber: number,
-  tableNumber: number,
-  figures: readonly Box[]
+  place: { pageNumber: number; tableNumber: number; figures: readonly Box[] }
 ): { table: DetectedTable; remaining: PdfContentItem[] } | null {
+  const { pageNumber, tableNumber, figures } = place;
   const rows = grid.ys.length - 1;
   const cols = grid.xs.length - 1;
   let cells = gridCells(grid, budget);
