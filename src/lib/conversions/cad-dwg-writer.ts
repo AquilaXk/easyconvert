@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { endOfRun, recordEngineOutput } from '../engine-output';
-import { CpuTaskTimeoutError, EngineUnavailableError, UnprocessableCadInputError } from '../types';
+import { CpuTaskTimeoutError, EngineUnavailableError, UnprocessableCadInputError, type ConversionOptions } from '../types';
 import {
   SandboxedBufferLimitError,
   SandboxedMemoryLimitError,
@@ -15,6 +15,7 @@ import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
+import { resolveCadRelease, type CadOutputFormat, type CadRelease } from './cad-release-options';
 import { resolveBinaryPath } from './pdf-postprocess/utils';
 import {
   DxfShapeError,
@@ -30,9 +31,10 @@ import {
 
 /**
  * DWG output. The engine has no DWG encoder of its own: `dxf2dwg` of the LibreDWG project (GPL-3.0-or-later, an unmodified
- * separate program built from the same pinned release as the reader) writes the DWG from a DXF. A DWG is always written as
- * AutoCAD 2000 (release R2000, `AC1015`): measured on public drawings (entry 471), it is the release whose output the pinned reader
- * reads back with the fewest faults, and every AutoCAD since 2000 and the open readers open it.
+ * separate program built from the same pinned release as the reader) writes the DWG from a DXF. A DWG is written as AutoCAD 2000
+ * (release R2000, `AC1015`) unless the request names a release with `autocadVersion`: R13, R14, 2000, 2004, 2007 and 2010 were measured to keep every
+ * record of public drawings (entries 471 and 522), the other values of the reference's enum are refused with the reason
+ * (cad-release-options.ts). A DXF of a chosen release is the DXF the pinned reader writes of the DWG of that release, after the same check.
  *
  * The writer reports no failure for a drawing it cannot encode: it exits with status 0 and a file that has lost entities. So nothing is
  * returned that was not read back: the pinned reader reads the DWG, and the records of its DXF are counted against the records of the DXF
@@ -44,16 +46,14 @@ const WRITER_PATH_VARIABLE = 'DXF2DWG_PATH';
 const WRITER_CANDIDATES = ['/usr/local/bin/dxf2dwg', '/usr/bin/dxf2dwg', '/opt/homebrew/bin/dxf2dwg'];
 /** One drawing may take this long in the writer; the job's own deadline can shorten it. */
 const WRITER_DEFAULT_TIMEOUT_MS = 120_000;
-const WRITER_RELEASE = 'r2000';
 const INPUT_NAME = 'input.dxf';
 const OUTPUT_NAME = 'output.dwg';
-const WRITTEN_MAGIC = 'AC1015';
 const MAGIC_BYTES = 6;
 /** Largest DXF whose missing sections are completed in memory (the text is held as lines); a larger one goes to the writer as it is. */
 const COMPLETION_MAX_BYTES = 32 * 1024 * 1024;
 const BINARY_DXF_SENTINEL = 'AutoCAD Binary DXF';
 
-export type DwgWriterOptions = DwgReaderOptions;
+export type DwgWriterOptions = DwgReaderOptions & Pick<ConversionOptions, 'autocadVersion'>;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Counting the records of a DXF
@@ -311,7 +311,7 @@ function toWriterError(error: unknown, timeoutMs: number): unknown {
   return error;
 }
 
-async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer> {
+async function runWriter(dxf: Buffer, release: CadRelease, options: DwgWriterOptions): Promise<Buffer> {
   const binary = writerBinary();
   const timeoutMs = stageTimeoutMs(options, WRITER_DEFAULT_TIMEOUT_MS);
   const sandboxDir = createWorkerSandboxDir();
@@ -320,7 +320,7 @@ async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer
     const outputPath = path.join(sandboxDir, OUTPUT_NAME);
     fs.writeFileSync(inputPath, dxf, { mode: 0o600 });
     try {
-      await launchSandboxedBinary(binary, ['-y', '--as', WRITER_RELEASE, '-o', outputPath, inputPath], {
+      await launchSandboxedBinary(binary, ['-y', '--as', release.writerRelease, '-o', outputPath, inputPath], {
         cwd: sandboxDir,
         workDir: sandboxDir,
         timeoutMs,
@@ -337,7 +337,7 @@ async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer
     const dwg = readSandboxOutputIfPresent(outputPath, (size) => {
       if (size >= READER_MAX_OUTPUT_BYTES) throw new UnprocessableCadInputError('The drawing is larger than the DWG writer may write.');
     });
-    if (dwg === null || dwg.subarray(0, MAGIC_BYTES).toString('latin1') !== WRITTEN_MAGIC) {
+    if (dwg === null || dwg.subarray(0, MAGIC_BYTES).toString('latin1') !== release.magic) {
       throw new UnprocessableCadInputError('The DWG writer wrote no drawing from this file.');
     }
     return dwg;
@@ -346,23 +346,18 @@ async function runWriter(dxf: Buffer, options: DwgWriterOptions): Promise<Buffer
   }
 }
 
-/** The DWG the pinned reader reads back, or a refusal that says the written file is not one. */
-async function readBack(dwg: Buffer, options: DwgReaderOptions): Promise<Buffer> {
+/** The DXF the pinned reader writes of the written DWG, or a refusal that says the written file is not one. */
+async function readBackDxf(dwg: Buffer, release: CadRelease, options: DwgReaderOptions): Promise<Buffer> {
   try {
     return await convertDwgToDxf(dwg, options);
   } catch (error) {
-    if (error instanceof UnprocessableCadInputError) throw new UnprocessableCadInputError('The DWG writer wrote a file that the DWG reader cannot read back, so no DWG is returned.');
+    if (error instanceof UnprocessableCadInputError) throw new UnprocessableCadInputError(`The DWG writer wrote an ${release.label} file that the DWG reader cannot read back, so no DWG is returned.`);
     throw error;
   }
 }
 
-/**
- * Writes an ASCII DXF as an AutoCAD 2000 DWG and returns the DWG, which has been read back with the pinned reader and has every record of the
- * DXF. Fails with a 422 for a DXF that is no ASCII DXF, for one the writer cannot encode and for one whose drawing would lose entities (the
- * message counts them), a typed timeout when it overruns its time, and an engine-unavailable error (503, retried on another worker) when a program
- * is missing. Never returns an estimate: a failed write is an error.
- */
-export async function convertDxfToDwg(dxf: Buffer, options: DwgWriterOptions = {}): Promise<Buffer> {
+/** The DWG of the release and the DXF the pinned reader wrote of it, once every record of the DXF that went in is in that DXF. */
+async function writeChecked(dxf: Buffer, release: CadRelease, options: DwgWriterOptions): Promise<{ dwg: Buffer; readBack: Buffer }> {
   if (dxf.subarray(0, BINARY_DXF_SENTINEL.length).toString('latin1') === BINARY_DXF_SENTINEL) {
     throw new UnprocessableCadInputError('This is a binary DXF; the DWG writer reads an ASCII DXF. Save the drawing as an ASCII DXF and convert that file.');
   }
@@ -373,24 +368,53 @@ export async function convertDxfToDwg(dxf: Buffer, options: DwgWriterOptions = {
     if (error instanceof DxfShapeError) throw new UnprocessableCadInputError(`The file is not an ASCII DXF: ${error.message}.`);
     throw error;
   }
-  const dwg = await runWriter(completeDxfStructure(dxf), options);
-  const after = countDxfRecords(await readBack(dwg, options));
-  const lost = lostRecords(before, after);
+  const dwg = await runWriter(completeDxfStructure(dxf), release, options);
+  const readBack = await readBackDxf(dwg, release, options);
+  const lost = lostRecords(before, countDxfRecords(readBack));
   if (lost.length > 0) {
     throw new UnprocessableCadInputError(`The DWG writer would lose part of this drawing (${describeLoss(lost)}), so no DWG is returned. Convert the drawing to SVG, PDF or another format that keeps all of it.`);
   }
-  return dwg;
+  return { dwg, readBack };
 }
 
 /**
- * Writes a DWG as an AutoCAD 2000 DWG: the pinned reader writes its DXF, and the DXF goes through the writer and the check of `convertDxfToDwg`.
- * A drawing of a newer release is saved as the older release, which the result says.
+ * Writes an ASCII DXF as a DWG of the release `autocadVersion` names (AutoCAD 2000 when it names none) and returns the DWG, which has been read back
+ * with the pinned reader and has every record of the DXF. Fails with a 422 for a DXF that is no ASCII DXF, for one the writer cannot encode, for one
+ * whose drawing would lose entities (the message counts them) and for a release the writer cannot honour (the message names it), a typed timeout
+ * when it overruns its time, and an engine-unavailable error (503, retried on another worker) when a program is missing. Never returns an
+ * estimate: a failed write is an error.
+ */
+export async function convertDxfToDwg(dxf: Buffer, options: DwgWriterOptions = {}): Promise<Buffer> {
+  const release = resolveCadRelease(options.autocadVersion, 'DWG');
+  return (await writeChecked(dxf, release, options)).dwg;
+}
+
+/** The warning of a drawing of a newer release than the one it is saved as. */
+function warnWhenSourceIsNewer(source: Buffer, release: CadRelease, format: CadOutputFormat): void {
+  if (source.subarray(0, MAGIC_BYTES).toString('latin1') > release.magic) {
+    reportConversionWarning(`The drawing is saved as an ${release.label} ${format}; what the newer release of the source added to the format is left out.`);
+  }
+}
+
+/**
+ * Writes a DWG as a DWG of the release `autocadVersion` names (AutoCAD 2000 when it names none): the pinned reader writes its DXF, and the DXF goes
+ * through the writer and the check of `convertDxfToDwg`. A drawing of a newer release is saved as the older release, which the result says.
  */
 export async function convertDwgToDwg(dwg: Buffer, options: DwgWriterOptions = {}): Promise<Buffer> {
-  const dxf = await convertDwgToDxf(dwg, options);
-  const written = await convertDxfToDwg(dxf, options);
-  if (dwg.subarray(0, MAGIC_BYTES).toString('latin1') > WRITTEN_MAGIC) {
-    reportConversionWarning('The drawing is saved as an AutoCAD 2000 DWG; what the newer release of the source added to the format is left out.');
-  }
-  return written;
+  const release = resolveCadRelease(options.autocadVersion, 'DWG');
+  const written = await writeChecked(await convertDwgToDxf(dwg, options), release, options);
+  warnWhenSourceIsNewer(dwg, release, 'DWG');
+  return written.dwg;
+}
+
+/**
+ * Writes a DWG as a DXF of the release `autocadVersion` names. The DXF is the one the pinned reader writes of the DWG of that release, which has
+ * passed the same read-back as `convertDwgToDwg`: the reader's own `--as` switch was measured to write an empty drawing when the release is newer
+ * than the source's and a file of AutoCAD R12 that holds records R12 does not have (entry 522), so it is not used.
+ */
+export async function convertDwgToDxfAs(dwg: Buffer, options: DwgWriterOptions): Promise<Buffer> {
+  const release = resolveCadRelease(options.autocadVersion, 'DXF');
+  const written = await writeChecked(await convertDwgToDxf(dwg, options), release, options);
+  warnWhenSourceIsNewer(dwg, release, 'DXF');
+  return written.readBack;
 }

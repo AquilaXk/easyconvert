@@ -13,6 +13,7 @@ from .archive_inspect_response_entries_item_kind import (
 from .audio_channels import AudioChannels
 from .audio_codec_of_packaging import AudioCodecOfPackaging
 from .audio_sample_rate import AudioSampleRate
+from .autocad_version import AutocadVersion
 from .cancel_job_v1_response_200 import CancelJobV1Response200
 from .channels_of_audio import ChannelsOfAudio
 from .clear_webhook_dlq_response_200 import ClearWebhookDlqResponse200
@@ -346,6 +347,7 @@ __all__ = (
     "AudioChannels",
     "AudioCodecOfPackaging",
     "AudioSampleRate",
+    "AutocadVersion",
     "CancelJobV1Response200",
     "ChannelsOfAudio",
     "ClearWebhookDlqResponse200",

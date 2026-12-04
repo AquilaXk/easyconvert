@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..models.archive_coder import ArchiveCoder
 from ..models.audio_channels import AudioChannels
 from ..models.audio_sample_rate import AudioSampleRate
+from ..models.autocad_version import AutocadVersion
 from ..models.collision_policy import CollisionPolicy
 from ..models.conversion_options_highlight_reconstruction_type_1 import (
     ConversionOptionsHighlightReconstructionType1,
@@ -108,6 +109,12 @@ class ConversionOptions:
         output_unit (OutputUnit | Unset): Length unit of the result of a STEP or IGES conversion to STEP, IGES, STL or
             OBJ (default mm). STL and OBJ have no unit field, so the choice decides what their numbers mean: pick the unit
             your slicer or viewer expects. STEP and IGES results declare the unit they are written in.
+        autocad_version (AutocadVersion | Unset): AutoCAD release of the file written by DXF to DWG, DWG to DWG and DWG
+            to DXF. The values are the AutoCAD release (25 and 26 are R2.5 and R2.6, 9 to 14 are R9 to R14, the others the
+            year); no value writes AutoCAD 2000. The writer keeps every record of the drawing at 13, 14, 2000, 2004, 2007
+            and 2010, and a drawing it cannot write whole at one of them answers 422 with the records it would lose; every
+            other value answers 422 with the reason. No file is written in another release. A drawing of a newer release
+            saved as an older one says so in the warnings of the result.
         vectorize (ConversionOptionsVectorize | Unset): Raster image to SVG vector tracing options. Only the values you
             set are sent to the tracer (overriding the preset), with --optimize 2 enabled by default. Animated GIF/WebP and
             multi-page TIFF/ICO/PSD files are traced from their primary/first frame.
@@ -292,6 +299,7 @@ class ConversionOptions:
     tiff_compression: TiffCompression | Unset = UNSET
     tone_map: ToneMap | Unset = UNSET
     output_unit: OutputUnit | Unset = UNSET
+    autocad_version: AutocadVersion | Unset = UNSET
     vectorize: ConversionOptionsVectorize | Unset = UNSET
     page: int | Unset = UNSET
     pages: str | Unset = UNSET
@@ -464,6 +472,10 @@ class ConversionOptions:
         output_unit: str | Unset = UNSET
         if not isinstance(self.output_unit, Unset):
             output_unit = self.output_unit.value
+
+        autocad_version: str | Unset = UNSET
+        if not isinstance(self.autocad_version, Unset):
+            autocad_version = self.autocad_version.value
 
         vectorize: dict[str, Any] | Unset = UNSET
         if not isinstance(self.vectorize, Unset):
@@ -770,6 +782,8 @@ class ConversionOptions:
             field_dict["toneMap"] = tone_map
         if output_unit is not UNSET:
             field_dict["outputUnit"] = output_unit
+        if autocad_version is not UNSET:
+            field_dict["autocadVersion"] = autocad_version
         if vectorize is not UNSET:
             field_dict["vectorize"] = vectorize
         if page is not UNSET:
@@ -1079,6 +1093,13 @@ class ConversionOptions:
             output_unit = UNSET
         else:
             output_unit = OutputUnit(_output_unit)
+
+        _autocad_version = d.pop("autocadVersion", UNSET)
+        autocad_version: AutocadVersion | Unset
+        if isinstance(_autocad_version, Unset):
+            autocad_version = UNSET
+        else:
+            autocad_version = AutocadVersion(_autocad_version)
 
         _vectorize = d.pop("vectorize", UNSET)
         vectorize: ConversionOptionsVectorize | Unset
@@ -1475,6 +1496,7 @@ class ConversionOptions:
             tiff_compression=tiff_compression,
             tone_map=tone_map,
             output_unit=output_unit,
+            autocad_version=autocad_version,
             vectorize=vectorize,
             page=page,
             pages=pages,
