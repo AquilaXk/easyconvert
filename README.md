@@ -21,7 +21,7 @@
   <a href="https://aquilaxk.github.io/easyconvert/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-dark.webp">
-      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="EasyConvert web app after a PNG to WEBP conversion, with the Download button">
+      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="EasyConvert web app with five finished conversions, each with a Download button">
     </picture>
   </a>
   <br>

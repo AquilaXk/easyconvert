@@ -21,7 +21,7 @@
   <a href="https://aquilaxk.github.io/easyconvert/ko/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-dark.webp">
-      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="PNG를 WEBP로 변환한 뒤 다운로드 버튼이 보이는 EasyConvert 웹 앱">
+      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="변환 5건이 끝나 파일마다 다운로드 버튼이 보이는 EasyConvert 웹 앱">
     </picture>
   </a>
   <br>
