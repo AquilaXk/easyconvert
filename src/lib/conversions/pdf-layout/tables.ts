@@ -428,9 +428,8 @@ function cutsAtOpenEdge(grid: Grid, owner: number[][], items: PdfContentItem[], 
   for (const item of items) {
     const r = rowOfItem(grid, item);
     if (r < 0) continue;
-    const drawn = new Set(linesThrough(grid, item, r, budget));
     for (let c = Math.max(1, upperIndex(grid.xs, item.x)); c < grid.xs.length - 1 && grid.xs[c] < item.x + item.width; c++) {
-      if (!drawn.has(grid.xs[c]) && owner[r][c - 1] !== owner[r][c]) return true;
+      if (owner[r][c - 1] !== owner[r][c] && !coversIntervals(grid.verticalSpans[c], grid.ys[r], grid.ys[r + 1], budget)) return true;
     }
   }
   return false;
