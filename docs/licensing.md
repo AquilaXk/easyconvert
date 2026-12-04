@@ -304,6 +304,22 @@ Under the terms of the GNU Lesser General Public License (LGPLv3, Section 4), wh
   >
   > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+
+### Discussion forms copied from next.js (MIT)
+- **Role**: the forms of the Q&A and Ideas categories of the repository's discussions (`.github/DISCUSSION_TEMPLATE/q-a.yml`, `.github/DISCUSSION_TEMPLATE/ideas.yml`; entry 519 of `docs/policy-decisions.md`).
+- **Source**: `vercel/next.js`, commit `0b5feeea1b98667a3c8872d5c4a1aceebc317c7f`, `.github/DISCUSSION_TEMPLATE/help.yml` and `ideas.yml`, copied whole and then adapted to this project in a separate commit.
+- **Compliance**: each form keeps a header naming the repository, the commit and the licence. The licence text:
+
+  > The MIT License (MIT)
+  >
+  > Copyright (c) 2025 Vercel, Inc.
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ### PDF Painted-Path Classification (original TypeScript; no third-party code)
 - **Role**: `src/lib/conversions/pdfminer-paint-path.ts` classifies ISO 32000-1 §8.5 PDF painted subpaths into lines, axis-aligned rectangles, and general curves for `pdf-content-shapes.ts` (entry 289 of `docs/policy-decisions.md`), verified by original unit tests in `tests/pdfminer-paint-path.test.ts`. Written cleanly from ISO 32000-1; no third-party source code is incorporated, so `NOTICE` carries no entry for it.
 
