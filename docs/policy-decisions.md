@@ -262,6 +262,7 @@ Delivery
 517. [Publish a project page from docs-site/ to GitHub Pages](#517-publish-a-project-page-from-docs-site-to-github-pages)
 518. [A PDF written as slides or a Word document keeps its vector shapes as the office suite's own import does: PDFium's CMYK table, one slide size, slanted lines, ruled tables at the places of their rules, and a measured budget of Word shapes](#518-a-pdf-written-as-slides-or-a-word-document-keeps-its-vector-shapes-as-the-office-suites-own-import-does-pdfiums-cmyk-table-one-slide-size-slanted-lines-ruled-tables-at-the-places-of-their-rules-and-a-measured-budget-of-word-shapes)
 519. [Issues take bug reports and feature requests only](#519-issues-take-bug-reports-and-feature-requests-only)
+520. [A Word document above the shape budget writes each row of solid shapes of a page as one metafile picture, because the office suite's print time grows with the square of its drawing objects](#520-a-word-document-above-the-shape-budget-writes-each-row-of-solid-shapes-of-a-page-as-one-metafile-picture-because-the-office-suites-print-time-grows-with-the-square-of-its-drawing-objects)
 
 Quality evidence
 
@@ -15188,3 +15189,59 @@ Security
   3. The chooser links to private vulnerability reporting (`SECURITY.md`) and to the documentation site instead of a free-form issue, so questions go to the documentation and security reports stay private.
   4. The maintainer keeps tracking its own work in `TODO.md`; issues are for people outside the project.
 - **Provenance**: the two forms are adapted from Stirling-PDF's issue forms (MIT, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`), copied whole in one commit and changed in the next (`docs/licensing.md`).
+
+## 520. A Word document above the shape budget writes each row of solid shapes of a page as one metafile picture, because the office suite's print time grows with the square of its drawing objects
+
+- **Status**: Implemented, decided 2026-12-04 (QA request: make the DOCX of a PDF with more than 3,000 page-relative vector shapes open and print fast in the office suite, without losing shape fidelity); nothing is deployed.
+- **Decision**:
+  1. **The cost is the number of drawing objects, not their geometry.** On the five files that entry 518 left at 10 to 46 s (`govdocs1-004487`, `003702`, `002086`, `000887`, `000159`), the shapes are the cost of three. Taking every drawing out of the document (all five) shows where the time is: `004487` and `002086` keep all of it, `003702` and `000887` lose 57 to 69% and `000159` 36%. Inside the shape cost, replacing every custom geometry by a rectangle preset, taking the stroke off and taking the fill off changed nothing (`003702`: 70.6 s as written, 76.1, 73.1 and 71.0 s), while keeping every second, every fourth or one of the shapes of each group did (34.7, 27.8 and 23.3 s; the text alone read 28.7 s). A profile of `003702` (perf, with the symbols of the office suite's own libraries) puts 56.7% of the samples under `SdrObject::BroadcastObjectChange` and the self time in `SvxShape::Notify` (22%) and `SfxBroadcaster::Broadcast` (9%): each change of a drawing object is announced to many listeners. That fits the growth measured on synthetic pages of N small rectangles (table below), where the time goes up by 2.8 times when the objects double in one group and by 5.5 times as separate anchors, and N paths inside one shape cost nothing (0.6 to 0.8 s from 1,000 to 2,000 paths).
+  2. **Packing cannot go below the number of styles the painter order lets meet.** Entry 483 packs shapes of one style into one shape, and a shape holds one fill colour, so a page of 100 distinct styles is 100 shapes. The 7,165 shapes of `003702` are 2,971 packed shapes (1,483 alone, 1,274 of them a single fill); a layering of the whole page by painter order (levels of the longest chain of overlapping shapes of other styles, one shape per level and style) gives 2,945, and the sum of the distinct styles of each page, a bound no order can pass, is 1,648. Keeping half of the shapes of `003702` cut its print time from 70.6 to 34.7 s, and packing cannot halve them.
+  3. **A row of solid shapes is one Enhanced Metafile** (`document-model/word-shape-emf.ts`, `word-shape-batch.ts`, `docx.ts`). In a document above `PAGE_SHAPE_BATCH_THRESHOLD`, each row of `PICTURE_RUN_MIN_SHAPES` (16) or more shapes of one page run, in a row without a gradient, pattern, shadow or opacity, is written as one picture anchored at its place on the page, with the shapes as filled and stroked paths in the order of the page (`word/media/shapesN.emf`, content type `image/x-emf`, an image relationship). Word and the office suite draw a metafile as vectors, so a shape of the page is a path of the picture with its colour, width and dash; the order of the records is the painter order, so no check of overlaps is needed. Gradient, pattern, shadow and opacity shapes, and rows below 16, stay packed shapes between the pictures (the anchors take their ids in painter order). The logical unit is 0.01 mm, the unit of the header's frame, with one device pixel per unit, so a reader that maps through the device and millimetre sizes and one that maps through the frame agree; the picture is as large as the shapes round up to whole millimetres. Fills are even-odd (the office suite's fill of a custom geometry), a path that has both fill and stroke is `STROKEANDFILLPATH`, the pen is flat-capped with a mitred join, a dash is 4 line widths and a gap of 3 (DrawingML's `dash`), and a stroke of width 0 is one unit.
+  4. **Not changed**: the budget of 3,000 shapes (below it every shape is an editable anchor, 7.4 s at most, entry 518), the batching of a header or footer above 32 shapes (it is set again on every page, and no picture is embedded there), paragraph-relative shapes, and the packed shapes of the rows that stay packed.
+- **Found and not fixed** (the two files whose time the shapes do not explain):
+  - `govdocs1-004487` (52 to 76 s on `main` and on this change alike) is 5,592 `w:framePr` paragraphs, 5,406 of them vertical (`btLr`) lines of rotated pages, in 40 runs of up to 444. With the frames taken out it prints in 2.3 s with the drawings out and 2.7 s with them. Half of the frames take 10.7 s, a quarter 4.8 s, so the cost is super-linear. A spacer paragraph after every frame, every tenth or every fiftieth changed little (54.0, 44.5 and 48.8 s against 61.1 s), taking `w:textDirection` away 49.4 s, and the other wrap modes were slower (`through` 75.7, `around` 89.9, `notBeside` 98.2 s, omitted 101.1 s against 61.1 s for `none`). Writing the same lines as text boxes did not finish in 200 s, twice. A rotated page needs one rotated section, or a table of vertical text, not a frame for each line.
+  - `govdocs1-002086` (30 to 41 s) has 312 sections and 17,311 table cells; with every drawing taken out it prints in 32.3 s, with the tables and drawings out in 22.7 s, with the frames and drawings out in 24.2 s. The profile of its load is the copying of the page descriptions of its 312 sections (`SwDoc::CopyPageDesc`, 13% of the samples) and text ranges, the same for `main` and for this change.
+- **Provenance**: no code is copied. The records follow the open specification [MS-EMF] (header 2.3.4.2, `EMR_CREATEBRUSHINDIRECT`, `EMR_EXTCREATEPEN`, the path records of 2.3.5) and a second reader that is not the office suite (Inkscape 1.2.2, libUEMF) draws a page's metafile as the printed page. The idea of keeping text as text and putting a page's dense vector graphics in one picture is the one of pdf2docx (MIT, `RawPageFitz._preprocess_shapes` and `Paths.to_shapes_and_images` of the master branch as read on 2026-12-04: paths of a group that holds a path other than a horizontal or vertical rectangle or rule are clipped from the page as one bitmap at 3 times the resolution, without the text); the picture here is a vector metafile, so the shapes stay shapes. The office suite's own PDF import and its profile were read as behaviour only.
+- **Measured** (the 189 govdocs1 PDFs that convert, DOCX written by `main` and by this change, printed by the office suite 24.2.7.2 on the Linux VM with a 120 s limit, base and head one after the other for each file; the VM varies by up to 40% from run to run):
+
+  | What the print time is made of (s) | As written | Drawings out | Frames and drawings out |
+  | --- | --- | --- | --- |
+  | `004487` | 61.1 | 60.8 | 2.3 |
+  | `003702` | 67.0 | 28.7 | |
+  | `002086` | 33.9 | 32.3 | 24.2 |
+  | `000887` | 23.2 | 8.5 | |
+  | `000159` | 13.3 | 8.5 | |
+
+  | Objects of one page (synthetic) | One group | Separate anchors | 8 shapes of N paths | One shape of N paths |
+  | --- | --- | --- | --- | --- |
+  | 250 | 1.2 s | 1.0 s | | |
+  | 500 | 0.8 s | 1.5 s | | |
+  | 1,000 | 1.3 s | 4.5 s | 0.8 s | 0.6 s |
+  | 2,000 | 3.7 s | 24.6 s | 0.8 s | 0.6 s |
+
+  | Print time (s) of the five | `main`, sweep | head, sweep | `main`, 3 rounds (median) | head, 3 rounds (median) |
+  | --- | --- | --- | --- | --- |
+  | `004487` | 52.0 | 63.4 | 73.8 | 69.7 |
+  | `003702` | 54.8 | 28.1 | 65.1 | 35.3 |
+  | `002086` | 30.2 | 31.5 | 37.6 | 40.5 |
+  | `000887` | 21.3 | 12.0 | 27.0 | 14.6 |
+  | `000159` | 11.4 | 12.1 | 15.9 | 14.2 |
+
+  `004487` and `002086` are the frame and section files above and do not move; four more runs of `002086` read 31.5, 32.8, 32.8 and over 120 s on `main` and 35.2, 31.3, 67.0 and 41.9 s on head (the VM stalls now and then). All 189 files print on both sides (no failure); the 21 files that carry a picture print in 203.7 s on `main` and 172.0 s on head, the 168 others (the same DOCX, byte for byte) in 228.8 s and 225.1 s; `govdocs1-000282` does not convert, as on `main`. Shape agreement of the printed DOCX with its PDF (`bench/pdf-colour-metrics.py unplaced`, the shapes of the corpus, words unchanged on every file):
+
+  | Shapes (source) | Recall `main` | Recall head | Precision `main` | Precision head |
+  | --- | --- | --- | --- | --- |
+  | The 6 DOCX files of entry 518 (2,730) | 0.688 | 0.977 | 0.891 | 0.922 |
+  | The five files (27,826) | 0.724 | 0.950 | 0.931 | 0.942 |
+  | 20 files that carry a picture (85,282) | 0.620 | 0.910 | 0.937 | 0.889 |
+
+  Recall rises because a packed shape is one drawing to the metric and a picture's path is one drawing each. The precision of the 20 files falls where thin fills that were one packed shape print as many rules: `govdocs1-000026` holds 7,435 filled shapes, all 361 source shapes are found on both sides and 662 shapes are drawn against 406. The pages look the same (source, `main` and head side by side for `003702`, `000887`, `000159` and `000026` are in the scratch directory of the run). Our own conversion time is unchanged: the 189 files take 89.2, 94.9 and 97.8 s on `main` and 86.5, 95.9 and 105.2 s on head in three runs each (a fourth run of head read 143.7 s while the VM was loaded), and the 21 files with a picture 21.0, 22.4 and 23.6 s against 20.0, 22.5 and 24.6 s. The DOCX of the 189 files is 290.2 MB on `main` and 287.2 MB on head.
+- **Why**: the print time of a packed document is the number of its drawing objects squared, and no packing of a page with many styles reaches the number that prints fast, so the objects have to go and the shapes have to stay. A metafile is vector in Word and in the office suite, keeps the painter order by its record order, and costs one object a row.
+- **Trade-offs**:
+  - The shapes of a row are no longer separate shapes to a person who edits the document: Word can turn a metafile picture back into drawing objects (not tried here, there is no Word on the VM). Below the budget nothing changes, and above it the shapes were packed batches already.
+  - A reader without metafile support shows no shapes: Word and the office suite are the readers that this writer is made for, and the metafile is the format both have always drawn.
+  - Pictures are anchored behind the text like the shapes were, in the order of the anchors' ids; a row that a gradient or an opacity shape cuts is two pictures with the packed shape between them.
+  - The precision of the metric falls where a packed shape was many small shapes of one drawing (above).
+  - The budget of 3,000 and the row length of 16 are measured on one office suite version on one VM.
+- **Verified by**: `tests/word-shape-metafile.test.ts` (header counts and whole records, painter order of the paints, fill, stroke and both, size and place, refused input, curves), `tests/word-shape-picture-run.test.ts` (rows to pictures with the packed shapes between, ids in painter order, short rows and no embedding stay packed, the package part, content type and relationship), `tests/word-shape-batch-budget.test.ts`, `tests/pdf-page-flow.test.ts`, `tests/pdf-colour-office.test.ts` (overlapping same-colour shapes in a picture print solid in the office suite), and `ORACLE_STRICT_MODE=1 npm run bench:quality -- --parity --family document` on the VM.
+- **Revisit when**: a reader of Word documents that the product serves cannot draw a metafile, the office suite stops announcing each change of a drawing object to many listeners, or the frames and sections above are written another way (then the budget of entry 518 can be measured again).
