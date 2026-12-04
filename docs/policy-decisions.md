@@ -15181,10 +15181,11 @@ Security
 
 ## 519. Issues take bug reports and feature requests only
 
-- **Status**: Implemented, decided 2026-12-04 (QA request: the issue tracker is used only to remove bugs and to request features).
+- **Status**: Implemented, decided 2026-12-04 (QA requests: the issue tracker is used only to remove bugs and to request features; Discussions set up as large open-source repositories do).
 - **Decision**:
   1. `.github/ISSUE_TEMPLATE/config.yml` turns blank issues off, so a new issue starts from one of two forms: a bug report (`bug_report.yml`, label `bug`) or a feature request (`feature_request.yml`, label `enhancement`).
   2. The bug form asks where it happened (web app, HTTP API, self-hosted), the conversion, what went wrong, and optionally steps, sample files, version, the error or API response and browsers. The feature form asks the kind of request (new format or conversion, better output, an option, web app, API, self-hosting), what is wanted and why, and example files. Both ask the reporter to search for duplicates and to remove sensitive data from files.
   3. The chooser links to private vulnerability reporting (`SECURITY.md`) and to the documentation site instead of a free-form issue, so questions go to the documentation and security reports stay private.
   4. The maintainer keeps tracking its own work in `TODO.md`; issues are for people outside the project.
+  5. **Everything else goes to Discussions**, switched on with the default categories most large open-source repositories keep (Announcements, General, Q&A, Ideas, Polls, Show and tell; the same set or a subset on the converter, PDF tool, drawing tool, API client and photo server repositories compared). Q&A takes questions on using the web app, the API or a self-hosted instance and can mark an answer; Ideas takes proposals that are still taking shape, and a concrete request still goes to a feature request issue. The Q&A and Ideas forms (`.github/DISCUSSION_TEMPLATE/`) are adapted from next.js (MIT, commit `0b5feeea1b98667a3c8872d5c4a1aceebc317c7f`); the issue chooser and both READMEs link to Q&A and Discussions.
 - **Provenance**: the two forms are adapted from Stirling-PDF's issue forms (MIT, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`), copied whole in one commit and changed in the next (`docs/licensing.md`).

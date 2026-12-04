@@ -234,7 +234,7 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 
 ## Feedback
 
-Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/easyconvert/issues). If EasyConvert saves you time, a star helps others find it.
+Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/easyconvert/issues/new/choose). Questions, ideas and what you built go to [Discussions](https://github.com/AquilaXk/easyconvert/discussions). If EasyConvert saves you time, a star helps others find it.
 
 ## Sponsor
 

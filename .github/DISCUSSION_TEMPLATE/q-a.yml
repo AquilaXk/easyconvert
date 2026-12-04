@@ -1,22 +1,36 @@
-# Copied from vercel/next.js .github/DISCUSSION_TEMPLATE/help.yml at commit 0b5feeea1b98667a3c8872d5c4a1aceebc317c7f (MIT License,
+# Adapted from vercel/next.js .github/DISCUSSION_TEMPLATE/help.yml at commit 0b5feeea1b98667a3c8872d5c4a1aceebc317c7f (MIT License,
 # Copyright (c) 2025 Vercel, Inc.; see docs/licensing.md).
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask how to do something with the web app, the API or a self-hosted instance. Something that is broken goes to a [bug report](https://github.com/AquilaXk/easyconvert/issues/new?template=bug_report.yml), and a security problem is reported privately (SECURITY.md).
   - type: textarea
     attributes:
       label: Summary
       description: What do you need help with?
     validations:
       required: true
+  - type: dropdown
+    attributes:
+      label: Where
+      options:
+        - Web app (convert.aquilaxk.site)
+        - HTTP API
+        - Self-hosted
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Conversion
+      description: The source and target format, if the question is about one.
+      placeholder: e.g., HEIC -> JPG
+    validations:
+      required: false
   - type: textarea
     attributes:
       label: Additional information
-      description: Any code snippets, error messages, or dependency details that may be related? (`next info`)
-      render: js
-    validations:
-      required: false
-  - type: input
-    attributes:
-      label: Example
-      description: A link to a minimal reproduction is helpful for collaborative debugging!
+      description: The request you sent, the error message or API response, or your configuration. Remove the API key and any tokens.
+      render: txt
     validations:
       required: false
