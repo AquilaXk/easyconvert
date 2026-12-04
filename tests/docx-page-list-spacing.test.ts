@@ -29,6 +29,8 @@ function model(pageFlow: boolean, blocks: Block[] = [text('a')]): DocumentModel 
   };
 }
 
+const count = (xml: string, pattern: RegExp): number => (xml.match(pattern) ?? []).length;
+
 async function styles(pageFlow: boolean): Promise<string> {
   return (await JSZip.loadAsync(await documentToDocx(model(pageFlow)))).file('word/styles.xml')!.async('string');
 }
@@ -36,25 +38,27 @@ async function styles(pageFlow: boolean): Promise<string> {
 describe('the style of a list paragraph in a document that keeps its pages', () => {
   it('does not drop the gap above a paragraph that follows one of the same style', async () => {
     const xml = await styles(true);
-    expect(xml).toContain('w:styleId="ListParagraph"');
-    expect(xml).not.toContain('contextualSpacing');
+    expect(count(xml, /w:styleId="ListParagraph"/g)).toBe(1);
+    expect(count(xml, /contextualSpacing/g)).toBe(0);
   });
 
   it('keeps contextual spacing for a document that sets its own spacing', async () => {
     const xml = await styles(false);
-    expect(xml).toContain('<w:contextualSpacing/>');
+    expect(count(xml, /<w:contextualSpacing\/>/g)).toBe(1);
   });
 });
 
+
+const sizesIn = (xml: string): string[] => [...xml.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((match) => match[1]);
 
 describe('the text of a list item that the page set at its own size', () => {
   const body = async (size?: number): Promise<string> => (await JSZip.loadAsync(await documentToDocx(model(true, [list(size)])))).file('word/document.xml')!.async('string');
 
   it('is written at that size, as the page wrapped it', async () => {
-    expect(await body(28.5)).toContain('<w:sz w:val="57"/>');
+    expect(sizesIn(await body(28.5))).toEqual(['57']);
   });
 
   it('is written at the body size when the item has none', async () => {
-    expect(await body()).not.toContain('<w:sz ');
+    expect(sizesIn(await body())).toEqual([]);
   });
 });
