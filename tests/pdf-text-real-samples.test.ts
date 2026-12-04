@@ -124,7 +124,8 @@ describe.skipIf(toolsMissing)('fonts without a Unicode map (real files)', () => 
     const referencePages = glyphsWithoutText(reference);
     expect(Number(count)).toBeLessThanOrEqual([...referencePages.values()].reduce((sum, glyphs) => sum + glyphs, 0));
     const shown = named.split(', ').filter((page) => page !== '...').map(Number);
-    expect(shown.length).toBe(10);
+    // The end-of-proof squares of MSAM10 (55 glyphs on 10 and more pages) read as the black square (entry 527); the 7 left are LINE10 pieces and XY arrow tips.
+    expect(shown).toEqual([14, 29]);
     for (const page of shown) expect(referencePages.has(page), `pdftotext prints glyphs without text on page ${page}`).toBe(true);
   }, CONVERSION_TIMEOUT_MS);
 
