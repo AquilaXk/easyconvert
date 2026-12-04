@@ -29,6 +29,8 @@ const MIN_GRID_COLUMN_LINES = 3;
 const MIN_GRID_ROW_LINES = 2;
 /** Share of a cell edge a line must cover for the edge to exist. */
 const EDGE_COVERAGE = 0.9;
+/** Points a run may stand out of the grid at a side and still belong to it. */
+const GRID_SIDE_SLACK_PT = 3;
 /** Where in a text run the point that places it in a cell is taken, as a share of its em above the baseline. */
 const ANCHOR_RISE_EM = 0.3;
 
@@ -189,8 +191,12 @@ interface GridCell {
   colSpan: number;
 }
 
-/** Merged cells of a grid: a cell extends over every edge no line covers. */
-function gridCells(grid: Grid, budget: LayoutBudget): GridCell[] {
+/**
+ * Merged cells of a grid: a cell extends over every edge no line covers. A cell is a rectangle of the lines, so with `closedSides` it
+ * also stops growing down at a row where its left or right side is not drawn: a box whose sides stop at its bottom edge does not close
+ * the cell beside it for the rows below, which belong to the wider cell the next row starts.
+ */
+function gridCells(grid: Grid, budget: LayoutBudget, closedSides = false): GridCell[] {
   const rows = grid.ys.length - 1;
   const cols = grid.xs.length - 1;
   const taken = Array.from({ length: rows }, () => new Array<boolean>(cols).fill(false));
@@ -213,6 +219,7 @@ function gridCells(grid: Grid, budget: LayoutBudget): GridCell[] {
         for (let k = c; k < c + colSpan && open; k++) {
           if (taken[r + rowSpan][k] || coversIntervals(rowSpans, grid.xs[k], grid.xs[k + 1], budget)) open = false;
         }
+        if (open && closedSides) open = sidesDrawn(grid, c, c + colSpan, r + rowSpan, budget);
         if (!open) break;
         rowSpan++;
       }
@@ -221,6 +228,11 @@ function gridCells(grid: Grid, budget: LayoutBudget): GridCell[] {
     }
   }
   return cells;
+}
+
+/** Whether the vertical lines at columns `left` and `right` are both drawn along row `r`. */
+function sidesDrawn(grid: Grid, left: number, right: number, r: number, budget: LayoutBudget): boolean {
+  return coversIntervals(grid.verticalSpans[left], grid.ys[r], grid.ys[r + 1], budget) && coversIntervals(grid.verticalSpans[right], grid.ys[r], grid.ys[r + 1], budget);
 }
 
 function cellParagraphs(items: PdfContentItem[], fonts: FontList, budget: LayoutBudget, flow: number, pageNumber: number): Paragraph[] {
@@ -383,6 +395,47 @@ function linesThrough(grid: Grid, item: PdfContentItem, r: number, budget: Layou
   return lines;
 }
 
+/**
+ * The row of the grid that holds a run, or -1 for a run that is turned, stands outside the grid or runs out of it at a side by more
+ * than `GRID_SIDE_SLACK_PT`: a line that starts left of the grid is a line of the text around it (a frame drawn over a column), and
+ * the lines of the same paragraph that lie inside the grid would otherwise be cut off from it.
+ */
+function rowOfItem(grid: Grid, item: PdfContentItem): number {
+  const x = item.x + item.width / 2;
+  const y = item.baseline - ANCHOR_RISE_EM * item.size;
+  const rows = grid.ys.length - 1;
+  const left = grid.xs[0];
+  const right = grid.xs[grid.xs.length - 1];
+  if (item.angled || x < left || x > right || y < grid.ys[0] || y > grid.ys[rows]) return -1;
+  if (item.x < left - GRID_SIDE_SLACK_PT || item.x + item.width > right + GRID_SIDE_SLACK_PT) return -1;
+  return Math.min(rows - 1, Math.max(0, upperIndex(grid.ys, y) - 1));
+}
+
+/** The cell of the grid that each unit of it belongs to. */
+function ownersOf(cells: GridCell[], rows: number, cols: number): number[][] {
+  const owner = Array.from({ length: rows }, () => new Array<number>(cols).fill(-1));
+  cells.forEach((cell, index) => {
+    for (let r = cell.row; r < cell.row + cell.rowSpan; r++) for (let c = cell.col; c < cell.col + cell.colSpan; c++) owner[r][c] = index;
+  });
+  return owner;
+}
+
+/**
+ * Whether a run lies across a vertical edge that no line draws along its row and that still separates two cells: the cells then cut a
+ * line of text in two, and the halves are set apart in two cells.
+ */
+function cutsAtOpenEdge(grid: Grid, owner: number[][], items: PdfContentItem[], budget: LayoutBudget): boolean {
+  for (const item of items) {
+    const r = rowOfItem(grid, item);
+    if (r < 0) continue;
+    const drawn = new Set(linesThrough(grid, item, r, budget));
+    for (let c = Math.max(1, upperIndex(grid.xs, item.x)); c < grid.xs.length - 1 && grid.xs[c] < item.x + item.width; c++) {
+      if (!drawn.has(grid.xs[c]) && owner[r][c - 1] !== owner[r][c]) return true;
+    }
+  }
+  return false;
+}
+
 function buildLattice(
   grid: Grid,
   items: PdfContentItem[],
@@ -393,11 +446,12 @@ function buildLattice(
 ): { table: DetectedTable; remaining: PdfContentItem[] } | null {
   const rows = grid.ys.length - 1;
   const cols = grid.xs.length - 1;
-  const cells = gridCells(grid, budget);
-  const owner = Array.from({ length: rows }, () => new Array<number>(cols).fill(-1));
-  cells.forEach((cell, index) => {
-    for (let r = cell.row; r < cell.row + cell.rowSpan; r++) for (let c = cell.col; c < cell.col + cell.colSpan; c++) owner[r][c] = index;
-  });
+  let cells = gridCells(grid, budget);
+  let owner = ownersOf(cells, rows, cols);
+  if (cutsAtOpenEdge(grid, owner, items, budget)) {
+    cells = gridCells(grid, budget, true);
+    owner = ownersOf(cells, rows, cols);
+  }
   const members: PdfContentItem[][] = cells.map(() => []);
   const remaining: PdfContentItem[] = [];
   const left = grid.xs[0];
@@ -407,13 +461,11 @@ function buildLattice(
   budget.tick(items.length);
   let inside = 0;
   for (const item of items) {
-    const x = item.x + item.width / 2;
-    const y = item.baseline - ANCHOR_RISE_EM * item.size;
-    if (item.angled || x < left || x > right || y < top || y > bottom) {
+    const r = rowOfItem(grid, item);
+    if (r < 0) {
       remaining.push(item);
       continue;
     }
-    const r = Math.min(rows - 1, Math.max(0, upperIndex(grid.ys, y) - 1));
     for (const piece of splitAtLines(item, linesThrough(grid, item, r, budget))) {
       const c = Math.min(cols - 1, Math.max(0, upperIndex(grid.xs, piece.x + piece.width / 2) - 1));
       members[owner[r][c]].push(piece);

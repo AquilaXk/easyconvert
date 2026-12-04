@@ -22,6 +22,7 @@ import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow
 import { extractFurnitureShapes, hangShapes, pageBackgroundShape, pageShadowOf, type BlockOrigin, type BodyBlocks } from './figures';
 import { hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
+import { visibleRules } from './hidden-rules';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
 import { assembleLists, bodySizeOf, headingLevels, inlineRuns } from './structure';
@@ -130,7 +131,7 @@ function layoutPage(page: PdfPageContent, fonts: FontList, flows: Counter, bandB
   const budget = new LayoutBudget(page.pageNumber);
   const vertical = extractVerticalLines(page.items, fonts, budget);
   const photoObstacles = photoObstaclesOf(page);
-  const lattice = detectLatticeTables(page.rules, vertical.rest, fonts, budget, page.pageNumber, photoObstacles);
+  const lattice = detectLatticeTables(visibleRules(page.rules, page.shapes), vertical.rest, fonts, budget, page.pageNumber, photoObstacles);
   let rows = buildRows(lattice.remaining, fonts, budget);
   rows = detectStreamTables(
     rows,
