@@ -57,6 +57,23 @@ describe('the extent a clip leaves of a picture', () => {
   });
 });
 
+describe('a picture the page shows mirrored', () => {
+  it('is marked, and its crop is as the page showed it', async () => {
+    // The matrix flips the picture upside down: its first row is at the bottom of the page.
+    const [flipped] = await imagesOf(await pdfDrawing('q 100 100 200 150 re W n q 400 0 0 -300 50 350 cm /Im Do Q Q'));
+    expect(flipped.flipV).toBe(true);
+    expect(flipped.flipH).toBeUndefined();
+    expect(flipped.crop?.left).toBeCloseTo(50 / 400, 3);
+    expect(flipped.crop?.top).toBeCloseTo(100 / 300, 3);
+    const [both] = await imagesOf(await pdfDrawing('q -400 0 0 -300 450 350 cm /Im Do Q'));
+    expect(both.flipH).toBe(true);
+    expect(both.flipV).toBe(true);
+    const [upright] = await imagesOf(await pdfDrawing('q 400 0 0 300 50 50 cm /Im Do Q'));
+    expect(upright.flipH).toBeUndefined();
+    expect(upright.flipV).toBeUndefined();
+  });
+});
+
 describe('a page that keeps its places', () => {
   it('gives the picture its paint order among the shapes and the shares the clip cut away', async () => {
     const pdf = await pdfDrawing('0.9 0.9 0.9 rg 40 40 420 320 re f q 100 100 200 150 re W n q 400 0 0 300 50 50 cm /Im Do Q Q 0 0 0 RG 2 w 100 100 200 150 re S');

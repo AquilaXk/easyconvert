@@ -331,6 +331,9 @@ export interface PdfContentImage {
    * the page and was clipped by more than a point; `x`, `y`, `width` and `height` are still the whole image's box.
    */
   crop?: { left: number; top: number; right: number; bottom: number };
+  /** The image's first column is at the right of the page, or its first row at the bottom: the page shows the decoded pixels mirrored. */
+  flipH?: true;
+  flipV?: true;
 }
 
 /**

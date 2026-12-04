@@ -290,8 +290,11 @@ export interface ImageBlock {
   position?: { x: number; y: number };
   /** The place in the paint order of the page (a document read with `pages` and colour), shared with the page's shapes (`PageShape.z`). */
   z?: number;
-  /** The shares of the picture's width and height that the page clipped away on each side, so that it showed less than `widthPt` by `heightPt` (a document read with `pages`). */
+  /** The shares of the picture's width and height that the page clipped away on each side of what it showed, so that it showed less than `widthPt` by `heightPt` (a document read with `pages`). */
   crop?: ImageCrop;
+  /** The page showed the picture's pixels mirrored, left to right or top to bottom (a picture stored upside down and flipped by the page's matrix). */
+  flipH?: true;
+  flipV?: true;
   /** Outer drop shadow cast by this picture. */
   shadow?: PageDropShadow;
 }

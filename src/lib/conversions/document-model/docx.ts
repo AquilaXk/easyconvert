@@ -100,10 +100,10 @@ export interface DocxWriteOptions {
   maxAnchoredShapes?: number;
 }
 
-/** Twips of `points`; a length that is not a finite number is a bug upstream and never reaches the XML. */
 /** DrawingML measures a share in thousandths of a percent. */
 const percentOf = (share: number): number => Math.round(share * 100_000);
 
+/** Twips of `points`; a length that is not a finite number is a bug upstream and never reaches the XML. */
 const twips = (points: number): number => {
   const value = Math.round(points * TWIPS_PER_POINT);
   if (!Number.isFinite(value)) throw new Error(`DOCX length is not a finite number: ${points}`);
@@ -346,7 +346,7 @@ class PartWriter {
     drawingId: number,
     position?: NonNullable<ImageBlock['position']>,
     shadow?: PageDropShadow,
-    placement?: { stackingHeight?: number; crop?: ImageCrop }
+    placement?: { stackingHeight?: number; crop?: ImageCrop; flipH?: boolean; flipV?: boolean }
   ): string {
     const media = this.state.media.get(image.imageId);
     if (!media) return '';
@@ -357,7 +357,10 @@ class PartWriter {
     const widthEmu = shown ? Math.max(1, Math.round(shown.widthPt * EMU_PER_POINT)) : sized ? Math.round(image.widthPt! * EMU_PER_POINT) : media.widthEmu;
     const heightEmu = shown ? Math.max(1, Math.round(shown.heightPt * EMU_PER_POINT)) : sized ? Math.round(image.heightPt! * EMU_PER_POINT) : media.heightEmu;
     const origin = shown ?? position;
-    const sourceRect = crop ? `<a:srcRect l="${percentOf(crop.left)}" t="${percentOf(crop.top)}" r="${percentOf(crop.right)}" b="${percentOf(crop.bottom)}"/>` : '';
+    // The crop is as the page showed the picture; the source rectangle is of the stored pixels, which a mirrored picture shows the other way round.
+    const stored = crop && { left: placement?.flipH ? crop.right : crop.left, right: placement?.flipH ? crop.left : crop.right, top: placement?.flipV ? crop.bottom : crop.top, bottom: placement?.flipV ? crop.top : crop.bottom };
+    const sourceRect = stored ? `<a:srcRect l="${percentOf(stored.left)}" t="${percentOf(stored.top)}" r="${percentOf(stored.right)}" b="${percentOf(stored.bottom)}"/>` : '';
+    const mirror = `${placement?.flipH && position ? ' flipH="1"' : ''}${placement?.flipV && position ? ' flipV="1"' : ''}`;
     const alt = attr(image.alt);
     const name = `Picture ${drawingId}`;
     const pad = effectExtentPadEmu(shadow);
@@ -385,7 +388,7 @@ class PartWriter {
       `<a:graphic><a:graphicData uri="${NS_PIC}">` +
       `<pic:pic><pic:nvPicPr><pic:cNvPr id="${drawingId}" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr>` +
       `<pic:blipFill><a:blip r:embed="${relationshipId}"/>${sourceRect}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effect}</pic:spPr>` +
+      `<pic:spPr><a:xfrm${mirror}><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effect}</pic:spPr>` +
       `</pic:pic></a:graphicData></a:graphic></wp:${position ? 'anchor' : 'inline'}></w:drawing></w:r>`
     );
   }
@@ -451,7 +454,7 @@ class PartWriter {
     const embedMetafile = (data: Uint8Array): string => this.relate(`${REL_BASE}/image`, this.state.addMetafile(data), false);
     const stacked = pictures?.map((picture) => ({
       z: picture.z ?? 0,
-      draw: (height: number) => this.drawing({ imageId: picture.imageId, widthPt: picture.widthPt, heightPt: picture.heightPt, alt: picture.alt ?? '' }, height, picture.position, picture.shadow, { stackingHeight: height, crop: picture.crop }),
+      draw: (height: number) => this.drawing({ imageId: picture.imageId, widthPt: picture.widthPt, heightPt: picture.heightPt, alt: picture.alt ?? '' }, height, picture.position, picture.shadow, { stackingHeight: height, crop: picture.crop, flipH: picture.flipH, flipV: picture.flipV }),
     }));
     let hanging = '';
     if (this.emitAnchoredShapes && shapes) {
@@ -624,7 +627,7 @@ class PartWriter {
           {
             carriesSection: false,
             render: () => {
-              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position, block.shadow, { crop: block.crop });
+              const picture = this.drawing({ imageId: block.imageId, widthPt: block.widthPt, heightPt: block.heightPt, alt: block.alt ?? '' }, this.state.drawingId(), block.position, block.shadow, { crop: block.crop, flipH: block.flipH, flipV: block.flipV });
               // A picture set at its place on the page is held by a paragraph with no height, so the text flows as if it were not there.
               return block.position ? `<w:p><w:pPr>${FILLER_SPACING}</w:pPr>${picture}</w:p>` : `<w:p>${picture}</w:p>`;
             },
@@ -668,7 +671,7 @@ class PartWriter {
             positioned
               .map((item) =>
                 item.type === 'image'
-                  ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position, item.shadow, { crop: item.crop })
+                  ? this.drawing({ imageId: item.imageId, widthPt: item.widthPt, heightPt: item.heightPt, alt: item.alt ?? '' }, this.state.drawingId(), item.position, item.shadow, { crop: item.crop, flipH: item.flipH, flipV: item.flipV })
                   : this.tableDrawing(item, this.state.drawingId())
               )
               .join('')

@@ -89,3 +89,21 @@ describe('a picture the page clipped', () => {
     expect(xml).not.toContain('srcRect');
   });
 });
+
+describe('a picture the page showed mirrored', () => {
+  it('is flipped as the page flipped it, and its source rectangle is of the stored pixels', async () => {
+    const flipped = picture(3, { flipV: true, crop: { left: 0.25, top: 0.1, right: 0.5, bottom: 0 } });
+    const xml = await part(await documentToDocx(model([text('body'), flipped])), 'word/document.xml');
+    expect(xml).toContain('<a:xfrm flipV="1">');
+    expect(xml).toContain('<a:srcRect l="25000" t="0" r="50000" b="10000"/>');
+    // The visible part stands where the page showed it, whatever the mirroring.
+    expect(xml).toContain('<wp:posOffset>1270000</wp:posOffset>');
+    expect(xml).toContain('<wp:posOffset>889000</wp:posOffset>');
+  });
+
+  it('writes no flip for a picture shown the way it is stored', async () => {
+    const xml = await part(await documentToDocx(model([text('body'), picture(3)])), 'word/document.xml');
+    expect(xml).not.toContain('flipV');
+    expect(xml).not.toContain('flipH');
+  });
+});

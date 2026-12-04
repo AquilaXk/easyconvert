@@ -843,6 +843,8 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
           // A page that keeps its places sets the picture at its paint order, cut to what the page's clip showed.
           ...(position && block.image.z !== undefined ? { z: block.image.z } : {}),
           ...(position && block.image.crop ? { crop: block.image.crop } : {}),
+          ...(position && block.image.flipH ? { flipH: true as const } : {}),
+          ...(position && block.image.flipV ? { flipV: true as const } : {}),
           ...(shadow ? { shadow } : {}),
         },
         block.columns,
