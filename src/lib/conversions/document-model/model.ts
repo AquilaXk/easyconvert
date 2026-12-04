@@ -146,6 +146,8 @@ export interface PageShape {
   path?: number[];
   /** `y` counts from the top of the page and not from the paragraph. */
   pageRelative?: true;
+  /** The place in the paint order of the page, shared with its pictures (`ImageBlock.z`): a shape with a lower number was painted first. */
+  z?: number;
 }
 
 /**
@@ -185,6 +187,8 @@ export interface ParagraphBlock {
   shading?: string;
   /** Shapes of the page that hang on this paragraph (see `PageShape`). */
   shapes?: PageShape[];
+  /** Pictures of the page that the DOCX writer sets among `shapes` in the order the page painted them (it moves them here from the page's blocks). */
+  pictures?: ImageBlock[];
   /** Height in points the paragraph holds open for the shapes that hang on it, when it has no text. */
   spacerPt?: number;
   format?: ParagraphFormat;
@@ -202,6 +206,8 @@ export interface HeadingBlock {
   shading?: string;
   /** Shapes of the page that hang on this heading (see `PageShape`). */
   shapes?: PageShape[];
+  /** Pictures of the page that the DOCX writer sets among `shapes` in the order the page painted them. */
+  pictures?: ImageBlock[];
   /** Size in points of a heading that is not the size of its level's style (the style has the mean size of the headings of the level). */
   size?: number;
   format?: ParagraphFormat;
@@ -225,6 +231,8 @@ export interface ListItem {
   value: number;
   /** The marker as the source renders it ("1.1.", "III)", "•") when that differs from the one `levels` gives. */
   marker?: string;
+  /** Em size in points of the item's text, when it differs from the body size (a document read with `pages`). */
+  size?: number;
   format?: ParagraphFormat;
 }
 
@@ -280,8 +288,23 @@ export interface ImageBlock {
   alt?: string;
   /** Where the page set the picture, in points from its top left corner (a document read with `pages`): it is set there and takes no room from the text. */
   position?: { x: number; y: number };
+  /** The place in the paint order of the page (a document read with `pages` and colour), shared with the page's shapes (`PageShape.z`). */
+  z?: number;
+  /** The shares of the picture's width and height that the page clipped away on each side of what it showed, so that it showed less than `widthPt` by `heightPt` (a document read with `pages`). */
+  crop?: ImageCrop;
+  /** The page showed the picture's pixels mirrored, left to right or top to bottom (a picture stored upside down and flipped by the page's matrix). */
+  flipH?: true;
+  flipV?: true;
   /** Outer drop shadow cast by this picture. */
   shadow?: PageDropShadow;
+}
+
+/** The shares (0 to 1) of a picture's width and height that are cut away at each edge. */
+export interface ImageCrop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 /** Preformatted text, lines separated by "\n". */

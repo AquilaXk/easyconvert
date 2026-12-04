@@ -840,6 +840,11 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
           widthPt: block.image.width,
           heightPt: block.image.height,
           ...(position ? { position } : {}),
+          // A page that keeps its places sets the picture at its paint order, cut to what the page's clip showed.
+          ...(position && block.image.z !== undefined ? { z: block.image.z } : {}),
+          ...(position && block.image.crop ? { crop: block.image.crop } : {}),
+          ...(position && block.image.flipH ? { flipH: true as const } : {}),
+          ...(position && block.image.flipV ? { flipV: true as const } : {}),
           ...(shadow ? { shadow } : {}),
         },
         block.columns,
@@ -885,7 +890,12 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
         });
       }
       const columns = run[listRun.from].columns;
-      list.items.forEach((item, index) => formatted(item, formatOf(runParagraphs[listRun.from + index], columns, true)));
+      list.items.forEach((item, index) => {
+        const source = runParagraphs[listRun.from + index];
+        formatted(item, formatOf(source, columns, true));
+        // A page that keeps its places wraps the item by its own size, so the writer sets the item at that size, not the body's.
+        if (flow !== undefined && Math.abs(source.size - bodySize) > 0.5) item.size = source.size;
+      });
       push(list, columnsAt(runParagraphs[listRun.from].pageNumber, columns), runParagraphs[listRun.from].pageNumber, originOfRun(runParagraphs.slice(listRun.from, listRun.to)));
       cursor = listRun.to;
     }

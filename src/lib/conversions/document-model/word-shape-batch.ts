@@ -651,6 +651,40 @@ export function wordParagraphShapesXml(
   batchPageShapes = false,
   embedMetafile?: (data: Uint8Array) => string
 ): string {
+  return wordShapesXml(shapes, nextDrawingId, batchPageShapes, embedMetafile);
+}
+
+/** A picture of a page that is written among its shapes: the place it was painted at, and its markup for the stacking height it is given. */
+export interface StackedPicture {
+  z: number;
+  draw: (stackingHeight: number) => string;
+}
+
+/**
+ * The shapes and pictures of a page in the order the page painted them. Every anchor takes the next id as its stacking height, so a
+ * picture stands above the shapes with a lower `z` and below those with a higher one, which a picture with a height of its own could not.
+ * Both lists are in paint order.
+ */
+export function wordPageDrawingsXml(
+  shapes: readonly PageShape[],
+  pictures: readonly StackedPicture[],
+  nextDrawingId: () => number,
+  batchPageShapes = false,
+  embedMetafile?: (data: Uint8Array) => string
+): string {
+  let xml = '';
+  let from = 0;
+  for (const picture of pictures) {
+    let to = from;
+    while (to < shapes.length && (shapes[to].z ?? 0) < picture.z) to++;
+    xml += wordShapesXml(shapes.slice(from, to), nextDrawingId, batchPageShapes, embedMetafile);
+    xml += picture.draw(nextDrawingId());
+    from = to;
+  }
+  return xml + wordShapesXml(shapes.slice(from), nextDrawingId, batchPageShapes, embedMetafile);
+}
+
+function wordShapesXml(shapes: readonly PageShape[], nextDrawingId: () => number, batchPageShapes: boolean, embedMetafile?: (data: Uint8Array) => string): string {
   if (shapes.length === 0) return '';
   let xml = '';
   let start = 0;
