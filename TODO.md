@@ -41,3 +41,4 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Rare samples: DWG before R13, WP Greek accented letters, Word Wingdings check boxes.
 - `sk`/`sk1` input through UniConvertor 2 as a separate sandboxed GPL program (behaviour only, no code copied).
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
+- PDF to DOCX drops the photographs of `govdocs1-003702` page 2 (the frames print empty on main and after entry 520) and sets some source lines on top of each other ("Cutting-edge telecommunications", "How the Components work together"); find where the pictures and the line positions are lost.
