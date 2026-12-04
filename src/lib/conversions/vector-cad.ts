@@ -38,7 +38,7 @@ import { hasSvgText, outlineSvgText } from './svg-text-outlines';
 import { dxfDrawingToSvg, dxfSvgDeclaredSize, parseDxfDrawing, renderDxfDrawingToPdf } from './cad-dxf';
 import { decodeDxfBytes } from './cad-dxf-text';
 import { convertDwgToDxf } from './cad-dwg';
-import { convertDwgToDwg, convertDxfToDwg } from './cad-dwg-writer';
+import { convertDwgToDwg, convertDwgToDxfAs, convertDxfToDwg } from './cad-dwg-writer';
 import { vectorizeRaster } from './raster-vectorize';
 import { isVectorizePair } from './raster-vectorize-options';
 import { encodeSvgPageToDxf } from './vector-dxf';
@@ -682,7 +682,8 @@ function dwgResult(buffer: Buffer, baseName: string): ConversionResult {
 
 /**
  * Converts a DWG: the pinned reader (an unmodified separate program, see cad-dwg.ts) writes a DXF, and the DXF path draws it.
- * A DWG is written as an AutoCAD 2000 DWG by the pinned writer from the DXF of the reader (see cad-dwg-writer.ts).
+ * A DWG is written as a DWG of the release `autocadVersion` names (AutoCAD 2000 by default) by the pinned writer from the DXF of the reader, and a
+ * DXF of a named release is the reader's DXF of that DWG (see cad-dwg-writer.ts).
  */
 async function convertDwgSource(
   inputBuffer: Buffer,
@@ -691,16 +692,12 @@ async function convertDwgSource(
   baseName: string
 ): Promise<ConversionResult> {
   if (tgt === 'dwg') return dwgResult(await convertDwgToDwg(inputBuffer, options), baseName);
-  const dxfBuf = await convertDwgToDxf(inputBuffer, options);
   if (tgt === 'dxf') {
-    return {
-      buffer: dxfBuf,
-      mimeType: 'image/vnd.dxf',
-      filename: `${baseName}.dxf`,
-      size: dxfBuf.length,
-    };
+    const dxf = options.autocadVersion === undefined || options.autocadVersion === null ? await convertDwgToDxf(inputBuffer, options) : await convertDwgToDxfAs(inputBuffer, options);
+    return { buffer: dxf, mimeType: 'image/vnd.dxf', filename: `${baseName}.dxf`, size: dxf.length };
   }
 
+  const dxfBuf = await convertDwgToDxf(inputBuffer, options);
   return convertDxfSource(dxfBuf, tgt, options, baseName);
 }
 

@@ -734,6 +734,7 @@ export interface components {
             tiffCompression?: components["schemas"]["TiffCompression"];
             toneMap?: components["schemas"]["ToneMap"];
             outputUnit?: components["schemas"]["OutputUnit"];
+            autocadVersion?: components["schemas"]["AutocadVersion"];
             /** @description Raster image to SVG vector tracing options. Only the values you set are sent to the tracer (overriding the preset), with --optimize 2 enabled by default. Animated GIF/WebP and multi-page TIFF/ICO/PSD files are traced from their primary/first frame. */
             vectorize?: {
                 preset?: components["schemas"]["PresetOfVectorize"];
@@ -2086,6 +2087,11 @@ export interface components {
          * @enum {string}
          */
         OutputUnit: "mm" | "cm" | "m" | "in";
+        /**
+         * @description AutoCAD release of the file written by DXF to DWG, DWG to DWG and DWG to DXF. The values are the AutoCAD release (25 and 26 are R2.5 and R2.6, 9 to 14 are R9 to R14, the others the year); no value writes AutoCAD 2000. The writer keeps every record of the drawing at 13, 14, 2000 and 2007; every other value answers 422 with the reason, and no file is written in another release. A drawing of a newer release saved as an older one says so in the warnings of the result.
+         * @enum {string}
+         */
+        AutocadVersion: "25" | "26" | "9" | "10" | "11" | "12" | "13" | "14" | "2000" | "2004" | "2007" | "2010";
         /**
          * @description Start from settings tuned for the input: bw for black and white line art, poster for flat graphics with few colours, photo for photographs.
          * @enum {string}

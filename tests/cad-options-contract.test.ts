@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
 import { ConversionOptionsSchema } from '../src/lib/api/contracts/schemas';
 import { validateOrProblem } from '../src/lib/api/contracts/validate';
+import { AUTOCAD_VERSIONS } from '../src/lib/conversions/cad-release-options';
 
 /**
  * The CAD options of the public request contract. `outputUnit` is the one option STEP and IGES conversions take (the unit of the
@@ -31,6 +32,23 @@ describe('CAD options contract', () => {
     const document = JSON.stringify(await (await getOpenApiSpec()).json());
     expect(document).toContain('outputUnit');
     for (const name of REMOVED_OPTIONS) expect(document, name).not.toContain(name);
+  });
+
+  it.each([...AUTOCAD_VERSIONS])('accepts the AutoCAD release %j', (autocadVersion) => {
+    const result = validateOrProblem(ConversionOptionsSchema, { autocadVersion });
+    expect(result.ok).toBe(true);
+    expect(result.data).toEqual({ autocadVersion });
+  });
+
+  it.each(['2013', '2018', '2', 'R12', '', 2000, 12, true, null])('rejects the AutoCAD release %j with a 422', (autocadVersion) => {
+    const result = validateOrProblem(ConversionOptionsSchema, { autocadVersion });
+    expect(result.ok).toBe(false);
+    expect(result.response?.status).toBe(422);
+  });
+
+  it('lists autocadVersion with the enum of the reference in the OpenAPI document', async () => {
+    const document = (await (await getOpenApiSpec()).json()) as { components: { schemas: { ConversionOptions: { properties: Record<string, { enum?: unknown[] }> } } } };
+    expect(document.components.schemas.ConversionOptions.properties.autocadVersion.enum).toEqual([...AUTOCAD_VERSIONS]);
   });
 
   it('treats a removed option like any unknown key: the request is valid and the key is left alone', () => {
