@@ -126,8 +126,6 @@ describe('the pictures of a real drawing', () => {
       const dir = mkdtempSync(path.join(os.tmpdir(), 'dwf-pdf-'));
       try {
         writeFileSync(path.join(dir, 'a.pdf'), result.buffer);
-        const text = execFileSync(getOracleToolPath('pdftoppm') as string, ['-v'], { stdio: ['ignore', 'pipe', 'pipe'] });
-        void text;
         const pdftotext = path.join(path.dirname(getOracleToolPath('pdftoppm') as string), 'pdftotext');
         const extracted = execFileSync(pdftotext, [path.join(dir, 'a.pdf'), '-'], { encoding: 'utf-8' });
         expect(extracted).toContain('LEGEND');
