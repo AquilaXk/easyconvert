@@ -404,9 +404,9 @@ describe('the backup schedule and the retention promise', () => {
     }
   });
 
-  it('installs the timer only after the privacy wording and its 30 days of notice, and checks the set-aside copy is deleted the same day', () => {
-    expect(doc).toContain('install the timer on or after 2026-12-08');
-    expect(policy.slice(policy.indexOf('## 186. '))).toContain('the timer is installed on or after 2026-12-08');
+  it('records when the timer was installed against the privacy wording and its 30 days of notice, and checks the set-aside copy is deleted the same day', () => {
+    expect(doc).toContain('QA approved installing it on 2026-12-04, before that date');
+    expect(policy.slice(policy.indexOf('## 186. '))).toContain('QA approved installing it on 2026-12-04');
     const lines = doc.split('\n');
     const remove = lines.findIndex((line) => line.startsWith('9. '));
     expect(lines.slice(remove, remove + 8).join('\n')).toMatch(/Check that it is gone:.*must not list `pre-restore`/);
@@ -428,7 +428,7 @@ describe('the backup schedule and the retention promise', () => {
     expect(timer).toContain('Persistent=true');
   });
 
-  it('runs the installed script as the deploy user, from the directory the deploy copies its own script to, and the runbook installs exactly these files', () => {
+  it('runs the installed script as root, from the directory the deploy copies its own script to, and the runbook installs exactly these files', () => {
     const keys = (text: string): Record<string, string> =>
       Object.fromEntries(text.split('\n').filter((line) => /^[A-Za-z]+=/.test(line)).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     expect(keys(service)).toEqual({
@@ -436,8 +436,6 @@ describe('the backup schedule and the retention promise', () => {
       After: 'docker.service',
       Requires: 'docker.service',
       Type: 'oneshot',
-      User: 'easyconvert-deploy',
-      Group: 'easyconvert-deploy',
       UMask: '0077',
       ExecStart: '/opt/easyconvert/bin/redis-backup.sh',
       TimeoutStartSec: '15min',
@@ -452,12 +450,12 @@ describe('the backup schedule and the retention promise', () => {
       .filter((line) => line.startsWith('sudo '))
       .map((line) => line.trim());
     expect(installSteps).toEqual([
-      'sudo install -d -o easyconvert-deploy -g easyconvert-deploy -m 0700 /var/lib/easysubway-data/easyconvert/redis-backups',
+      'sudo install -d -o root -g root -m 0700 /var/lib/easysubway-data/easyconvert/redis-backups',
       'sudo install -m 0755 deploy/oci/redis-backup.sh /opt/easyconvert/bin/redis-backup.sh',
       'sudo install -m 0644 deploy/oci/easyconvert-redis-backup.service deploy/oci/easyconvert-redis-backup.timer /etc/systemd/system/',
       'sudo systemctl daemon-reload',
       'sudo systemctl enable --now easyconvert-redis-backup.timer',
-      'sudo -u easyconvert-deploy /opt/easyconvert/bin/redis-backup.sh',
+      'sudo /opt/easyconvert/bin/redis-backup.sh',
     ]);
     expect(script).toContain(`BACKUP_DIR="\${BACKUP_DIR:-/var/lib/easysubway-data/easyconvert/redis-backups}"`);
   });

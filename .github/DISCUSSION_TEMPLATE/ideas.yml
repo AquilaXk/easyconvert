@@ -1,0 +1,39 @@
+# Adapted from vercel/next.js .github/DISCUSSION_TEMPLATE/ideas.yml at commit 0b5feeea1b98667a3c8872d5c4a1aceebc317c7f (MIT License,
+# Copyright (c) 2025 Vercel, Inc.; see docs/licensing.md).
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas is for proposals that are still taking shape and want discussion. A concrete request (a format, a conversion, an option) goes straight to a [feature request](https://github.com/AquilaXk/easyconvert/issues/new?template=feature_request.yml).
+  - type: textarea
+    attributes:
+      label: Goals
+      description: Short list of what the idea aims to address.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Non-Goals
+      description: Short list of what the idea does not aim to address.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Background
+      description: Why is it needed? How do you do it today, with EasyConvert or another tool?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposal
+      description: How it could work in the web app or the API. Are you interested in contributing?
+    validations:
+      required: true

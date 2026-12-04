@@ -25,17 +25,17 @@ The script (`deploy/oci/redis-backup.sh`) takes the snapshot as the Redis docume
 
 ### Install (once, on the host)
 
-**Precondition: the privacy wording has landed** (QA 2026-11-08, [entry 186](../policy-decisions.md#186-redis-is-backed-up-every-6-hours-to-the-hosts-data-volume-for-7-days-an-account-is-erased-within-2-days-and-the-status-of-the-service-is-the-uptime-workflows-public-run-history)): the privacy policy (sections 3 and 4), the terms (section 3) and the data processing terms (section 7) describe the record backups, from version 2026-11-08. The terms promise 30 days' notice of a change unfavourable to users (terms section 9), and a backup that can hold an API job's file is one, so install the timer on or after 2026-12-08, and take no backup, by timer or by hand, before then.
+**Precondition: the privacy wording has landed** (QA 2026-11-08, [entry 186](../policy-decisions.md#186-redis-is-backed-up-every-6-hours-to-the-hosts-data-volume-for-7-days-an-account-is-erased-within-2-days-and-the-status-of-the-service-is-the-uptime-workflows-public-run-history)): the privacy policy (sections 3 and 4), the terms (section 3) and the data processing terms (section 7) describe the record backups, from version 2026-11-08. The terms promise 30 days' notice of a change unfavourable to users (terms section 9), and a backup that can hold an API job's file is one, so the timer was to be installed on or after 2026-12-08. QA approved installing it on 2026-12-04, before that date, and it was installed then.
 
-From a checkout of this repository. Nothing here is installed by a deploy, and it was not installed when this page was written. The unit runs with `NoNewPrivileges`, a private `/tmp`, and a read-only file system except the backup directory (`ProtectSystem=strict`, `ReadWritePaths`); the directory must exist before the service starts, which the first command creates. That `docker compose exec` works under these settings is reasoned (it only connects to the Docker socket, which a read-only mount allows, and writes nothing) and was not tested on the host: after installing, run `sudo systemctl start easyconvert-redis-backup.service` and read `journalctl -u easyconvert-redis-backup.service`; if it fails on a read-only path, name the path in `ReadWritePaths`.
+From a checkout of this repository. Nothing here is installed by a deploy, and it was installed on the host on 2026-12-04. The unit runs as root: the script reads the release's `.env` (root, mode 0600, since deploys run through `sudo`) and talks to the Docker socket, which the deploy user may not use. The unit runs with `NoNewPrivileges`, a private `/tmp`, and a read-only file system except the backup directory (`ProtectSystem=strict`, `ReadWritePaths`); the directory must exist before the service starts, which the first command creates. That `docker compose exec` works under these settings is reasoned (it only connects to the Docker socket, which a read-only mount allows, and writes nothing) and was not tested on the host: after installing, run `sudo systemctl start easyconvert-redis-backup.service` and read `journalctl -u easyconvert-redis-backup.service`; if it fails on a read-only path, name the path in `ReadWritePaths`.
 
 ```
-sudo install -d -o easyconvert-deploy -g easyconvert-deploy -m 0700 /var/lib/easysubway-data/easyconvert/redis-backups
+sudo install -d -o root -g root -m 0700 /var/lib/easysubway-data/easyconvert/redis-backups
 sudo install -m 0755 deploy/oci/redis-backup.sh /opt/easyconvert/bin/redis-backup.sh
 sudo install -m 0644 deploy/oci/easyconvert-redis-backup.service deploy/oci/easyconvert-redis-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now easyconvert-redis-backup.timer
-sudo -u easyconvert-deploy /opt/easyconvert/bin/redis-backup.sh
+sudo /opt/easyconvert/bin/redis-backup.sh
 ```
 
 The last line is the first backup, by hand. It prints the path of the file. Install the script again with the second command whenever `deploy/oci/redis-backup.sh` changes; a deploy does not copy it.

@@ -234,7 +234,7 @@ npm run bench:quality      # 변환 품질 벤치마크
 
 ## 피드백
 
-버그를 찾았거나 필요한 포맷이 없다면 [이슈](https://github.com/AquilaXk/easyconvert/issues)를 남겨 주세요. EasyConvert가 도움이 되었다면 스타를 눌러 주세요. 다른 사람도 프로젝트를 쉽게 찾을 수 있습니다.
+버그를 찾았거나 필요한 포맷이 없다면 [이슈](https://github.com/AquilaXk/easyconvert/issues/new/choose)를 남겨 주세요. 질문, 아이디어, 사용 사례는 [Discussions](https://github.com/AquilaXk/easyconvert/discussions)에 올려 주세요. EasyConvert가 도움이 되었다면 스타를 눌러 주세요. 다른 사람도 프로젝트를 쉽게 찾을 수 있습니다.
 
 ## 후원
 

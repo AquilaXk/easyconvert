@@ -55,7 +55,7 @@ Do these once per host, in this order. No step needs a secret value written in t
    sudo visudo -cf /etc/sudoers.d/easyconvert-deploy
    sudo gpasswd -d easyconvert-deploy docker
    ```
-   Restart the runner service (`sudo systemctl restart actions.runner.*`) so the runner process drops its cached `docker` supplementary group, and verify `sudo -u easyconvert-deploy id -Gn` no longer lists `docker`. Note that `deploy/oci/easyconvert-redis-backup.service` (scheduled for install on or after 2026-12-08) requires Docker socket access and read access to `/opt/easyconvert/current/.env`; run that unit as `root` (or via a dedicated root wrapper) once `easyconvert-deploy` leaves the `docker` group.
+   Restart the runner service (`sudo systemctl restart actions.runner.*`) so the runner process drops its cached `docker` supplementary group, and verify `sudo -u easyconvert-deploy id -Gn` no longer lists `docker`. `deploy/oci/easyconvert-redis-backup.service` needs the Docker socket and read access to `/opt/easyconvert/current/.env`, so it runs as `root`.
 2. **Scratch file system** (done). Uploads, results and every temporary file live on one file system of a fixed size, so a full scratch gives "no space left" to EasyConvert and never to the host. It is a file on the existing data volume, reserved up front:
    ```
    base=/var/lib/easysubway-data/easyconvert
