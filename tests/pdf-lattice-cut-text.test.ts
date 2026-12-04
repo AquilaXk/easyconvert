@@ -43,11 +43,11 @@ describe('a lattice whose inner side is drawn over a part of its height', () => 
     const items = [run('Name', 20, 30, 14), run('Qty', 130, 20, 14), run('apples', 20, 40, 50), run('three', 130, 30, 50)];
     const { tables } = detectLatticeTables(rules, items, fonts, new LayoutBudget(1), 1);
     expect(tables).toHaveLength(1);
-    const apples = tables[0].rows.flat().find((cell) => textOf(cell).includes('apples'));
-    const three = tables[0].rows.flat().find((cell) => textOf(cell).includes('three'));
-    expect(apples).toBeDefined();
-    expect(three).toBeDefined();
-    expect(apples).not.toBe(three);
+    const cells = tables[0].rows.flat();
+    const apples = cells.find((cell) => textOf(cell).includes('apples'));
+    const three = cells.find((cell) => textOf(cell).includes('three'));
+    expect(textOf(apples!)).not.toContain('three');
+    expect(textOf(three!)).not.toContain('apples');
   });
 });
 
