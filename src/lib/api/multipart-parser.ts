@@ -57,6 +57,28 @@ function readQuotedHeaderParam(text: string, start: number): { value: string; ne
 }
 
 /**
+ * The key of the parameter that starts at or after `pos`, and where its value starts: separators and parameters without `=` are
+ * skipped, and `;` and `=` are found in one forward scan, so a header is read once whatever it holds. Null when no `=` is left.
+ */
+function nextParamKey(text: string, pos: number): { key: string; valueStart: number } | null {
+  const len = text.length;
+  let at = pos;
+  for (;;) {
+    while (at < len && (text[at] === ';' || text[at] === ' ' || text[at] === '\t')) at += 1;
+    let end = at;
+    while (end < len && text[end] !== ';' && text[end] !== '=') end += 1;
+    if (end >= len) return null;
+    if (text[end] === ';') {
+      at = end + 1;
+      continue;
+    }
+    let valueStart = end + 1;
+    while (valueStart < len && (text[valueStart] === ' ' || text[valueStart] === '\t')) valueStart += 1;
+    return { key: text.slice(at, end).trim().toLowerCase(), valueStart };
+  }
+}
+
+/**
  * Iterates `;`-separated RFC 7230 parameters starting at `start` in linear time.
  * Quoted-string parsing activates only when `"` is the first non-whitespace byte after `=`.
  * Returning `true` from `visitor` stops scanning early.
@@ -69,18 +91,10 @@ export function forEachHeaderParam(
   let pos = start;
   const len = text.length;
   while (pos < len) {
-    while (pos < len && (text[pos] === ';' || text[pos] === ' ' || text[pos] === '\t')) pos += 1;
-    if (pos >= len) break;
-    const nextSemi = text.indexOf(';', pos);
-    const eq = text.indexOf('=', pos);
-    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
-      pos = nextSemi + 1;
-      continue;
-    }
-    if (eq < 0) break;
-    const key = text.slice(pos, eq).trim().toLowerCase();
-    pos = eq + 1;
-    while (pos < len && (text[pos] === ' ' || text[pos] === '\t')) pos += 1;
+    const param = nextParamKey(text, pos);
+    if (param === null) break;
+    const { key } = param;
+    pos = param.valueStart;
 
     if (pos < len && text[pos] === '"') {
       const quoted = readQuotedHeaderParam(text, pos);
@@ -181,18 +195,10 @@ function parseDispositionParams(headerValue: string): DispositionInfo {
   let pos = 0;
   const len = paramsText.length;
   while (pos < len) {
-    while (pos < len && (paramsText[pos] === ';' || paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
-    if (pos >= len) break;
-    const nextSemi = paramsText.indexOf(';', pos);
-    const eq = paramsText.indexOf('=', pos);
-    if (nextSemi >= 0 && (eq < 0 || nextSemi < eq)) {
-      pos = nextSemi + 1;
-      continue;
-    }
-    if (eq < 0) break;
-    const key = paramsText.slice(pos, eq).trim().toLowerCase();
-    pos = eq + 1;
-    while (pos < len && (paramsText[pos] === ' ' || paramsText[pos] === '\t')) pos += 1;
+    const param = nextParamKey(paramsText, pos);
+    if (param === null) break;
+    const { key } = param;
+    pos = param.valueStart;
 
     let val = '';
     if (pos < len && paramsText[pos] === '"') {

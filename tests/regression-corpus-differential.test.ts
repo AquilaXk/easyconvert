@@ -4,7 +4,7 @@ import type { JobRecord, KnownFailure, KnownRefusal } from '../bench/realworld/r
 import { differential, evaluateRegression } from '../bench/realworld/regression/differential';
 import { mergeRegression, type RegressionResults } from '../bench/realworld/regression/merge';
 import { renderRegressionMarkdown } from '../bench/realworld/regression/summary';
-import { REPORT_SCHEMA } from '../bench/realworld/report';
+import { MAX_UNAVAILABLE_FILES, REPORT_SCHEMA } from '../bench/realworld/report';
 import type { Verdict } from '../bench/realworld/verdict';
 
 /**
@@ -85,6 +85,22 @@ describe('regression gate', () => {
     expect(gate.fatal.map((j) => j.file)).toEqual(['c.doc']);
     expect(gate.pass).toBe(false);
     expect(evaluateRegression([job('a.doc', 'pdf', 'refused', 'ConversionFailedError: encrypted')], null, []).pass).toBe(true);
+  });
+
+  it('passes with a few unfetchable corpus files and fails above the bound of the real-world run, saying why', () => {
+    const okJobs = Array.from({ length: 2_000 }, (_, i) => job(`f${i}.doc`, 'pdf', 'ok'));
+    const unreachable = (n: number) => Array.from({ length: n }, (_, i) => ({ file: `gone${i}.doc`, reason: 'fetch failed after 7 attempts' }));
+    const few = evaluateRegression(okJobs, null, [], unreachable(MAX_UNAVAILABLE_FILES));
+    expect(few.pass).toBe(true);
+    expect(few.unavailable).toHaveLength(MAX_UNAVAILABLE_FILES);
+    expect(few.unavailableReason).toBeUndefined();
+    const many = evaluateRegression(okJobs, null, [], unreachable(MAX_UNAVAILABLE_FILES + 1));
+    expect(many.pass).toBe(false);
+    expect(many.unavailableReason).toBe(`${MAX_UNAVAILABLE_FILES + 1} of ${2_000 + MAX_UNAVAILABLE_FILES + 1} files were unreachable, more than ${MAX_UNAVAILABLE_FILES} files or 1% of the run`);
+    // A small run takes the share: one unreachable file of 50 is 2%.
+    expect(evaluateRegression(okJobs.slice(0, 49), null, [], unreachable(1)).pass).toBe(false);
+    const markdown = renderRegressionMarkdown(okJobs, many, { files: new Map(), previousCommit: null, shardSeconds: [] });
+    expect(markdown).toContain(`This fails the run: ${many.unavailableReason}.`);
   });
 });
 

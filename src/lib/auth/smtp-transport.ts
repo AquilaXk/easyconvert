@@ -65,12 +65,54 @@ function extractEnvelopeAddress(headerAddr: string): string {
   return addr;
 }
 
+/** RFC 2047 section 2: an encoded word is at most 75 characters; `=?UTF-8?B?` and `?=` take 12, so 63 base64 characters, 45 bytes. */
+const ENCODED_WORD_MAX_BYTES = 45;
+/** RFC 5322 section 2.2.3: a long header is folded by a line break before white space. */
+const HEADER_FOLD = '\r\n ';
+
+/**
+ * `text` as RFC 2047 base64 encoded words of UTF-8, each within 75 characters and never splitting a character, folded onto
+ * continuation lines. Printable ASCII text is returned as it is.
+ */
+export function encodeHeaderWords(text: string): string {
+  if (/^[\x20-\x7e]*$/.test(text)) return text;
+  const words: string[] = [];
+  let chunk: Buffer[] = [];
+  let bytes = 0;
+  const flush = (): void => {
+    if (chunk.length === 0) return;
+    words.push(`=?UTF-8?B?${Buffer.concat(chunk).toString('base64')}?=`);
+    chunk = [];
+    bytes = 0;
+  };
+  for (const character of text) {
+    const encoded = Buffer.from(character, 'utf-8');
+    if (bytes + encoded.length > ENCODED_WORD_MAX_BYTES) flush();
+    chunk.push(encoded);
+    bytes += encoded.length;
+  }
+  flush();
+  return words.join(HEADER_FOLD);
+}
+
 function encodeHeaderSubject(subject: string): string {
   if (HEADER_UNSAFE_CTRL.test(subject)) {
     throw codedError('EENVELOPE', 'Subject contains illegal control character');
   }
-  if (/^[\x20-\x7e]*$/.test(subject)) return subject;
-  return `=?UTF-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`;
+  return encodeHeaderWords(subject);
+}
+
+/**
+ * The From header of `MAIL_FROM`: a display name outside printable ASCII (`이지컨버트 <noreply@example.com>`) becomes encoded words
+ * (RFC 2047 section 5, rule 3), with its surrounding quotes removed; an ASCII name and a bare address are written as given.
+ */
+export function formatFromHeader(from: string): string {
+  const angle = from.lastIndexOf('<');
+  if (angle <= 0) return from;
+  let name = from.slice(0, angle).trim();
+  if (/^[\x20-\x7e]*$/.test(name)) return from;
+  if (name.length >= 2 && name.startsWith('"') && name.endsWith('"')) name = name.slice(1, -1).replace(/\\(.)/g, '$1');
+  return `${encodeHeaderWords(name)} ${from.slice(angle).trim()}`;
 }
 
 function wrapBase64Lines(b64: string): string {
@@ -89,7 +131,7 @@ function buildMimePayload(message: SmtpMailMessage, domain: string): { messageId
   const normalizedBody = message.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
   const encodedBody = wrapBase64Lines(Buffer.from(normalizedBody, 'utf-8').toString('base64'));
   const headers = [
-    `From: ${message.from}`,
+    `From: ${formatFromHeader(message.from)}`,
     `To: ${message.to}`,
     `Subject: ${encodeHeaderSubject(message.subject)}`,
     `Date: ${new Date().toUTCString().replace(/GMT$/, '+0000')}`,

@@ -655,7 +655,7 @@ npm run bench:realworld -- merge --out realworld-results realworld-shard-*.json 
   list, is not judged, and is listed under "Sources unreachable" in `corpus.md`. The gate still passes while at most
   1% of the run's files and at most 10 files are unreachable (`MAX_UNAVAILABLE_SHARE`, `MAX_UNAVAILABLE_FILES` in
   `bench/realworld/report.ts`); above either bound it fails. A file whose bytes differ from the manifest digest is also
-  listed as unreachable.
+  listed as unreachable. The regression corpus (`bench:regression`) applies the same bound.
 - **Triage:** reduce each failing file to a minimal input, commit it under `tests/fixtures/regressions/` with a failing
   test, then fix the reader.
 
