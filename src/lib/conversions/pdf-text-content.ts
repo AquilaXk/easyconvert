@@ -1,6 +1,6 @@
 import { BLACK, GlyphColours, ItemColours, parseColour, type Rgb } from './pdf-content-colours';
 import { extentOf, isLightColour, markFillBehindLightText, ShapeCollector, type Paint, type Subpath } from './pdf-content-shapes';
-import { hasUnmappedGlyphs, recoverUnmappedGlyphs, type RecoverableFont } from './pdf-glyph-recovery';
+import { hasUnmappedGlyphs, isNamedByCharacters, recoverUnmappedGlyphs, type RecoverableFont } from './pdf-glyph-recovery';
 import { mapOpenSymbolAccent } from './pdf-opensymbol-map';
 import { ImageExtractor, type ImageSource } from './pdf-text-images';
 import {
@@ -287,7 +287,9 @@ function resolvedFont(page: ContentPage, fontId: string): RecoverableFont | null
  * of bitmap fonts (dvips) sets such a font at a font size of 0.12 with a matrix of `[1 0 0 -1 0 0]` and glyphs a hundred units tall. pdf.js
  * sets the height of the run's matrix to the glyph height of the font (`FontBBox` height times `FontMatrix[3]`, for a font size of 1
  * or less, `getCurrentTextTransform` in the worker's evaluator), so the vertical scale of the matrix is the size on the page, where its
- * horizontal scale is the font size alone and read as 0.12 gives lines 3 twips apart.
+ * horizontal scale is the font size alone and read as 0.12 gives lines 3 twips apart. Only a font whose glyphs are named by the characters
+ * they draw (`isNamedByCharacters`) is set text: the others draw figures (a map is one "font" of 9,500 runs), and a size for their runs
+ * makes lines that were never text rows.
  */
 function runSize(transform: readonly number[], isType3: boolean): number {
   const [a, b, c, d] = transform;
@@ -411,7 +413,10 @@ function textItemsOf(
     candidate.str = text;
     if (text.length === 0) continue;
     const colors = candidate.annotation === true ? undefined : colours?.of(text);
-    if (!type3Fonts.has(candidate.fontName)) type3Fonts.set(candidate.fontName, resolvedFont(page, candidate.fontName)?.type === TYPE3_FONT);
+    if (!type3Fonts.has(candidate.fontName)) {
+      const font = resolvedFont(page, candidate.fontName);
+      type3Fonts.set(candidate.fontName, font !== null && font.type === TYPE3_FONT && isNamedByCharacters(font));
+    }
     items.push({
       text,
       x: geometry.x,

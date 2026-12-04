@@ -7,22 +7,25 @@ import { analyzePdfPagesInProcess } from '../src/lib/conversions/pdf-text-geomet
  * hundred units tall, so the page shows it at the height of its glyph box (here 12 to 16 points); the run's size is that, and not the 0.12 of the font size.
  */
 
-async function pdfWithType3(fontMatrix: number[], bbox: number[], fontSize: number, glyphWidth: number): Promise<Buffer> {
+/** A Type 3 font of four glyphs named `a` to `d`, which is how a font that draws text names them, or of one glyph named `g1`, which is a figure. */
+async function pdfWithType3(fontMatrix: number[], bbox: number[], fontSize: number, glyphWidth: number, names = ['a', 'b', 'c', 'd']): Promise<Buffer> {
   const doc = await PDFDocument.create();
   const page = doc.addPage([600, 800]);
   const { context } = doc;
   const proc = context.register(context.stream(Buffer.from(`${glyphWidth} 0 0 0 ${glyphWidth} ${bbox[3]} d1 0 0 ${glyphWidth} ${bbox[3]} re f`, 'ascii')));
+  const charProcs: Record<string, unknown> = {};
+  for (const name of names) charProcs[name] = proc;
   const font = context.register(
     context.obj({
       Type: 'Font',
       Subtype: 'Type3',
       FontBBox: bbox,
       FontMatrix: fontMatrix,
-      CharProcs: context.obj({ a: proc }),
-      Encoding: context.obj({ Type: 'Encoding', Differences: [97, PDFName.of('a')] }),
+      CharProcs: context.obj(charProcs as never),
+      Encoding: context.obj({ Type: 'Encoding', Differences: [97, ...names.map((name) => PDFName.of(name))] }),
       FirstChar: 97,
-      LastChar: 97,
-      Widths: [glyphWidth],
+      LastChar: 96 + names.length,
+      Widths: names.map(() => glyphWidth),
       Resources: context.obj({}),
     })
   );
@@ -49,5 +52,10 @@ describe('the size of a run in a Type 3 font', () => {
   it('is the font size for a font with the usual matrix', async () => {
     const [run] = await runsOf(await pdfWithType3([0.001, 0, 0, 0.001, 0, 0], [0, 0, 1000, 1000], 10, 600));
     expect(run.size).toBeCloseTo(10, 1);
+  });
+
+  it('is the font size for a font whose glyphs are figures and not named by characters', async () => {
+    const [run] = await runsOf(await pdfWithType3([1, 0, 0, -1, 0, 0], [0, -30, 128, 100], 0.12, 81, ['g1']));
+    expect(run.size).toBeCloseTo(0.12, 2);
   });
 });

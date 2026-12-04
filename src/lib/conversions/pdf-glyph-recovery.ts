@@ -112,7 +112,7 @@ function isNotdefCode(code: number, font: RecoverableFont): boolean {
 const characterNamedFonts = new WeakMap<RecoverableFont, boolean>();
 
 /** Whether the glyphs of a Type 3 font are named by the characters they draw: at least MIN_CHARACTER_NAMES of its codes have a one-character name. */
-function isNamedByCharacters(font: RecoverableFont): boolean {
+export function isNamedByCharacters(font: RecoverableFont): boolean {
   let named = characterNamedFonts.get(font);
   if (named === undefined) {
     const names = new Set<string>();
