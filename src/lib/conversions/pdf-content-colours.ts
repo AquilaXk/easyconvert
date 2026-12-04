@@ -25,12 +25,21 @@ export function parseColour(value: unknown): Rgb | null {
   return match ? Number.parseInt(match[1], HEX_RADIX) : null;
 }
 
-/** A glyph of the page with its text, the same text in compatibility form (pdf.js folds ligatures) and its colour. */
+/** A glyph of the page with its text, the same text in compatibility form (pdf.js folds ligatures), its colour, the size it is shown at and the width of its advance. */
 interface ColouredGlyph {
   text: string;
   folded: string;
   color: Rgb;
+  /** Font size times the scale of the text matrix, in the units the page's text state has them (only ratios between glyphs are read). */
+  size: number;
+  /** The advance in thousandths of an em as the font gives it; the average glyph's where it gives none. */
+  advance: number;
 }
+
+/** The advance of a glyph that reports none, in thousandths of an em. */
+const DEFAULT_ADVANCE = 500;
+/** Share by which the sizes of the glyphs of an item must differ, largest to smallest, for the item to have a size of its own. */
+const MIXED_SIZE_SHARE = 0.04;
 
 /** The text render modes that only stroke the outlines (1 and 5) paint with the stroke colour. */
 const STROKE_ONLY_MODES: ReadonlySet<number> = new Set([1, 5]);
@@ -45,13 +54,18 @@ const STEPS_PER_PAGE = 5_000_000;
 export class GlyphColours {
   readonly glyphs: ColouredGlyph[] = [];
 
-  /** Records the glyphs of one shown string (an entry of pdf.js's `showText` operand list; numbers are TJ adjustments). */
-  show(shown: unknown, fill: Rgb | null, stroke: Rgb | null, renderMode: number): void {
+  /**
+   * Records the glyphs of one shown string (an entry of pdf.js's `showText` operand list; numbers are TJ adjustments) with the size
+   * the text state shows them at.
+   */
+  show(shown: unknown, fill: Rgb | null, stroke: Rgb | null, renderMode: number, size = 1): void {
     if (!Array.isArray(shown)) return;
     const color = (STROKE_ONLY_MODES.has(renderMode) ? stroke : fill) ?? BLACK;
     for (const entry of shown) {
-      const unicode = (entry as { unicode?: unknown } | null)?.unicode;
-      if (typeof unicode === 'string') this.glyphs.push({ text: unicode, folded: unicode.normalize('NFKC'), color });
+      const { unicode, width } = (entry ?? {}) as { unicode?: unknown; width?: unknown };
+      if (typeof unicode !== 'string') continue;
+      const advance = typeof width === 'number' && width > 0 ? width : DEFAULT_ADVANCE;
+      this.glyphs.push({ text: unicode, folded: unicode.normalize('NFKC'), color, size, advance });
     }
   }
 }
@@ -65,10 +79,11 @@ function spelling(text: string, glyph: ColouredGlyph, at: number): string | null
 }
 
 /**
- * Walks the glyphs from `start` over `text`, writing the colour of each unit into `colors` when it is given. Returns the index
- * after the last glyph used, or -1 when the glyphs do not spell the text. A space pdf.js put between glyphs has no glyph of its own.
+ * Walks the glyphs from `start` over `text`, writing the colour of each unit into `colors` and adding the glyphs' sizes to `sizes` when
+ * they are given. Returns the index after the last glyph used, or -1 when the glyphs do not spell the text. A space pdf.js put
+ * between glyphs has no glyph of its own.
  */
-function walk(text: string, glyphs: readonly ColouredGlyph[], start: number, colors: Rgb[] | null, budget: { left: number }): number {
+function walk(text: string, glyphs: readonly ColouredGlyph[], start: number, colors: Rgb[] | null, budget: { left: number }, sizes: GlyphSizes | null = null): number {
   let at = 0;
   let index = start;
   while (at < text.length) {
@@ -79,6 +94,7 @@ function walk(text: string, glyphs: readonly ColouredGlyph[], start: number, col
       index++;
     } else if (shown !== null) {
       if (colors) colors.fill(glyph.color, at, at + shown.length);
+      sizes?.add(glyph);
       at += shown.length;
       index++;
     } else if (isSpace(text[at])) {
@@ -89,6 +105,36 @@ function walk(text: string, glyphs: readonly ColouredGlyph[], start: number, col
     }
   }
   return index;
+}
+
+/** The sizes of the glyphs of one item, weighted by their advances. */
+class GlyphSizes {
+  private first = 0;
+  private weight = 0;
+  private weighted = 0;
+  private smallest = Number.POSITIVE_INFINITY;
+  private largest = 0;
+
+  add(glyph: ColouredGlyph): void {
+    if (this.weight === 0) this.first = glyph.size;
+    this.weight += glyph.advance;
+    this.weighted += glyph.advance * glyph.size;
+    this.smallest = Math.min(this.smallest, glyph.size);
+    this.largest = Math.max(this.largest, glyph.size);
+  }
+
+  /** The size at which the item is as wide as its glyphs are, over the size of its first glyph; undefined when the sizes do not differ by more than `MIXED_SIZE_SHARE`. */
+  ratio(): number | undefined {
+    if (this.weight === 0 || this.first <= 0 || this.smallest <= 0 || this.largest / this.smallest <= 1 + MIXED_SIZE_SHARE) return undefined;
+    return this.weighted / this.weight / this.first;
+  }
+}
+
+/** What the glyphs of the page say of one text item: the colours of its text and, when it is set at more than one size, the size it is as wide as. */
+export interface ItemReading {
+  colors?: PdfContentColour[];
+  /** The size at which the item is as wide as the page set it, over the size of its first glyph (the size pdf.js reports the item at). */
+  sizeRatio?: number;
 }
 
 /** The stretches of one colour in a per-unit colour list; undefined when the whole text is black. */
@@ -112,6 +158,11 @@ export class ItemColours {
 
   /** The colour stretches of an item's text; undefined when the text is black or the glyphs do not spell it. */
   of(text: string): PdfContentColour[] | undefined {
+    return this.read(text)?.colors;
+  }
+
+  /** The colours and the size of an item; undefined when the glyphs do not spell its text or it is black and of one size. */
+  read(text: string): ItemReading | undefined {
     if (this.glyphs.length === 0 || this.failures >= MAX_CONSECUTIVE_MISMATCHES || text.length === 0) return undefined;
     const budget = { left: Math.min(Math.max(STEPS_MIN, STEPS_PER_CHAR * text.length), STEPS_PER_PAGE - this.steps) };
     const allowed = budget.left;
@@ -128,9 +179,12 @@ export class ItemColours {
       return undefined;
     }
     const colors = new Array<Rgb>(text.length).fill(BLACK);
-    walk(text, this.glyphs, from, colors, { left: Number.POSITIVE_INFINITY });
+    const sizes = new GlyphSizes();
+    walk(text, this.glyphs, from, colors, { left: Number.POSITIVE_INFINITY }, sizes);
     this.failures = 0;
     this.next = found;
-    return stretchesOf(colors);
+    const stretches = stretchesOf(colors);
+    const sizeRatio = sizes.ratio();
+    return stretches === undefined && sizeRatio === undefined ? undefined : { ...(stretches ? { colors: stretches } : {}), ...(sizeRatio === undefined ? {} : { sizeRatio }) };
   }
 }

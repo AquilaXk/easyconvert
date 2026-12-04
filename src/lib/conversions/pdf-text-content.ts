@@ -412,7 +412,8 @@ function textItemsOf(
     }
     candidate.str = text;
     if (text.length === 0) continue;
-    const colors = candidate.annotation === true ? undefined : colours?.of(text);
+    const reading = candidate.annotation === true ? undefined : colours?.read(text);
+    const colors = reading?.colors;
     if (!type3Fonts.has(candidate.fontName)) {
       const font = resolvedFont(page, candidate.fontName);
       type3Fonts.set(candidate.fontName, font !== null && font.type === TYPE3_FONT && isNamedByCharacters(font));
@@ -422,7 +423,7 @@ function textItemsOf(
       x: geometry.x,
       baseline: geometry.baseline,
       width: geometry.width,
-      size: runSize(candidate.transform, type3Fonts.get(candidate.fontName) === true),
+      size: runSize(candidate.transform, type3Fonts.get(candidate.fontName) === true) * (reading?.sizeRatio ?? 1),
       font: fonts.indexOf(candidate.fontName, () => describeFont(page, candidate.fontName, style)),
       rtl: candidate.dir === 'rtl' || RTL_LETTER.test(text),
       angled: geometry.angled,
@@ -576,6 +577,8 @@ interface GraphicsState {
   strokeTransparent: boolean;
   /** Text render mode (`Tr`). */
   textMode: number;
+  /** Font size (`Tf`). */
+  fontSize: number;
   /** Active clip bounding box in viewport points, or null when unclipped. */
   clip: ClipBox | null;
   /** Nesting depth inside soft-mask definition groups (`beginGroup` with `smask`). */
@@ -879,6 +882,8 @@ class OperatorScanner {
   private overflowDepth = 0;
   private readonly overflowSmaskAtDepth: number[] = [];
   private pendingClip = false;
+  /** The scale of the text matrix (`Tm`), which a producer of small capitals changes for each size instead of the font size. */
+  private textScale = 1;
   private state: GraphicsState = {
     ctm: MATRIX_IDENTITY,
     baseTransform: MATRIX_IDENTITY,
@@ -897,6 +902,7 @@ class OperatorScanner {
     fillTransparent: false,
     strokeTransparent: false,
     textMode: 0,
+    fontSize: 1,
     clip: null,
     smaskDepth: 0,
     softMaskActive: false,
@@ -1226,8 +1232,17 @@ class OperatorScanner {
     } else if (fn === ops.setLineWidth) {
       const width = args?.[0];
       if (typeof width === 'number' && Number.isFinite(width)) this.state = { ...state, lineWidth: width };
+    } else if (this.glyphs && fn === ops.setFont) {
+      const size = args?.[1];
+      if (typeof size === 'number' && Number.isFinite(size)) this.state = { ...state, fontSize: size };
+    } else if (this.glyphs && fn === ops.setTextMatrix) {
+      // pdf.js passes the matrix as one typed array of six numbers, not as six operands.
+      const matrix = args?.[0];
+      if (isNumberList(matrix) && matrix.length >= 2) this.textScale = Math.hypot(matrix[0], matrix[1]);
+    } else if (this.glyphs && fn === ops.beginText) {
+      this.textScale = 1;
     } else if (this.glyphs && this.showsText.has(fn)) {
-      this.glyphs.show(args?.[fn === ops.nextLineSetSpacingShowText ? 2 : 0], state.fill, state.stroke, state.textMode);
+      this.glyphs.show(args?.[fn === ops.nextLineSetSpacingShowText ? 2 : 0], state.fill, state.stroke, state.textMode, state.fontSize * this.textScale);
     } else {
       this.state = withColour(fn, args, ops, state, this.colour) ?? state;
     }
