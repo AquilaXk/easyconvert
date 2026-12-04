@@ -546,13 +546,15 @@ function pageKeepingOf(
   bodySize: number,
   wrap?: PageSetup['wrap']
 ): PageKeeping {
-  const tops = pageTopsOf(blocks, furniture.header, furniture.headerPages, bodySize);
+  // The lines a page keeps as its own header or footer are frames: they neither start the page's flow nor make its columns uneven.
+  const flowing = blocks.filter((block) => block.kind !== 'paragraph' || !furniture.standing.has(block.paragraph));
+  const tops = pageTopsOf(flowing, furniture.header, furniture.headerPages, bodySize);
   const margins = pageMarginsOf(measured, tops);
   const pageSizes = new Map(pages.map((page) => [page.pageNumber, { width: page.width, height: page.height }]));
   const pageWidths = new Map(pages.map((page) => [page.pageNumber, page.width]));
   const pageHeights = new Map(pages.map((page) => [page.pageNumber, page.height]));
   const pageWidth = pages[0]?.width ?? 0;
-  const columned = columnedBlocksOf(blocks);
+  const columned = columnedBlocksOf(flowing);
   const framed = irregularColumnPages(columned);
   const columnGaps = regularColumnGaps(columned, framed, pageWidths, pageWidth, margins);
   return { flow: new PageFlow({ margins, pageWidth, pageTops: tops.starts, pageWidths, pageHeights, columnGaps, wrap }), framed, tops, margins, pageSizes, columnGaps };
