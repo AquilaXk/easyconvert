@@ -82,7 +82,8 @@ async function resolveSamples(pairs: readonly string[], options: ProbeOptions, d
     withCandidates.add(source);
     const result = await loadSample(candidates, { cacheDir: options.cacheDir, attempts: SAMPLE_CANDIDATES, unsuitable: sound ? soundCheck : undefined });
     unavailable.push(...result.unavailable);
-    if (result.sample === null) unreachableFormats.push(slot);
+    // A slot whose candidates were all read but none suits (no video with sound) has no sample; only unread ones make it unreachable.
+    if (result.sample === null && result.unavailable.length > 0) unreachableFormats.push(slot);
     loaded.set(slot, result.sample);
   }
   const jobs: PlannedJob[] = [];

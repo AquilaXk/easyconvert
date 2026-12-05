@@ -100,23 +100,40 @@ export interface SampleLoaderOptions {
  * The first candidate of a format that can be read: a corpus file is fetched and its digest checked, a fixture is found in the
  * repository. Candidates that fail are listed in `unavailable`; `sample` is null when none could be read.
  */
-export async function loadSample(candidates: readonly SampleCandidate[], options: SampleLoaderOptions): Promise<{ sample: LoadedSample | null; unavailable: UnavailableSample[] }> {
+/** How many readable candidates that do not suit the pairs (a video with no sound) are looked at before the format counts as having no sample. */
+export const MAX_UNSUITABLE_CANDIDATES = 8;
+
+export interface LoadedSampleResult {
+  sample: LoadedSample | null;
+  /** Candidates that could not be read: these count against the reachability of the corpus. */
+  unavailable: UnavailableSample[];
+  /** Candidates that were read but do not suit the pairs: the corpus is fine, the file is the wrong kind. */
+  unsuitable: UnavailableSample[];
+}
+
+/**
+ * The first candidate of a format that can be read and suits the pairs: a corpus file is fetched and its digest checked, a fixture is found
+ * in the repository. Only candidates that fail to be read count against `attempts`; a readable one that does not suit is passed over, up to
+ * `MAX_UNSUITABLE_CANDIDATES` of them, and is listed apart. `sample` is null when none could be used.
+ */
+export async function loadSample(candidates: readonly SampleCandidate[], options: SampleLoaderOptions): Promise<LoadedSampleResult> {
   const unavailable: UnavailableSample[] = [];
-  for (const candidate of candidates.slice(0, options.attempts)) {
+  const unsuitable: UnavailableSample[] = [];
+  for (const candidate of candidates) {
+    if (unavailable.length >= options.attempts || unsuitable.length >= MAX_UNSUITABLE_CANDIDATES) break;
+    let file: string;
     try {
-      const file = candidate.corpus !== undefined ? await ensureCached(candidate.corpus, options.cacheDir) : candidate.path!;
+      file = candidate.corpus !== undefined ? await ensureCached(candidate.corpus, options.cacheDir) : candidate.path!;
       fs.accessSync(file, fs.constants.R_OK);
-      const reason = options.unsuitable?.(file) ?? null;
-      if (reason !== null) {
-        unavailable.push({ file: candidate.id, reason });
-        continue;
-      }
-      return { sample: { candidate, file }, unavailable };
     } catch (error) {
       unavailable.push({ file: candidate.id, reason: error instanceof Error ? error.message : String(error) });
+      continue;
     }
+    const reason = options.unsuitable?.(file) ?? null;
+    if (reason === null) return { sample: { candidate, file }, unavailable, unsuitable };
+    unsuitable.push({ file: candidate.id, reason });
   }
-  return { sample: null, unavailable };
+  return { sample: null, unavailable, unsuitable };
 }
 
 /**

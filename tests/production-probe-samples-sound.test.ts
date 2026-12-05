@@ -33,7 +33,24 @@ describe('loading a sample that suits its pairs', () => {
     writeFileSync(sound.path!, 'b');
     const result = await loadSample([silent, sound], { cacheDir: dir, attempts: 3, unsuitable: (file) => (file === silent.path ? 'no audio stream for an audio target' : null) });
     expect(result.sample?.candidate.id).toBe('b.mp4');
-    expect(result.unavailable).toEqual([{ file: 'a.mp4', reason: 'no audio stream for an audio target' }]);
+    expect(result.unavailable).toEqual([]);
+    expect(result.unsuitable).toEqual([{ file: 'a.mp4', reason: 'no audio stream for an audio target' }]);
+  });
+
+  it('passes over more unsuitable files than the read attempts allow, and leaves the corpus reachable when none suits', async () => {
+    const files = ['c1.mp4', 'c2.mp4', 'c3.mp4', 'c4.mp4'].map((name) => {
+      const candidate = fixture(name);
+      writeFileSync(candidate.path!, name);
+      return candidate;
+    });
+    const last = files[3].path;
+    const found = await loadSample(files, { cacheDir: dir, attempts: 3, unsuitable: (file) => (file === last ? null : 'no audio stream for an audio target') });
+    expect(found.sample?.candidate.id).toBe('c4.mp4');
+    expect(found.unsuitable.map((entry) => entry.file)).toEqual(['c1.mp4', 'c2.mp4', 'c3.mp4']);
+    const none = await loadSample(files, { cacheDir: dir, attempts: 3, unsuitable: () => 'no audio stream for an audio target' });
+    expect(none.sample).toBeNull();
+    expect(none.unavailable).toEqual([]);
+    expect(none.unsuitable).toHaveLength(4);
   });
 
   it('passes every file when ffprobe is not installed', () => {
