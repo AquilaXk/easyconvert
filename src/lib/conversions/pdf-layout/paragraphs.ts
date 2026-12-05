@@ -75,8 +75,15 @@ export function linePitch(lines: LayoutLine[]): number {
   return Math.min(pitch, TYPICAL_LEADING_CAP_EM * (lines[0]?.size ?? pitch));
 }
 
+/** Whether the line has runs in italics and runs that are not: its `italic` is the style most of its letters have, not the style of its line. */
+function mixesItalics(line: LayoutLine): boolean {
+  return line.runs.some((run) => run.italic && run.text.trim() !== '') && line.runs.some((run) => !run.italic && run.text.trim() !== '');
+}
+
 function sameWeight(a: LayoutLine, b: LayoutLine): boolean {
-  return a.bold === b.bold && a.italic === b.italic && a.monospace === b.monospace;
+  // A line that sets a title in italics among regular text (`... in the co-packaged` / `NSF/ASA booklet <i>Your Stay</i>, pp. 29-40.`) is italic when the title is the longer part, and is no other paragraph for it.
+  const sameItalic = a.italic === b.italic || mixesItalics(a) || mixesItalics(b);
+  return a.bold === b.bold && sameItalic && a.monospace === b.monospace;
 }
 
 interface FlowMetrics {
