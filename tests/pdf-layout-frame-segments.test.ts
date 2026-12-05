@@ -89,3 +89,34 @@ describe('a running footer whose pieces stand far apart', () => {
     expect(runs.map((run) => run.gapPt)).toEqual([undefined, 400 - (72 + 13 * 6), undefined]);
   });
 });
+
+describe('a one-word heading that is wider at its style size than its column', () => {
+  const heads: PdfContentFont[] = [
+    { name: 'BigH', bold: true, italic: false, serif: false, monospace: false },
+    { name: 'Body', bold: false, italic: false, serif: false, monospace: false },
+    { name: 'BoldBody', bold: true, italic: false, serif: false, monospace: false },
+  ];
+  const run = (text: string, x: number, baseline: number, width: number, size: number, font: number): PdfContentItem => ({ text, x, baseline, width, size, font, rtl: false, angled: false, vertical: false });
+
+  it('keeps its own size, since the writer breaks a word that does not fit its line (a web address under a style of 12 points)', () => {
+    const lines = ['operations or cycling representing the idealization of', 'the processes in certain heat engines in which the', 'working fluid is a liquid and its vapor over cycles.'];
+    const { model } = layoutPdf(
+      [
+        page(1, [
+          // Four larger heading tiers (24, 19, 15, 12), so the style of the level of the bold 10 point line is 12 points.
+          run('Part One', 48, 30, 100, 24, 0),
+          run('Chapter One', 48, 52, 110, 19, 0),
+          run('Section One', 48, 70, 100, 15, 0),
+          run('Subsection One', 48, 86, 100, 12, 0),
+          run('http://www.terraquest.com/va/history/index.html', 48, 110, 235, 10, 2),
+          ...lines.map((text, index) => run(text, 48, 122 + index * 12, 245, 10, 1)),
+          ...['Second column text filling the right side cleanly.', 'More text in the second column matching line count.', 'Third line of the second column keeps gutter clear.', 'Fourth line of the second column finishes column.'].map((text, index) => run(text, 318, 110 + index * 12, 245, 10, 1)),
+        ]),
+      ],
+      heads,
+      { pages: true }
+    );
+    const address = model.sections.flatMap((section) => section.blocks).find((block) => block.type === 'heading' && block.runs.some((piece) => piece.text.includes('http://')));
+    expect(address?.type === 'heading' ? address.size : undefined).toBe(10);
+  });
+});

@@ -466,7 +466,8 @@ export class PageFlow {
     const leftPt = columns > 1 ? 0 : Math.max(0, paragraph.leftX - area.left);
     const available = area.right - area.left - leftPt;
     const words = wrap.metrics.wordsOf(paragraph.runs, writtenSize(styleSize));
-    if (!words || words.length < 2) return false;
+    // A one-word heading counts as well: the writer breaks a word that is wider than its line (a web address), and the second line runs into the next.
+    if (!words || words.length === 0) return false;
     const width = words.reduce((sum, word, index) => sum + word.width + (index === 0 ? 0 : word.gap), 0);
     return width > available - WRAP_SLACK;
   }

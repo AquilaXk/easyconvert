@@ -936,8 +936,8 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
         const headingInk = inkOfParagraph(paragraph, plainWeight(inlineRuns(paragraph.runs), flow === undefined && paragraph.lines.every((line) => line.bold)), ink);
         const styleSize = headingSizes[level - 1];
         const format = formatOf(paragraph, entry.columns);
-        // A heading of a kept page that wraps, or that stands in a frame of a page set by frames or in the frame of a turned line (whose length is the page's), is set at its own size, not the mean of its level that the style has: the writer wraps it by that size.
-        const framedHere = format?.frame !== undefined && (framed?.has(paragraph.pageNumber) === true || format.frame.direction !== undefined);
+        // A heading of a kept page that wraps, or that stands in a frame (of a page set by frames, of a turned line whose length is the page's, or at its place beside or below the flow), is set at its own size, not the mean of its level that the style has: the writer wraps it by that size, and a frame that is as wide as the page's line is narrower than the line in the style's larger type (`govdocs1-003702` "Objective", 10 points against the style's 13: "Objecti" over "ve").
+        const framedHere = format?.frame !== undefined;
         const wrapsAtStyle = styleSize !== undefined && flow?.headingOverflowsStyle(paragraph, columnsAt(paragraph.pageNumber, entry.columns), styleSize) === true;
         const ownSize = flow !== undefined && (paragraph.lines.length > 1 || framedHere || wrapsAtStyle) && styleSize !== undefined && writtenSize(paragraph.size) !== writtenSize(styleSize);
         const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl, ...(ownSize ? { size: paragraph.size } : {}) };
