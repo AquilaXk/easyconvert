@@ -81,7 +81,8 @@ describe('the Group 4X pictures of a drawing', () => {
         if (w instanceof PDFNumber && h instanceof PDFNumber) sizes.push(`${w.asNumber()}x${h.asNumber()}`);
       }
     }
-    expect(sizes).toContain('5274x7874');
+    // The two pictures of the sheet, each with the object that holds its transparency.
+    expect(sizes.sort()).toEqual(['5274x7874', '5274x7874', '689x1157', '689x1157']);
   }, TIMEOUT_MS);
 
   it('PNG: the raster of the sheet holds the ink of the picture inside its corners', async (ctx) => {
@@ -98,6 +99,6 @@ describe('the Group 4X pictures of a drawing', () => {
   it('DXF: still no place for a picture, and it says so', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, PLAN);
     const result = await convertFile(bytes, 'dwf', 'dxf', {}, 'plan.dwf');
-    expect(JSON.stringify(result.metadata?.warnings ?? [])).toContain('has no place in a DXF');
+    expect(result.metadata?.warnings).toEqual(['A picture of the sheet has no place in a DXF and is left out.']);
   }, TIMEOUT_MS);
 });

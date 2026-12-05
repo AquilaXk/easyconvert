@@ -141,8 +141,8 @@ describe('Group 3X (opcode 0x0003)', () => {
 
   it('refuses data that ends before its rasters and the reserved method', () => {
     const data = group3x(rasters);
-    expect(failureOf(() => decodeFaxRows('group3x_mapped', COLUMNS, 7, data)).message).toContain('ends after');
-    expect(failureOf(() => decodeFaxRows('group3x_mapped', COLUMNS, 1, Buffer.from([0xc0, 0x00]))).message).toContain('reserved method 3');
+    expect(failureOf(() => decodeFaxRows('group3x_mapped', COLUMNS, 7, data)).message).toBe('invalid group3x_mapped image: Group 3X data ends after 6 of 7 rasters');
+    expect(failureOf(() => decodeFaxRows('group3x_mapped', COLUMNS, 1, Buffer.from([0xc0, 0x00]))).message).toBe('invalid group3x_mapped image: raster 0 uses the reserved method 3');
   });
 });
 

@@ -64,8 +64,8 @@ describe('CCITTFaxDecoder', () => {
 
   it('counts the codes it could not read and decodes the rest of the row', () => {
     const decoder = new CCITTFaxDecoder(sourceOf(Buffer.from([0x00, 0x00, 0x00])), options({ Rows: 1 }));
-    decoder.readNextChar();
-    expect(decoder.badCodes).toBeGreaterThan(0);
+    expect(decoder.readNextChar()).toBe(0);
+    expect(decoder.badCodes).toBe(1);
   });
 
   it('reads bits and one-dimensional rows from the first bit when StartAtFirstBit is set', () => {
