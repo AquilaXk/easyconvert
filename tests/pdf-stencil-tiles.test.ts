@@ -1,4 +1,4 @@
-import { PDFBool, PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
+import { PDFBool, PDFDocument, PDFName, PDFNumber, type PDFRef } from 'pdf-lib';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { analyzePdfPagesInProcess } from '../src/lib/conversions/pdf-text-geometry';
@@ -20,7 +20,7 @@ async function pdfWith(content: string, masks = 1): Promise<Buffer> {
   const doc = await PDFDocument.create();
   const page = doc.addPage([600, 800]);
   const { context } = doc;
-  const xobjects: Record<string, unknown> = {};
+  const xobjects: Record<string, PDFRef> = {};
   for (let index = 1; index <= masks; index++) {
     // Each mask has its own bits so that two of them are two masks to the reader.
     const rows = Buffer.from(TILE_ROWS.map((byte, at) => (index === 2 && at === 0 ? 0x00 : byte)));
