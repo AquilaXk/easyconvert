@@ -54,7 +54,7 @@ export function mergeSegments(segments: LayoutLine[]): LayoutLine {
   if (segments.length === 1) return segments[0];
   const rtl = segments.filter((segment) => segment.rtl).length * 2 > segments.length;
   const ordered = rtl ? [...segments].sort((a, b) => b.box.x0 - a.box.x0) : [...segments].sort((a, b) => a.box.x0 - b.box.x0);
-  return { ...mergeLines(ordered, ' ', rtl), segments: ordered };
+  return { ...mergeLines(ordered, ' ', rtl), segments: ordered, ...(ordered.every((segment) => segment.positioned) ? { positioned: true as const } : {}) };
 }
 
 /** Concatenates lines (already in reading order) with `joiner` between them. */

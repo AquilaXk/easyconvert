@@ -29,7 +29,7 @@ function groupsOf(line: LayoutLine): LayoutLine[][] | undefined {
   if (pieces === undefined || pieces.length < 2 || line.rtl || line.vertical || line.turn || line.angled) return undefined;
   const groups: LayoutLine[][] = [];
   pieces.forEach((piece, index) => {
-    if (index > 0 && !standsApart(pieces[index - 1], piece)) groups[groups.length - 1].push(piece);
+    if (index > 0 && !piece.positioned && !standsApart(pieces[index - 1], piece)) groups[groups.length - 1].push(piece);
     else groups.push([piece]);
   });
   return groups.length > 1 ? groups : undefined;

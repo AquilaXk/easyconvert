@@ -55,6 +55,8 @@ export interface LayoutLine {
   textX0?: number;
   /** The pieces of one baseline this line was joined from, left to right, for a line that a frame sets piece by piece. */
   segments?: readonly LayoutLine[];
+  /** The line is a piece of a stacked equation (rows closer than a line): it is a paragraph of its own and a frame at its place on the page. */
+  positioned?: true;
   /** The line opens the next column of its page inside a paragraph that continues across columns. */
   columnBreakBefore?: true;
 }

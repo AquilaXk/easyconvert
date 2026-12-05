@@ -166,6 +166,7 @@ function continuesAroundItalicTitle(previous: LayoutLine, line: LayoutLine, flow
 
 /** Whether `line` starts a new paragraph after `previous`; `opening` is the first line of the paragraph it would join. */
 function startsParagraph(previous: LayoutLine, line: LayoutLine, opening: LayoutLine, flow: FlowMetrics): boolean {
+  if (previous.positioned || line.positioned) return true;
   const step = line.baseline - previous.baseline;
   if (step > GAP_FACTOR * Math.max(flow.pitch, previous.size)) return true;
   if (Math.abs(line.size - previous.size) > SIZE_CHANGE_SHARE * previous.size) return true;

@@ -58,6 +58,10 @@ const SENTENCE_END = /[.!?:;\u3002\uff01\uff1f]$/u;
 const MAX_ROW_STEP_EM = 4.5;
 /** A single-segment row this close below a table row continues one of its cells. */
 const CONTINUATION_STEP_EM = 1.7;
+/** Rows whose baselines stand closer than this many em (of the larger row) overlap as lines of text: the parts of a stacked equation, not rows of a table. */
+const STACKED_STEP_EM = 0.85;
+/** Share of the steps between rows that are stacked, above which the rows are the parts of equations. */
+const STACKED_SHARE = 0.5;
 
 interface Segment {
   /** Position along the axis of the line (y for horizontal, x for vertical). */
@@ -724,6 +728,21 @@ interface StreamBuildContext {
   photos: readonly Box[];
 }
 
+/** Whether most rows of the run stand so close above one another that their lines overlap: numerators over denominators, the rows of a matrix. */
+function isStackedEquation(run: readonly Row[]): boolean {
+  let stacked = 0;
+  for (let i = 1; i < run.length; i++) {
+    const size = Math.max(...run[i].segments.map((segment) => segment.size), ...run[i - 1].segments.map((segment) => segment.size));
+    if (run[i].baseline - run[i - 1].baseline < STACKED_STEP_EM * size) stacked++;
+  }
+  return stacked > STACKED_SHARE * (run.length - 1);
+}
+
+/** The row with each of its pieces set at its place on the page: the pieces of an equation stand where the page has them, not one after the other. */
+function positionedRow(row: Row): Row {
+  return { ...row, segments: row.segments.map((segment) => ({ ...segment, positioned: true as const })) };
+}
+
 /** The table a run of rows makes, or null when the run is prose in columns or too thin to be a table. */
 function buildStreamTable(run: Row[], ctx: StreamBuildContext): DetectedTable | null {
   const { budget, pageNumber, tableNumber, obstacles, photos } = ctx;
@@ -848,6 +867,11 @@ export function detectStreamTables(
     let runEnd = end;
     while (runEnd > at && !isTabular(rows[runEnd - 1])) runEnd--;
     const run = rows.slice(at, runEnd);
+    if (run.filter(isTabular).length >= MIN_STREAM_ROWS && isStackedEquation(run)) {
+      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
+      at = runEnd;
+      continue;
+    }
     tableNumber++;
     const table = buildStreamTable(run, { fonts, budget, pageNumber, tableNumber, obstacles, photos });
     if (table) {
