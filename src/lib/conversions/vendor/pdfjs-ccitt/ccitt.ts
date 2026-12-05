@@ -48,6 +48,8 @@ export interface CCITTFaxDecoderOptions {
   Rows: number;
   EndOfBlock: boolean;
   BlackIs1: boolean;
+  /** Begin at the first bit of the data: the constructor does not skip the zero bits and the end-of-line code a G3 or G4 stream may start with (the Group 3X rasters of W2D start with a 2-bit method). */
+  StartAtFirstBit?: boolean;
 }
 
 type Code = [number, number];
@@ -574,12 +576,14 @@ class CCITTFaxDecoder {
     this.row = 0;
     this.nextLine2D = this.encoding < 0;
 
-    let code1;
-    while ((code1 = this._lookBits(12)) === 0) {
-      this._eatBits(1);
-    }
-    if (code1 === 1) {
-      this._eatBits(12);
+    if (options.StartAtFirstBit !== true) {
+      let code1: number;
+      while ((code1 = this._lookBits(12)) === 0) {
+        this._eatBits(1);
+      }
+      if (code1 === 1) {
+        this._eatBits(12);
+      }
     }
     if (this.encoding > 0) {
       this.nextLine2D = !this._lookBits(1);
@@ -588,7 +592,8 @@ class CCITTFaxDecoder {
   }
 
   readNextChar(): number {
-    if (this.eof) {
+    // `eof` is set when the data ends at the end of a row (a strip with no end-of-block code), and the bytes of that last row are still to be given.
+    if (this.eof && this.outputBits === 0) {
       return -1;
     }
     const refLine = this.refLine;
@@ -815,6 +820,10 @@ class CCITTFaxDecoder {
         if (code1 === 1) {
           this._eatBits(12);
           gotEOL = true;
+          if (this.encoding < 0 && !this.eoline) {
+            // A Group 4 stream has no end-of-line codes between its rows: this one starts the end-of-block code, and the row just decoded is the last.
+            this.eof = true;
+          }
         } else if (code1 === ccittEOF) {
           this.eof = true;
         }
@@ -916,6 +925,41 @@ class CCITTFaxDecoder {
       c ^= 0xff;
     }
     return c;
+  }
+
+  /** The next `count` bits (1 to 16) as a number; the bits past the end of the data read as 0. */
+  readBits(count: number): number {
+    const value = this._lookBits(count);
+    this._eatBits(count);
+    return value === ccittEOF ? 0 : value;
+  }
+
+  /** Whether any bit of the data is left. */
+  hasBits(): boolean {
+    return this._lookBits(1) !== ccittEOF;
+  }
+
+  /**
+   * Reads one row of Modified Huffman runs (white first, alternating, each a chain of make-up codes and a terminating code) that carries no end-of-line code
+   * and does not start on a byte boundary, as the rows of a Group 3X picture are coded. `codingLine[0..n]` are the ends of the runs of the row, white
+   * runs at the even indexes; the return value is `n`. This is the one-dimensional branch of `readNextChar` without the end-of-line and alignment handling.
+   */
+  readRunLengthRow(): number {
+    const codingLine = this.codingLine;
+    const columns = this.columns;
+    codingLine[0] = 0;
+    this.codingPos = 0;
+    let blackPixels = 0;
+    while (codingLine[this.codingPos] < columns) {
+      let run = 0;
+      let code: number;
+      do {
+        run += code = blackPixels ? this._getBlackCode() : this._getWhiteCode();
+      } while (code >= 64);
+      this._addPixels(codingLine[this.codingPos] + run, blackPixels);
+      blackPixels ^= 1;
+    }
+    return this.codingPos;
   }
 
   _report(_message: string): void {

@@ -54,11 +54,11 @@ describe('CCITTFaxDecoder', () => {
     expect([white.readNextChar(), white.readNextChar()]).toEqual([0xff, 0xff]);
   });
 
-  it('answers one byte past the rows once the data is gone and -1 after it, so a reader stops at the row count', () => {
+  it('gives the bytes of the last row when the data ends with it, and -1 after them', () => {
     const decoder = new CCITTFaxDecoder(sourceOf(GROUP4), options({}));
     const bytes: number[] = [];
     for (let byte = decoder.readNextChar(); byte !== -1 && bytes.length < 100; byte = decoder.readNextChar()) bytes.push(byte);
-    expect(bytes.length).toBe(3 * 6 + 1);
+    expect(bytes.length).toBe(3 * 6);
     expect(decoder.readNextChar()).toBe(-1);
   });
 
@@ -66,6 +66,25 @@ describe('CCITTFaxDecoder', () => {
     const decoder = new CCITTFaxDecoder(sourceOf(Buffer.from([0x00, 0x00, 0x00])), options({ Rows: 1 }));
     decoder.readNextChar();
     expect(decoder.badCodes).toBeGreaterThan(0);
+  });
+
+  it('reads bits and one-dimensional rows from the first bit when StartAtFirstBit is set', () => {
+    // Method 01, then a row of 20 pixels: white 3 (1000), black 2 (11), white 15 (110101), and padding.
+    const bits = '01' + '1000' + '11' + '110101' + '000000';
+    const data = Buffer.from(bits.match(/.{8}/g)?.map((byte) => Number.parseInt(byte, 2)) ?? []);
+    const decoder = new CCITTFaxDecoder(sourceOf(data), options({ K: 0, StartAtFirstBit: true }));
+    expect(decoder.hasBits()).toBe(true);
+    expect(decoder.readBits(2)).toBe(1);
+    const last = decoder.readRunLengthRow();
+    expect(last).toBe(2);
+    expect(Array.from(decoder.codingLine.subarray(0, last + 1))).toEqual([3, 5, 20]);
+    expect(decoder.readBits(6)).toBe(0);
+    expect(decoder.hasBits()).toBe(false);
+    expect(decoder.readBits(3)).toBe(0);
+    // Without the option the constructor skips a leading end-of-line code (000000000001), as it does for a Group 3 stream.
+    const eol = Buffer.from([0x00, 0x1c]);
+    expect(new CCITTFaxDecoder(sourceOf(eol), options({ K: 0 })).readBits(4)).toBe(0b1100);
+    expect(new CCITTFaxDecoder(sourceOf(eol), options({ K: 0, StartAtFirstBit: true })).readBits(4)).toBe(0);
   });
 
   it('refuses the options it has no buffer for with a typed error', () => {
