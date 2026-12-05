@@ -23,6 +23,13 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Save the reference measurements of the office rows on 26.8 from a nightly run on the runner (the pull request job measures them live, about 5 minutes for `document`, `data` and `cad`; entry 452), and move the nightly shards of `document`, `data` and `cad` off 24.2 once nothing reads their rows in `bench/baseline.json`.
 - Close the AVIF speed gap of `wm-deep-dart.png` (entry 469, 0.94 to 0.97 on CI): about 2.2 ms of sandbox chain and input handoff against the reference's bare `avifenc`; revisit when the sandbox chain is restructured or libavif reads PNG on several threads.
 
+- PDF to DOCX writes at most 256 stencil pictures a page (entry 526), so the hatch tiles of `govdocs1-002145` (384 of 622 written) and `002167` (225 of 269) are partly left out: draw a page's repeated stencil tile as one pattern picture or one metafile instead of one picture each.
+- PDF to DOCX prints more overlapping lines than before entry 529 in `govdocs1-000208` (46 to 64, cause not looked at) and `004880` (60 to 102, the number labels of its charts now stand as one frame each); and the caption cell of `govdocs1-000152` page 62 reads the legend text into "Figure: B.4 ..." (entry 528).
+- `govdocs1-004487` still prints in 6 to 11 s against 2.7 s without frames (entry 525): its 1,575 turned baselines stay one frame each, since a frame cannot hold lines that overlap.
+- The DWF reader leaves G3/G4 fax-compressed pictures out with a warning (entry 524): decode them (the CCITT decoder pdf.js uses for PDF images, Apache-2.0) and draw them.
+- AutoCAD 2004 and 2010 DWG of a drawing with entity records only (`cad-openscad-export.dxf`) are refused because the pinned LibreDWG writer gives a file its reader cannot read back (entry 522): retry at each LibreDWG pin bump (the evidence test in `tests/cad-dwg-writer.test.ts` fails when it writes the file whole).
+- The Word pictures of dense shape rows (entry 520) and the pictures stacked among shapes (entry 521) were checked in LibreOffice and Inkscape only: open a few of them in Word.
+
 ## Operations and security
 - Revoke the GitHub token that the production host's `ubuntu` user had stored for ghcr.io (removed from `~/.docker/config.json` on 2026-11-22; the deploy runner logs in per job since entry 389), if it is a long-lived personal token.
 - Before each deploy, check the LibreOffice version in trixie-backports and the LibreOffice security advisories, and raise the three pins of `Dockerfile.worker` together (entry 383: no `trixie-security` stream; backports keeps one version, so a newer 26.8.x stops the image build; the nightly `libreoffice-backports` job checks `amd64` and `arm64`, entry 396).
