@@ -627,9 +627,11 @@ function furnitureRowsOf(paragraphs: readonly Paragraph[]): { baseline: number; 
 }
 
 function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean, filled = false): Inline[][] {
-  const rows = furnitureRowsOf(paragraphs.flatMap((paragraph) => paragraphsApart(paragraph) ?? [paragraph]));
+  const rows = furnitureRowsOf(paragraphs);
   return rows.map((row) => {
-    const ordered = [...row.items].sort((a, b) => a.box.x0 - b.box.x0);
+    // The rows are those of the lines as they were, and so is the size of a line (a page number of 20 points beside a line of 10 would make
+    // the footer taller than the part the writer made before and push the body to a page more); the pieces of a line that stand apart are set in its row, left to right.
+    const ordered = row.items.flatMap((paragraph) => paragraphsApart(paragraph)?.map((piece) => ({ ...piece, size: paragraph.size })) ?? [paragraph]).sort((a, b) => a.box.x0 - b.box.x0);
     const runs: Inline[] = [];
     ordered.forEach((paragraph, index) => {
       const sizePt = carrySizes && paragraph.size > 0 && Math.abs(paragraph.size - bodySize) > 0.5 ? paragraph.size : undefined;
