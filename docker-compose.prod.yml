@@ -12,7 +12,7 @@
 #     contention and uses idle cores otherwise. Revisit the budget when that service goes to production.
 #   - Every published port is bound to 127.0.0.1. Redis publishes nothing and sits on an internal network.
 #   - Uploads, results and conversion scratch live on one capped directory (EASYCONVERT_SCRATCH_DIR, a mounted loop file system of a
-#     fixed size, see docs/deploy-oci.md). No object storage is used: STORAGE_DRIVER is local and cannot be overridden here.
+#     fixed size, see docs/deploy-oci.md; deploy.sh writes it, the env secret cannot set it). No object storage is used: STORAGE_DRIVER is local and cannot be overridden here.
 #
 # Budget. The knob is EASYCONVERT_BUDGET_CPUS and EASYCONVERT_BUDGET_MEMORY_GB in the env file (defaults 3.5 and 20); deploy/oci/deploy.sh
 # derives the per-service values below from them (`deploy.sh budget`) and writes only the ones the env file does not set itself. The
@@ -517,15 +517,16 @@ networks:
     internal: true
   # Outbound access for the web (sign-in with Google), workers (URL imports), and alertmanager (webhook delivery).
   # Disabling inter-container communication on this bridge blocks direct container-to-container traffic over egress,
-  # and pinning the gateway IP lets TRUSTED_PROXIES trust only loopback and the single host nginx gateway /32.
+  # and pinning the gateway IP lets TRUSTED_PROXIES trust only loopback and the single host nginx gateway /32. The subnet and the
+  # gateway are literals: the env file is written by the runner user, and deploy/oci/docker-user-firewall.sh matches this subnet.
   egress:
     driver: bridge
     driver_opts:
       com.docker.network.bridge.enable_icc: "false"
     ipam:
       config:
-        - subnet: ${EASYCONVERT_EGRESS_SUBNET:-172.30.240.0/24}
-          gateway: ${EASYCONVERT_EGRESS_GATEWAY:-172.30.240.1}
+        - subnet: 172.30.240.0/24
+          gateway: 172.30.240.1
 
 volumes:
   redis-data:

@@ -36,7 +36,6 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Confirm the Paddle checkout script under the nonce policy (entry 370) in the first sandbox purchase.
 - Pick a free package name before publishing the SDKs (PyPI `easyconvert` belongs to another project; npm `@easyconvert/sdk` is unpublished) and add install lines to their READMEs.
 - Watch `auth_mail_budget level=warn` (350 mails/day; verification stops at 400, resets at 480, entry 288) and move auth mail to a dedicated provider before sign-ups reach the cap, raising `AUTH_MAIL_DAILY_WARN`, `AUTH_MAIL_DAILY_VERIFY_CAP` and `AUTH_MAIL_DAILY_HARD_CAP` via `.env` (entry 326).
-- Pin `EASYCONVERT_SCRATCH_DIR`, `EASYCONVERT_EGRESS_*` and `EASYCONVERT_METRICS_HOST` in root-owned configuration instead of the runner-owned env file that root-run Docker reads (entry 511 review, non-blocking: a compromised runner could point the scratch bind mount at another host mount point).
 
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
 - Engine choice, second step (entry 267): install a second engine version when a pair needs it, expose `default` and `latest` flags in `GET /api/formats`, show per-node engine and version in the graph view, and probe engine versions at worker startup.

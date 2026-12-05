@@ -56,6 +56,10 @@ SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 ALLOWLIST="${ENV_ALLOWLIST:-$SCRIPT_DIR/env-allowlist.txt}"
 NGINX_SITE_FILE="${NGINX_SITE_FILE:-/etc/nginx/sites-available/easyconvert}"
 KEEP_RELEASES=2
+# Settings that shape the host (which directory Docker bind mounts as scratch, the egress network, the metrics address) come from
+# this script and the root-owned compose file, never from the env secret: the runner user writes ENV_FILE, root runs Docker on the
+# result. filter_env drops these keys whatever the allowlist says; host_settings writes the values deploy() uses instead.
+HOST_PINNED_KEYS=(EASYCONVERT_SCRATCH_DIR EASYCONVERT_EGRESS_SUBNET EASYCONVERT_EGRESS_GATEWAY EASYCONVERT_METRICS_HOST)
 # Stale temporary entries across each worker's /tmp and job staging entries older than two hours. Live LibreOffice pool profile
 # directories (`libreoffice_*`) keep their inner files untouched when the directory itself or any entry inside it is newer than
 # two hours, so the scheduled cron sweep is safe while workers run; deploy.sh still stops the previous workers before sweeping.
@@ -135,6 +139,12 @@ cancelled_early() {
 trap cleanup_exit EXIT
 trap cancelled_early INT TERM
 
+is_host_pinned() { # is_host_pinned <key>
+  local pinned
+  for pinned in "${HOST_PINNED_KEYS[@]}"; do [ "$pinned" != "$1" ] || return 0; done
+  return 1
+}
+
 # Keys of the allowlist, one per line. A line of the raw env that is not KEY=VALUE for one of them is dropped. The job log is public, so
 # a dropped line is named by its number and never by any of its text: a line that looks like a key may be the part of a secret value
 # that a line break split off (the padding of base64 is upper case and ends in "=").
@@ -147,6 +157,8 @@ filter_env() {
     key="${line%%=*}"
     if [ "$key" = "$line" ] || ! [[ "$key" =~ $ENV_KEY_PATTERN ]]; then
       log "dropped a line of the env secret: line $number is not KEY=VALUE"
+    elif is_host_pinned "$key"; then
+      log "dropped a line of the env secret: line $number sets a host setting that deploy.sh pins"
     elif grep -Fxq -- "$key" "$ALLOWLIST"; then
       printf '%s\n' "$line"
     else
@@ -219,9 +231,17 @@ budget() { # budget <cpus> <memory GiB>, empty for the launch default
   }'
 }
 
+# The settings of HOST_PINNED_KEYS that deploy() writes to the release env after the filtered secret. The scratch directory is the
+# mounted loop file system of step 2 in docs/deploy-oci.md under $DATA_ROOT. The metrics address is the backend network when the
+# monitoring profile is on and otherwise the compose default (loopback). The egress subnet and gateway are fixed in the compose file.
+host_settings() { # host_settings <filtered-env>
+  printf 'EASYCONVERT_SCRATCH_DIR=%s/easyconvert/scratch\n' "$DATA_ROOT"
+  if [ -n "$(env_value "$1" ALERTMANAGER_WEBHOOK_URL)" ]; then printf 'EASYCONVERT_METRICS_HOST=backend\n'; fi
+}
+
 scratch_dir() {
   local dir="${1:-}"
-  [ -n "$dir" ] || die "EASYCONVERT_SCRATCH_DIR is not set in the env secret"
+  [ -n "$dir" ] || die "EASYCONVERT_SCRATCH_DIR is not set in the env file"
   printf '%s' "$dir"
 }
 
@@ -1091,6 +1111,7 @@ deploy() {
   open_verified_caller_fd8 "$raw_env" "ENV_FILE"
   filter_env <&8 > "$FILTERED_ENV"
   exec 8<&-
+  host_settings "$FILTERED_ENV" >> "$FILTERED_ENV"
   guard "$FILTERED_ENV"
   check_profile "$source_dir"
   budget_env="$(budget "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_MEMORY_GB)")" \
@@ -1143,9 +1164,6 @@ deploy() {
       grep -q "^$key=" "$FILTERED_ENV" || printf '%s\n' "$line" >> "$release/.env"
     done <<< "$budget_env"
     cat "$release/images.env" >> "$release/.env"
-    if [ -n "$(env_value "$FILTERED_ENV" ALERTMANAGER_WEBHOOK_URL)" ] && ! grep -q '^EASYCONVERT_METRICS_HOST=' "$FILTERED_ENV"; then
-      printf 'EASYCONVERT_METRICS_HOST=backend\n' >> "$release/.env"
-    fi
     printf 'ANONYMOUS_DAILY_LIMIT=%s\n' "${ANONYMOUS_DAILY_LIMIT:-}" >> "$release/.env"
   )
   if [ "$(id -u)" -eq 0 ]; then chown root:root "$release/.env"; fi
