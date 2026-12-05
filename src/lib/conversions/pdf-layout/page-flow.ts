@@ -297,6 +297,14 @@ export class PageFlow {
     return !this.inCell && height !== undefined && last.baseline + DESCENT_SHARE * last.size > height - FOOTER_FLOOR_PT;
   }
 
+  /**
+   * Whether a paragraph is set as a frame at its place and not in the flow: a piece of a stacked equation, a paragraph that stood beside
+   * what the flow holds, or one that ends where the foot of the page is kept free.
+   */
+  private standsAtItsPlace(first: LayoutLine, last: LayoutLine, top: number, line: number, columns: number, colIndex: number): boolean {
+    return first.positioned === true || this.stoodBeside(top, line, columns, colIndex) || this.endsInFooterFloor(last);
+  }
+
   /** The format of a paragraph set as a frame at its place on the page; the flow does not move. */
   frameFormat(paragraph: Paragraph, fitted = false): ParagraphFormat {
     const { lines } = paragraph;
@@ -370,7 +378,7 @@ export class PageFlow {
     const colIndex = columns > 1 ? this.columnIndexAt(Math.min(...segments[0].map((line) => line.box.x0)), columns, paragraph.pageNumber) : 0;
     let lineHeightPt = lineHeightOf(lines, this.baseline);
     const top = first.baseline - (lineHeightPt - DESCENT_SHARE * first.size);
-    if (first.positioned || this.stoodBeside(top, lineHeightPt, columns, colIndex) || this.endsInFooterFloor(last)) return this.frameFormat(paragraph);
+    if (this.standsAtItsPlace(first, last, top, lineHeightPt, columns, colIndex)) return this.frameFormat(paragraph);
     // A run of columns that starts below other text starts its columns there, not at the top of the page.
     if (columns > 1 && this.columnsAbove !== columns) {
       this.columnTop = this.bottom;
