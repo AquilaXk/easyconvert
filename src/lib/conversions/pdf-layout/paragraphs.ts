@@ -378,7 +378,7 @@ function cutEnd(parts: string[], count: number): void {
   }
 }
 
-function paragraphOf(lines: LayoutLine[], flow: number, pageNumber: number, full: boolean): Paragraph {
+export function paragraphOf(lines: LayoutLine[], flow: number, pageNumber: number, full: boolean): Paragraph {
   const builder = new ParagraphBuilder(flow, pageNumber, full);
   builder.addAll(lines);
   return builder.finish();
