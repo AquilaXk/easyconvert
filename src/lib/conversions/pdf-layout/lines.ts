@@ -35,6 +35,8 @@ interface Pending {
   items: PdfContentItem[];
   top: number;
   bottom: number;
+  /** The size of the run the extent is taken from. */
+  size: number;
 }
 
 function intervalOf(item: PdfContentItem): { top: number; bottom: number } {
@@ -61,11 +63,14 @@ function clusterRuns(items: PdfContentItem[], budget: LayoutBudget): PdfContentI
       }
     }
     if (target) {
-      // The row keeps the extent of its first run: letting it grow would let a tall run in one column chain the
-      // lines of its neighbour column into one row.
+      // The row keeps the extent of one run, never the union: letting it grow would let a tall run in one column chain the
+      // lines of its neighbour column into one row. The run is the first, or a larger one that joins it: a superscript stands
+      // higher than its line and starts the row, and its small extent would leave the line's own runs, 1.5 points lower where
+      // one begins with a subscript, in a row of their own (`govdocs1-001313`).
+      if (item.size > target.size) Object.assign(target, { top, bottom, size: item.size });
       target.items.push(item);
     } else {
-      rows.push({ items: [item], top, bottom });
+      rows.push({ items: [item], top, bottom, size: item.size });
     }
   }
   return rows.map((row) => row.items);
