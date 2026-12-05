@@ -75,15 +75,13 @@ export function linePitch(lines: LayoutLine[]): number {
   return Math.min(pitch, TYPICAL_LEADING_CAP_EM * (lines[0]?.size ?? pitch));
 }
 
+function sameWeight(a: LayoutLine, b: LayoutLine): boolean {
+  return a.bold === b.bold && a.italic === b.italic && a.monospace === b.monospace;
+}
+
 /** Whether the line has runs in italics and runs that are not: its `italic` is the style most of its letters have, not the style of its line. */
 function mixesItalics(line: LayoutLine): boolean {
   return line.runs.some((run) => run.italic && run.text.trim() !== '') && line.runs.some((run) => !run.italic && run.text.trim() !== '');
-}
-
-function sameWeight(a: LayoutLine, b: LayoutLine): boolean {
-  // A line that sets a title in italics among regular text (`... in the co-packaged` / `NSF/ASA booklet <i>Your Stay</i>, pp. 29-40.`) is italic when the title is the longer part, and is no other paragraph for it.
-  const sameItalic = a.italic === b.italic || mixesItalics(a) || mixesItalics(b);
-  return a.bold === b.bold && sameItalic && a.monospace === b.monospace;
 }
 
 interface FlowMetrics {
@@ -154,12 +152,24 @@ function hangsUnderMarker(previous: LayoutLine, line: LayoutLine, opening: Layou
   return aligned(line) && (previous === opening || aligned(previous));
 }
 
+/**
+ * Whether `line` goes on from `previous` though the style of most of its letters differs in italics only: a line that sets a title in
+ * italics among regular text (`NSF/ASA booklet <i>Your Stay at United States Antarctic Program Stations</i>, pp. 29-40.`) is italic when the
+ * title is the longer part. The line before it fills the width and the line starts at the left edge, as the lines of one paragraph do;
+ * a line of an equation, which is as often italic as not, is not such a line.
+ */
+function continuesAroundItalicTitle(previous: LayoutLine, line: LayoutLine, flow: FlowMetrics): boolean {
+  if (previous.bold !== line.bold || previous.monospace !== line.monospace || !(mixesItalics(line) || mixesItalics(previous))) return false;
+  const reach = flow.right - previous.box.x1;
+  return reach <= SAME_START_EM * line.size && Math.abs(line.box.x0 - flow.left) <= SAME_START_EM * line.size;
+}
+
 /** Whether `line` starts a new paragraph after `previous`; `opening` is the first line of the paragraph it would join. */
 function startsParagraph(previous: LayoutLine, line: LayoutLine, opening: LayoutLine, flow: FlowMetrics): boolean {
   const step = line.baseline - previous.baseline;
   if (step > GAP_FACTOR * Math.max(flow.pitch, previous.size)) return true;
   if (Math.abs(line.size - previous.size) > SIZE_CHANGE_SHARE * previous.size) return true;
-  if (!sameWeight(previous, line)) return true;
+  if (!sameWeight(previous, line) && !continuesAroundItalicTitle(previous, line, flow)) return true;
   if (line.vertical !== previous.vertical) return true;
   const marker = parseListMarker(line.text);
   if (marker !== null && marker.kind !== 'lowerLetter' && marker.kind !== 'upperLetter') return true;

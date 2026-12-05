@@ -28,4 +28,10 @@ describe('the last line of a paragraph that holds an italic title', () => {
     const quote = fullLine([run('Your Stay at United States Antarctic Program Stations, pp. 29-40, and what they say of it', true)], 360);
     expect(paragraphsOfFlow([regular(324), regular(336), regular(348), quote], 1, 1, false)).toHaveLength(2);
   });
+
+  it('starts a paragraph where the line before it stops short of the width, as the lines of an equation do', () => {
+    const mixed = fullLine([run('NSF/ASA booklet ', false), run('Your Stay at United States Antarctic Program Stations', true), run(', pp. 29-40.', false)], 360);
+    const short: LayoutLine = { ...regular(348), box: { x0: 38, x1: 200, y0: 340, y1: 350 } };
+    expect(paragraphsOfFlow([regular(324), regular(336), short, mixed], 1, 1, false)).toHaveLength(2);
+  });
 });
