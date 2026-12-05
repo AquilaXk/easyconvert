@@ -39,21 +39,21 @@ describe('decodeW2d', () => {
     );
     expect(stream.version).toBe('06.00');
     expect(stream.entities.map((entity) => entity.geometry.kind)).toEqual(['line', 'polygon', 'circle', 'text']);
-    expect(stream.entities[0].geometry).toEqual({ kind: 'line', start: { x: 0, y: 0 }, end: { x: 100, y: 50 } });
-    expect(stream.entities[1].geometry).toEqual({ kind: 'polygon', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] });
-    expect(stream.entities[2].geometry).toEqual({ kind: 'circle', center: { x: 5, y: 5 }, radius: 3, startAngle: 0, endAngle: 65_536 });
-    expect(stream.entities[3].geometry).toMatchObject({ kind: 'text', position: { x: 1, y: 2 }, text: 'Hi' });
-    expect(stream.entities[0].rendition.color).toEqual([255, 0, 0, 255]);
-    expect(stream.entities[0].rendition.line.weight).toBe(7);
-    expect(stream.entities[0].rendition.layer).toEqual({ number: 4, name: 'Walls' });
-    expect(stream.entities[0].rendition).toBe(stream.entities[1].rendition);
+    expect(stream.entities.at(0)!.geometry).toEqual({ kind: 'line', start: { x: 0, y: 0 }, end: { x: 100, y: 50 } });
+    expect(stream.entities.at(1)!.geometry).toEqual({ kind: 'polygon', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] });
+    expect(stream.entities.at(2)!.geometry).toEqual({ kind: 'circle', center: { x: 5, y: 5 }, radius: 3, startAngle: 0, endAngle: 65_536 });
+    expect(stream.entities.at(3)!.geometry).toMatchObject({ kind: 'text', position: { x: 1, y: 2 }, text: 'Hi' });
+    expect(stream.entities.at(0)!.rendition.color).toEqual([255, 0, 0, 255]);
+    expect(stream.entities.at(0)!.rendition.line.weight).toBe(7);
+    expect(stream.entities.at(0)!.rendition.layer).toEqual({ number: 4, name: 'Walls' });
+    expect(stream.entities.at(0)!.rendition).toBe(stream.entities.at(1)!.rendition);
     expect(stream.logicalBounds).toEqual([0, 0, 100, 50]);
   });
 
   it('reads binary 32-bit relative lines from the current point', () => {
     const stream = decodeW2d(concat(ascii('(DWF V00.55)'), ascii('O'), i32(100), i32(200), ascii('l'), i32(5), i32(-5), i32(10), i32(10)), 'legacy.dwf', options);
     expect(stream.sourceFormat).toBe('legacy_dwf');
-    expect(stream.entities[0].geometry).toEqual({ kind: 'line', start: { x: 105, y: 195 }, end: { x: 115, y: 205 } });
+    expect(stream.entities.at(0)!.geometry).toEqual({ kind: 'line', start: { x: 105, y: 195 }, end: { x: 115, y: 205 } });
   });
 
   it('expands a zlib wrapper with the preset dictionary and maps the entity to the wrapper', () => {
@@ -64,9 +64,9 @@ describe('decodeW2d', () => {
     const stream = decodeW2d(concat(header, wrapper), 'z.w2d', options);
     expect(stream.compressedBlocks).toBe(1);
     expect(stream.entities).toHaveLength(1);
-    expect(stream.entities[0].geometry).toEqual({ kind: 'line', start: { x: 1, y: 2 }, end: { x: 3, y: 4 } });
-    expect(stream.entities[0].source.compressionDepth).toBe(1);
-    expect(stream.entities[0].source.offset).toBe(header.length);
+    expect(stream.entities.at(0)!.geometry).toEqual({ kind: 'line', start: { x: 1, y: 2 }, end: { x: 3, y: 4 } });
+    expect(stream.entities.at(0)!.source.compressionDepth).toBe(1);
+    expect(stream.entities.at(0)!.source.offset).toBe(header.length);
   });
 
   it('keeps the entities before an unknown opcode and says so', () => {
@@ -92,7 +92,7 @@ describe('normalizeStream', () => {
   it('moves a drawing that sits at the far end of the int32 range back to zero', () => {
     const drawing = normalizeStream(decodeW2d(ascii('(DWF V00.42)(Line 2147483000 10 2147483100 20)'), 'f.dwf', options));
     expect(drawing.sheets[0].contentShift).toEqual([-2147483000, 0]);
-    expect(drawing.sheets[0].entities[0].geometry).toEqual({ kind: 'line', points: [{ x: 0, y: 10 }, { x: 100, y: 20 }] });
+    expect(drawing.sheets[0].entities.at(0)?.geometry).toEqual({ kind: 'line', points: [{ x: 0, y: 10 }, { x: 100, y: 20 }] });
   });
 });
 

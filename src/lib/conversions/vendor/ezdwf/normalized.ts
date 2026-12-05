@@ -23,6 +23,8 @@ import {
   type W2dStream,
 } from './w2d-model';
 import { normalizeXpsEntity, xpsBoxToPaper } from './normalized-xps';
+import { ChainedEntityList, LazyEntityList, type NormalizedEntityList } from './normalized-list';
+import type { W2dEntityStore } from './w2d-entity-store';
 
 export type Rgba = [number, number, number, number];
 
@@ -264,8 +266,8 @@ export interface NormalizedSheet {
   contentBounds: [number, number, number, number] | null;
   /** Translation added on top of the file's transform when the whole sheet would otherwise lie outside its paper or at the end of the int32 range. */
   contentShift: [number, number] | null;
-  entities: NormalizedEntity[];
-  markupEntities: NormalizedEntity[];
+  entities: NormalizedEntityList;
+  markupEntities: NormalizedEntityList;
 }
 
 export interface NormalizedDrawing {
@@ -278,8 +280,8 @@ export function normalizePackage(pkg: DwfPackage): NormalizedDrawing {
   pkg.manifest.sections.forEach((section, sectionIndex) => {
     const page = section.page;
     if (page === null) return;
-    const entities: NormalizedEntity[] = [];
-    const markupEntities: NormalizedEntity[] = [];
+    const entityParts: NormalizedEntityList[] = [];
+    const markupParts: NormalizedEntityList[] = [];
     const paper = page.paper;
     const paperBounds: [number, number, number, number] | null =
       paper !== null && paper.width !== null && paper.height !== null ? [0, 0, paper.width, paper.height] : null;
@@ -290,16 +292,11 @@ export function normalizePackage(pkg: DwfPackage): NormalizedDrawing {
       const transform = { ...affineFromResource(stream.transform, section.name, stream.href) };
       transform.e += shiftX;
       transform.f += shiftY;
-      const styleCache: StyleCache = { last: null };
-      stream.entities.forEach((entity, entityIndex) => {
-        const normalized = normalizeEntity(
-          entity,
-          { transform, sectionIndex, streamIndex, entityIndex, resourceHref: stream.href, resourceRole: stream.role, isMarkup },
-          styleCache
-        );
-        (isMarkup ? markupEntities : entities).push(normalized);
-      });
+      const list = new StreamEntityList(stream.entities, { transform, sectionIndex, streamIndex, resourceHref: stream.href, resourceRole: stream.role, isMarkup });
+      (isMarkup ? markupParts : entityParts).push(list);
     });
+    const entities = new ChainedEntityList(entityParts);
+    const markupEntities = new ChainedEntityList(markupParts);
     const clip = paper?.clip ? sliceBox(paper.clip) : null;
     sheets.push({
       sectionIndex,
@@ -406,16 +403,13 @@ export function normalizeStream(stream: W2dStream): NormalizedDrawing {
   const contentShift = farRangeShift(stream);
   const [shiftX, shiftY] = contentShift ?? [0, 0];
   const transform: Affine2D = { ...IDENTITY, e: shiftX, f: shiftY };
-  const styleCache: StyleCache = { last: null };
-  const entities: NormalizedEntity[] = [];
-  stream.entities.forEach((entity, entityIndex) => {
-    entities.push(
-      normalizeEntity(
-        entity,
-        { transform, sectionIndex: 0, streamIndex: 0, entityIndex, resourceHref: stream.href, resourceRole: stream.role, isMarkup: false },
-        styleCache
-      )
-    );
+  const entities = new StreamEntityList(stream.entities, {
+    transform,
+    sectionIndex: 0,
+    streamIndex: 0,
+    resourceHref: stream.href,
+    resourceRole: stream.role,
+    isMarkup: false,
   });
   return {
     sheets: [
@@ -431,7 +425,7 @@ export function normalizeStream(stream: W2dStream): NormalizedDrawing {
         contentBounds: geometryBounds(entities),
         contentShift,
         entities,
-        markupEntities: [],
+        markupEntities: new ChainedEntityList([]),
       },
     ],
   };
@@ -441,30 +435,56 @@ function isMarkupRole(role: string): boolean {
   return role.toLowerCase().includes('markup');
 }
 
-interface NormalizeEntityContext {
+interface NormalizeStreamContext {
   transform: Affine2D;
   sectionIndex: number;
   streamIndex: number;
-  entityIndex: number;
   resourceHref: string;
   resourceRole: string;
   isMarkup: boolean;
 }
 
 /**
- * Last (rendition, style) pair of one stream. Consecutive W2D entities share their rendition snapshot, so the normalized style is computed once per run of
- * identical state instead of once per entity.
+ * The normalized entities of one W2D stream, built from its typed arrays when they are read. Consecutive W2D entities share their rendition snapshot, so the
+ * normalized style is computed once for each rendition of the stream and not once for each entity.
  */
-interface StyleCache {
-  last: { rendition: W2dRendition; style: NormalizedStyle } | null;
+class StreamEntityList extends LazyEntityList {
+  readonly length: number;
+
+  private readonly styles: Array<NormalizedStyle | undefined> = [];
+
+  constructor(
+    private readonly store: W2dEntityStore,
+    private readonly context: NormalizeStreamContext
+  ) {
+    super();
+    this.length = store.length;
+  }
+
+  at(index: number): NormalizedEntity | undefined {
+    if (!Number.isInteger(index) || index < 0 || index >= this.length) return undefined;
+    const { transform, sectionIndex, streamIndex, resourceHref, resourceRole, isMarkup } = this.context;
+    const renditionId = this.store.renditionIdAt(index);
+    const style = (this.styles[renditionId] ??= normalizeStyle(this.store.renditionAt(index), transform));
+    return {
+      sectionIndex,
+      streamIndex,
+      entityIndex: index,
+      resourceHref,
+      resourceRole,
+      isMarkup,
+      geometry: normalizeW2dGeometry(this.store.geometryAt(index), transform),
+      clips: NO_CLIPS,
+      localClips: NO_CLIPS,
+      glyphOutline: null,
+      style,
+      source: this.store.sourceAt(index),
+    };
+  }
 }
 
-function styleFor(cache: StyleCache, entity: W2dEntity, transform: Affine2D): NormalizedStyle {
-  if (cache.last !== null && cache.last.rendition === entity.rendition) return cache.last.style;
-  const style = normalizeStyle(entity.rendition, transform);
-  cache.last = { rendition: entity.rendition, style };
-  return style;
-}
+/** The clips of an entity that has none: one array for all of them (no writer changes it). */
+const NO_CLIPS: NormalizedClip[] = Object.freeze([]) as unknown as NormalizedClip[];
 
 function transformPoints(points: readonly W2dPoint[], transform: Affine2D): Point2D[] {
   return points.map((point) => transformPoint(transform, point));
@@ -549,24 +569,6 @@ function normalizeW2dGeometry(geometry: W2dGeometry, transform: Affine2D): Norma
         },
       };
   }
-}
-
-function normalizeEntity(entity: W2dEntity, context: NormalizeEntityContext, styleCache: StyleCache): NormalizedEntity {
-  const { transform, sectionIndex, streamIndex, entityIndex, resourceHref, resourceRole, isMarkup } = context;
-  return {
-    sectionIndex,
-    streamIndex,
-    entityIndex,
-    resourceHref,
-    resourceRole,
-    isMarkup,
-    geometry: normalizeW2dGeometry(entity.geometry, transform),
-    clips: [],
-    localClips: [],
-    glyphOutline: null,
-    style: styleFor(styleCache, entity, transform),
-    source: entity.source,
-  };
 }
 
 function normalizeStyle(rendition: W2dRendition, transform: Affine2D): NormalizedStyle {
@@ -665,7 +667,7 @@ function includeEllipse(bounds: { value: Bounds }, center: Point2D, xAxis: Point
   includePoint(bounds, { x: center.x + xRadius, y: center.y + yRadius });
 }
 
-export function geometryBounds(entities: readonly NormalizedEntity[]): [number, number, number, number] | null {
+export function geometryBounds(entities: Iterable<NormalizedEntity>): [number, number, number, number] | null {
   const bounds: { value: Bounds } = { value: null };
   for (const entity of entities) {
     const geometry = entity.geometry;
