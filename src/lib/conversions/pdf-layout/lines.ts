@@ -26,8 +26,12 @@ export const ASCENT_EM = 0.8;
 export const DESCENT_EM = 0.2;
 /** Two runs are on one row when their vertical extents overlap by at least this share of the smaller one. */
 const ROW_OVERLAP_SHARE = 0.5;
-/** A run also joins a row when it stands within this many em of a run of the row and overlaps that run by ROW_OVERLAP_SHARE. */
+/** A run also joins a row when it stands within this many em of a run of the row, at a baseline within BASELINE_JITTER_EM of it and of its size. */
 const NEIGHBOUR_GAP_EM = 1.0;
+/** The baseline of a run that starts with a subscript or a raised glyph is a little off the line's: up to this many em. */
+const BASELINE_JITTER_EM = 0.2;
+/** Runs this close in size (as a share of the larger) are of one kind: a script is smaller than its line by more. */
+const SAME_SIZE_SHARE = 0.1;
 /** How many recent rows a run is compared with before it starts a new row. */
 const OPEN_ROWS = 8;
 
@@ -50,19 +54,22 @@ function overlapShare(top: number, bottom: number, other: { top: number; bottom:
 }
 
 /**
- * Whether `item` stands next to a run of `row` that it overlaps by half. pdfminer.six (MIT, `pdfminer/layout.py` `group_objects`) puts two
- * neighbours on one line when they overlap vertically by more than `line_overlap` (0.5) of the smaller height and are closer than
- * `char_margin` (2.0) widths: the comparison is with the run next to it, not with the first run of the line, so a superscript that
- * starts the row does not decide where the row's baseline runs end. The gap keeps two columns apart, since their runs stand a gutter away.
+ * Whether `item` stands next to a run of `row` of its own size and nearly on its baseline. pdfminer.six (MIT, `pdfminer/layout.py`
+ * `group_objects`) puts two neighbours on one line when they overlap vertically and are closer than `char_margin` (2.0) widths, and
+ * pdfplumber (MIT, `pdfplumber/utils/clustering.py` `cluster_objects`) clusters the words of a line by their tops within a tolerance of
+ * 3 points: both compare a character with the one next to it, not with the first of the line. A superscript sorts before its line
+ * and sets the extent of the row it starts, so a run of the line that sits 1.5 points lower (one that starts with a subscript)
+ * overlaps that extent by less than half and was a row of its own. The gap keeps two columns apart, since their runs stand a gutter
+ * away; the size and the baseline keep the numerator and denominator of an equation, and a script and its line, as they were.
  */
 function standsNextToRun(item: PdfContentItem, top: number, bottom: number, row: Pending, budget: LayoutBudget): boolean {
   // A row the run does not reach at all has no neighbour of it: the run of a row below or above (the common case) costs one comparison.
   if (overlapShare(top, bottom, row) <= 0) return false;
   for (const other of row.items) {
     budget.tick();
-    const reach = NEIGHBOUR_GAP_EM * Math.max(item.size, other.size);
-    if (item.x - (other.x + other.width) > reach || other.x - (item.x + item.width) > reach) continue;
-    if (overlapShare(top, bottom, intervalOf(other)) >= ROW_OVERLAP_SHARE) return true;
+    const size = Math.max(item.size, other.size);
+    if (Math.abs(item.size - other.size) > SAME_SIZE_SHARE * size || Math.abs(item.baseline - other.baseline) > BASELINE_JITTER_EM * size) continue;
+    if (item.x - (other.x + other.width) <= NEIGHBOUR_GAP_EM * size && other.x - (item.x + item.width) <= NEIGHBOUR_GAP_EM * size) return true;
   }
   return false;
 }

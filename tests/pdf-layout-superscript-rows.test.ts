@@ -7,8 +7,9 @@ import type { PdfContentFont, PdfContentItem, PdfPageContent } from '../src/lib/
  * took the extent of the superscript alone (a run of 6.7 points), and the line's own runs, one of them 1.5 points lower than the rest
  * where it starts with a subscript, overlapped that extent by less than half: the line was cut in two rows, "vs. C 2/ha" and
  * "i curves were measured on four trees in", 1.5 points apart, and the writer printed them over each other (`govdocs1-001313` page 6).
- * A run joins a row also when it stands next to a run of the row and overlaps that run by half (pdfminer.six `LAParams.line_overlap`
- * and `char_margin`); two columns, whose runs are a gutter apart, stay two rows.
+ * A run joins a row also when it stands within an em of a run of the row, of its size and within 0.2 em of its baseline (pdfminer.six
+ * `char_margin`, pdfplumber `cluster_objects` tolerance); two columns, whose runs are a gutter apart, stay two rows, and a script
+ * of another size stays where the extent rule puts it.
  */
 
 const FONTS: PdfContentFont[] = [{ name: 'Body', bold: false, italic: false, monospace: false, serif: false }];
@@ -47,5 +48,18 @@ describe('a line with a superscript', () => {
     const { pageText } = layoutPdf([page], FONTS);
     const lines = pageText[0].lines;
     expect(lines.some((line) => line.includes('left column line') && line.includes('right column line'))).toBe(false);
+  });
+
+  it('does not join a run of another size that stands beside a script of the line', () => {
+    // The numerator and the superscript of an equation stand next to runs of the row, but at another size and 4.4 points off the baseline.
+    const items = [
+      item('Hx', 48.9, 298.9, 8.5),
+      item('n', 57.7, 294.5, 6.1),
+      item('(i, j + 1/2) = text of the line', 66, 298.9, 8.5),
+      item('next line of the paragraph here', 48.9, 310.4, 8.5),
+    ];
+    const page: PdfPageContent = { pageNumber: 1, width: 612, height: 792, items, rules: [], images: [], unmappedGlyphs: 0, operatorsSkipped: false, rulesTruncated: false };
+    const { pageText } = layoutPdf([page], FONTS);
+    expect(pageText[0].lines.find((line) => line.includes('Hx'))).toContain('(i, j + 1/2)');
   });
 });
