@@ -26,6 +26,8 @@ const ASCENT_EM = 0.8;
 const DESCENT_EM = 0.2;
 /** Two runs are on one row when their vertical extents overlap by at least this share of the smaller one. */
 const ROW_OVERLAP_SHARE = 0.5;
+/** A run also joins a row when it stands within this many em of a run of the row and overlaps that run by ROW_OVERLAP_SHARE. */
+const NEIGHBOUR_GAP_EM = 1.0;
 /** How many recent rows a run is compared with before it starts a new row. */
 const OPEN_ROWS = 8;
 
@@ -47,6 +49,22 @@ function overlapShare(top: number, bottom: number, other: { top: number; bottom:
   return smaller > 0 ? overlap / smaller : 0;
 }
 
+/**
+ * Whether `item` stands next to a run of `row` that it overlaps by half. pdfminer.six (MIT, `pdfminer/layout.py` `group_objects`) puts two
+ * neighbours on one line when they overlap vertically by more than `line_overlap` (0.5) of the smaller height and are closer than
+ * `char_margin` (2.0) widths: the comparison is with the run next to it, not with the first run of the line, so a superscript that
+ * starts the row does not decide where the row's baseline runs end. The gap keeps two columns apart, since their runs stand a gutter away.
+ */
+function standsNextToRun(item: PdfContentItem, top: number, bottom: number, row: Pending, budget: LayoutBudget): boolean {
+  for (const other of row.items) {
+    budget.tick();
+    const reach = NEIGHBOUR_GAP_EM * Math.max(item.size, other.size);
+    if (item.x - (other.x + other.width) > reach || other.x - (item.x + item.width) > reach) continue;
+    if (overlapShare(top, bottom, intervalOf(other)) >= ROW_OVERLAP_SHARE) return true;
+  }
+  return false;
+}
+
 function clusterRuns(items: PdfContentItem[], budget: LayoutBudget): PdfContentItem[][] {
   const sorted = [...items].sort((a, b) => a.baseline - b.baseline || a.x - b.x);
   const rows: Pending[] = [];
@@ -55,7 +73,7 @@ function clusterRuns(items: PdfContentItem[], budget: LayoutBudget): PdfContentI
     let target: Pending | undefined;
     for (let i = rows.length - 1; i >= 0 && i >= rows.length - OPEN_ROWS; i--) {
       budget.tick();
-      if (overlapShare(top, bottom, rows[i]) >= ROW_OVERLAP_SHARE) {
+      if (overlapShare(top, bottom, rows[i]) >= ROW_OVERLAP_SHARE || standsNextToRun(item, top, bottom, rows[i], budget)) {
         target = rows[i];
         break;
       }
