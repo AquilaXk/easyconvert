@@ -22,8 +22,8 @@ const CJK_SPACE_GAP_EM = 0.6;
 /** A gap wider than this many em splits a row into segments. */
 const SEGMENT_GAP_EM = 1.0;
 /** Share of a text run's em box above and below the baseline. */
-const ASCENT_EM = 0.8;
-const DESCENT_EM = 0.2;
+export const ASCENT_EM = 0.8;
+export const DESCENT_EM = 0.2;
 /** Two runs are on one row when their vertical extents overlap by at least this share of the smaller one. */
 const ROW_OVERLAP_SHARE = 0.5;
 /** A run also joins a row when it stands within this many em of a run of the row and overlaps that run by ROW_OVERLAP_SHARE. */
@@ -56,6 +56,8 @@ function overlapShare(top: number, bottom: number, other: { top: number; bottom:
  * starts the row does not decide where the row's baseline runs end. The gap keeps two columns apart, since their runs stand a gutter away.
  */
 function standsNextToRun(item: PdfContentItem, top: number, bottom: number, row: Pending, budget: LayoutBudget): boolean {
+  // A row the run does not reach at all has no neighbour of it: the run of a row below or above (the common case) costs one comparison.
+  if (overlapShare(top, bottom, row) <= 0) return false;
   for (const other of row.items) {
     budget.tick();
     const reach = NEIGHBOUR_GAP_EM * Math.max(item.size, other.size);
