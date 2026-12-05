@@ -5,10 +5,12 @@ import { normaliseLeafPageCatalogWithLib } from './ocr-geometry';
 import { mapWithConcurrency } from './ocr-page-batch';
 import { loadPdfLibDocument } from './pdf-lib-load';
 import { pdfjsImageToPng } from './pdf-rasterizer';
+import { drawTiles, planStencilTiles, type PaintBox, type TileGroup } from './pdf-stencil-tiles';
 import type { OperatorListLike } from './pdf-text-content';
 import { encodePdfStencilPng } from './pdf-text-png';
 import {
   PDF_CONTENT_MAX_IMAGE_BYTES,
+  PDF_CONTENT_MAX_IMAGES_PER_PAGE,
   PDF_CONTENT_MAX_PAGE_STREAM_BYTES,
   PDF_CONTENT_MAX_PICTURES,
   type PdfContentImage,
@@ -180,6 +182,8 @@ export interface ImageSource {
   inline?: unknown;
   /** The image is a stencil (an image mask): the colour (0xRRGGBB) and opacity of the fill it is painted in. */
   stencil?: { rgb: number; alpha: number };
+  /** The image stands square to the page (no turn, no shear). Set on a stencil, whose tiles can be drawn into one picture when they do. */
+  square?: boolean;
 }
 
 /** The density written into the PNG of a stencil, as for the other pictures made for documents (the unit of the page). */
@@ -312,25 +316,59 @@ export class ImageExtractor {
     return picture;
   }
 
-  async attach(pageIndex: number, pools: PagePools, images: PdfContentImage[], sources: ImageSource[]): Promise<void> {
+  /** The file of the picture that replaces a run of stencil tiles: the tiles drawn into one stencil in their colour. Null when pdf.js has no bits for the mask. */
+  private async encodeTiles(group: TileGroup, pools: PagePools, images: readonly PdfContentImage[]): Promise<PictureFile | null> {
+    const { source, image } = group;
+    const decoded = source.objId !== undefined ? await deliveredPicture(pools, source.objId) : source.inline;
+    const mask = decoded as { data?: unknown } | null | undefined;
+    const stencil = source.stencil;
+    if (!mask || !ArrayBuffer.isView(mask.data) || stencil === undefined) return null;
+    assertInputPixels(image.pixelWidth, image.pixelHeight);
+    const bits = new Uint8Array(mask.data.buffer, mask.data.byteOffset, mask.data.byteLength);
+    const png = encodePdfStencilPng(image.pixelWidth, image.pixelHeight, drawTiles(group, bits, images), stencil.rgb, stencil.alpha, STENCIL_DENSITY);
+    return png ? { data: new Uint8Array(png), format: 'png' } : null;
+  }
+
+  /**
+   * Gives the page's pictures their files and puts the stencil tiles that stand side by side into one picture each (pdf-stencil-tiles.ts),
+   * so `images` is replaced in place by the pictures of the page, at most `PDF_CONTENT_MAX_IMAGES_PER_PAGE` of them; `paints` are the page's shapes
+   * and rules, which a run of tiles must not be painted over. `sources` is read only.
+   */
+  async attach(pageIndex: number, pools: PagePools, images: PdfContentImage[], sources: ImageSource[], paints: readonly PaintBox[] = []): Promise<void> {
     if (images.length === 0) return;
     const candidates = await this.catalog.imagesOfPage(pageIndex);
     const aligned =
       candidates !== null &&
       candidates.length === images.length &&
       candidates.every((candidate, index) => candidate.pixelWidth === images[index].pixelWidth && candidate.pixelHeight === images[index].pixelHeight);
+    const groups = new Map<number, TileGroup>();
+    const tiled = new Set<number>();
+    for (const group of planStencilTiles(images, sources, paints)) {
+      groups.set(group.tiles[0].index, group);
+      for (const tile of group.tiles) tiled.add(tile.index);
+    }
+    const places: { index: number; group?: TileGroup }[] = [];
+    for (let index = 0; index < images.length && places.length < PDF_CONTENT_MAX_IMAGES_PER_PAGE; index++) {
+      const group = groups.get(index);
+      if (group !== undefined) places.push({ index, group });
+      else if (!tiled.has(index)) places.push({ index });
+    }
     // The PNG of a picture is made on the image library's threads, and its call costs about a millisecond whatever the size: a page with
     // dozens of small pictures took that millisecond for each one when they were made one after another.
-    const files = await mapWithConcurrency(images, PICTURE_ENCODES_AT_ONCE, async (image, index): Promise<PictureFile | null> => {
+    const files = await mapWithConcurrency(places, PICTURE_ENCODES_AT_ONCE, async ({ index, group }): Promise<PictureFile | null> => {
+      if (group !== undefined) return this.encodeTiles(group, pools, images);
       const passthrough = aligned ? candidates[index].jpeg : null;
-      return passthrough ? { data: passthrough, format: 'jpeg' } : this.pictureOf(sources[index], pools, image);
+      return passthrough ? { data: passthrough, format: 'jpeg' } : this.pictureOf(sources[index], pools, images[index]);
     });
-    for (const [index, image] of images.entries()) {
-      const file = files[index];
+    const pictures = places.map(({ index, group }) => (group === undefined ? images[index] : group.image));
+    for (const [at, image] of pictures.entries()) {
+      const file = files[at];
       if (file === null) continue;
       this.take(file.data.length);
       image.data = file.data;
       image.format = file.format;
     }
+    images.length = 0;
+    for (const image of pictures) images.push(image);
   }
 }

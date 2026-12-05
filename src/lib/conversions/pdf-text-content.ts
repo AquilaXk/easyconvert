@@ -2,6 +2,7 @@ import { BLACK, GlyphColours, ItemColours, parseColour, type Rgb } from './pdf-c
 import { extentOf, isLightColour, markFillBehindLightText, ShapeCollector, type Paint, type Subpath } from './pdf-content-shapes';
 import { hasUnmappedGlyphs, isNamedByCharacters, recoverUnmappedGlyphs, type RecoverableFont } from './pdf-glyph-recovery';
 import { mapOpenSymbolAccent } from './pdf-opensymbol-map';
+import { MAX_STENCIL_PLACEMENTS, type PaintBox } from './pdf-stencil-tiles';
 import { ImageExtractor, type ImageSource } from './pdf-text-images';
 import {
   attachDropShadows,
@@ -729,6 +730,20 @@ const IMAGE_CROP_MIN_PT = 1;
 /** How far (points) the sides of an image may lean for it to stand square to the page. */
 const IMAGE_SQUARE_TOLERANCE_PT = 0.01;
 
+/** Whether an image whose unit square has its corner at (x0, y0), its first row's end at (x1, y1) and its first column's end at (x2, y2) stands square to the page: no turn, no shear. */
+function isSquare(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number): boolean {
+  return Math.abs(y1 - y0) <= IMAGE_SQUARE_TOLERANCE_PT && Math.abs(x2 - x0) <= IMAGE_SQUARE_TOLERANCE_PT;
+}
+
+/** Whether the image the matrix places stands square to the page. */
+function standsSquare(viewport: Viewport, ctm: Matrix): boolean {
+  const at = (u: number, v: number): [number, number] => viewport.convertToViewportPoint(ctm[0] * u + ctm[2] * v + ctm[4], ctm[1] * u + ctm[3] * v + ctm[5]);
+  const [x0, y0] = at(0, 0);
+  const [x1, y1] = at(1, 0);
+  const [x2, y2] = at(0, 1);
+  return isSquare(x0, y0, x1, y1, x2, y2);
+}
+
 /**
  * How an image that stands square to the page (no turn, no shear) is laid on it: whether its first row is at the bottom or its first
  * column at the right, which a producer that stores a picture upside down and flips it with the matrix does, and the shares of its width
@@ -741,7 +756,7 @@ function imageLayout(viewport: Viewport, ctm: Matrix, placed: { x: number; y: nu
   const [x0, y0] = at(0, 0);
   const [x1, y1] = at(1, 0);
   const [x2, y2] = at(0, 1);
-  if (Math.abs(y1 - y0) > IMAGE_SQUARE_TOLERANCE_PT || Math.abs(x2 - x0) > IMAGE_SQUARE_TOLERANCE_PT) return {};
+  if (!isSquare(x0, y0, x1, y1, x2, y2)) return {};
   const flips = { ...(x1 < x0 ? { flipH: true as const } : {}), ...(y2 > y0 ? { flipV: true as const } : {}) };
   if (clip === null) return flips;
   const cut = (edge: number): number => (edge >= IMAGE_CROP_MIN_PT ? edge : 0);
@@ -877,6 +892,8 @@ class OperatorScanner {
   private readonly stencilOps: ReadonlySet<number>;
   private readonly images: PdfContentImage[] = [];
   private readonly sources: ImageSource[] = [];
+  /** How many of `images` are stencils: they have a limit of their own, since the stencils that stand side by side are one picture in the end (pdf-stencil-tiles.ts). */
+  private stencilPlacements = 0;
   private readonly softMaskShadows: SoftMaskShadowCandidate[] = [];
   private readonly stack: GraphicsState[] = [];
   private overflowDepth = 0;
@@ -1159,11 +1176,13 @@ class OperatorScanner {
 
   /** Places an image of `pixelWidth` by `pixelHeight` on the unit square of `ctm`; `place` is the operator's place in the paint order. */
   private addImage(ctm: Matrix, pixelWidth: number, pixelHeight: number, place: number, source: ImageSource): void {
-    if (this.images.length >= PDF_CONTENT_MAX_IMAGES_PER_PAGE) return;
+    const stencil = source.stencil !== undefined;
+    if (stencil ? this.stencilPlacements >= MAX_STENCIL_PLACEMENTS : this.images.length - this.stencilPlacements >= PDF_CONTENT_MAX_IMAGES_PER_PAGE) return;
     const placed = imageBox(this.viewport, ctm);
     if (boxDisjointFromClip({ x0: placed.x, y0: placed.y, x1: placed.x + placed.width, y1: placed.y + placed.height }, this.state.clip)) return;
     this.images.push({ ...placed, pixelWidth, pixelHeight, ...(this.colour ? { z: place } : {}), ...imageLayout(this.viewport, ctm, placed, this.state.clip) });
     this.sources.push(source);
+    if (stencil) this.stencilPlacements++;
   }
 
   /**
@@ -1179,7 +1198,7 @@ class OperatorScanner {
     const placeMask = (ctm: Matrix, mask: unknown): void => {
       const { data, width, height } = (mask ?? {}) as { data?: unknown; width?: unknown; height?: unknown };
       if (typeof width !== 'number' || typeof height !== 'number') return;
-      this.addImage(ctm, width, height, place, { ...(typeof data === 'string' ? { objId: data } : { inline: mask }), stencil });
+      this.addImage(ctm, width, height, place, { ...(typeof data === 'string' ? { objId: data } : { inline: mask }), stencil, square: standsSquare(this.viewport, ctm) });
     };
     if (fn === ops.paintImageMaskXObject) {
       placeMask(state.ctm, args?.[0]);
@@ -1287,6 +1306,17 @@ function scanOperators(list: OperatorListLike, ops: Record<string, number>, view
   return new OperatorScanner(ops, viewport, colour, pageObjs).scan(list);
 }
 
+/** The shapes and rules of a page (those with a place in the paint order) as the paint boxes that a run of stencil tiles must not be painted over. */
+function paintBoxes(scan: OperatorScan): PaintBox[] {
+  const boxes: PaintBox[] = (scan.shapes ?? []).map((shape) => ({ x0: shape.x0, y0: shape.y0, x1: shape.x1, y1: shape.y1, order: shape.z }));
+  for (const rule of scan.rules) {
+    if (rule.z === undefined) continue;
+    const half = rule.thickness / 2;
+    boxes.push({ x0: rule.x0 - half, y0: rule.y0 - half, x1: rule.x1 + half, y1: rule.y1 + half, order: rule.z });
+  }
+  return boxes;
+}
+
 /** How one page's content is read: whether its operator list is walked, where its images go, what an unmapped glyph becomes. */
 export interface PageContentReading {
   readOperators: boolean;
@@ -1317,7 +1347,8 @@ export async function readPageContent(
     if (list.fnArray.length > PDF_CONTENT_MAX_OPERATORS_PER_PAGE) operatorsSkipped = true;
     else scan = scanOperators(list, ops, viewport, colour, (page as { objs?: PageObjectsLike }).objs ?? null);
   }
-  if (imageExtractor) await imageExtractor.attach(pageNumber - 1, page, scan.images, scan.sources);
+  if (imageExtractor) await imageExtractor.attach(pageNumber - 1, page, scan.images, scan.sources, paintBoxes(scan));
+  else if (scan.images.length > PDF_CONTENT_MAX_IMAGES_PER_PAGE) scan.images.length = PDF_CONTENT_MAX_IMAGES_PER_PAGE;
   // Fonts are described after the operator list is read: pdfjs resolves their names while it runs.
   const { items, unmapped, unmappedType3 } = textItemsOf(page, content, viewport, fonts, pageNumber, { unmappedMark, colours: scan.glyphs ? new ItemColours(scan.glyphs.glyphs) : null });
   if (scan.shapes) markFillBehindLightText(items, scan.shapes);
