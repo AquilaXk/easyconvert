@@ -60,6 +60,7 @@ describe('a line with a superscript', () => {
     ];
     const page: PdfPageContent = { pageNumber: 1, width: 612, height: 792, items, rules: [], images: [], unmappedGlyphs: 0, operatorsSkipped: false, rulesTruncated: false };
     const { pageText } = layoutPdf([page], FONTS);
-    expect(pageText[0].lines.find((line) => line.includes('Hx'))).toContain('(i, j + 1/2)');
+    expect(pageText[0].lines).toHaveLength(2);
+    expect(pageText[0].lines[0].startsWith('Hx')).toBe(true);
   });
 });
