@@ -175,6 +175,25 @@ export class W2dEntityStore implements Iterable<W2dEntity> {
     }
   }
 
+  /**
+   * The points of a line, polyline, marker, polygon, bezier or triangle entity through the affine transform `t` (`x' = a*x + (c*y + e)`, `y' = b*x + (d*y + f)`,
+   * the arithmetic of `transformPoint`), with the geometry kind they belong to; null for the other kinds. It skips the objects of `geometryAt`.
+   */
+  transformedPointsAt(index: number, t: { a: number; b: number; c: number; d: number; e: number; f: number }): { kind: (typeof POINT_KINDS)[number]; points: Array<{ x: number; y: number }> } | null {
+    const kind = (this.word(index, Field.Header) & KIND_MASK) as Kind;
+    if (kind > Kind.TexturedPolytriangle) return null;
+    const c = this.coordinateBlocks[this.word(index, Field.Block)];
+    const start = this.word(index, Field.Start);
+    const count = kind === Kind.Line ? 2 : this.word(index, Field.Count);
+    const points: Array<{ x: number; y: number }> = new Array(count);
+    for (let point = 0; point < count; point += 1) {
+      const x = c[start + 2 * point];
+      const y = c[start + 2 * point + 1];
+      points[point] = { x: t.a * x + (t.c * y + t.e), y: t.b * x + (t.d * y + t.f) };
+    }
+    return { kind: POINT_KINDS[kind as number] as (typeof POINT_KINDS)[number], points };
+  }
+
   at(index: number): W2dEntity | undefined {
     if (!Number.isInteger(index) || index < 0 || index >= this.length) return undefined;
     return { geometry: this.geometryAt(index), rendition: this.renditionAt(index), source: this.sourceAt(index) };

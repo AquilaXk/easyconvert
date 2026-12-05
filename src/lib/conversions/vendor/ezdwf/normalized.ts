@@ -461,6 +461,13 @@ class StreamEntityList extends LazyEntityList {
     this.length = store.length;
   }
 
+  /** The geometry of an entity: the points of the common kinds go from the typed arrays through the transform without the objects of the raw model. */
+  private geometryAt(index: number, transform: Affine2D): NormalizedGeometry {
+    const direct = this.store.transformedPointsAt(index, transform);
+    if (direct === null) return normalizeW2dGeometry(this.store.geometryAt(index), transform);
+    return direct.kind === 'line' ? { kind: 'line', points: [direct.points[0], direct.points[1]] } : { kind: direct.kind, points: direct.points };
+  }
+
   at(index: number): NormalizedEntity | undefined {
     if (!Number.isInteger(index) || index < 0 || index >= this.length) return undefined;
     const { transform, sectionIndex, streamIndex, resourceHref, resourceRole, isMarkup } = this.context;
@@ -473,7 +480,7 @@ class StreamEntityList extends LazyEntityList {
       resourceHref,
       resourceRole,
       isMarkup,
-      geometry: normalizeW2dGeometry(this.store.geometryAt(index), transform),
+      geometry: this.geometryAt(index, transform),
       clips: NO_CLIPS,
       localClips: NO_CLIPS,
       glyphOutline: null,
