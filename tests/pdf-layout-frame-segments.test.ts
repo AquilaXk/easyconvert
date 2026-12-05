@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
 import type { Block } from '../src/lib/conversions/document-model/model';
 import { mergeSegments } from '../src/lib/conversions/pdf-layout/columns';
-import { paragraphsApart } from '../src/lib/conversions/pdf-layout/frame-segments';
+import { extraFramesOf, joinedWithGaps, paragraphsApart } from '../src/lib/conversions/pdf-layout/frame-segments';
 import { paragraphOf } from '../src/lib/conversions/pdf-layout/paragraphs';
 import type { LayoutLine } from '../src/lib/conversions/pdf-layout/types';
 import type { PdfContentFont, PdfContentItem, PdfPageContent } from '../src/lib/conversions/pdf-text-types';
@@ -74,6 +74,18 @@ describe('a paragraph of two lines whose pieces stand apart', () => {
     ]);
   });
 
+  it('counts the frames more that its pieces make, and joins the pieces of one line with a gap run when the document has too many', () => {
+    const lines = [row(100, [['KMSC-04-07', 300], ['KMSC-02-39', 400], ['KMSC-02-40', 500]]), row(112, [['22.2 ft', 300], ['27.8 ft', 400]])];
+    const paragraph = paragraphOf(lines, 1, 1, false);
+    expect(extraFramesOf(paragraph)).toBe(3);
+    const joined = joinedWithGaps(paragraphsApart(paragraph) ?? []);
+    expect(joined.map((part) => [part.text, part.box.x0, part.box.x1])).toEqual([
+      ['KMSC-04-07 KMSC-02-39 KMSC-02-40', 300, 560],
+      ['22.2 ft 27.8 ft', 300, 442],
+    ]);
+    expect(joined[0].runs.filter((run) => run.gapPt !== undefined).map((run) => Math.round(run.gapPt ?? 0))).toEqual([40, 40]);
+  });
+
   it('is none when no line has pieces that stand apart', () => {
     expect(paragraphsApart(paragraphOf([row(100, [['KMSC-04-07', 300], ['22.2 ft', 300 + 60 + 24]])], 1, 1, false))).toBeUndefined();
   });
@@ -119,4 +131,21 @@ describe('a one-word heading that is wider at its style size than its column', (
     const address = model.sections.flatMap((section) => section.blocks).find((block) => block.type === 'heading' && block.runs.some((piece) => piece.text.includes('http://')));
     expect(address?.type === 'heading' ? address.size : undefined).toBe(10);
   });
+});
+
+describe('a document with more pieces that stand apart than its frames can bear', () => {
+  /** `count` pages that keep a footer of their own with three pieces, after one more page than that with the footer of the part. */
+  const pagesOf = (count: number): PdfPageContent[] => [
+    ...Array.from({ length: count + 1 }, (_, index) => withFoot(index + 1, [['Annual Report 2006', 72]])),
+    ...Array.from({ length: count }, (_, index) => withFoot(count + index + 2, [['Draft note', 72], [`Page ${count + index + 2} of 999`, 250], ['Sheet', 450]])),
+  ];
+
+  it('sets the pieces of a line in one frame with gap runs between them, and under the budget a frame for each', () => {
+    const few = layoutPdf(pagesOf(4), FONTS, { pages: true }).model.sections[5].blocks;
+    expect(framesOf(few).map((frame) => frame.text)).toEqual(['Draft note', 'Page 6 of 999', 'Sheet']);
+    const many = layoutPdf(pagesOf(260), FONTS, { pages: true }).model.sections[262].blocks;
+    expect(framesOf(many).map((frame) => frame.text)).toEqual(['Draft note Page 263 of 999 Sheet']);
+    const block = many.find((entry) => entry.type === 'paragraph' && entry.format?.frame);
+    expect(block?.type === 'paragraph' ? block.runs.filter((run) => run.gapPt !== undefined).length : 0).toBe(2);
+  }, 30_000);
 });

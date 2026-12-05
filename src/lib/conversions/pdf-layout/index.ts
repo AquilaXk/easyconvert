@@ -22,7 +22,7 @@ import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow
 import { extractFurnitureShapes, hangShapes, pageBackgroundShape, pageShadowOf, type BlockOrigin, type BodyBlocks } from './figures';
 import { hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
-import { paragraphsApart, standsApart } from './frame-segments';
+import { extraFramesOf, joinedWithGaps, paragraphsApart, PIECE_FRAME_BUDGET, standsApart } from './frame-segments';
 import { visibleRules } from './hidden-rules';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
@@ -871,9 +871,12 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     body.pageOf.push(page);
   };
   /** A plain paragraph with the format its page gives it; one set as a frame is a frame for each piece of its line that stands apart. */
+  // A document with many pieces that stand apart sets the pieces of a line in one frame with gap runs between them: its frames would open slowly.
+  const pieceFrames = blocks.reduce((sum, block) => sum + (block.kind === 'paragraph' ? extraFramesOf(block.paragraph) : 0), 0) <= PIECE_FRAME_BUDGET;
   const pushText = (paragraph: Paragraph, columns: number): void => {
     const format = formatOf(paragraph, columns);
-    const apart = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
+    const parts = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
+    const apart = parts === undefined || pieceFrames ? parts : joinedWithGaps(parts);
     const fitted = framed?.has(paragraph.pageNumber) === true && columns > 1;
     for (const piece of apart ?? [paragraph]) {
       const pieceFormat = apart ? flow?.frameFormat(piece, fitted) : format;
