@@ -26,11 +26,12 @@
 | `dwfx-font.ts` | `dwfx/font.rs` | `fd6c57fd9c3cda2f3da6317d37dd4f0adf2f6f03b639ee742d2ff0d42dcd3fd8` |
 | `dwfx-parser.ts` | `dwfx/parser.rs` | `9391baa288f8f0557f39753cb305cd9f95c213d542514b3660cf3af80f23580e` |
 | `normalized.ts`, `normalized-xps.ts` | `normalized.rs` | `d70cfba308772c1815387cfabb5682f50b0a859767d16f5fd5c3c4ef2cfee218` |
+| `w2d-raster.ts` | `raster.rs` (the Group 4 and TIFF parts) | `a782aa2dd092fdbf087442075169019763b6d166a0f2098b734715d14ee3ce87` |
 | `rust-parse.ts` | (the `str::parse` calls of all of them) | |
 
 ## Not translated
 
-- `raster.rs` and `dwfx/raster.rs` (PNG encoding of images and image metadata): the repository's image library does that; `dwfx-parser.ts` reads the pixel size and density of an image brush from it.
+- `raster.rs` (the PNG encoding of the pictures; its Group 4 and TIFF parts are `w2d-raster.ts`) and `dwfx/raster.rs` (image metadata): the repository's image library and `cad-dwf-images.ts` do that; `dwfx-parser.ts` reads the pixel size and density of an image brush from it.
 - The Python package, the command line, the Matplotlib and SVG renderers, the fuzz targets and the tests of the Rust crate.
 - XPS gradient brushes, visual brushes, opacity masks and the compositing-group tree (`normalized.rs` `XpsShared`): a gradient or visual brush is read past and reported as the `unsupported_xps_brush` diagnostic; a Canvas keeps its transform, clip and opacity. The reference service offers no DWFx input, so the sheets of a DWFx file are drawn from solid and image brushes, paths and packaged-font glyph outlines.
 - TrueType collections and CFF (`OTTO`) fonts in a DWFx package: the glyphs of such a font fall back to the Unicode string, as the Rust code does for a font it cannot parse.
@@ -42,3 +43,4 @@
 - `dwfx-parser.ts`: one pass over the FixedPage events with a stack of resource scopes, in place of the Rust pre-pass that keyed scopes by byte offset.
 - `dwf-xml.ts`: NUL bytes after the root element of an XML document are dropped before the SAX parser reads it (a quick-xml reader takes them for text outside the root; 10 of the 35 DWF 6 packages among 64 files of one public collection carry one at the end of `manifest.xml`).
 - `dwf-package.ts`: `inspectPackage` takes `maxSheets` and decodes the W2D streams of the first sheets in plot order only (the descriptors of every section are still read), so that a request for the first sheet of a plot set does not decode the others; the default decodes all, as the source does.
+- `w2d-raster.ts` (new in the translation of `raster.rs`): the `fax` crate's `decode_g4` is the CCITT decoder of pdf.js (`../pdfjs-ccitt/`, Apache-2.0, its own PROVENANCE.md); the TIFF reader follows `tiff_bilevel_rows` and `Tiff::tags`; a TIFF strip of Group 3 (compression 3, T4Options bit 0 for two dimensions) is decoded where the source refuses it; `group3x_mapped` (opcode 0x0003, refused by the source) is read as the WHIP description of the Draw Image opcode gives it (a 2-bit method in front of each raster: 00 CCITT Group 3 runs, 01 the same XOR the previous raster, 10 uncompressed bits, 11 reserved; rasters follow each other bit by bit, and the last is padded to a byte). No file with that opcode was found among the 130 DWF files read (the descriptions of 0x0003 and the other opcodes are in the W2D format notes at paulbourke.net/dataformats/whip), so it is tested with rasters written by the encoder of `tests/ezdwf-raster.test.ts`, and the bit polarity (the black runs are the 1 bits, as for a Group 4 picture) is an assumption. The decoded rows are packed bits; a picture of over 100 million pixels or a width over 65,535 is refused.
