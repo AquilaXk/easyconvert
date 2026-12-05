@@ -414,6 +414,56 @@
      "{\\LHALL\\P\\H0.6667x;\\lHRWD FLOOR}"
     ]
    }
+  ],
+  "benign-documents-1588-3-namena-model.dwf": [
+   {
+    "name": "Model",
+    "by_type": {
+     "ARC": 50,
+     "CIRCLE": 71,
+     "IMAGE": 12,
+     "LINE": 10773,
+     "POLYLINE": 120,
+     "POLYMARKER": 165,
+     "POLYTRIANGLE": 9909,
+     "TEXT": 627
+    },
+    "entity_count": 21727,
+    "text_count": 627,
+    "texts": [
+     "I",
+     "JI",
+     "S",
+     "Z",
+     "SZ",
+     "J"
+    ]
+   }
+  ],
+  "benign-documents-1605-3-plan-namene-model.dwf": [
+   {
+    "name": "Model",
+    "by_type": {
+     "ARC": 18,
+     "CIRCLE": 24,
+     "IMAGE": 2,
+     "LINE": 16793,
+     "POLYLINE": 96,
+     "POLYMARKER": 107,
+     "POLYTRIANGLE": 6879,
+     "TEXT": 258
+    },
+    "entity_count": 24177,
+    "text_count": 258,
+    "texts": [
+     "30\u00b00'",
+     "40.15",
+     "~ 24.00",
+     "Javno preduze",
+     "}",
+     "e"
+    ]
+   }
   ]
  }
 }

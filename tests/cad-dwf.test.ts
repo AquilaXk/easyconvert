@@ -48,6 +48,8 @@ const SAMPLE_IDS = [
   'benign-documents-2003-002-08-000.dwf',
   'benign-documents-1005174394358.dwf',
   'benign-documents-043304.dwf',
+  'benign-documents-1588-3-namena-model.dwf',
+  'benign-documents-1605-3-plan-namene-model.dwf',
 ];
 
 describe('every sample of the corpus has a row in the table', () => {

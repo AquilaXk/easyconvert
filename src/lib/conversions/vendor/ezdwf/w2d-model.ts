@@ -6,6 +6,7 @@
  * Rust i64 and u32 fields are JavaScript numbers (W2D coordinates are 32-bit values and sums of them stay below 2^53).
  */
 import type { Diagnostic } from './dwf-model';
+import type { W2dEntityStore } from './w2d-entity-store';
 
 /** A raw logical-coordinate point from a W2D display list. */
 export interface W2dPoint {
@@ -218,6 +219,7 @@ export interface W2dStream {
   colorMaps: Array<Array<[number, number, number, number]>>;
   embeddedFonts: W2dEmbeddedFont[];
   blockRefs: W2dBlockRef[];
-  entities: W2dEntity[];
+  /** The entities in typed arrays (`w2d-entity-store.ts`): `at(index)` is the `W2dEntity` the Rust decoder keeps. */
+  entities: W2dEntityStore;
   diagnostics: Diagnostic[];
 }

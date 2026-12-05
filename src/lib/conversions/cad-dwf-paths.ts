@@ -1,4 +1,5 @@
-import type { NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, Point2D, Rgba } from './vendor/ezdwf/normalized';
+import type { NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, NormalizedStyle, Point2D, Rgba } from './vendor/ezdwf/normalized';
+import { MappedEntityList } from './vendor/ezdwf/normalized-list';
 
 /**
  * What a sheet of a DWF file is drawn from, shared by the SVG, PDF and DXF writers: the page of the sheet in points, the outline of every
@@ -418,19 +419,29 @@ export function onPage(sheet: NormalizedSheet): NormalizedSheet {
   const dx = -page.minX;
   const dy = -page.minY;
   const scale = page.scale;
+  // Entities that share a style (a run of one pen) share its scaled copy.
+  const scaled = new WeakMap<NormalizedStyle, NormalizedStyle>();
+  const styleOnPage = (style: NormalizedStyle): NormalizedStyle => {
+    let copy = scaled.get(style);
+    if (copy === undefined) {
+      copy = {
+        ...style,
+        fontHeight: style.fontHeight === null ? null : style.fontHeight * scale,
+        nominalStrokeWidth: style.nominalStrokeWidth === null ? null : style.nominalStrokeWidth * scale,
+      };
+      scaled.set(style, copy);
+    }
+    return copy;
+  };
   return {
     ...sheet,
     units: 'pt',
     paperBounds: [0, 0, page.widthPt, page.heightPt],
     contentBounds: null,
-    entities: sheet.entities.map((entity) => ({
+    entities: new MappedEntityList(sheet.entities, (entity) => ({
       ...entity,
       geometry: mapGeometry(entity.geometry, dx, dy, scale),
-      style: {
-        ...entity.style,
-        fontHeight: entity.style.fontHeight === null ? null : entity.style.fontHeight * scale,
-        nominalStrokeWidth: entity.style.nominalStrokeWidth === null ? null : entity.style.nominalStrokeWidth * scale,
-      },
+      style: styleOnPage(entity.style),
     })),
   };
 }

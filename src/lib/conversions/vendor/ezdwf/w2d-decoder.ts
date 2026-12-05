@@ -16,7 +16,6 @@ import {
   type W2dBlockRef,
   type W2dColoredPoint,
   type W2dEmbeddedFont,
-  type W2dEntity,
   type W2dGeometry,
   type W2dLayer,
   type W2dPoint,
@@ -27,6 +26,7 @@ import {
   type W2dViewport,
 } from './w2d-model';
 import { parseF64, parseSigned, parseUnsigned } from './rust-parse';
+import { W2dEntityStore } from './w2d-entity-store';
 
 type Color = [number, number, number, number];
 
@@ -108,9 +108,11 @@ class Decoder {
   colorMaps: Color[][] = [];
   embeddedFonts: W2dEmbeddedFont[] = [];
   blockRefs: W2dBlockRef[] = [];
-  entities: W2dEntity[] = [];
+  entities = new W2dEntityStore();
   /** Rendition snapshot shared by consecutive entities until the state changes. */
   sharedRenditionSnapshot: W2dRendition | null = null;
+  /** Every snapshot made so far by a short key of the pen, so that a state that comes back is not copied again. */
+  renditionPool = new Map<string, W2dRendition[]>();
   /** Interned opcode labels so every source span of one opcode shares an allocation. */
   opcodeNames = new Map<string, string>();
   /** Set once `maxW2dEntities` drawables were kept; later drawables are skipped. */
@@ -157,7 +159,8 @@ class Decoder {
       if (this.entityLimitReached) break;
     }
 
-    const bounds = logicalBounds(this.entities);
+    this.entities.trim();
+    const bounds = this.entities.logicalBounds();
     return {
       href: this.resource,
       role: '',
@@ -1599,7 +1602,7 @@ class Decoder {
     const rendition = this.sharedRendition();
     const interned = this.internOpcode(opcode);
     const source = this.sourceSpan(offset, length, interned);
-    this.entities.push({ geometry, rendition, source });
+    this.entities.push(geometry, rendition, source);
   }
 
   /**
@@ -1608,7 +1611,17 @@ class Decoder {
    */
   sharedRendition(): W2dRendition {
     if (this.sharedRenditionSnapshot !== null && renditionEquals(this.sharedRenditionSnapshot, this.rendition)) return this.sharedRenditionSnapshot;
+    // A state the stream had before (a drawing that goes back and forth between a few pens) is the snapshot it already holds.
+    const key = renditionKey(this.rendition);
+    const bucket = this.renditionPool.get(key);
+    const known = bucket?.find((candidate) => renditionEquals(candidate, this.rendition));
+    if (known !== undefined) {
+      this.sharedRenditionSnapshot = known;
+      return known;
+    }
     const shared = structuredClone(this.rendition);
+    if (bucket === undefined) this.renditionPool.set(key, [shared]);
+    else bucket.push(shared);
     this.sharedRenditionSnapshot = shared;
     return shared;
   }
@@ -1878,6 +1891,11 @@ function utf16Lossy(units: Uint16Array): string {
   const chunk = 8192;
   for (let start = 0; start < units.length; start += chunk) text += String.fromCharCode(...units.subarray(start, Math.min(start + chunk, units.length)));
   return text.toWellFormed();
+}
+
+/** The attributes that tell most renditions apart; `renditionEquals` decides between those with the same key. */
+function renditionKey(rendition: W2dRendition): string {
+  return `${rendition.color?.join(',') ?? ''}|${rendition.colorIndex}|${rendition.layer?.number ?? ''}|${rendition.line.weight}|${rendition.line.pattern}|${rendition.fill}|${rendition.font.height}`;
 }
 
 function renditionEquals(a: W2dRendition, b: W2dRendition): boolean {
@@ -2174,65 +2192,6 @@ function geometryPointCount(geometry: W2dGeometry): number {
     case 'text':
       return 1 + (geometry.bounds === null ? 0 : 4);
   }
-}
-
-function logicalBounds(entities: W2dEntity[]): [number, number, number, number] | null {
-  let bounds: [number, number, number, number] | null = null;
-  const include = (point: W2dPoint): void => {
-    if (bounds === null) {
-      bounds = [point.x, point.y, point.x, point.y];
-    } else {
-      bounds[0] = Math.min(bounds[0], point.x);
-      bounds[1] = Math.min(bounds[1], point.y);
-      bounds[2] = Math.max(bounds[2], point.x);
-      bounds[3] = Math.max(bounds[3], point.y);
-    }
-  };
-  for (const entity of entities) {
-    const geometry = entity.geometry;
-    switch (geometry.kind) {
-      case 'line':
-        include(geometry.start);
-        include(geometry.end);
-        break;
-      case 'polyline':
-      case 'polymarker':
-      case 'polygon':
-      case 'poly_bezier':
-      case 'polytriangle':
-      case 'textured_polytriangle':
-        for (const point of geometry.points) include(point);
-        break;
-      case 'gouraud_polyline':
-      case 'gouraud_polytriangle':
-        for (const colored of geometry.points) include(colored.point);
-        break;
-      case 'contour_set':
-        for (const contour of geometry.contours) for (const point of contour) include(point);
-        break;
-      case 'image':
-        include(geometry.image.min);
-        include(geometry.image.max);
-        break;
-      case 'circle': {
-        const radius = Math.abs(geometry.radius);
-        include({ x: geometry.center.x - radius, y: geometry.center.y - radius });
-        include({ x: geometry.center.x + radius, y: geometry.center.y + radius });
-        break;
-      }
-      case 'ellipse': {
-        const radius = Math.max(Math.abs(geometry.major), Math.abs(geometry.minor));
-        include({ x: geometry.center.x - radius, y: geometry.center.y - radius });
-        include({ x: geometry.center.x + radius, y: geometry.center.y + radius });
-        break;
-      }
-      case 'text':
-        include(geometry.position);
-        if (geometry.bounds !== null) for (const point of geometry.bounds) include(point);
-        break;
-    }
-  }
-  return bounds;
 }
 
 const LINE_PATTERN_NAMES = [

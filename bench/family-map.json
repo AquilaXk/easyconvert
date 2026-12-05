@@ -270,6 +270,10 @@
       "match": "^src/lib/conversions/vendor/ezdwf/"
     },
     {
+      "families": ["cad", "vector"],
+      "match": "^src/lib/conversions/vendor/pdfjs-ccitt/"
+    },
+    {
       "families": ["vector", "cad"],
       "match": "^src/lib/conversions/sketch/"
     },
