@@ -413,7 +413,12 @@ ARG LIBORCUS_VERSION=0.21.0-4~bpo13+1
 # program (Qt without a display), and nothing links it into the application (docs/policy-decisions.md, "E-book targets written by calibre").
 # The package depends on the Qt WebEngine and the scientific Python packages that the five targets never load; the two Qt plug-in packages are the
 # image-format and SVG decoders that the books' pictures need and that the package only recommends.
-RUN sed -i 's/Components: main/Components: main contrib non-free/g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true \
+# The date of the last Debian security refresh. The registry layer cache otherwise keeps the packages of the build that made it, so a
+# fixed package (an OpenSSL update the image scan reports as HIGH) reaches the image only when this date moves: raise it to the day of the
+# fix whenever the scan of the image fails on a Debian package that has a fixed version.
+ARG SECURITY_UPDATES=2026-12-05
+RUN echo "security updates of ${SECURITY_UPDATES}" \
+    && sed -i 's/Components: main/Components: main contrib non-free/g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true \
     && echo 'path-exclude=/usr/share/opencascade/*' > /etc/dpkg/dpkg.cfg.d/opencascade-unused-files \
     && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' > /etc/apt/sources.list.d/debian-backports.sources \
     && printf 'Package: src:libreoffice\nPin: release n=trixie-backports\nPin-Priority: 990\n' > /etc/apt/preferences.d/libreoffice-backports \
