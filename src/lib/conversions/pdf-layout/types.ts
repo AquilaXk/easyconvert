@@ -53,6 +53,8 @@ export interface LayoutLine {
   angled?: true;
   /** For a list item whose bullet sat apart from its text: where the text starts, which the item's other lines start at. */
   textX0?: number;
+  /** The pieces of one baseline this line was joined from, left to right, for a line that a frame sets piece by piece. */
+  segments?: readonly LayoutLine[];
   /** The line opens the next column of its page inside a paragraph that continues across columns. */
   columnBreakBefore?: true;
 }

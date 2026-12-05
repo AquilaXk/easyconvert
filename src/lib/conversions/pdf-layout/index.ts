@@ -22,6 +22,7 @@ import { builderOf, continuesInNextFlow, type ParagraphBuilder, paragraphsOfFlow
 import { extractFurnitureShapes, hangShapes, pageBackgroundShape, pageShadowOf, type BlockOrigin, type BodyBlocks } from './figures';
 import { hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from './page-flow';
 import { faceWidthPercents, setFaceWidths } from './face-width';
+import { paragraphsApart, standsApart } from './frame-segments';
 import { visibleRules } from './hidden-rules';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
@@ -626,14 +627,18 @@ function furnitureRowsOf(paragraphs: readonly Paragraph[]): { baseline: number; 
 }
 
 function furnitureLines(paragraphs: readonly Paragraph[], bodySize: number, carrySizes: boolean, filled = false): Inline[][] {
-  const rows = furnitureRowsOf(paragraphs);
+  const rows = furnitureRowsOf(paragraphs.flatMap((paragraph) => paragraphsApart(paragraph) ?? [paragraph]));
   return rows.map((row) => {
     const ordered = [...row.items].sort((a, b) => a.box.x0 - b.box.x0);
     const runs: Inline[] = [];
     ordered.forEach((paragraph, index) => {
       const sizePt = carrySizes && paragraph.size > 0 && Math.abs(paragraph.size - bodySize) > 0.5 ? paragraph.size : undefined;
       // The space between two pieces of a line has the size of the piece after it: at the body's size it would make a line of small type as tall as the body's.
-      if (index > 0) runs.push({ text: ' ', bold: false, italic: false, monospace: false, ...(sizePt === undefined ? {} : { sizePt }) });
+      // Pieces that stand far apart keep the gap the page had (a gap run), so the piece after them stays clear of what stands between (a logo in a footer).
+      if (index > 0) {
+        const gapPt = standsApart(ordered[index - 1], paragraph) ? paragraph.box.x0 - ordered[index - 1].box.x1 : undefined;
+        runs.push({ text: ' ', bold: false, italic: false, monospace: false, ...(sizePt === undefined ? {} : { sizePt }), ...(gapPt === undefined ? {} : { gapPt }) });
+      }
       for (const run of readableRuns(inlineRuns(paragraph.runs), filled)) {
         runs.push(sizePt !== undefined && run.sizePt === undefined ? { ...run, sizePt } : run);
       }
@@ -863,6 +868,16 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     body.origins.push(origin);
     body.pageOf.push(page);
   };
+  /** A plain paragraph with the format its page gives it; one set as a frame is a frame for each piece of its line that stands apart. */
+  const pushText = (paragraph: Paragraph, columns: number): void => {
+    const format = formatOf(paragraph, columns);
+    const apart = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
+    const fitted = framed?.has(paragraph.pageNumber) === true && columns > 1;
+    for (const piece of apart ?? [paragraph]) {
+      const pieceFormat = apart ? flow?.frameFormat(piece, fitted) : format;
+      push(formatted(paragraphBlockOf(piece, bodySize, false, ink), pieceFormat), columnsAt(piece.pageNumber, columns), piece.pageNumber, { pageNumber: piece.pageNumber, box: piece.box });
+    }
+  };
   let listId = 0;
   let at = 0;
   while (at < blocks.length) {
@@ -871,9 +886,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
       const { table } = block;
       if (ink.boxesInColours(table)) {
         // Rules in several colours box labels (a diagram), they are no grid: the text of the cells is paragraphs and the rules are shapes.
-        for (const paragraph of table.rows.flatMap((row) => row.flatMap((cell) => cell.paragraphs))) {
-          push(formatted(paragraphBlockOf(paragraph, bodySize, false, ink), formatOf(paragraph, block.columns)), columnsAt(paragraph.pageNumber, block.columns), paragraph.pageNumber, { pageNumber: paragraph.pageNumber, box: paragraph.box });
-        }
+        for (const paragraph of table.rows.flatMap((row) => row.flatMap((cell) => cell.paragraphs))) pushText(paragraph, block.columns);
       } else {
         const growth: RowGrowth = { total: 0 };
         const tableBlock = tableBlockOf(table, bodySize, ink, flow, growth);
@@ -930,7 +943,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
         const heading: HeadingBlock = { type: 'heading', level, ...headingInk, rtl: paragraph.rtl, ...(ownSize ? { size: paragraph.size } : {}) };
         push(formatted(heading, format), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
       } else {
-        push(formatted(paragraphBlockOf(paragraph, bodySize, false, ink), formatOf(paragraph, entry.columns)), columnsAt(paragraph.pageNumber, entry.columns), paragraph.pageNumber, origin);
+        pushText(paragraph, entry.columns);
       }
     };
     for (const listRun of listRuns) {
