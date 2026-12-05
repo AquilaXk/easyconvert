@@ -77,6 +77,18 @@ function withTempFile<T>(bytes: Uint8Array, fn: (file: string) => T): T {
   }
 }
 
+/** `withTempFile` for a callback that awaits: the file stays until the callback has settled. */
+async function withTempFileAsync<T>(bytes: Uint8Array, fn: (file: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'wav-header-'));
+  try {
+    const file = join(dir, 'in.wav');
+    writeFileSync(file, bytes);
+    return await fn(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe('WAVE header reader', () => {
   it.each(CASES)('reads the format and the data size of $name', ({ bytes, sampleRate, channels, bitsPerSample, formatTag, dataOffset, dataBytes }) => {
     const info = parseWavPcmHeader(bytes, bytes.length);
@@ -161,10 +173,10 @@ describe('probes against ffprobe', () => {
   oracleTest(
     'the header duration and the stream count equal what ffprobe reports for every case',
     ['ffprobe'],
-    () => {
+    async () => {
       const ffprobe = getOracleToolPath('ffprobe')!;
       for (const item of CASES) {
-        withTempFile(item.bytes, async (file) => {
+        await withTempFileAsync(item.bytes, async (file) => {
           const reported = execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file], { encoding: 'utf8' });
           const streams = execFileSync(ffprobe, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'default=nw=1:nk=1', file], {
             encoding: 'utf8',
