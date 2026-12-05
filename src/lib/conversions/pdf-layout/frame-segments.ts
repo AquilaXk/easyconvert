@@ -11,7 +11,7 @@ import type { LayoutLine, Paragraph } from './types';
  */
 
 /** A gap wider than this many em (of the larger piece) between two pieces of a line makes them separate frames. */
-export const FRAME_GAP_EM = 3;
+export const FRAME_GAP_EM = 2.5;
 
 /** Whether `right` stands more than `FRAME_GAP_EM` em to the right of the end of `left`. */
 export function standsApart(left: Pick<LayoutLine, 'box' | 'size'>, right: Pick<LayoutLine, 'box' | 'size'>): boolean {

@@ -10,7 +10,7 @@ import type { PdfContentFont, PdfContentItem, PdfPageContent } from '../src/lib/
 /**
  * The pieces of one baseline that stand far apart (the labels of a map, the pieces of a footer) were one line of one frame, joined
  * by a space, so every piece after the first stood where the one before it ended, left of its place on the page
- * (`govdocs1-000152` pages 59 to 66). A gap of more than 3 em makes a frame of each piece at the place the page had it.
+ * (`govdocs1-000152` pages 59 to 66). A gap of more than 2.5 em makes a frame of each piece at the place the page had it.
  */
 
 const FONTS: PdfContentFont[] = [{ name: 'Body', bold: false, italic: false, monospace: false, serif: false }];
@@ -35,7 +35,7 @@ const framesOf = (blocks: Block[]): { text: string; x: number }[] =>
 describe('a footer line that a page keeps as frames', () => {
   const part: [string, number][] = [['Annual Report 2006', 72]];
 
-  it('is a frame for each piece that stands more than 3 em from the one before it, at the place the page had it', () => {
+  it('is a frame for each piece that stands more than 2.5 em from the one before it, at the place the page had it', () => {
     const { model } = layoutPdf([withFoot(1, part), withFoot(2, part), withFoot(3, [['Draft note', 72], ['Page 3 of 9', 400]]), withFoot(4, [['Draft note', 72], ['Page 4 of 9', 400]])], FONTS, { pages: true });
     expect(framesOf(model.sections[2].blocks)).toEqual([
       { text: 'Draft note', x: 72 },
