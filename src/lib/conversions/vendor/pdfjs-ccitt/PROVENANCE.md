@@ -11,8 +11,11 @@
 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  LICENSE
 ```
 
-- The file imports `FormatError` and `info` from `../shared/util.js` of pdf.js, which this repository does not have: the copy is not imported by anything until the commit that makes it TypeScript. Local changes are listed under "Local changes" below, each made in a commit after the copy.
+- The file imports `FormatError` and `info` from `../shared/util.js` of pdf.js, which this repository does not have: the byte copy `ccitt.js` was not imported by anything and the next commit made it `ccitt.ts`. Local changes are listed under "Local changes" below, each made in a commit after the copy.
 
 ## Local changes
 
-None yet.
+- `ccitt.js` became `ccitt.ts` (`git diff -M` of the commit shows the changes): the tables, the class fields and the parameters have types; the two `typedef`s of the source are the interfaces `CCITTFaxDecoderSource` and `CCITTFaxDecoderOptions`.
+- The import of `FormatError` and `info` is gone. `FormatError` becomes `CcittFaxError` (also thrown for options the decoder refuses); the nine `info(...)` log calls become `_report(...)`, which counts them in `badCodes`. The `typeof this.outputBits !== "number"` check of `readNextChar` is dropped: the field is typed.
+- The constructor refuses `Columns` that is not an integer from 1 to `CCITT_MAX_COLUMNS` (65,535, the 16-bit column count of a W2D picture; the decoder allocates two arrays of that width), `Rows` below 0 and a `K` that is not an integer, with `CcittFaxError`.
+- The decoding code (`readNextChar`, the code readers and the tables) is not changed.

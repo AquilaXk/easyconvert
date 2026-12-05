@@ -19,13 +19,38 @@
  * license.
  */
 
-import { FormatError, info } from "../shared/util.js";
-
-/**
- * @typedef {Object} CCITTFaxDecoderSource
- * @property {function} next - Method that return one byte of data for decoding,
- *   or -1 when EOF is reached.
+/*
+ * Local changes to the file of pdf.js (the commit and the original SHA-256 are in PROVENANCE.md): it is TypeScript, `FormatError` and `info` of pdf.js are
+ * replaced by `CcittFaxError` and a count of bad codes, and the constructor refuses a width the decoder has no buffer for.
  */
+
+/** The largest width the decoder takes: W2D stores the columns of a picture in 16 bits, and a fax image is never wider than the page it is drawn on. */
+export const CCITT_MAX_COLUMNS = 0xffff;
+
+/** Input the decoder cannot continue with (the `FormatError` of pdf.js) and options it refuses. */
+export class CcittFaxError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CcittFaxError";
+  }
+}
+
+/** Method that returns one byte of data for decoding, or -1 when EOF is reached. */
+export interface CCITTFaxDecoderSource {
+  next(): number;
+}
+
+export interface CCITTFaxDecoderOptions {
+  K: number;
+  EndOfLine: boolean;
+  EncodedByteAlign: boolean;
+  Columns: number;
+  Rows: number;
+  EndOfBlock: boolean;
+  BlackIs1: boolean;
+}
+
+type Code = [number, number];
 
 const ccittEOL = -2;
 const ccittEOF = -1;
@@ -40,7 +65,7 @@ const twoDimVertR3 = 7;
 const twoDimVertL3 = 8;
 
 // prettier-ignore
-const twoDimTable = [
+const twoDimTable: Code[] = [
   [-1, -1], [-1, -1],                   // 000000x
   [7, twoDimVertL3],                    // 0000010
   [7, twoDimVertR3],                    // 0000011
@@ -109,7 +134,7 @@ const twoDimTable = [
 ];
 
 // prettier-ignore
-const whiteTable1 = [
+const whiteTable1: Code[] = [
   [-1, -1],                               // 00000
   [12, ccittEOL],                         // 00001
   [-1, -1], [-1, -1],                     // 0001x
@@ -132,7 +157,7 @@ const whiteTable1 = [
 ];
 
 // prettier-ignore
-const whiteTable2 = [
+const whiteTable2: Code[] = [
   [-1, -1], [-1, -1], [-1, -1], [-1, -1],     // 0000000xx
   [8, 29], [8, 29],                           // 00000010x
   [8, 30], [8, 30],                           // 00000011x
@@ -297,7 +322,7 @@ const whiteTable2 = [
 ];
 
 // prettier-ignore
-const blackTable1 = [
+const blackTable1: Code[] = [
   [-1, -1], [-1, -1],                             // 000000000000x
   [12, ccittEOL], [12, ccittEOL],                 // 000000000001x
   [-1, -1], [-1, -1], [-1, -1], [-1, -1],         // 00000000001xx
@@ -359,7 +384,7 @@ const blackTable1 = [
 ];
 
 // prettier-ignore
-const blackTable2 = [
+const blackTable2: Code[] = [
   [8, 13], [8, 13], [8, 13], [8, 13],     // 00000100xxxx
   [8, 13], [8, 13], [8, 13], [8, 13],
   [8, 13], [8, 13], [8, 13], [8, 13],
@@ -439,7 +464,7 @@ const blackTable2 = [
 ];
 
 // prettier-ignore
-const blackTable3 = [
+const blackTable3: Code[] = [
   [-1, -1], [-1, -1], [-1, -1], [-1, -1], // 0000xx
   [6, 9],                                 // 000100
   [6, 8],                                 // 000101
@@ -465,9 +490,50 @@ const blackTable3 = [
  * @param {Object} [options] - Decoding options.
  */
 class CCITTFaxDecoder {
+  source: CCITTFaxDecoderSource;
+
+  eof = false;
+
+  encoding: number;
+
+  eoline: boolean;
+
+  byteAlign: boolean;
+
+  columns: number;
+
+  rows: number;
+
+  eoblock: boolean;
+
+  black: boolean;
+
+  codingLine: Uint32Array;
+
+  refLine: Uint32Array;
+
+  codingPos = 0;
+
+  row = 0;
+
+  nextLine2D: boolean;
+
+  inputBits = 0;
+
+  inputBuf = 0;
+
+  outputBits = 0;
+
+  rowsDone = false;
+
+  err = false;
+
+  /** The codes the decoder could not read and went on past (`this._report()` of pdf.js logged them). */
+  badCodes = 0;
+
   constructor(
-    source,
-    options = {
+    source: CCITTFaxDecoderSource,
+    options: CCITTFaxDecoderOptions = {
       K: 0,
       EndOfLine: false,
       EncodedByteAlign: false,
@@ -478,20 +544,26 @@ class CCITTFaxDecoder {
     }
   ) {
     if (typeof source?.next !== "function") {
-      throw new Error('CCITTFaxDecoder - invalid "source" parameter.');
+      throw new CcittFaxError('CCITTFaxDecoder - invalid "source" parameter.');
+    }
+    if (!Number.isInteger(options.Columns) || options.Columns < 1 || options.Columns > CCITT_MAX_COLUMNS) {
+      throw new CcittFaxError(`CCITTFaxDecoder - Columns must be an integer from 1 to ${CCITT_MAX_COLUMNS}, got ${options.Columns}.`);
+    }
+    if (!Number.isInteger(options.Rows) || options.Rows < 0) {
+      throw new CcittFaxError(`CCITTFaxDecoder - Rows must be a non-negative integer, got ${options.Rows}.`);
+    }
+    if (!Number.isInteger(options.K)) {
+      throw new CcittFaxError(`CCITTFaxDecoder - K must be an integer, got ${options.K}.`);
     }
     this.source = source;
-    this.eof = false;
 
-    ({
-      K: this.encoding,
-      EndOfLine: this.eoline,
-      EncodedByteAlign: this.byteAlign,
-      Columns: this.columns,
-      Rows: this.rows,
-      EndOfBlock: this.eoblock,
-      BlackIs1: this.black,
-    } = options);
+    this.encoding = options.K;
+    this.eoline = options.EndOfLine;
+    this.byteAlign = options.EncodedByteAlign;
+    this.columns = options.Columns;
+    this.rows = options.Rows;
+    this.eoblock = options.EndOfBlock;
+    this.black = options.BlackIs1;
 
     this.codingLine = new Uint32Array(this.columns + 1);
     this.refLine = new Uint32Array(this.columns + 2);
@@ -501,10 +573,6 @@ class CCITTFaxDecoder {
 
     this.row = 0;
     this.nextLine2D = this.encoding < 0;
-    this.inputBits = 0;
-    this.inputBuf = 0;
-    this.outputBits = 0;
-    this.rowsDone = false;
 
     let code1;
     while ((code1 = this._lookBits(12)) === 0) {
@@ -519,7 +587,7 @@ class CCITTFaxDecoder {
     }
   }
 
-  readNextChar() {
+  readNextChar(): number {
     if (this.eof) {
       return -1;
     }
@@ -527,7 +595,7 @@ class CCITTFaxDecoder {
     const codingLine = this.codingLine;
     const columns = this.columns;
 
-    let refPos, blackPixels, bits, i;
+    let refPos: number, blackPixels: number, bits: number, i: number;
 
     if (this.outputBits === 0) {
       if (this.rowsDone) {
@@ -538,7 +606,7 @@ class CCITTFaxDecoder {
       }
       this.err = false;
 
-      let code1, code2, code3;
+      let code1: number, code2: number, code3: number;
       if (this.nextLine2D) {
         for (i = 0; codingLine[i] < columns; ++i) {
           refLine[i] = codingLine[i];
@@ -698,7 +766,7 @@ class CCITTFaxDecoder {
               this.eof = true;
               break;
             default:
-              info("bad 2d code");
+              this._report("bad 2d code");
               this._addPixels(columns, 0);
               this.err = true;
           }
@@ -769,7 +837,7 @@ class CCITTFaxDecoder {
             for (i = 0; i < 4; ++i) {
               code1 = this._lookBits(12);
               if (code1 !== 1) {
-                info("bad rtc code: " + code1);
+                this._report("bad rtc code: " + code1);
               }
               this._eatBits(12);
               if (this.encoding > 0) {
@@ -806,7 +874,7 @@ class CCITTFaxDecoder {
       this.row++;
     }
 
-    let c;
+    let c: number;
     if (this.outputBits >= 8) {
       c = this.codingPos & 1 ? 0 : 0xff;
       this.outputBits -= 8;
@@ -819,12 +887,6 @@ class CCITTFaxDecoder {
       bits = 8;
       c = 0;
       do {
-        if (typeof this.outputBits !== "number") {
-          throw new FormatError(
-            'Invalid /CCITTFaxDecode data, "outputBits" must be a number.'
-          );
-        }
-
         if (this.outputBits > bits) {
           c <<= bits;
           if (!(this.codingPos & 1)) {
@@ -856,16 +918,20 @@ class CCITTFaxDecoder {
     return c;
   }
 
+  _report(_message: string): void {
+    this.badCodes++;
+  }
+
   /**
    * @private
    */
-  _addPixels(a1, blackPixels) {
+  _addPixels(a1: number, blackPixels: number): void {
     const codingLine = this.codingLine;
     let codingPos = this.codingPos;
 
     if (a1 > codingLine[codingPos]) {
       if (a1 > this.columns) {
-        info("row is wrong length");
+        this._report("row is wrong length");
         this.err = true;
         a1 = this.columns;
       }
@@ -881,13 +947,13 @@ class CCITTFaxDecoder {
   /**
    * @private
    */
-  _addPixelsNeg(a1, blackPixels) {
+  _addPixelsNeg(a1: number, blackPixels: number): void {
     const codingLine = this.codingLine;
     let codingPos = this.codingPos;
 
     if (a1 > codingLine[codingPos]) {
       if (a1 > this.columns) {
-        info("row is wrong length");
+        this._report("row is wrong length");
         this.err = true;
         a1 = this.columns;
       }
@@ -898,7 +964,7 @@ class CCITTFaxDecoder {
       codingLine[codingPos] = a1;
     } else if (a1 < codingLine[codingPos]) {
       if (a1 < 0) {
-        info("invalid code");
+        this._report("invalid code");
         this.err = true;
         a1 = 0;
       }
@@ -920,7 +986,7 @@ class CCITTFaxDecoder {
    * element indicates whether EOF was reached.
    * @private
    */
-  _findTableCode(start, end, table, limit) {
+  _findTableCode(start: number, end: number, table: Code[], limit?: number): [boolean, number, boolean] {
     const limitValue = limit || 0;
     for (let i = start; i <= end; ++i) {
       let code = this._lookBits(i);
@@ -944,13 +1010,13 @@ class CCITTFaxDecoder {
   /**
    * @private
    */
-  _getTwoDimCode() {
+  _getTwoDimCode(): number {
     let code = 0;
-    let p;
+    let p: Code | undefined;
     if (this.eoblock) {
       code = this._lookBits(7);
       p = twoDimTable[code];
-      if (p?.[0] > 0) {
+      if (p !== undefined && p[0] > 0) {
         this._eatBits(p[0]);
         return p[1];
       }
@@ -960,16 +1026,16 @@ class CCITTFaxDecoder {
         return result[1];
       }
     }
-    info("Bad two dim code");
+    this._report("Bad two dim code");
     return ccittEOF;
   }
 
   /**
    * @private
    */
-  _getWhiteCode() {
+  _getWhiteCode(): number {
     let code = 0;
-    let p;
+    let p: Code;
     if (this.eoblock) {
       code = this._lookBits(12);
       if (code === ccittEOF) {
@@ -993,7 +1059,7 @@ class CCITTFaxDecoder {
         return result[1];
       }
     }
-    info("bad white code");
+    this._report("bad white code");
     this._eatBits(1);
     return 1;
   }
@@ -1001,8 +1067,8 @@ class CCITTFaxDecoder {
   /**
    * @private
    */
-  _getBlackCode() {
-    let code, p;
+  _getBlackCode(): number {
+    let code: number, p: Code;
     if (this.eoblock) {
       code = this._lookBits(13);
       if (code === ccittEOF) {
@@ -1036,7 +1102,7 @@ class CCITTFaxDecoder {
         return result[1];
       }
     }
-    info("bad black code");
+    this._report("bad black code");
     this._eatBits(1);
     return 1;
   }
@@ -1044,8 +1110,8 @@ class CCITTFaxDecoder {
   /**
    * @private
    */
-  _lookBits(n) {
-    let c;
+  _lookBits(n: number): number {
+    let c: number;
     while (this.inputBits < n) {
       if ((c = this.source.next()) === -1) {
         if (this.inputBits === 0) {
@@ -1062,7 +1128,7 @@ class CCITTFaxDecoder {
   /**
    * @private
    */
-  _eatBits(n) {
+  _eatBits(n: number): void {
     if ((this.inputBits -= n) < 0) {
       this.inputBits = 0;
     }
