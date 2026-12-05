@@ -749,8 +749,9 @@ function buildStreamTable(run: Row[], ctx: StreamBuildContext): DetectedTable | 
         const end = bandOf(segment.box.x1 - 1, channels);
         const previous = slots[slots.length - 1];
         // A segment that begins in a band the previous one covers joins its cell: a row never holds more cells than the grid has columns.
+        // The two stand on one baseline, so the cell has them as one line, not as two paragraphs one under the other.
         if (previous && start < previous.start + previous.span) {
-          previous.lines.push(segment);
+          previous.lines = [mergeSegments([...previous.lines, segment])];
           previous.text += ` ${segment.text}`;
           previous.span = Math.max(previous.span, end - previous.start + 1);
         } else {
