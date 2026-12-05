@@ -3,7 +3,7 @@ import { splitAtLines } from './cell-runs';
 import { mergeSegments } from './columns';
 import { LayoutBudget, PDF_LAYOUT_MAX_GRID_LINES, PDF_LAYOUT_MAX_TABLE_CELLS } from './limits';
 import { paragraphsOfFlow } from './paragraphs';
-import { buildRows, lineFromItems, splitSegments } from './lines';
+import { ASCENT_EM, buildRows, DESCENT_EM, lineFromItems, splitSegments } from './lines';
 import { isLowercase, firstChar } from './text-chars';
 import { parseListMarker } from './lists';
 import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
@@ -58,8 +58,8 @@ const SENTENCE_END = /[.!?:;\u3002\uff01\uff1f]$/u;
 const MAX_ROW_STEP_EM = 4.5;
 /** A single-segment row this close below a table row continues one of its cells. */
 const CONTINUATION_STEP_EM = 1.7;
-/** Rows whose baselines stand closer than this many em (of the larger row) overlap as lines of text: the parts of a stacked equation, not rows of a table. */
-const STACKED_STEP_EM = 0.85;
+/** Rows whose baselines stand closer than this share of the room two lines of text need (the descent of the one above and the ascent of the one below) overlap as lines: the parts of a stacked equation, not rows of a table. */
+const STACKED_STEP_SHARE = 0.85;
 /** Share of the steps between rows that are stacked, above which the rows are the parts of equations. */
 const STACKED_SHARE = 0.5;
 
@@ -728,12 +728,17 @@ interface StreamBuildContext {
   photos: readonly Box[];
 }
 
+/** The em size of the largest segment of a row. */
+function rowSize(row: Row): number {
+  return Math.max(...row.segments.map((segment) => segment.size));
+}
+
 /** Whether most rows of the run stand so close above one another that their lines overlap: numerators over denominators, the rows of a matrix. */
 function isStackedEquation(run: readonly Row[]): boolean {
   let stacked = 0;
   for (let i = 1; i < run.length; i++) {
-    const size = Math.max(...run[i].segments.map((segment) => segment.size), ...run[i - 1].segments.map((segment) => segment.size));
-    if (run[i].baseline - run[i - 1].baseline < STACKED_STEP_EM * size) stacked++;
+    const room = DESCENT_EM * rowSize(run[i - 1]) + ASCENT_EM * rowSize(run[i]);
+    if (run[i].baseline - run[i - 1].baseline < STACKED_STEP_SHARE * room) stacked++;
   }
   return stacked > STACKED_SHARE * (run.length - 1);
 }
@@ -867,14 +872,11 @@ export function detectStreamTables(
     let runEnd = end;
     while (runEnd > at && !isTabular(rows[runEnd - 1])) runEnd--;
     const run = rows.slice(at, runEnd);
-    if (run.filter(isTabular).length >= MIN_STREAM_ROWS && isStackedEquation(run)) {
-      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
-      at = runEnd;
-      continue;
-    }
     tableNumber++;
     const table = buildStreamTable(run, { fonts, budget, pageNumber, tableNumber, obstacles, photos });
-    if (table) {
+    if (table && isStackedEquation(run)) {
+      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
+    } else if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });
     } else {
       output.push(...pageRows.slice(at, runEnd).map((row) => (isBulletItem(row) ? { ...row, segments: [bulletItemLine(row)] } : row)));
