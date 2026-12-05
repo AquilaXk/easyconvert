@@ -241,6 +241,11 @@ Certain format conversions require specialized external command-line utilities. 
 - **What is not taken**: the `samples/` of that repository (its own `samples/README.md` records that the redistribution terms of the downloads are unconfirmed), the Python package and the renderers. `flyfish-dev/dwf-viewer` is AGPL-3.0: none of its source was read. The Autodesk DWF and W2D format description was used as a specification.
 - **Compliance**: MIT asks for the copyright notice and licence text in copies or substantial portions: `src/lib/conversions/vendor/ezdwf/LICENSE` carries the text, every translated file header names it, and `NOTICE` lists the directory. The sample files the tests fetch are pinned by URL and SHA-256 in `bench/dwf/manifest.json` and are never committed; each entry records the licence of the repository that publishes it.
 
+### 2.44 CCITT fax decoder of pdf.js (Apache-2.0)
+- **Role**: decodes the CCITT Group 3 and Group 4 pictures of a DWF sheet so that the SVG, PDF and raster targets draw them (`src/lib/conversions/vendor/pdfjs-ccitt/`, `src/lib/conversions/cad-dwf-images.ts`).
+- **Source**: `mozilla/pdf.js`, `src/core/ccitt.js` at commit `fe48736846e2043696738bd54435ebb5ab24ecff`, the last commit that holds the file (Apache-2.0, Copyright 2012 Mozilla Foundation; the file says it is a port of the Xpdf decoder, "made available under the Apache 2.0 open source license" by Glyph & Cog, LLC, Copyright 1996-2003). The tag `v6.3.289` of the `pdfjs-dist` package the repository uses has no such file: it decodes fax pictures with the PDFium decoder in WebAssembly, so the JavaScript decoder of the commit before its removal is copied. The file is copied byte for byte first; `src/lib/conversions/vendor/pdfjs-ccitt/PROVENANCE.md` lists its SHA-256 and each later change.
+- **Compliance**: Apache-2.0 asks for the licence text, the copyright and attribution notices and a statement of changes: `LICENSE` carries the text, the headers of the file are kept, `NOTICE` lists the directory and `PROVENANCE.md` lists the changes.
+
 ---
 
 ## 3. LGPL Relinking & On-Premises Container Images
