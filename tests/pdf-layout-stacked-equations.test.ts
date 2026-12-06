@@ -78,4 +78,18 @@ describe('rows of an equation that stand closer than a line', () => {
     const { tables } = layoutPdf([page], FONTS, { pages: true });
     expect(tables).toHaveLength(1);
   });
+
+  it('computes row room per shared column rather than crossing max sizes of distinct columns', () => {
+    // Col 0: 18 pt over 5.8 pt (room = 0.2*18 + 0.8*5.8 = 8.24). Col 1: 5.8 pt over 18 pt (room = 0.2*5.8 + 0.8*18 = 15.56).
+    // Step 14 pt is >= 0.85 * 15.56 (13.23) so rows do not overlap, whereas max-above (18) x max-below (18) gives 15.3.
+    const rows = [
+      { baseline: 200, pieces: [['HDR A', 100, 18], ['note', 400, 5.8]] },
+      { baseline: 214, pieces: [['sub', 100, 5.8], ['HDR B', 400, 18]] },
+      { baseline: 228, pieces: [['row 3', 100, 5.8], ['val 3', 400, 5.8]] },
+    ] as const;
+    const items = rows.flatMap((row) => row.pieces.map(([text, x, size]) => item(text, x, row.baseline, size)));
+    const page: PdfPageContent = { pageNumber: 1, width: 612, height: 792, items, rules: [], images: [], unmappedGlyphs: 0, operatorsSkipped: false, rulesTruncated: false };
+    const { tables } = layoutPdf([page], FONTS, { pages: true });
+    expect(tables).toHaveLength(1);
+  });
 });

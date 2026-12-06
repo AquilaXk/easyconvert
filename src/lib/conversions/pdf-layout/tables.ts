@@ -746,7 +746,7 @@ function rowBandSizes(row: Row, table: DetectedTable): Map<number, number> {
   const sizes = new Map<number, number>();
   for (const segment of row.segments) {
     const start = columnBand(segment.box.x0 + 1, table);
-    const end = columnBand(segment.box.x1 - 1, table);
+    const end = Math.max(start, columnBand(segment.box.x1 - 1, table));
     for (let band = start; band <= end; band++) {
       const current = sizes.get(band) ?? 0;
       if (segment.size > current) sizes.set(band, segment.size);
@@ -761,19 +761,16 @@ function isStackedEquation(run: readonly Row[], table: DetectedTable): boolean {
   let prevBands = rowBandSizes(run[0], table);
   for (let i = 1; i < run.length; i++) {
     const curBands = rowBandSizes(run[i], table);
-    let prevSize = 0;
-    let curSize = 0;
+    let room = 0;
     for (const [band, size] of curBands) {
       const above = prevBands.get(band);
       if (above === undefined) continue;
-      if (above > prevSize) prevSize = above;
-      if (size > curSize) curSize = size;
+      const bandRoom = DESCENT_EM * above + ASCENT_EM * size;
+      if (bandRoom > room) room = bandRoom;
     }
-    if (prevSize === 0) {
-      prevSize = rowSize(run[i - 1]);
-      curSize = rowSize(run[i]);
+    if (room === 0) {
+      room = DESCENT_EM * rowSize(run[i - 1]) + ASCENT_EM * rowSize(run[i]);
     }
-    const room = DESCENT_EM * prevSize + ASCENT_EM * curSize;
     if (run[i].baseline - run[i - 1].baseline < STACKED_STEP_SHARE * room) stacked++;
     prevBands = curBands;
   }

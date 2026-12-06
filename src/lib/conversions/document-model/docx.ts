@@ -4,6 +4,13 @@ import { PayloadLimitError } from '../../types';
 import { resolveLanguage } from '../document-language';
 import { redrawAsPng } from '../image-to-png';
 import { uniqueAnchors } from './anchors';
+import {
+  continuousBreakAfterTextSection,
+  finalDocumentSection,
+  needsInitialContinuousBreakFix,
+  samePageSize,
+  withPageBreakBefore,
+} from './docx-sections';
 import { effectExtentPadEmu, NS_WPG, NS_WPS, pointsToEmu, shadowEffectXml, wordShapeAnchor } from './shape-xml';
 import { setPicturesAmongShapes } from './word-page-pictures';
 import { FURNITURE_SHAPE_BATCH_THRESHOLD, PAGE_SHAPE_BATCH_THRESHOLD, wordPageDrawingsXml, wordParagraphShapesXml } from './word-shape-batch';
@@ -230,6 +237,7 @@ interface ParagraphProperties {
   format?: ParagraphFormat;
   /** The spacer paragraph is held to its height even when that is none (a document that keeps the spacing of its pages). */
   fixedSpacer?: boolean;
+  pageBreakBefore?: boolean;
   sectPr?: string;
 }
 
@@ -279,6 +287,7 @@ function paragraphProperties(props: ParagraphProperties): string {
   let xml = '';
   if (props.style) xml += `<w:pStyle w:val="${attr(props.style)}"/>`;
   if (props.format && props.style?.startsWith('Heading')) xml += '<w:keepNext w:val="0"/>';
+  if (props.pageBreakBefore) xml += '<w:pageBreakBefore/>';
   if (props.format?.frame) xml += framePropertiesXml(props.format.frame);
   if (props.numbering) xml += `<w:numPr><w:ilvl w:val="${props.numbering.level}"/><w:numId w:val="${props.numbering.id}"/></w:numPr>`;
   if (props.border) xml += props.border;
@@ -460,8 +469,9 @@ class PartWriter {
   }
 
   /** An empty paragraph that holds a section break or separates tables: no taller than a point in a document that keeps the spacing of its pages. */
-  fillerParagraph(sectPr?: string): string {
-    return this.model.pageFlow ? `<w:p><w:pPr>${FILLER_SPACING}${sectPr ?? ''}</w:pPr></w:p>` : `<w:p>${paragraphProperties({ sectPr })}</w:p>`;
+  fillerParagraph(sectPr?: string, pageBreakBefore = false): string {
+    const pbb = pageBreakBefore ? '<w:pageBreakBefore/>' : '';
+    return this.model.pageFlow ? `<w:p><w:pPr>${pbb}${FILLER_SPACING}${sectPr ?? ''}</w:pPr></w:p>` : `<w:p>${paragraphProperties({ pageBreakBefore, sectPr })}</w:p>`;
   }
 
   private paragraph(
@@ -1227,23 +1237,26 @@ function renderDocumentSections(ctx: SectionRenderContext): string[] {
       }
     }
     const hdrRelId = sectionHeaderRelId.get(sectionIndex) ?? HEADER_RELATIONSHIP_ID;
-    const sectPr = (): string => sectionProperties(model, section, sectionIndex === 0, hasHeader, hasFooter, hdrRelId);
+    const useContinuousBreak = continuousBreakAfterTextSection({ model, sections, prevIndex: sectionIndex - 1, next: section, hasHeader, hasFooter });
+    const effectiveSection = useContinuousBreak ? { ...section, breakType: 'continuous' as const } : section;
+    const sectPr = (): string => sectionProperties(model, effectiveSection, sectionIndex === 0, hasHeader, hasFooter, hdrRelId);
     const pieces = documentPart.blockPieces(section.blocks, false, bodyBg);
     pieces.forEach((piece, pieceIndex) => {
-      if (last || pieceIndex !== pieces.length - 1) bodyParts.push(piece.render());
-      else if (piece.carriesSection) bodyParts.push(piece.render(sectPr()));
-      else bodyParts.push(piece.render(), documentPart.fillerParagraph(sectPr()));
+      const renderPiece = (sp?: string): string => {
+        const xml = piece.render(sp);
+        return pieceIndex === 0 && useContinuousBreak ? withPageBreakBefore(xml, FILLER_SPACING) : xml;
+      };
+      if (last || pieceIndex !== pieces.length - 1) bodyParts.push(renderPiece());
+      else if (piece.carriesSection) bodyParts.push(renderPiece(sectPr()));
+      else bodyParts.push(renderPiece(), documentPart.fillerParagraph(sectPr()));
     });
-    if (pieces.length === 0 && !last) bodyParts.push(documentPart.fillerParagraph(sectPr()));
+    if (pieces.length === 0) {
+      if (!last) bodyParts.push(documentPart.fillerParagraph(sectPr(), useContinuousBreak));
+      else if (useContinuousBreak) bodyParts.push(documentPart.fillerParagraph(undefined, true));
+    }
     const next = sections[sectionIndex + 1];
-    if (
-      !last &&
-      sectionIndex > 0 &&
-      (section.breakType ?? 'continuous') === 'continuous' &&
-      next?.breakType === 'nextPage' &&
-      (hasHeader || hasFooter || next.pageWidthPt !== section.pageWidthPt || next.pageHeightPt !== section.pageHeightPt || next.marginTopPt !== section.marginTopPt)
-    ) {
-      // LibreOffice Writer closes a non-first continuous section inside <text:section> and skips the nextPage master-page switch unless an empty continuous section closes it first.
+    if (next && needsInitialContinuousBreakFix({ model, sections, prevIndex: sectionIndex, next, hasHeader, hasFooter }) && !samePageSize(model, section, next)) {
+      // Size transitions require `nextPage` for `<w:pgSz>`, so close `<text:section>` with an empty continuous section first.
       bodyParts.push(documentPart.fillerParagraph(sectPr()));
     }
   });
@@ -1365,11 +1378,12 @@ export async function documentToDocx(model: DocumentModel, options: DocxWriteOpt
   if (bodyParts.length === 0) bodyParts.push('<w:p/>');
   const finalIndex = Math.max(0, model.sections.length - 1);
   const finalSection = model.sections[finalIndex] ?? { columns: 1, blocks: [] };
+  const renderedFinalSection = finalDocumentSection(model, finalIndex, finalSection, hasHeader, hasFooter);
   const finalHdrRelId = sectionHeaderRelId.get(finalIndex) ?? HEADER_RELATIONSHIP_ID;
   const documentBgXml = uniformBg !== null ? `<w:background w:color="${uniformBg}"/>` : '';
   const document =
     `${XML_HEADER}<w:document ${DOCUMENT_NAMESPACES}>${documentBgXml}` +
-    `<w:body>${bodyParts.join('')}${sectionProperties(model, finalSection, model.sections.length <= 1, hasHeader, hasFooter, finalHdrRelId)}</w:body></w:document>`;
+    `<w:body>${bodyParts.join('')}${sectionProperties(model, renderedFinalSection, model.sections.length <= 1, hasHeader, hasFooter, finalHdrRelId)}</w:body></w:document>`;
 
   const footnotePart = new PartWriter(model, state, availableTwips);
   const endnotePart = new PartWriter(model, state, availableTwips);

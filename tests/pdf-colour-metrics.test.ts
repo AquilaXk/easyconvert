@@ -82,4 +82,18 @@ describe('shape metric, source side', () => {
     expect(shapes.source).toBe(1);
     expect(shapes.matched).toBe(1);
   });
+
+  oracleTest('drops shapes inside empty nested clip intersections and clamps 4-line filled rectangles', ['python3'], () => {
+    const source = onePagePdf(
+      [
+        'q 10 10 50 50 re W n q 100 100 50 50 re W n 1 0 0 RG 1 w 110 110 m 140 110 l S Q Q',
+        'q 20 20 60 60 re W n 0 0 0 rg 0 0 m 200 0 l 200 200 l 0 200 l f Q',
+      ].join(' '),
+      { width: 300, height: 200 }
+    );
+    const drawn = onePagePdf('0 0 0 rg 20 20 60 60 re f', { width: 300, height: 200 });
+    const shapes = scoreOf(source, drawn);
+    expect(shapes.source).toBe(1);
+    expect(shapes.matched).toBe(1);
+  });
 });

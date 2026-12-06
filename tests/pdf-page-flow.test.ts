@@ -1258,7 +1258,7 @@ describe('the DOCX the pages are written as', () => {
     expect(edgeXml).not.toMatch(/<a:path[^>]*\b(?:w|h)="(?:0|-)/);
   });
 
-  it('closes a non-first continuous section with an empty continuous section before a nextPage footer transition', async () => {
+  it('uses pageBreakBefore with continuous break after a non-first continuous section of matching page size, and closes with an empty continuous section only when page size changes', async () => {
     const { xml } = await documentXml([formatted('title')], (model) => {
       model.pageFooter = [[run('1957 Footer')]];
       model.sections = [
@@ -1268,12 +1268,55 @@ describe('the DOCX the pages are written as', () => {
       ];
     });
     const sections = [...xml.matchAll(/<w:sectPr>.*?<\/w:sectPr>/g)].map((m) => m[0]);
-    expect(sections).toHaveLength(4);
+    expect(sections).toHaveLength(3);
     expect(sections[1]).toContain('<w:type w:val="continuous"/>');
     expect(sections[1]).toContain('r:id="rIdFooter1"');
     expect(sections[2]).toContain('<w:type w:val="continuous"/>');
-    expect(sections[2]).toContain('r:id="rIdFooter1"');
-    expect(sections[3]).toContain('<w:type w:val="nextPage"/>');
-    expect(sections[3]).toContain('r:id="rIdFooter2"');
+    expect(sections[2]).toContain('r:id="rIdFooter2"');
+    expect(xml).toMatch(/<w:pageBreakBefore\/>.*second page/);
+
+    const { xml: resizedXml } = await documentXml([formatted('title')], (model) => {
+      model.pageFooter = [[run('1957 Footer')]];
+      model.sections = [
+        { columns: 1, blocks: [formatted('title')] },
+        { columns: 2, blocks: [formatted('two-column body')], breakType: 'continuous' },
+        { columns: 1, blocks: [formatted('landscape page')], breakType: 'nextPage', omitsFooter: true, pageWidthPt: 792, pageHeightPt: 612 },
+      ];
+    });
+    const resizedSections = [...resizedXml.matchAll(/<w:sectPr>.*?<\/w:sectPr>/g)].map((m) => m[0]);
+    expect(resizedSections).toHaveLength(4);
+    expect(resizedSections[1]).toContain('<w:type w:val="continuous"/>');
+    expect(resizedSections[2]).toContain('<w:type w:val="continuous"/>');
+    expect(resizedSections[3]).toContain('<w:type w:val="nextPage"/>');
+    expect(resizedSections[3]).toContain('r:id="rIdFooter2"');
+
+    const { xml: tableStartXml } = await documentXml([formatted('title')], (model) => {
+      model.pageFooter = [[run('1957 Footer')]];
+      model.sections = [
+        { columns: 1, blocks: [formatted('title')] },
+        { columns: 2, blocks: [formatted('two-column body')], breakType: 'continuous' },
+        {
+          columns: 1,
+          blocks: [{ type: 'table', rows: [[{ paragraphs: [formatted('cell')], colSpan: 1, rowSpan: 1, continuation: false, header: false }]], columnWidths: [200], bordered: false }],
+          breakType: 'nextPage',
+          omitsFooter: true,
+        },
+      ];
+    });
+    expect(tableStartXml).toMatch(/<w:pageBreakBefore\/><w:spacing[^/]*\/><\/w:pPr><\/w:p><w:tbl>/);
+
+    const { xml: afterNextPageXml } = await documentXml([formatted('cover')], (model) => {
+      model.pageFooter = [[run('1957 Footer')]];
+      model.sections = [
+        { columns: 1, blocks: [formatted('cover')] },
+        { columns: 1, blocks: [formatted('page 2')], breakType: 'nextPage' },
+        { columns: 2, blocks: [formatted('two-column body')], breakType: 'continuous' },
+        { columns: 1, blocks: [formatted('page 3')], breakType: 'nextPage', omitsFooter: true },
+      ];
+    });
+    const afterNextSections = [...afterNextPageXml.matchAll(/<w:sectPr>.*?<\/w:sectPr>/g)].map((m) => m[0]);
+    expect(afterNextSections).toHaveLength(4);
+    expect(afterNextSections[3]).toContain('<w:type w:val="nextPage"/>');
+    expect(afterNextPageXml).not.toContain('<w:pageBreakBefore/>');
   });
 });

@@ -149,6 +149,11 @@ def drawing_disjoint_from_clip(rect, clip):
     return rect.x1 <= clip.x0 + CLIP_EPS or rect.x0 >= clip.x1 - CLIP_EPS or rect.y1 <= clip.y0 + CLIP_EPS or rect.y0 >= clip.y1 - CLIP_EPS
 
 
+def intersect_rect(a, b):
+    nx0, ny0 = max(a.x0, b.x0), max(a.y0, b.y0)
+    return fitz.Rect(nx0, ny0, max(nx0, min(a.x1, b.x1)), max(ny0, min(a.y1, b.y1)))
+
+
 def derotated(page):
     """The drawings of a page in viewer space, paired with their active clip box and coalescing split fill+stroke paths."""
     raw = page.get_drawings(extended=True)
@@ -163,15 +168,15 @@ def derotated(page):
         kind = raw_drawing.get("type")
         if kind == "clip":
             current = stack[-1][1] if stack else page_rect
-            scissor = fitz.Rect(raw_drawing.get("scissor") or raw_drawing["rect"])
+            raw_scissor = raw_drawing.get("scissor")
+            scissor = fitz.Rect(raw_drawing["rect"] if raw_scissor is None else raw_scissor)
             if matrix is not None:
                 scissor = scissor * matrix
-            nx0, ny0 = max(current.x0, scissor.x0), max(current.y0, scissor.y0)
-            nx1, ny1 = max(nx0, min(current.x1, scissor.x1)), max(ny0, min(current.y1, scissor.y1))
-            stack.append((level, fitz.Rect(nx0, ny0, nx1, ny1)))
+            stack.append((level, intersect_rect(current, scissor)))
             continue
         if kind == "group":
             continue
+        active_clip = stack[-1][1] if stack else page_rect
         rect = fitz.Rect(raw_drawing["rect"])
         if matrix is not None:
             rect = rect * matrix
@@ -191,8 +196,9 @@ def derotated(page):
             prev["type"] = "fs"
             prev["color"] = raw_drawing.get("color")
             prev["width"] = raw_drawing.get("width", 0)
+            prev["_clip"] = intersect_rect(prev["_clip"], active_clip)
             continue
-        drawings.append({**raw_drawing, "rect": rect, "items": items, "_clip": stack[-1][1] if stack else page_rect})
+        drawings.append({**raw_drawing, "rect": rect, "items": items, "_clip": active_clip})
     return drawings
 
 
@@ -212,7 +218,7 @@ def shapes_of(page):
         is_rect = len(items) == 1 and items[0][0] in ("re", "qu")
         if fill is not None:
             is_filled_box = is_rect or (all(i[0] == "l" for i in items) and fills_its_box(items, raw_rect))
-            rect = clamped if is_rect else raw_rect
+            rect = clamped if is_filled_box else raw_rect
             colour = rgb255(fill)
             area = rect.width * rect.height
             paper = all(v >= WHITE for v in colour)
