@@ -1,5 +1,5 @@
 import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts';
-import type { Affine2D, NormalizedBrush, NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, NormalizedStyle, Point2D, Rgba } from './vendor/ezdwf/normalized';
+import type { Affine2D, NormalizedBrush, NormalizedEntity, NormalizedGeometry, NormalizedGradientStop, NormalizedPathFigure, NormalizedSheet, NormalizedStyle, Point2D, Rgba } from './vendor/ezdwf/normalized';
 import { MappedEntityList } from './vendor/ezdwf/normalized-list';
 
 /**
@@ -384,6 +384,20 @@ export function pageBrushMatrix(brushTransform: Affine2D, page: SheetPage, userS
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Clamps gradient stops to [0, 1] and pads endpoints at 0 and 1 per ECMA-388 §11.2.2 so Repeat/Reflect hold plateau intervals. */
+export function padGradientStops(stops: readonly NormalizedGradientStop[]): NormalizedGradientStop[] {
+  if (stops.length === 0) {
+    return [
+      { offset: 0, color: [0, 0, 0, 255] },
+      { offset: 1, color: [0, 0, 0, 255] },
+    ];
+  }
+  const clean = stops.map((stop) => ({ offset: clamp(stop.offset, 0, 1), color: stop.color }));
+  if (clean[0].offset > 0) clean.unshift({ offset: 0, color: clean[0].color });
+  if (clean[clean.length - 1].offset < 1) clean.push({ offset: 1, color: clean[clean.length - 1].color });
+  return clean;
 }
 
 function obliqueShearFromW2d(oblique: number | null, italic: boolean): number {

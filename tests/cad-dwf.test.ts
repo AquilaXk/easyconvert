@@ -519,6 +519,108 @@ describe('sheet-by-sheet streaming, DWFx brushes and WHIP text bounds (entry 538
     }
   }, TIMEOUT_MS);
 
+  it('renders gradient Path.Stroke, Repeat partial stops [0.2, 0.8], translucent VisualBrush gradients, and singular brush transforms cleanly', async () => {
+    const zip = new JSZip();
+    zip.file(
+      '[Content_Types].xml',
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/><Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/><Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/></Types>'
+    );
+    zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" Target="/FixedDocSeq.fdseq" Id="R1"/></Relationships>');
+    zip.file('FixedDocSeq.fdseq', '<FixedDocumentSequence xmlns="http://schemas.microsoft.com/xps/2005/06"><DocumentReference Source="/Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>');
+    zip.file('Documents/1/FixedDocument.fdoc', '<FixedDocument xmlns="http://schemas.microsoft.com/xps/2005/06"><PageContent Source="Pages/1.fpage"/></FixedDocument>');
+    zip.file(
+      'Documents/1/Pages/1.fpage',
+      `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="200" Height="200">
+        <Path Data="M 10,10 L 90,10 L 90,90 L 10,90 Z">
+          <Path.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0.5,0" MappingMode="RelativeToBoundingBox" SpreadMethod="Repeat" Opacity="0.5">
+              <LinearGradientBrush.GradientStops>
+                <GradientStop Color="#ffff0000" Offset="0.2"/>
+                <GradientStop Color="#ff0000ff" Offset="0.8"/>
+              </LinearGradientBrush.GradientStops>
+            </LinearGradientBrush>
+          </Path.Fill>
+        </Path>
+        <Path Data="M 110,10 L 190,10 L 190,90 L 110,90 Z" StrokeThickness="10">
+          <Path.Stroke>
+            <LinearGradientBrush StartPoint="110,10" EndPoint="190,90" MappingMode="Absolute">
+              <LinearGradientBrush.GradientStops>
+                <GradientStop Color="#ffff0000" Offset="0"/>
+                <GradientStop Color="#ff00ff00" Offset="1"/>
+              </LinearGradientBrush.GradientStops>
+            </LinearGradientBrush>
+          </Path.Stroke>
+        </Path>
+        <Path Data="M 10,110 L 190,110 L 190,190 L 10,190 Z">
+          <Path.Fill>
+            <VisualBrush Viewbox="0,0,20,20" Viewport="0,0,40,40" TileMode="FlipXY" Opacity="0.6">
+              <VisualBrush.Visual>
+                <Canvas>
+                  <Path Data="M 0,0 L 20,0 L 20,20 L 0,20 Z">
+                    <Path.Fill>
+                      <LinearGradientBrush StartPoint="0,0" EndPoint="20,20" MappingMode="Absolute">
+                        <LinearGradientBrush.GradientStops>
+                          <GradientStop Color="#ffff0000" Offset="0"/>
+                          <GradientStop Color="#ff0000ff" Offset="1"/>
+                        </LinearGradientBrush.GradientStops>
+                      </LinearGradientBrush>
+                    </Path.Fill>
+                  </Path>
+                </Canvas>
+              </VisualBrush.Visual>
+            </VisualBrush>
+          </Path.Fill>
+        </Path>
+        <Path Data="M 0,0 L 5,0 L 5,5 Z">
+          <Path.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="5,5" Transform="1,0,0,0,0,0">
+              <LinearGradientBrush.GradientStops>
+                <GradientStop Color="#ff000000" Offset="0"/>
+                <GradientStop Color="#ffffffff" Offset="1"/>
+              </LinearGradientBrush.GradientStops>
+            </LinearGradientBrush>
+          </Path.Fill>
+        </Path>
+      </FixedPage>`
+    );
+    const dwfx = await zip.generateAsync({ type: 'nodebuffer' });
+    const pngRes = await convertFile(dwfx, 'dwf', 'png', {}, 'stroke-grad.dwfx');
+    const pdfRes = await convertFile(dwfx, 'dwf', 'pdf', {}, 'stroke-grad.dwfx');
+
+    const check = async (pngBuf: Buffer): Promise<void> => {
+      const { data, info } = await sharp(pngBuf).resize(150, 150).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const at = (x: number, y: number) => {
+        const i = (y * info.width + x) * 4;
+        return [data[i], data[i + 1], data[i + 2]];
+      };
+      // Repeat plateau [0..0.2] at 50% opacity on white -> [255, 127, 127]
+      expect(at(10, 35)[0]).toBeGreaterThan(245);
+      expect(at(10, 35)[1]).toBeLessThan(140);
+      expect(at(10, 35)[2]).toBeLessThan(140);
+      // Stroke gradient: top-left is red, bottom-right is green
+      expect(at(82, 10)[0]).toBeGreaterThan(230);
+      expect(at(82, 10)[1]).toBeLessThan(30);
+      expect(at(140, 65)[1]).toBeGreaterThan(230);
+      expect(at(140, 65)[0]).toBeLessThan(30);
+      // Translucent VisualBrush gradient (0.6 opacity, NOT double-applied 0.36): red/blue channel must stay <= 155 on white
+      expect(at(20, 95)[1]).toBeLessThan(120);
+    };
+
+    await check(pngRes.buffer);
+    const pdftoppm = getOracleToolPath('pdftoppm');
+    if (pdftoppm !== null) {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'dwfx-stroke-grad-'));
+      try {
+        const pdfPath = path.join(dir, 'out.pdf');
+        writeFileSync(pdfPath, pdfRes.buffer);
+        execFileSync(pdftoppm, ['-png', '-r', '72', pdfPath, path.join(dir, 'page')]);
+        await check(readFileSync(path.join(dir, 'page-1.png')));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }, TIMEOUT_MS);
+
   it('fits WHIP text to bounding quadrangles and falls back to SetFont widthScale/oblique when bounds are degenerate', async (ctx) => {
     const synthetic = Buffer.from(
       "(W2D V06.00)(Color 0 0 0 255)(Font (Height 20)(Rotation 16384))(Text 10 50 'COMPRESSED_LONG_LABEL' (Bounds (10,50)(70,50)(70,70)(10,70)))" +

@@ -13,7 +13,7 @@ import { inspectDwfx } from '../src/lib/conversions/vendor/ezdwf/dwfx-parser';
 import { adler32, EXPECTED_DICTIONARY_ADLER32, w2dZlibDictionary } from '../src/lib/conversions/vendor/ezdwf/w2d-compression';
 import { decodeW2d } from '../src/lib/conversions/vendor/ezdwf/w2d-decoder';
 import { normalizeStream } from '../src/lib/conversions/vendor/ezdwf/normalized';
-import { CadExpansionLimitError, DecompressionLimitError } from '../src/lib/types';
+import { CadExpansionLimitError, DecompressionLimitError, UnprocessableCadInputError } from '../src/lib/types';
 
 /*
  * The translation of the ezdwf parser (src/lib/conversions/vendor/ezdwf/, MIT, see its PROVENANCE.md). The streams below are written by hand
@@ -229,9 +229,9 @@ describe('inspectPackage', () => {
     await expect(iterator.next()).rejects.toBeInstanceOf(CadExpansionLimitError);
   });
 
-  it('validates and streams large deflate entries past the 10 MiB threshold identically to whole-archive reads', async () => {
+  it('validates and streams large deflate entries past the 16 MiB threshold identically to whole-archive reads and refuses truncated large streams', async () => {
     const zip = new JSZip();
-    const payload = Buffer.alloc(10 * 1024 * 1024 + 65_536);
+    const payload = Buffer.alloc(16 * 1024 * 1024 + 65_536);
     for (let i = 0; i < payload.length; i += 17) payload[i] = (i * 31) & 0xff;
     zip.file('large.bin', payload);
     const archiveBytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 1 } });
@@ -247,6 +247,49 @@ describe('inspectPackage', () => {
     expect(entry.buffer.length).toBe(payload.length);
     expect(entry.buffer.equals(payload)).toBe(true);
     expect(full[0].buffer.equals(payload)).toBe(true);
+
+    // Corrupt a byte inside the compressed stream of the >16 MiB entry so inflateLargeDeflate fails closed.
+    const corrupted = Buffer.from(archiveBytes);
+    corrupted[validated.ranges[0].start + 12] ^= 0xff;
+    const corruptedDir = readZipDirectory(corrupted, bounds);
+    const corruptedVal = validateZipArchive(corrupted, corruptedDir, { limits: bounds });
+    await expect(readValidatedZipEntry(corrupted, corruptedDir, corruptedVal, 0, bounds)).rejects.toThrow(/Invalid ZIP archive/);
+  });
+
+  it('refuses a DWF package with an encrypted non-first entry as UnprocessableCadInputError (422)', async () => {
+    const section = (name: string): string =>
+      `<dwf:Section type="com.autodesk.dwf.ePlot" name="${name}"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="${name}/descriptor.xml"/><dwf:Resource role="2d streaming graphics" mime="application/x-w2d" href="${name}/main.w2d"/></dwf:Toc></dwf:Section>`;
+    const page = (name: string, order: number, dir: string): string =>
+      `<ePlot:Page xmlns:ePlot="DWF-ePlot:1.2" version="1.2" plotOrder="${order}" name="${name}"><ePlot:Resources><ePlot:GraphicResource role="2d streaming graphics" mime="application/x-w2d" href="${dir}/main.w2d"/></ePlot:Resources></ePlot:Page>`;
+    const data = await packageOf({
+      'manifest.xml': `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${section('s1')}${section('s2')}</dwf:Sections></dwf:Manifest>`,
+      's1/descriptor.xml': page('First', 1, 's1'),
+      's1/main.w2d': '(W2D V06.00)(Line 0 0 1 1)',
+      's2/descriptor.xml': page('Second', 2, 's2'),
+      's2/main.w2d': '(W2D V06.00)(Line 0 0 2 2)',
+    });
+    const patched = Buffer.from(data);
+    const dir = readZipDirectory(patched, { MAX_FILES: 100 });
+    const targetIdx = dir.entries.findIndex((entry) => entry.name === 's2/main.w2d');
+    expect(targetIdx).toBeGreaterThan(0);
+    const localOffset = dir.entries[targetIdx].localOffset;
+    patched.writeUInt16LE(patched.readUInt16LE(localOffset + 6) | 0x0001, localOffset + 6);
+    const eocdOffset = patched.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const cdSize = patched.readUInt32LE(eocdOffset + 12);
+    let cursor = eocdOffset - cdSize;
+    for (let i = 0; i < targetIdx; i += 1) {
+      cursor += 46 + patched.readUInt16LE(cursor + 28) + patched.readUInt16LE(cursor + 30) + patched.readUInt16LE(cursor + 32);
+    }
+    patched.writeUInt16LE(patched.readUInt16LE(cursor + 8) | 0x0001, cursor + 8);
+    let caught: unknown;
+    try {
+      await openDwfDocumentStream(patched, 'enc-second.dwf');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(UnprocessableCadInputError);
+    expect((caught as Error).name).toBe('UnprocessableCadInputError');
+    expect((caught as Error).message).toMatch(/encrypted ZIP entry "s2\/main\.w2d" is not supported/);
   });
 });
 
@@ -325,6 +368,21 @@ describe('DWFx gradients and visual brushes', () => {
 
     const noStopXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100"><Path Data="M 0,0 L 10,0 L 10,10 Z"><Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="10,10"/></Path.Fill></Path></FixedPage>`;
     await expect(inspectDwfx(await buildDwfx(noStopXml), options)).rejects.toThrow(/requires at least one GradientStop/);
+
+    // Repeated StaticResource VisualBrush instantiation must charge shared visual and path-segment budgets against amplification.
+    const paths = Array.from({ length: 10 }, () => '<Path Data="M 0,0 L 10,0 L 10,10 Z" Fill="#ff000000"/>').join('');
+    const repeatedXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" xmlns:x="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100">
+      <FixedPage.Resources>
+        <ResourceDictionary>
+          <Canvas x:Key="tenPaths">${paths}</Canvas>
+          <VisualBrush x:Key="vb10" Visual="{StaticResource tenPaths}" Viewbox="0,0,10,10" Viewport="0,0,10,10"/>
+        </ResourceDictionary>
+      </FixedPage.Resources>
+      <Path Data="M 0,0 L 10,0 L 10,10 Z" Fill="{StaticResource vb10}"/>
+      <Path Data="M 10,0 L 20,0 L 20,10 Z" Fill="{StaticResource vb10}"/>
+      <Path Data="M 20,0 L 30,0 L 30,10 Z" Fill="{StaticResource vb10}"/>
+    </FixedPage>`;
+    await expect(inspectDwfx(await buildDwfx(repeatedXml), { ...options, maxXpsVisuals: 35 })).rejects.toThrow(/more than 35 visual/);
   });
 
   it('degrades ContextColor gradient stops to unsupported_xps_brush warning without crashing', async () => {

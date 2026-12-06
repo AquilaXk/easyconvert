@@ -12,6 +12,7 @@ import {
   MARKER_HALF_SIZE_PT,
   measureHelveticaWidthPt,
   mulAffine,
+  padGradientStops,
   pageBrushMatrix,
   sheetPage,
   toPage,
@@ -107,19 +108,15 @@ function addNormalizedStops(
   kMin: number,
   kMax: number
 ): void {
-  const clean = stops.map((stop) => ({
-    offset: clamp(stop.offset, 0, 1),
+  const clean = padGradientStops(stops).map((stop) => ({
+    offset: stop.offset,
     rgb: [stop.color[0], stop.color[1], stop.color[2]] as [number, number, number],
     alpha: clamp((stop.color[3] / 255) * opacityScale, 0, 1),
   }));
-  const first = clean[0];
-  const last = clean[clean.length - 1];
   const entries: Array<{ pos: number; rgb: [number, number, number]; alpha: number }> = [];
   const totalCycles = Math.max(1, kMax - kMin);
   if (spread === 'pad' || totalCycles === 1) {
-    if (first.offset > 0) entries.push({ pos: 0, rgb: first.rgb, alpha: first.alpha });
     for (const stop of clean) entries.push({ pos: stop.offset, rgb: stop.rgb, alpha: stop.alpha });
-    if (last.offset < 1) entries.push({ pos: 1, rgb: last.rgb, alpha: last.alpha });
   } else {
     for (let cycle = kMin; cycle < kMax; cycle += 1) {
       const reversed = spread === 'reflect' && (Math.abs(cycle) & 1) === 1;
@@ -198,7 +195,7 @@ function gradientMatrixAndBounds(
   page: SheetPage,
   mappingMode: 'absolute' | 'relative',
   brushTransform: Affine2D
-): { spaceMatrix: Affine2D; localBounds: [number, number, number, number] } {
+): { spaceMatrix: Affine2D; localBounds: [number, number, number, number] } | null {
   if (mappingMode === 'relative') {
     const [minX, minY, maxX, maxY] = commandBoundsInSpace(commands, page, null);
     const width = Math.max(maxX - minX, 1e-3);
@@ -207,18 +204,20 @@ function gradientMatrixAndBounds(
   }
   const spaceMatrix = pageBrushMatrix(brushTransform, page, 1);
   const inv = invertAffine(spaceMatrix);
+  if (inv === null) return null;
   return { spaceMatrix, localBounds: commandBoundsInSpace(commands, page, inv) };
 }
 
-function fillLinearGradientPdf(
+function buildLinearGradientPdf(
   doc: PDFKit.PDFDocument,
   commands: readonly PathCommand[],
-  evenOdd: boolean,
   brush: NormalizedLinearGradientBrush,
   page: SheetPage,
   entityOpacity: number
-): void {
-  const { spaceMatrix, localBounds } = gradientMatrixAndBounds(commands, page, brush.mappingMode, brush.transform);
+): PDFKit.PDFLinearGradient | null {
+  const setup = gradientMatrixAndBounds(commands, page, brush.mappingMode, brush.transform);
+  if (setup === null) return null;
+  const { spaceMatrix, localBounds } = setup;
   const [minX, minY, maxX, maxY] = localBounds;
   const dx = brush.endPoint.x - brush.startPoint.x;
   const dy = brush.endPoint.y - brush.startPoint.y;
@@ -242,29 +241,31 @@ function fillLinearGradientPdf(
     kMin = clamp(Math.floor(tMin), -MAX_GRADIENT_SPREAD_CYCLES, MAX_GRADIENT_SPREAD_CYCLES);
     kMax = clamp(Math.ceil(tMax), kMin + 1, kMin + MAX_GRADIENT_SPREAD_CYCLES * 2);
   }
-  const gx1 = brush.startPoint.x + kMin * dx;
-  const gy1 = brush.startPoint.y + kMin * dy;
-  const gx2 = brush.startPoint.x + kMax * dx;
-  const gy2 = brush.startPoint.y + kMax * dy;
-  doc.save();
-  pathOn(doc, commands, page);
-  doc.clip(evenOdd ? 'evenodd' : 'nonzero');
-  doc.transform(spaceMatrix.a, spaceMatrix.b, spaceMatrix.c, spaceMatrix.d, spaceMatrix.e, spaceMatrix.f);
-  const grad = doc.linearGradient(gx1, gy1, gx2, gy2);
+  const grad = doc.linearGradient(
+    brush.startPoint.x + kMin * dx,
+    brush.startPoint.y + kMin * dy,
+    brush.startPoint.x + kMax * dx,
+    brush.startPoint.y + kMax * dy
+  );
+  (grad as unknown as { setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void }).setTransform(
+    spaceMatrix.a,
+    spaceMatrix.b,
+    spaceMatrix.c,
+    spaceMatrix.d,
+    spaceMatrix.e,
+    spaceMatrix.f
+  );
   addNormalizedStops(grad, brush.stops, brush.opacity * entityOpacity, brush.spreadMethod, kMin, kMax);
-  const pad = Math.max(maxX - minX, maxY - minY, 1) * 0.05;
-  doc.rect(minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2).fill(grad);
-  doc.restore();
+  return grad;
 }
 
-function fillRadialGradientPdf(
+function buildRadialGradientPdf(
   doc: PDFKit.PDFDocument,
   commands: readonly PathCommand[],
-  evenOdd: boolean,
   brush: NormalizedRadialGradientBrush,
   page: SheetPage,
   entityOpacity: number
-): void {
+): PDFKit.PDFRadialGradient | null {
   const rx = Math.max(Math.abs(brush.radiusX), 1e-6);
   const ry = Math.max(Math.abs(brush.radiusY), 1e-6);
   let fx = (brush.gradientOrigin.x - brush.center.x) / rx;
@@ -277,9 +278,11 @@ function fillRadialGradientPdf(
   }
   const ellipse: Affine2D = { a: rx, b: 0, c: 0, d: ry, e: brush.center.x, f: brush.center.y };
   const base = gradientMatrixAndBounds(commands, page, brush.mappingMode, brush.transform);
+  if (base === null) return null;
   const fullMatrix = mulAffine(base.spaceMatrix, ellipse);
   const inv = invertAffine(fullMatrix);
-  const [minX, minY, maxX, maxY] = inv ? commandBoundsInSpace(commands, page, inv) : [-2, -2, 2, 2];
+  if (inv === null) return null;
+  const [minX, minY, maxX, maxY] = commandBoundsInSpace(commands, page, inv);
   let kMax = 1;
   if (brush.spreadMethod !== 'pad') {
     const maxRadius = Math.max(
@@ -290,17 +293,17 @@ function fillRadialGradientPdf(
     );
     kMax = clamp(Math.ceil(maxRadius), 1, MAX_GRADIENT_SPREAD_CYCLES);
   }
-  doc.save();
-  pathOn(doc, commands, page);
-  doc.clip(evenOdd ? 'evenodd' : 'nonzero');
-  doc.transform(fullMatrix.a, fullMatrix.b, fullMatrix.c, fullMatrix.d, fullMatrix.e, fullMatrix.f);
-  const outerCenterX = fx * (1 - kMax);
-  const outerCenterY = fy * (1 - kMax);
-  const grad = doc.radialGradient(fx, fy, 0, outerCenterX, outerCenterY, kMax);
+  const grad = doc.radialGradient(fx, fy, 0, fx * (1 - kMax), fy * (1 - kMax), kMax);
+  (grad as unknown as { setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void }).setTransform(
+    fullMatrix.a,
+    fullMatrix.b,
+    fullMatrix.c,
+    fullMatrix.d,
+    fullMatrix.e,
+    fullMatrix.f
+  );
   addNormalizedStops(grad, brush.stops, brush.opacity * entityOpacity, brush.spreadMethod, 0, kMax);
-  const pad = Math.max(maxX - minX, maxY - minY, 1) * 0.05;
-  doc.rect(minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2).fill(grad);
-  doc.restore();
+  return grad;
 }
 
 interface PdfTileGrid {
@@ -404,7 +407,7 @@ async function fillTileBrushPdf(doc: PDFKit.PDFDocument, context: PdfTileBrushCo
   pathOn(doc, commands, page);
   doc.clip(evenOdd ? 'evenodd' : 'nonzero');
   doc.transform(tileMatrix.a, tileMatrix.b, tileMatrix.c, tileMatrix.d, tileMatrix.e, tileMatrix.f);
-  if (alpha < 1) doc.opacity(alpha);
+  if (alpha < 1 && brush.kind === 'image') doc.opacity(alpha);
   for (let iy = grid.iyMin; iy <= grid.iyMax; iy += 1) {
     const flipY = flipYAllowed && (Math.abs(iy) & 1) === 1;
     for (let ix = grid.ixMin; ix <= grid.ixMax; ix += 1) {
@@ -413,6 +416,18 @@ async function fillTileBrushPdf(doc: PDFKit.PDFDocument, context: PdfTileBrushCo
     }
   }
   doc.restore();
+}
+
+function buildBrushGradientPdf(
+  doc: PDFKit.PDFDocument,
+  commands: readonly PathCommand[],
+  brush: Extract<NormalizedBrush, { kind: 'linear_gradient' | 'radial_gradient' }>,
+  page: SheetPage,
+  entityOpacity: number
+): PDFKit.PDFLinearGradient | PDFKit.PDFRadialGradient | null {
+  return brush.kind === 'linear_gradient'
+    ? buildLinearGradientPdf(doc, commands, brush.brush, page, entityOpacity)
+    : buildRadialGradientPdf(doc, commands, brush.brush, page, entityOpacity);
 }
 
 async function drawPath(
@@ -424,27 +439,55 @@ async function drawPath(
 ): Promise<void> {
   const ink = entityInk(entity, page);
   if (ink.fill === null && ink.stroke === null) return;
-  if (hasNonSolidBrush(ink.fillBrush)) {
-    const evenOdd = ink.fill?.evenOdd ?? false;
-    if (ink.fillBrush.kind === 'linear_gradient') fillLinearGradientPdf(doc, commands, evenOdd, ink.fillBrush.brush, page, entity.style.opacity);
-    else if (ink.fillBrush.kind === 'radial_gradient') fillRadialGradientPdf(doc, commands, evenOdd, ink.fillBrush.brush, page, entity.style.opacity);
-    else await fillTileBrushPdf(doc, { commands, evenOdd, brush: ink.fillBrush, page, entityOpacity: entity.style.opacity, hasUnicodeFont });
-    if (ink.stroke !== null) {
-      pathOn(doc, commands, page);
+  if (!hasNonSolidBrush(ink.fillBrush) && !hasNonSolidBrush(ink.strokeBrush)) {
+    pathOn(doc, commands, page);
+    if (ink.fill !== null && ink.stroke !== null) {
+      doc.fillColor([...ink.fill.color]).fillOpacity(ink.fill.alpha).strokeColor([...ink.stroke.color]).strokeOpacity(ink.stroke.alpha);
+      applyStroke(doc, ink.stroke, entity);
+      doc.fillAndStroke(ink.fill.evenOdd ? 'evenodd' : 'nonzero');
+    } else if (ink.fill !== null) {
+      doc.fillColor([...ink.fill.color]).fillOpacity(ink.fill.alpha).fill(ink.fill.evenOdd ? 'evenodd' : 'nonzero');
+    } else if (ink.stroke !== null) {
       doc.strokeColor([...ink.stroke.color]).strokeOpacity(ink.stroke.alpha);
       applyStroke(doc, ink.stroke, entity);
       doc.stroke();
     }
     return;
   }
-  pathOn(doc, commands, page);
-  if (ink.fill !== null && ink.stroke !== null) {
-    doc.fillColor([...ink.fill.color]).fillOpacity(ink.fill.alpha).strokeColor([...ink.stroke.color]).strokeOpacity(ink.stroke.alpha);
-    applyStroke(doc, ink.stroke, entity);
-    doc.fillAndStroke(ink.fill.evenOdd ? 'evenodd' : 'nonzero');
+
+  if (hasNonSolidBrush(ink.fillBrush)) {
+    const evenOdd = ink.fill?.evenOdd ?? false;
+    if (ink.fillBrush.kind === 'linear_gradient' || ink.fillBrush.kind === 'radial_gradient') {
+      const grad = buildBrushGradientPdf(doc, commands, ink.fillBrush, page, entity.style.opacity);
+      if (grad !== null) {
+        doc.save();
+        doc.fillOpacity(1);
+        pathOn(doc, commands, page);
+        doc.fill(grad as unknown as PDFKit.Mixins.ColorValue, evenOdd ? 'evenodd' : 'nonzero');
+        doc.restore();
+      }
+    } else {
+      await fillTileBrushPdf(doc, { commands, evenOdd, brush: ink.fillBrush, page, entityOpacity: entity.style.opacity, hasUnicodeFont });
+    }
   } else if (ink.fill !== null) {
+    pathOn(doc, commands, page);
     doc.fillColor([...ink.fill.color]).fillOpacity(ink.fill.alpha).fill(ink.fill.evenOdd ? 'evenodd' : 'nonzero');
-  } else if (ink.stroke !== null) {
+  }
+
+  if (ink.stroke !== null) {
+    if (ink.strokeBrush !== null && (ink.strokeBrush.kind === 'linear_gradient' || ink.strokeBrush.kind === 'radial_gradient')) {
+      const grad = buildBrushGradientPdf(doc, commands, ink.strokeBrush, page, entity.style.opacity);
+      if (grad !== null) {
+        doc.save();
+        doc.strokeOpacity(1);
+        pathOn(doc, commands, page);
+        applyStroke(doc, ink.stroke, entity);
+        doc.stroke(grad as unknown as PDFKit.Mixins.ColorValue);
+        doc.restore();
+        return;
+      }
+    }
+    pathOn(doc, commands, page);
     doc.strokeColor([...ink.stroke.color]).strokeOpacity(ink.stroke.alpha);
     applyStroke(doc, ink.stroke, entity);
     doc.stroke();
@@ -501,7 +544,15 @@ async function drawImage(doc: PDFKit.PDFDocument, entity: NormalizedEntity, page
   if (png === null) return;
   const first = toPage(page, entity.geometry.image.min);
   const second = toPage(page, entity.geometry.image.max);
-  doc.image(png, Math.min(first.x, second.x), Math.min(first.y, second.y), { width: Math.abs(second.x - first.x), height: Math.abs(second.y - first.y) });
+  const opts = { width: Math.abs(second.x - first.x), height: Math.abs(second.y - first.y) };
+  if (entity.style.opacity < 1) {
+    doc.save();
+    doc.opacity(entity.style.opacity);
+    doc.image(png, Math.min(first.x, second.x), Math.min(first.y, second.y), opts);
+    doc.restore();
+  } else {
+    doc.image(png, Math.min(first.x, second.x), Math.min(first.y, second.y), opts);
+  }
 }
 
 async function drawEntity(doc: PDFKit.PDFDocument, entity: NormalizedEntity, page: SheetPage, hasUnicodeFont: boolean): Promise<void> {

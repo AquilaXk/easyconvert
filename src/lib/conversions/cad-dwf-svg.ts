@@ -9,6 +9,7 @@ import {
   MARKER_HALF_SIZE_PT,
   measureHelveticaWidthPt,
   mulAffine,
+  padGradientStops,
   pageBrushMatrix,
   sheetPage,
   toPage,
@@ -77,11 +78,10 @@ function hasNonSolidBrush(brush: NormalizedBrush | null): brush is Exclude<Norma
 }
 
 function stopTags(stops: readonly NormalizedGradientStop[], brushOpacity: number): string {
-  return stops
+  return padGradientStops(stops)
     .map((stop) => {
-      const offset = clamp(stop.offset, 0, 1);
       const opacity = (stop.color[3] / 255) * brushOpacity;
-      return `<stop offset="${numPrecise(offset)}" stop-color="${hex([stop.color[0], stop.color[1], stop.color[2]])}"${opacity < 1 ? ` stop-opacity="${numPrecise(opacity)}"` : ''}/>`;
+      return `<stop offset="${numPrecise(stop.offset)}" stop-color="${hex([stop.color[0], stop.color[1], stop.color[2]])}"${opacity < 1 ? ` stop-opacity="${numPrecise(opacity)}"` : ''}/>`;
     })
     .join('');
 }
@@ -459,7 +459,8 @@ class SvgBuilder {
     const y = Math.min(first.y, second.y) * this.userScale;
     const width = Math.abs(second.x - first.x) * this.userScale;
     const height = Math.abs(second.y - first.y) * this.userScale;
-    return `<image x="${num(x)}" y="${num(y)}" width="${num(width)}" height="${num(height)}" preserveAspectRatio="none" href="data:image/png;base64,${png.toString('base64')}"/>`;
+    const opacityAttr = entity.style.opacity < 1 ? ` opacity="${numPrecise(entity.style.opacity)}"` : '';
+    return `<image x="${num(x)}" y="${num(y)}" width="${num(width)}" height="${num(height)}"${opacityAttr} preserveAspectRatio="none" href="data:image/png;base64,${png.toString('base64')}"/>`;
   }
 
   async add(entity: NormalizedEntity): Promise<void> {

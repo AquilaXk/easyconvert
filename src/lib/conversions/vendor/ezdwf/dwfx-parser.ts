@@ -648,12 +648,19 @@ function parseTileMode(values: Attributes, document: string, context: string): s
   return value;
 }
 
-function parseBrushValue(value: string, document: string, resources: ResourceScope[]): XpsBrush {
+function parseBrushValue(value: string, document: string, resources: ResourceScope[], context?: VisualParseContext): XpsBrush {
   const key = staticResourceKey(value);
   if (key !== null) {
     const found = findResource(resources, key);
     if (found === undefined) throw dwfErrors.invalidXps(document, `unknown brush resource ${JSON.stringify(key)}`);
     if (found.kind !== 'brush') throw dwfErrors.invalidXps(document, `resource ${JSON.stringify(key)} is not a brush`);
+    if (found.brush.kind === 'visual' && context !== undefined) {
+      const nestedDepth = visualBrushMaxDepth(found.brush);
+      if (context.brushDepth + nestedDepth > MAX_XPS_VISUAL_BRUSH_DEPTH) {
+        throw dwfErrors.xpsVisualLimitExceeded(context.document, context.options.maxXpsVisuals);
+      }
+      chargeVisualEntities(found.brush.visuals, context);
+    }
     return structuredClone(found.brush);
   }
   if (value.trimStart().startsWith('ContextColor ')) return { kind: 'unsupported', brushType: 'ContextColor' };
@@ -888,6 +895,37 @@ function entityVisualCost(entity: XpsEntity): number {
   return count;
 }
 
+function visualBrushMaxDepth(brush: Extract<XpsBrush, { kind: 'visual' }>, seen = 1): number {
+  if (seen > MAX_XPS_VISUAL_BRUSH_DEPTH) return seen;
+  let maxDepth = 1;
+  for (const entity of brush.visuals) {
+    for (const childBrush of [entity.style.fill, entity.style.stroke]) {
+      if (childBrush !== null && childBrush.kind === 'visual') {
+        const sub = 1 + visualBrushMaxDepth(childBrush, seen + 1);
+        if (sub > maxDepth) maxDepth = sub;
+      }
+    }
+  }
+  return maxDepth;
+}
+
+function chargeVisualEntities(entities: readonly XpsEntity[], context: VisualParseContext): void {
+  let segmentCost = 0;
+  let visualCost = 0;
+  for (const entity of entities) {
+    segmentCost += entitySegmentCost(entity);
+    visualCost += entityVisualCost(entity);
+  }
+  if (segmentCost > context.budget.remaining) {
+    throw dwfErrors.xpsPathSegmentLimitExceeded(context.document, context.options.maxXpsPathSegments);
+  }
+  if (context.visualCount.count + visualCost > context.options.maxXpsVisuals) {
+    throw dwfErrors.xpsVisualLimitExceeded(context.document, context.options.maxXpsVisuals);
+  }
+  context.budget.remaining -= segmentCost;
+  context.visualCount.count += visualCost;
+}
+
 class BrushAccumulator {
   contextColor = false;
   visualDepth = 0;
@@ -964,20 +1002,18 @@ class BrushAccumulator {
         const found = findResource(this.scopes, key);
         if (found === undefined) throw dwfErrors.invalidXps(this.context.document, `unknown visual resource ${JSON.stringify(key)}`);
         if (found.kind !== 'visual') throw dwfErrors.invalidXps(this.context.document, `resource ${JSON.stringify(key)} is not a visual`);
-        let segmentCost = 0;
-        let visualCost = 0;
+        let nestedDepth = 1;
         for (const entity of found.entities) {
-          segmentCost += entitySegmentCost(entity);
-          visualCost += entityVisualCost(entity);
+          for (const childBrush of [entity.style.fill, entity.style.stroke]) {
+            if (childBrush !== null && childBrush.kind === 'visual') {
+              nestedDepth = Math.max(nestedDepth, 1 + visualBrushMaxDepth(childBrush));
+            }
+          }
         }
-        if (segmentCost > this.context.budget.remaining) {
-          throw dwfErrors.xpsPathSegmentLimitExceeded(this.context.document, this.context.options.maxXpsPathSegments);
-        }
-        if (this.context.visualCount.count + visualCost > this.context.options.maxXpsVisuals) {
+        if (this.context.brushDepth + nestedDepth > MAX_XPS_VISUAL_BRUSH_DEPTH) {
           throw dwfErrors.xpsVisualLimitExceeded(this.context.document, this.context.options.maxXpsVisuals);
         }
-        this.context.budget.remaining -= segmentCost;
-        this.context.visualCount.count += visualCost;
+        chargeVisualEntities(found.entities, this.context);
         this.brush.visuals = structuredClone(found.entities);
         return { brush: this.brush, diagnostics };
       }
@@ -1507,7 +1543,7 @@ class FixedPageParser {
     const inheritedClips = this.canvasClipChain();
     const canvasGroups = this.canvasGroupChain();
     const localTransform = this.transformAttribute(values);
-    const style = parseStyle(values, this.document, this.scopes());
+    const style = parseStyle(values, this.document, this.scopes(), this.visualContext());
     this.warnUnsupportedBrushes(style, offset);
     const geometry = values.has('Data') ? this.geometryValue(values.get('Data') as string) : null;
     const clip = values.has('Clip') ? this.geometryValue(values.get('Clip') as string) : null;
@@ -1551,7 +1587,7 @@ class FixedPageParser {
     const inheritedClips = this.canvasClipChain();
     const canvasGroups = this.canvasGroupChain();
     const localTransform = this.transformAttribute(values);
-    const style = parseStyle(values, this.document, this.scopes());
+    const style = parseStyle(values, this.document, this.scopes(), this.visualContext());
     this.warnUnsupportedBrushes(style, offset);
     const rawString = values.get('UnicodeString');
     const unicodeString = rawString === undefined ? '' : rawString.startsWith('{}') ? rawString.slice(2) : rawString;
@@ -1770,7 +1806,7 @@ class FixedPageParser {
   }
 }
 
-function parseStyle(values: Attributes, document: string, resources: ResourceScope[]): XpsStyle {
+function parseStyle(values: Attributes, document: string, resources: ResourceScope[], context?: VisualParseContext): XpsStyle {
   const strokeThickness = parseOptionalF64(values, 'StrokeThickness', document, 'Path') ?? 1;
   if (strokeThickness < 0) throw dwfErrors.invalidXps(document, 'Path.StrokeThickness must be non-negative');
   const dashValue = values.get('StrokeDashArray');
@@ -1779,8 +1815,8 @@ function parseStyle(values: Attributes, document: string, resources: ResourceSco
   const style = defaultXpsStyle();
   return {
     ...style,
-    fill: values.has('Fill') ? parseBrushValue(values.get('Fill') as string, document, resources) : null,
-    stroke: values.has('Stroke') ? parseBrushValue(values.get('Stroke') as string, document, resources) : null,
+    fill: values.has('Fill') ? parseBrushValue(values.get('Fill') as string, document, resources, context) : null,
+    stroke: values.has('Stroke') ? parseBrushValue(values.get('Stroke') as string, document, resources, context) : null,
     strokeThickness,
     strokeDashArray,
     strokeDashOffset: parseOptionalF64(values, 'StrokeDashOffset', document, 'Path') ?? 0,

@@ -7,6 +7,8 @@
  * checks every local header against the central directory and refuses overlapping entries. The size, entry-count, ratio and name limits of the Rust code are
  * kept as they are.
  */
+import { ArchivePasswordRequiredError, DecompressionLimitError, UnsupportedArchiveMethodError } from '../../../types';
+import { UnsafeArchiveError } from '../../archive-extraction-safety';
 import { readValidatedZipEntry, readZipDirectory, validateZipArchive, type ValidatedZipArchive, type ZipArchiveEntry, type ZipDirectory, type ZipDirectoryEntry } from '../../archive-zip-reader';
 import { dwfErrors, DwfError } from './dwf-error';
 import type { ArchiveEntry } from './dwf-model';
@@ -142,6 +144,19 @@ export class PackageArchive {
       });
     } catch (error) {
       if (error instanceof DwfError) throw error;
+      if (error instanceof ArchivePasswordRequiredError) {
+        const offending = this.entryList.find((candidate) => candidate.encrypted)?.originalName ?? entry.originalName;
+        throw dwfErrors.encryptedEntry(offending);
+      }
+      if (error instanceof DecompressionLimitError) {
+        if (/ratio/i.test(error.message)) {
+          const ratio = entry.uncompressedSize === 0 ? 0 : Math.floor(entry.uncompressedSize / Math.max(entry.compressedSize, 1));
+          throw dwfErrors.compressionRatioLimitExceeded(entry.originalName, ratio, this.options.maxCompressionRatio);
+        }
+        throw dwfErrors.entrySizeLimitExceeded(entry.originalName, entry.uncompressedSize, this.options.maxTotalUncompressedSize);
+      }
+      if (error instanceof UnsupportedArchiveMethodError) throw dwfErrors.unsupportedFormat(error.message);
+      if (error instanceof UnsafeArchiveError) throw dwfErrors.invalidEntryName(entry.originalName, error.message);
       throw dwfErrors.invalidArchive(`failed to read ${JSON.stringify(normalizedName)}: ${(error as Error).message}`);
     }
     if (file.buffer.length > limit) throw dwfErrors.xmlSizeLimitExceeded(normalizedName, file.buffer.length, limit);
