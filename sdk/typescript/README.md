@@ -1,0 +1,25 @@
+# EasyConvert TypeScript SDK
+
+Node.js 24 or newer. Ships dual ESM and CommonJS entrypoints with TypeScript declarations.
+
+## Install
+
+```bash
+npm install easyconvert-sdk
+```
+
+- `src/generated` is written by `npm run sdk:generate` (`openapi-typescript`, from `GET /api/v1/openapi.json`). It holds the generated OpenAPI paths, operations, and component schemas. `npm run sdk:check` fails when it is out of date.
+- `src/client.ts` is hand-written: upload a file, poll a job, download the result, and verify webhook signatures. `client.generated` is the authenticated `openapi-fetch` client for every other operation.
+
+```ts
+import { EasyConvertClient } from 'easyconvert-sdk';
+
+const client = new EasyConvertClient({ apiKey: 'ec_live_...' });
+const job = await client.createJob({
+  file: new Blob(['name,age\nAda,36\n'], { type: 'text/csv' }),
+  filename: 'people.csv',
+  targetFormat: 'json',
+});
+const done = await client.waitForJob(job.jobId);
+const output = await client.download(done.result!.downloadUrl);
+```

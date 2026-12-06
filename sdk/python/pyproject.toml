@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "easyconvert"
+name = "easyconvert-sdk"
 version = "2.0.0"
 description = "Official type-safe Python client SDK for EasyConvert REST API"
 readme = "README.md"

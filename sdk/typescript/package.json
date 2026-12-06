@@ -1,5 +1,5 @@
 {
-  "name": "@easyconvert/sdk",
+  "name": "easyconvert-sdk",
   "version": "2.0.0",
   "description": "Official type-safe TypeScript/JavaScript client SDK for the EasyConvert platform.",
   "main": "./dist/index.js",

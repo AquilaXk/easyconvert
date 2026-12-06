@@ -589,6 +589,7 @@ Security
 538. [DWF `allLayouts` requests inflate and draw one sheet at a time, DWFx renders gradient and visual brushes cleanly, and WHIP text fits its bounding quadrangle](#538-dwf-alllayouts-requests-inflate-and-draw-one-sheet-at-a-time-dwfx-renders-gradient-and-visual-brushes-cleanly-and-whip-text-fits-its-bounding-quadrangle)
 539. [PDF to PPTX emits short-row ruled tables with proportional line spacing, bottom-anchored row spans, narrow face ascent, and cumulative height drift compensation](#539-pdf-to-pptx-emits-short-row-ruled-tables-with-proportional-line-spacing-bottom-anchored-row-spans-narrow-face-ascent-and-cumulative-height-drift-compensation)
 540. [Decode plain JPEG, WebP, TIFF, GIF, SDR AVIF and in-memory rasters once for free noise estimation, disable photograph overshoot deringing from quality 90, and close remaining jpegli and 5-scan candidates on measured evidence](#540-decode-plain-jpeg-webp-tiff-gif-sdr-avif-and-in-memory-rasters-once-for-free-noise-estimation-disable-photograph-overshoot-deringing-from-quality-90-and-close-remaining-jpegli-and-5-scan-candidates-on-measured-evidence)
+541. [Publish both TypeScript and Python SDKs under the free unscoped package name `easyconvert-sdk` and document their install commands in each SDK README](#541-publish-both-typescript-and-python-sdks-under-the-free-unscoped-package-name-easyconvert-sdk-and-document-their-install-commands-in-each-sdk-readme)
 
 ---
 
@@ -16084,3 +16085,36 @@ Security
   - Photographs at `q >= 90` encoded by `mozjpeg` (JPEG/WebP/TIFF/AVIF/GIF/RAW sources, grey photos, or workers without `cjpegli`) stay baseline (or 5-scan for grey) without 5-scan color progression, trading `-3.8%` PSNR BD-rate on those secondary paths to keep `0.955–1.972x` speed parity at up to 2.8 MP.
 - **Verified by**: `tests/image-decoded-source.test.ts` (60 tests, including pixel-exact raw comparison, 16-bit TIFF, and greyscale JPEG), `tests/image-decoded-source-blocks.test.ts` (27 tests, including truncated/malformed `pHYs` chunk refusal), `tests/image-encoder-defaults.test.ts` (53 tests), `tests/image-noise-content.test.ts` (18 tests including JPEG, WebP, TIFF, AVIF, and BMP), `tests/image-jpegli-pipeline.test.ts` (all 13 unskipped tests on VM with `cjpegli`), `tests/image-jpegli-cli.test.ts` (25 tests), `tests/image-noisy-jpeg-parity.test.ts`, `tests/image-graphic-jpeg-parity.test.ts`, `tests/image-photo-jpeg-high-quality-parity.test.ts`, Linux VM `ORACLE_STRICT_MODE=1 npm run bench:quality -- --parity --family image` (1,092 rows: 1,089 at or above reference, 1 tracked row now at parity, 0 JPEG failures, 0 JPEG regressions, `photo-a.jpg->jpg/throughput` `1.3396 [1.1819, 1.7713]`, `class-photo->jpg@q88-96` `-23.581%` PSNR / `-15.796%` SSIM BD-rate; only pre-existing arm64 `photo-b.png->avif/throughput` `0.82886 [0.79889, 0.88031]` and `clic-paul-itkin-46101.png->avif/throughput` `0.81537 [0.74559, 0.83678]` failing, and `wm-alpha-banner.png->avif/psnr` `54.6845` vs baseline `55.026` matching reference `54.684 dB`), and `--speed-only --base-root` (all 31 speed rows pass, `photo-a.jpg->jpg/throughput` `1.13x` head/base over 24 pairs).
 - **Revisit when**: `cjpegli` gains multi-threaded progressive scan encoding or sub-millisecond in-process execution, or `mozjpeg` adds a sub-15% progressive pass faster than baseline on 2.8 MP photographs.
+
+## 541. Publish both TypeScript and Python SDKs under the free unscoped package name `easyconvert-sdk` and document their install commands in each SDK README
+
+- **Status**: Implemented, decided 2026-12-07 (QA request: close `TODO.md` SDK package naming and README install command work before publication).
+- **Decision**:
+  1. **Use `easyconvert-sdk` on both PyPI and npm (`sdk/python/pyproject.toml`, `sdk/typescript/package.json`)**: Set `[project].name = "easyconvert-sdk"` in `sdk/python/pyproject.toml` while keeping the Python import package name `easyconvert` (`[tool.setuptools.packages.find] include = ["easyconvert*"]`). Set `"name": "easyconvert-sdk"` in `sdk/typescript/package.json`.
+  2. **Document installation in both SDK READMEs (`sdk/python/README.md`, `sdk/typescript/README.md`)**: Add `pip install easyconvert-sdk` to `sdk/python/README.md`, noting that callers import `easyconvert`. Add `sdk/typescript/README.md` (already declared in `sdk/typescript/package.json#files`) with `npm install easyconvert-sdk`, generation commands, and a minimal client example.
+- **Why**:
+  - **Bare `easyconvert` is taken on both registries (queried 2026-12-07)**: PyPI `easyconvert` belongs to an unrelated unit conversion library (`v0.1.0`), and npm `easyconvert` belongs to an unrelated HTML-to-JSON parser (`v0.0.2`).
+  - **`easyconvert-sdk` is free on both registries**: `https://pypi.org/pypi/easyconvert-sdk/json`, `https://pypi.org/simple/easyconvert-sdk/`, and `https://registry.npmjs.org/easyconvert-sdk` all return HTTP 404.
+  - **Unscoped `-sdk` avoids npm organization ambiguity**: npm `@easyconvert/sdk` returns HTTP 404 at the package URL, but scoped publication requires owning the `@easyconvert` npm organization. Unscoped `easyconvert-sdk` requires no organization registration and gives one identical package name across Python and TypeScript.
+- **Candidate and reference check**:
+  - Open-source SDK repositories inspected via GitHub API (2026-12-07) for distribution naming when bare names conflict or carry an explicit `-sdk` suffix:
+
+  | Repository | Stars | Licence | Distribution pattern |
+  | --- | --- | --- | --- |
+  | `supabase/supabase-js` | 4,633 | MIT | Paired JS/Python SDKs (`supabase-js`, `supabase-py`) |
+  | `stripe/stripe-node` | 4,594 | MIT | Paired Node/Python API client layout |
+  | `slackapi/python-slack-sdk` | 4,021 | MIT | PyPI `slack-sdk` importing `slack_sdk` |
+  | `getsentry/sentry-python` | 2,222 | MIT | PyPI `sentry-sdk` importing `sentry_sdk` |
+  | `cloudflare/cloudflare-typescript` | 838 | Apache-2.0 | Apache-2.0 paired TypeScript/Python SDKs |
+  | `PaddleHQ/paddle-python-sdk` | 56 | Apache-2.0 | PyPI `paddle-python-sdk` importing `paddle_billing` |
+  | `PaddleHQ/paddle-node-sdk` | 103 | Apache-2.0 | `-sdk` naming on npm |
+
+  - No third-party code was copied and no new dependencies were added.
+- **Trade-offs**:
+  - The Python distribution name (`easyconvert-sdk`) differs from the import package (`easyconvert`), which is standard in Python (`sentry-sdk`, `slack-sdk`, `paddle-python-sdk`) and preserves all generated imports and existing client code.
+  - Because neither package is published until the maintainer runs the first release, `easyconvert-sdk` stays free only until claimed on PyPI and npm.
+- **Alternatives rejected**:
+  - **Keeping `@easyconvert/sdk` on npm**: requires creating or verifying control of the `@easyconvert` npm organization and splits the npm name from the PyPI name.
+  - **Renaming the Python import module from `easyconvert` to `easyconvert_sdk`**: breaks existing client code, generator paths, and tests for no user benefit.
+- **Verified by**: `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:policy-decisions`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/sdk-convert-async.test.ts`, `tests/sdk-ergonomic-helpers.test.ts`, `tests/sdk-and-b2b-adversarial-fixes.test.ts`, and `tests/lockfile-and-license-guard.test.ts`.
+- **Revisit when**: Both SDK packages are published to npm and PyPI, or a verified npm organization scope is claimed.

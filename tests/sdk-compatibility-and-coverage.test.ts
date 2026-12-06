@@ -67,7 +67,7 @@ function makeLiveRouteFetch(): typeof fetch {
 describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python metadata & parity)', () => {
   it('builds sdk/typescript cleanly and loads identically from real CommonJS, ESM, and NodeNext TypeScript consumers', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-sdk-pkg-'));
-    const sdkCopy = path.join(scratch, 'node_modules', '@easyconvert', 'sdk');
+    const sdkCopy = path.join(scratch, 'node_modules', 'easyconvert-sdk');
     fs.mkdirSync(path.dirname(sdkCopy), { recursive: true });
     fs.cpSync(TS_SDK_DIR, sdkCopy, { recursive: true });
     fs.symlinkSync(path.join(ROOT, 'node_modules', 'openapi-fetch'), path.join(scratch, 'node_modules', 'openapi-fetch'));
@@ -93,6 +93,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       };
       // Execute the exact package.json build script so any quoting or emit regression fails the test.
       const pkg = JSON.parse(fs.readFileSync(path.join(sdkCopy, 'package.json'), 'utf8')) as {
+        name: string;
         main: string;
         module: string;
         types: string;
@@ -100,12 +101,15 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
         scripts: { build: string };
         exports?: { '.': { import: { default: string; types: string }; require: { default: string; types: string } } };
       };
+      expect(pkg.name).toBe('easyconvert-sdk');
       execFileSync('/bin/sh', ['-c', pkg.scripts.build], { cwd: sdkCopy, stdio: 'pipe', env: buildEnv });
 
       // Verify package.json build script produces dist/index.d.mts and every declared entrypoint exists.
       expect(pkg.scripts.build).toContain('dist/index.d.mts');
       expect(pkg.exports?.['.'].import.types).toBe('./dist/index.d.mts');
-      expect(pkg.files).toEqual(expect.arrayContaining(['dist']));
+      expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'README.md']));
+      expect(fs.existsSync(path.join(sdkCopy, 'README.md'))).toBe(true);
+      expect(fs.readFileSync(path.join(sdkCopy, 'README.md'), 'utf8')).toContain('npm install easyconvert-sdk');
       for (const rel of [
         pkg.main,
         pkg.module,
@@ -127,7 +131,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
         [
           '-e',
           `
-          const mod = require('@easyconvert/sdk');
+          const mod = require('easyconvert-sdk');
           const client = new mod.EasyConvertClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
           client.listJobs({ limit: 5 }).then((res) => {
             console.log(JSON.stringify({ defaultMatches: mod.default === mod.EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
@@ -145,7 +149,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
           '--input-type=module',
           '-e',
           `
-          import DefaultClient, { EasyConvertClient } from '@easyconvert/sdk';
+          import DefaultClient, { EasyConvertClient } from 'easyconvert-sdk';
           const client = new DefaultClient({ apiKey: 'ec_live_pkg_test', baseUrl: ${JSON.stringify(baseUrl)} });
           const res = await client.listJobs({ limit: 5 });
           console.log(JSON.stringify({ defaultMatches: DefaultClient === EasyConvertClient, count: res.count, id: res.jobs[0].jobId }));
@@ -157,7 +161,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
 
       // Real TypeScript NodeNext type checking for both ESM ("type": "module") and CJS consumers (prevents masquerading-as-CJS TS2351).
       const consumerEntry = [
-        `import DefaultClient, { EasyConvertClient, type JobDetails } from '@easyconvert/sdk';`,
+        `import DefaultClient, { EasyConvertClient, type JobDetails } from 'easyconvert-sdk';`,
         `const a = new DefaultClient({ apiKey: 'ec_live_pkg_test' });`,
         `const b = new EasyConvertClient({ apiKey: 'ec_live_pkg_test' });`,
         `const job: Promise<JobDetails> = a.getJob('pkg_job_1');`,
@@ -219,10 +223,13 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       expect(pySource, `Python SDK missing ${pyMethod}`).toContain(pyMethod);
     }
 
+    const pyReadme = fs.readFileSync(path.join(PY_SDK_DIR, 'README.md'), 'utf8');
+    expect(pyproject).toContain('name = "easyconvert-sdk"');
     expect(pyproject).toContain('requires-python = ">=3.11"');
     expect(pyproject).toContain('Apache Software License');
     expect(pyproject).toContain('httpx2>=');
     expect(pyproject).toContain('attrs>=');
+    expect(pyReadme).toContain('pip install easyconvert-sdk');
   });
 });
 

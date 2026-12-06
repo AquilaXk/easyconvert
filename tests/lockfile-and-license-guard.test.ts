@@ -139,7 +139,7 @@ function createFixtureWorkspace(overrides: FixtureOverrides = {}): string {
     path.join(dir, 'sdk/typescript/package.json'),
     JSON.stringify(
       overrides.tsSdkPkg ?? {
-        name: '@easyconvert/sdk',
+        name: 'easyconvert-sdk',
         version: '2.0.0',
         license: 'Apache-2.0',
         dependencies: { 'openapi-fetch': '0.17.0' },
@@ -157,7 +157,7 @@ function createFixtureWorkspace(overrides: FixtureOverrides = {}): string {
   writeFileEnsureDir(
     path.join(dir, 'sdk/python/pyproject.toml'),
     overrides.pySdkToml ??
-      `[project]\nname = "easyconvert"\nrequires-python = ">=3.11"\nclassifiers = ["License :: OSI Approved :: Apache Software License"]\n`
+      `[project]\nname = "easyconvert-sdk"\nrequires-python = ">=3.11"\nclassifiers = ["License :: OSI Approved :: Apache Software License"]\n`
   );
 
   return dir;
@@ -298,7 +298,7 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
         'version = 4\n\n[[package]]\nname = "evil"\nversion = "0.1.0"\nsource = "git+https://github.com/example/evil"\n',
       dockerfileWorker: 'ARG NODE_IMAGE=node:24-slim\nFROM ${NODE_IMAGE} AS builder\nFROM ubuntu:24.04 AS tools\n',
       tsSdkPkg: {
-        name: '@easyconvert/sdk',
+        name: 'easyconvert-sdk',
         version: '2.0.0',
         license: 'GPL-3.0-only',
         dependencies: { 'openapi-fetch': '^0.17.0' },
