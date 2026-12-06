@@ -214,6 +214,16 @@ describe('pngDensityDpi', () => {
     const withoutHeaderDensity = Buffer.concat([afterData.subarray(0, 8 + 25), afterData.subarray(idat)]);
     expect(pngDensityDpi(withoutHeaderDensity)).toBeUndefined();
   });
+
+  it('returns undefined without throwing on truncated or malformed pHYs chunks', () => {
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const shortPhys = serializeChunks([{ type: 'pHYs', data: Buffer.alloc(0) }], Buffer.alloc(0));
+    const eightBytePhys = serializeChunks([{ type: 'pHYs', data: Buffer.alloc(8) }], Buffer.alloc(0));
+    const truncatedChunk = Buffer.concat([sig, Buffer.from([0x00, 0x00, 0x00, 0x09]), Buffer.from('pHYs', 'latin1'), Buffer.alloc(4)]);
+    expect(pngDensityDpi(shortPhys)).toBeUndefined();
+    expect(pngDensityDpi(eightBytePhys)).toBeUndefined();
+    expect(pngDensityDpi(truncatedChunk)).toBeUndefined();
+  });
 });
 
 /** The pixels per metre the density chunk of `png` states. */

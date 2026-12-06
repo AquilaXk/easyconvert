@@ -208,8 +208,8 @@ export function jpegTableDependsOnNoise(requestedQuality: number | undefined, co
 }
 
 /**
- * What the JPEG encoder is asked for, by the picture's content. All of them keep the encoder's optimal Huffman tables and
- * its overshoot deringing; they differ in the searches that cost the most time (benchmark corpus, 4 quality points,
+ * What the JPEG encoder is asked for, by the picture's content. All of them keep the encoder's optimal Huffman tables;
+ * overshoot deringing stays on everywhere except photographs at quality 90 and above. They differ in the searches that cost the most time (benchmark corpus, 4 quality points,
  * BD-rate against ImageMagick's encoder; encode times are those of the 768 x 512 photograph, the 640 x 640 line art and
  * the 1024 x 640 interface, measured on Linux with the prebuilt image library):
  *

@@ -52,6 +52,7 @@ function carriesXmp(xmp: Buffer): boolean {
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_SIGNATURE_BYTES = PNG_SIGNATURE.length;
 const PNG_CHUNK_OVERHEAD_BYTES = 12;
+const PNG_PHYS_DATA_BYTES = 9;
 const PNG_DENSITY_UNIT_METRE = 1;
 const INCHES_PER_METRE = 39.37007874015748;
 
@@ -72,12 +73,17 @@ function hasPngSignature(bytes: Buffer): boolean {
  */
 export function pngDensityDpi(png: Buffer): number | undefined {
   if (!hasPngSignature(png)) return undefined;
-  for (let at = PNG_SIGNATURE_BYTES; at + PNG_CHUNK_OVERHEAD_BYTES <= png.length; at += PNG_CHUNK_OVERHEAD_BYTES + png.readUInt32BE(at)) {
+  for (let at = PNG_SIGNATURE_BYTES; at + PNG_CHUNK_OVERHEAD_BYTES <= png.length; ) {
+    const length = png.readUInt32BE(at);
+    if (at + PNG_CHUNK_OVERHEAD_BYTES + length > png.length) return undefined;
     const type = png.toString('latin1', at + 4, at + 8);
     if (type === 'IDAT') return undefined;
-    if (type !== 'pHYs') continue;
-    const [perMetreX, perMetreY, unit] = [png.readUInt32BE(at + 8), png.readUInt32BE(at + 12), png[at + 16]];
-    return unit === PNG_DENSITY_UNIT_METRE && perMetreX === perMetreY ? perMetreX / INCHES_PER_METRE : undefined;
+    if (type === 'pHYs') {
+      if (length !== PNG_PHYS_DATA_BYTES) return undefined;
+      const [perMetreX, perMetreY, unit] = [png.readUInt32BE(at + 8), png.readUInt32BE(at + 12), png[at + 16]];
+      return unit === PNG_DENSITY_UNIT_METRE && perMetreX === perMetreY ? perMetreX / INCHES_PER_METRE : undefined;
+    }
+    at += PNG_CHUNK_OVERHEAD_BYTES + length;
   }
   return undefined;
 }

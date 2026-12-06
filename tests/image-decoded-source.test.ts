@@ -176,6 +176,8 @@ describe('decodePlainImageOnce', () => {
       expect(decoded, expectedFormat).not.toBeNull();
       expect(decoded?.format).toBe(expectedFormat);
       expect([decoded?.raster.width, decoded?.raster.height, decoded?.raster.channels]).toEqual([WIDTH, HEIGHT, 3]);
+      const expectedPixels = await sharp(buffer).toColourspace('srgb').raw().toBuffer();
+      expect(Buffer.from(decoded!.raster.samples.buffer, decoded!.raster.samples.byteOffset, decoded!.raster.samples.byteLength).equals(expectedPixels), `${expectedFormat} pixels`).toBe(true);
     }
   });
 
@@ -196,6 +198,23 @@ describe('decodePlainImageOnce', () => {
     }
     expect(await decodePlainImageOnce(sharp(webp2, { animated: true })), 'animated webp').toBeNull();
     expect(isPlainImage(await sharp(webp2, { animated: true }).metadata()), 'isPlainImage:animated webp').toBe(false);
+  });
+
+  it('decodes 16-bit RGB TIFF and 8-bit greyscale JPEG with matching colourspace and samples', async () => {
+    const raw16 = new Uint16Array(WIDTH * HEIGHT * 3).map((_, i) => noise(i) * 257);
+    const tiff16 = await sharp(raw16, { raw: { width: WIDTH, height: HEIGHT, channels: 3 } }).toColourspace('rgb16').tiff({ compression: 'lzw' }).toBuffer();
+    const decodedTiff = await decodePlainImageOnce(sharp(tiff16));
+    expect(decodedTiff?.format).toBe('tiff');
+    expect(decodedTiff?.raster.samples).toBeInstanceOf(Uint16Array);
+    const expectedTiff = await sharp(tiff16).toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
+    expect(Buffer.from(decodedTiff!.raster.samples.buffer, decodedTiff!.raster.samples.byteOffset, decodedTiff!.raster.samples.byteLength).equals(expectedTiff)).toBe(true);
+
+    const greyJpg = await sharp(await png(1, false)).toColourspace('b-w').jpeg({ quality: 92 }).toBuffer();
+    const decodedGrey = await decodePlainImageOnce(sharp(greyJpg));
+    expect(decodedGrey?.format).toBe('jpeg');
+    expect(decodedGrey?.raster.channels).toBe(1);
+    const expectedGrey = await sharp(greyJpg).toColourspace('b-w').raw().toBuffer();
+    expect(Buffer.from(decodedGrey!.raster.samples.buffer, decodedGrey!.raster.samples.byteOffset, decodedGrey!.raster.samples.byteLength).equals(expectedGrey)).toBe(true);
   });
 });
 
