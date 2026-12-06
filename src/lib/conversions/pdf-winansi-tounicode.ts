@@ -60,6 +60,11 @@ end
 end`;
 }
 
+/**
+ * Gives a font that pdf-lib embeds from the standard 14 (WinAnsiEncoding, no /ToUnicode of its own) the CMap above, so
+ * text drawn with it copies and searches as the characters the encoding shows rather than as the C1 controls that
+ * share the codes 0x80 to 0x9F. The font is embedded now so that its dictionary exists to receive the entry.
+ */
 export async function attachWinAnsiToUnicode(doc: PDFDocument, font: PDFFont): Promise<void> {
   const { PDFDict, PDFName } = await import('pdf-lib');
   await font.embed();
