@@ -34,6 +34,15 @@ const MAX_FONT_HUNDREDTHS = 400_000;
 /** The first line of a text box sits one ascent below its top; the share of the em that three font families use. */
 const ASCENT_EM = { sans: 0.905, serif: 0.891, monospace: 0.833 } as const;
 const LINE_HEIGHT_EM = 1.2;
+/** Empirical Impress table cell line height (`1.120 em` sans, `1.131 em` mono) and `<a:spcPct>` floor (`75%` = `0.851 em` cell box fit; `50%` = `0.564 em` final-row guard for vertically merged headers since Impress clamps `<= 20%`). */
+const TABLE_LINE_HEIGHT_EM = 1.135;
+const TABLE_DESCENT_EM = 0.22;
+const TABLE_NARROW_ASCENT_EM = 0.721;
+const MIN_TABLE_LINE_PCT = 75_000;
+const MIN_MERGED_LINE_PCT = 50_000;
+/** LibreOffice Impress truncates row heights to integer 1/100 mm (`360 EMU`); snap up once cumulative loss reaches 3 hmm (`0.085 pt`). */
+const HMM_EMU = 360;
+const HMM_DRIFT_LIMIT_EMU = 3 * HMM_EMU;
 /** Rules thicker than this (points) are drawn as filled rectangles, which is what a bar of that width is. */
 const MAX_RULE_THICKNESS_PT = 3;
 /** A line rule is a hairline at least as thick as this (EMU). */
@@ -77,6 +86,7 @@ const PITCH_FAMILY: Readonly<Record<Family, number>> = { sans: 34, serif: 18, mo
 const OFFICE_TYPEFACES: readonly (readonly [string, string])[] = [
   ['timesnewroman', 'Times New Roman'],
   ['times', 'Times New Roman'],
+  ['arialnarrow', 'Arial Narrow'],
   ['arial', 'Arial'],
   ['helvetica', 'Arial'],
   ['couriernew', 'Courier New'],
@@ -247,7 +257,7 @@ class SlideXml {
       `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
         `<p:spPr><a:xfrm><a:off x="${left}" y="${this.y(top)}"/><a:ext cx="${Math.round(width)}" cy="${this.length(height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
         `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="${line.rtl ? 1 : 0}" anchor="t"${line.vertical ? ' vert="eaVert"' : ''}><a:noAutofit/></a:bodyPr><a:lstStyle/>` +
-        `${paragraphXml(line.runs, size, face, line.rtl)}</p:txBody></p:sp>`
+        `${paragraphXml(line.runs, size, face, { rtl: line.rtl })}</p:txBody></p:sp>`
     );
   }
 
@@ -278,7 +288,7 @@ class SlideXml {
       `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
         `<p:spPr><a:xfrm><a:off x="${left}" y="${this.y(top)}"/><a:ext cx="${Math.round(width)}" cy="${this.length(height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
         `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="${paragraph.rtl ? 1 : 0}" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>` +
-        `${paragraphXml(paragraph.runs, size, face, paragraph.rtl)}</p:txBody></p:sp>`
+        `${paragraphXml(paragraph.runs, size, face, { rtl: paragraph.rtl })}</p:txBody></p:sp>`
     );
   }
 
@@ -288,7 +298,7 @@ class SlideXml {
     const size = OCR_TEXT_SIZE_PT * this.placement.scale;
     const paragraphs = text
       .split(/\r?\n/)
-      .map((row) => paragraphXml([{ text: row, bold: false, italic: false, monospace: false }], size, faceOf(undefined, false), false))
+      .map((row) => paragraphXml([{ text: row, bold: false, italic: false, monospace: false }], size, faceOf(undefined, false)))
       .join('');
     this.shapes.push(
       `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
@@ -302,18 +312,29 @@ class SlideXml {
     const grid = table.columnWidths.map((width) => `<a:gridCol w="${this.length(width)}"/>`).join('');
     const rowTops = rowTopsOf(table);
     const lefts = columnLefts(table);
+    let drawnBottomHmm = 0;
     const rows = table.rows.map((row, index) => {
       const bottom = index + 1 < rowTops.length ? rowTops[index + 1] : table.box.y1;
+      const raw = this.length(Math.max(bottom - rowTops[index], 1));
+      const idealBottomEmu = this.length(Math.max(bottom - table.box.y0, 0));
+      const rawHmm = Math.floor(raw / HMM_EMU);
+      const driftEmu = idealBottomEmu - (drawnBottomHmm + rawHmm) * HMM_EMU;
+      const rowHeightEmu = driftEmu >= HMM_DRIFT_LIMIT_EMU ? (Math.round(idealBottomEmu / HMM_EMU) - drawnBottomHmm) * HMM_EMU : raw;
+      drawnBottomHmm += Math.floor(rowHeightEmu / HMM_EMU);
       let column = 0;
       const cells = row
         .map((cell) => {
-          const inset = table.kind === 'lattice' ? cellInset(cell, rowTops[index], lefts[column], spanWidth(table, column, cell.colSpan), fonts) : null;
+          const endRow = Math.min(index + cell.rowSpan, table.rows.length);
+          const spanBottom = endRow < rowTops.length ? rowTops[endRow] : table.box.y1;
+          const lastRowTop = rowTops[Math.max(endRow - 1, 0)];
+          const box = { x0: lefts[column], y0: rowTops[index], x1: lefts[column] + spanWidth(table, column, cell.colSpan), y1: spanBottom };
+          const effectivePitch = cell.rowSpan > 1 ? Math.min(spanBottom - box.y0, spanBottom - lastRowTop) : spanBottom - box.y0;
           column += cell.colSpan;
-          const box = { x0: lefts[column - cell.colSpan], y0: rowTops[index], x1: lefts[column - cell.colSpan] + spanWidth(table, column - cell.colSpan, cell.colSpan), y1: rowTops[index + cell.rowSpan] ?? table.box.y1 };
-          return this.cell(cell, table.kind === 'lattice' ? { ...border, edges: cellEdgesOf(ruled, box) } : null, fonts, inset);
+          const fit = table.kind === 'lattice' ? cellFitOf(cell, box, effectivePitch, fonts) : null;
+          return this.cell(cell, table.kind === 'lattice' ? { ...border, edges: cellEdgesOf(ruled, box) } : null, fonts, fit);
         })
         .join('');
-      return `<a:tr h="${this.length(Math.max(bottom - rowTops[index], 1))}">${cells}</a:tr>`;
+      return `<a:tr h="${rowHeightEmu}">${cells}</a:tr>`;
     });
     const width = table.columnWidths.reduce((sum, value) => sum + value, 0);
     this.shapes.push(
@@ -323,14 +344,14 @@ class SlideXml {
     );
   }
 
-  private cell(cell: TableCell, border: (TableBorder & { edges: CellEdges }) | null, fonts: ReadonlyMap<string, PdfContentFont>, inset: CellInset | null): string {
+  private cell(cell: TableCell, border: (TableBorder & { edges: CellEdges }) | null, fonts: ReadonlyMap<string, PdfContentFont>, fit: CellFit | null): string {
     const attributes = (cell.colSpan > 1 ? ` gridSpan="${cell.colSpan}"` : '') + rowMergeOf(cell);
-    const text = cell.paragraphs.length > 0 ? cell.paragraphs.map((paragraph) => this.cellParagraph(paragraph, fonts, inset?.align)).join('') : EMPTY_CELL_TEXT;
+    const text = cell.paragraphs.length > 0 ? cell.paragraphs.map((paragraph) => this.cellParagraph(paragraph, fonts, fit)).join('') : EMPTY_CELL_TEXT;
     const edge = (tag: string, side: keyof CellEdges): string =>
       border?.edges[side] ? `<a:${tag} w="${border.width}"><a:solidFill><a:srgbClr val="${border.color}"/></a:solidFill></a:${tag}>` : `<a:${tag} w="0"><a:noFill/></a:${tag}>`;
-    // The first line sits as far from the top and left borders as the page has it, and nothing is left below or at the right of the text, so that a row keeps the height of its rules.
-    const margins = inset
-      ? `marL="${this.length(inset.left)}" marR="${this.length(inset.right)}" marT="${this.length(inset.top)}" marB="0" anchor="t"`
+    // The first line sits as far from the top and left borders as the page has it, except vertically merged cells anchored to center/bottom so LibreOffice Impress does not add their top margin to the span's final row.
+    const margins = fit
+      ? `marL="${this.length(fit.inset.left)}" marR="${this.length(fit.inset.right)}" marT="${this.length(fit.inset.top)}" marB="${this.length(fit.inset.bottom)}" anchor="${fit.inset.anchor}"`
       : `marL="${TABLE_CELL_MARGIN_EMU}" marR="${TABLE_CELL_MARGIN_EMU}" marT="${TABLE_CELL_MARGIN_EMU}" marB="${TABLE_CELL_MARGIN_EMU}" anchor="t"`;
     const cells = [`<a:tc${attributes}><a:txBody><a:bodyPr/><a:lstStyle/>${text}</a:txBody><a:tcPr ${margins}>${edge('lnL', 'left')}${edge('lnR', 'right')}${edge('lnT', 'top')}${edge('lnB', 'bottom')}<a:noFill/></a:tcPr></a:tc>`];
     // A cell that spans columns is followed by the grid slots it covers.
@@ -338,8 +359,12 @@ class SlideXml {
     return cells.join('');
   }
 
-  private cellParagraph(paragraph: Paragraph, fonts: ReadonlyMap<string, PdfContentFont>, align?: 'l' | 'ctr' | 'r'): string {
-    return paragraphXml(paragraph.runs, paragraph.size * this.placement.scale, faceOf(fonts.get(paragraph.fontKey), paragraph.monospace), paragraph.rtl, align);
+  private cellParagraph(paragraph: Paragraph, fonts: ReadonlyMap<string, PdfContentFont>, fit: CellFit | null): string {
+    return paragraphXml(paragraph.runs, paragraph.size * this.placement.scale, faceOf(fonts.get(paragraph.fontKey), paragraph.monospace), {
+      rtl: paragraph.rtl,
+      align: fit?.inset.align,
+      linePct: fit?.linePct,
+    });
   }
 
   toXml(): string {
@@ -424,34 +449,73 @@ function columnLefts(table: DetectedTable): number[] {
  */
 interface CellInset {
   top: number;
+  bottom: number;
+  anchor: 't' | 'ctr' | 'b';
   left: number;
   right: number;
   align: 'l' | 'ctr' | 'r';
 }
 
+interface CellFit {
+  inset: CellInset;
+  linePct?: number;
+}
+
 /** Gaps this close (points) are one: a line is centred when its two gaps differ by no more. */
 const ALIGN_SLACK_PT = 2;
 
-function cellInset(cell: TableCell, rowTop: number, cellLeft: number, cellWidth: number, fonts: ReadonlyMap<string, PdfContentFont>): CellInset {
+const tableAscentOf = (face: Face): number => (face.typeface === 'Arial Narrow' ? TABLE_NARROW_ASCENT_EM : ASCENT_EM[face.family]);
+
+function cellInset(cell: TableCell, box: DetectedTable['box'], fonts: ReadonlyMap<string, PdfContentFont>): CellInset {
   const lines = cell.paragraphs.flatMap((paragraph) => paragraph.lines);
-  if (lines.length === 0) return { top: 0, left: 0, right: 0, align: 'l' };
+  if (lines.length === 0) return { top: 0, bottom: 0, anchor: 't', left: 0, right: 0, align: 'l' };
   const first = lines[0];
-  const top = Math.max(0, first.baseline - ASCENT_EM[faceOf(fonts.get(first.fontKey), first.monospace).family] * first.size - rowTop);
-  const left = Math.max(0, Math.min(...lines.map((line) => line.box.x0)) - cellLeft);
-  const right = Math.max(0, cellLeft + cellWidth - Math.max(...lines.map((line) => line.box.x1)));
-  if (Math.abs(left - right) <= ALIGN_SLACK_PT) return { top, left: 0, right: 0, align: 'ctr' };
-  return right < left ? { top, left: 0, right, align: 'r' } : { top, left, right: 0, align: 'l' };
+  const last = lines[lines.length - 1];
+  const topGap = Math.max(0, first.baseline - tableAscentOf(faceOf(fonts.get(first.fontKey), first.monospace)) * first.size - box.y0);
+  const bottomGap = Math.max(0, box.y1 - (last.baseline + TABLE_DESCENT_EM * last.size));
+  let top = topGap;
+  let bottom = 0;
+  let anchor: 't' | 'ctr' | 'b' = 't';
+  if (cell.rowSpan > 1 && Math.abs(topGap - bottomGap) <= ALIGN_SLACK_PT) {
+    top = 0;
+    anchor = 'ctr';
+  } else if (cell.rowSpan > 1 && bottomGap < topGap) {
+    top = 0;
+    bottom = bottomGap;
+    anchor = 'b';
+  }
+  const left = Math.max(0, Math.min(...lines.map((line) => line.box.x0)) - box.x0);
+  const right = Math.max(0, box.x1 - Math.max(...lines.map((line) => line.box.x1)));
+  if (Math.abs(left - right) <= ALIGN_SLACK_PT) return { top, bottom, anchor, left: 0, right: 0, align: 'ctr' };
+  return right < left ? { top, bottom, anchor, left: 0, right, align: 'r' } : { top, bottom, anchor, left, right: 0, align: 'l' };
 }
 
 /** Text is measured by the office suite with its own font files: a line may be this much wider than the page measured it. */
 const LINE_WIDTH_SLACK = 1.03;
 
-/** `pitch` is the height of the rows the cell covers. */
-function cellHoldsItsText(cell: TableCell, inset: CellInset, width: number, pitch: number): boolean {
+function cellLinePercent(cell: TableCell, inset: CellInset, pitch: number): number | undefined {
+  const natural = cell.paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length * paragraph.size * TABLE_LINE_HEIGHT_EM, 0);
+  if (natural <= 0 || inset.top + inset.bottom + natural <= pitch + ROW_FIT_SLACK_PT) return undefined;
+  const available = pitch - inset.top - inset.bottom + ROW_FIT_SLACK_PT;
+  if (available <= 0) return 0;
+  return Math.floor((available / natural) * 100_000);
+}
+
+function cellFitOf(cell: TableCell, box: DetectedTable['box'], effectivePitch: number, fonts: ReadonlyMap<string, PdfContentFont>): CellFit {
+  const inset = cellInset(cell, box, fonts);
+  return { inset, linePct: cellLinePercent(cell, inset, effectivePitch) };
+}
+
+/** `effectivePitch` is `lastRowPitch` when `rowSpan > 1` because Impress adds merged-cell minimum height to the span's final row. */
+function cellHoldsItsText(cell: TableCell, box: DetectedTable['box'], fit: CellFit, effectivePitch: number): boolean {
+  const width = box.x1 - box.x0;
   const lines = cell.paragraphs.flatMap((paragraph) => paragraph.lines);
-  if (lines.some((line) => (line.box.x1 - line.box.x0) * LINE_WIDTH_SLACK > width - inset.left - inset.right + ROW_FIT_SLACK_PT)) return false;
-  const need = cell.paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length * paragraph.size * LINE_HEIGHT_EM, 0);
-  return inset.top + need <= pitch + ROW_FIT_SLACK_PT;
+  if (lines.some((line) => (line.box.x1 - line.box.x0) * LINE_WIDTH_SLACK > width - fit.inset.left - fit.inset.right + ROW_FIT_SLACK_PT)) return false;
+  const boxPct = cellLinePercent(cell, fit.inset, box.y1 - box.y0);
+  if (boxPct !== undefined && boxPct < MIN_TABLE_LINE_PCT) return false;
+  const minEffectivePct = cell.rowSpan > 1 ? MIN_MERGED_LINE_PCT : MIN_TABLE_LINE_PCT;
+  if (fit.linePct !== undefined && fit.linePct < minEffectivePct) return false;
+  return fit.inset.top + fit.inset.bottom <= effectivePitch + ROW_FIT_SLACK_PT;
 }
 
 function rowsHoldTheirText(table: DetectedTable, fonts: ReadonlyMap<string, PdfContentFont>): boolean {
@@ -462,9 +526,13 @@ function rowsHoldTheirText(table: DetectedTable, fonts: ReadonlyMap<string, PdfC
     let column = 0;
     return row.every((cell) => {
       const width = spanWidth(table, column, cell.colSpan);
-      const inset = cellInset(cell, rowEdges[index], lefts[column], width, fonts);
+      const endRow = Math.min(index + cell.rowSpan, rowEdges.length - 1);
+      const box = { x0: lefts[column], y0: rowEdges[index], x1: lefts[column] + width, y1: rowEdges[endRow] };
+      const lastRowPitch = rowEdges[endRow] - rowEdges[endRow - 1];
+      const effectivePitch = cell.rowSpan > 1 ? Math.min(box.y1 - box.y0, lastRowPitch) : box.y1 - box.y0;
+      const fit = cellFitOf(cell, box, effectivePitch, fonts);
       column += cell.colSpan;
-      return cellHoldsItsText(cell, inset, width, rowEdges[Math.min(index + cell.rowSpan, rowEdges.length - 1)] - rowEdges[index]);
+      return cellHoldsItsText(cell, box, fit, effectivePitch);
     });
   });
 }
@@ -501,8 +569,31 @@ const GRID_LINE_SLACK_PT = 1.5;
  * where it runs through the table, and drawing it too doubles it. Returns the shape itself when it is not such a bar (or does not touch the table),
  * and the pieces of the bar that lie outside the table otherwise (a rule that runs on past the table, over a second one beside it).
  */
+const AXIS_TOLERANCE_PT = 0.05;
+
+function isAxisBoxPath(shape: PdfContentShape): boolean {
+  const { path } = shape;
+  if (shape.kind !== 'path' || !path || path.length === 0 || shape.stroke !== undefined) return false;
+  let at = 0;
+  let points = 0;
+  while (at < path.length) {
+    const op = path[at++];
+    if (op === 0 || op === 1) {
+      const x = path[at++];
+      const y = path[at++];
+      const onX = Math.abs(x - shape.x0) <= AXIS_TOLERANCE_PT || Math.abs(x - shape.x1) <= AXIS_TOLERANCE_PT;
+      const onY = Math.abs(y - shape.y0) <= AXIS_TOLERANCE_PT || Math.abs(y - shape.y1) <= AXIS_TOLERANCE_PT;
+      if (!onX || !onY) return false;
+      points++;
+    } else if (op !== 4) {
+      return false;
+    }
+  }
+  return points >= 4;
+}
+
 function outsideTable(shape: PdfContentShape, table: DetectedTable): PdfContentShape[] {
-  if (table.kind !== 'lattice' || shape.kind !== 'rect' || shape.fill === undefined || shape.gradient !== undefined) return [shape];
+  if (table.kind !== 'lattice' || (shape.kind !== 'rect' && !isAxisBoxPath(shape)) || shape.fill === undefined || shape.gradient !== undefined) return [shape];
   const width = shape.x1 - shape.x0;
   const height = shape.y1 - shape.y0;
   if (Math.min(width, height) > GRID_BAR_MAX_THICKNESS_PT) return [shape];
@@ -514,9 +605,10 @@ function outsideTable(shape: PdfContentShape, table: DetectedTable): PdfContentS
   if (centre < tableAcross0 - GRID_LINE_SLACK_PT || centre > tableAcross1 + GRID_LINE_SLACK_PT || to <= tableFrom || from >= tableTo) return [shape];
   const edges = horizontal ? (table.rowEdges ?? []) : columnLefts(table).concat(table.box.x1);
   if (!edges.some((edge) => Math.abs(edge - centre) <= GRID_LINE_SLACK_PT)) return [shape];
+  const rectPiece = (patch: Partial<PdfContentShape>): PdfContentShape => ({ ...shape, kind: 'rect', path: undefined, ...patch });
   const pieces: PdfContentShape[] = [];
-  if (from < tableFrom) pieces.push(horizontal ? { ...shape, x1: tableFrom } : { ...shape, y1: tableFrom });
-  if (to > tableTo) pieces.push(horizontal ? { ...shape, x0: tableTo } : { ...shape, y0: tableTo });
+  if (from < tableFrom) pieces.push(rectPiece(horizontal ? { x1: tableFrom } : { y1: tableFrom }));
+  if (to > tableTo) pieces.push(rectPiece(horizontal ? { x0: tableTo } : { y0: tableTo }));
   return pieces;
 }
 
@@ -553,10 +645,22 @@ function runXml(run: StyledRun, sizeHundredths: number, face: Face): string {
   );
 }
 
-function paragraphXml(runs: readonly StyledRun[], sizePoints: number, face: Face, rtl: boolean, align: 'l' | 'ctr' | 'r' = rtl ? 'r' : 'l'): string {
+interface ParagraphOptions {
+  rtl?: boolean;
+  align?: 'l' | 'ctr' | 'r';
+  linePct?: number;
+}
+
+function paragraphXml(runs: readonly StyledRun[], sizePoints: number, face: Face, options: ParagraphOptions = {}): string {
+  const rtl = options.rtl === true;
+  const align = options.align ?? (rtl ? 'r' : 'l');
   const size = Math.min(MAX_FONT_HUNDREDTHS, Math.max(MIN_FONT_HUNDREDTHS, Math.round(sizePoints * 100)));
   const body = runs.filter((run) => run.text !== '').map((run) => runXml(run, size, face)).join('');
-  return `<a:p><a:pPr algn="${align}" rtl="${rtl ? 1 : 0}"/>${body}<a:endParaRPr lang="en-US" sz="${size}"/></a:p>`;
+  const spacing =
+    options.linePct === undefined
+      ? ''
+      : `<a:lnSpc><a:spcPct val="${options.linePct}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft>`;
+  return `<a:p><a:pPr algn="${align}" rtl="${rtl ? 1 : 0}"${spacing === '' ? '/>' : `>${spacing}</a:pPr>`}${body}<a:endParaRPr lang="en-US" sz="${size}"/></a:p>`;
 }
 
 const THEME_COLOURS =

@@ -21,8 +21,8 @@ function grid(xs: number[], ys: number[]): string {
 
 const text = (x: number, y: number, size: number, shown: string): string => `BT /F1 ${size} Tf ${x} ${y} Td (${shown}) Tj ET`;
 
-async function slideOf(content: string): Promise<string> {
-  const pptx = (await convertFile(onePagePdf(content, { resources: FONT }), 'pdf', 'pptx', {}, 'table.pdf')).buffer;
+async function slideOf(content: string, height = 200): Promise<string> {
+  const pptx = (await convertFile(onePagePdf(content, { height, resources: FONT }), 'pdf', 'pptx', {}, 'table.pdf')).buffer;
   return (await JSZip.loadAsync(pptx)).file('ppt/slides/slide1.xml')!.async('string');
 }
 
@@ -66,5 +66,104 @@ describe('a ruled table written as a table of the slide', () => {
     // Three horizontal and three vertical rules stay as the page's lines.
     expect(slide.match(/<p:cxnSp>/g)?.length).toBeGreaterThanOrEqual(6);
     expect(slide).toContain('Alpha');
+  });
+
+  it('holds short ruled rows under 1.2 em with line spacing percentage and zero paragraph spacing', async () => {
+    // 10 pt text inside 10.5 pt rows (1.05 em): natural 1.135 em exceeds row pitch, so <a:spcPct> scales line height to fit.
+    const shortRows = [
+      text(55, 141.2, 10, 'Alpha'),
+      text(155, 141.2, 10, 'Beta'),
+      text(55, 130.7, 10, 'Gamma'),
+      text(155, 130.7, 10, 'Delta'),
+      text(55, 120.2, 10, 'Eps'),
+      text(155, 120.2, 10, 'Zeta'),
+    ].join(' ');
+    const slide = await slideOf(`${grid([50, 150, 250], [150, 139.5, 129, 118.5])} ${shortRows}`);
+    expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
+    expect(slide).not.toContain('<p:cxnSp>');
+    const pcts = [...slide.matchAll(/<a:spcPct val="(\d+)"\/>/g)].map((match) => Number(match[1]));
+    expect(pcts.length).toBeGreaterThanOrEqual(6);
+    for (const pct of pcts) {
+      expect(pct).toBeGreaterThanOrEqual(75_000);
+      expect(pct).toBeLessThan(100_000);
+    }
+    expect(slide).toContain('<a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft>');
+  });
+
+  it('anchors vertically merged header cells without top margin and compresses two-line spans for Impress', async () => {
+    // Header rows 11 pt + 11 pt, data row 15 pt: col 0 spans 2 rows ("Kind"), col 1 has a 2-line rowSpan=2 header, col 2 has split subrows.
+    const horizontal = [
+      '50 150 m 350 150 l S',
+      '250 139 m 350 139 l S',
+      '50 128 m 350 128 l S',
+      '50 113 m 350 113 l S',
+    ].join(' ');
+    const vertical = [50, 150, 250, 350].map((x) => `${x} 150 m ${x} 113 l S`).join(' ');
+    const headerAndBody = [
+      text(60, 136, 9, 'Kind'),
+      text(160, 141.5, 9, 'Serial No'),
+      text(160, 130.5, 9, 'Order No'),
+      text(260, 141.5, 9, 'Sub1'),
+      text(260, 130.5, 9, 'Sub2'),
+      text(60, 118, 10, 'R1C0'),
+      text(160, 118, 10, 'R1C1'),
+      text(260, 118, 10, 'R1C2'),
+    ].join(' ');
+    const slide = await slideOf(`0 0 0 RG 0.5 w ${horizontal} ${vertical} ${headerAndBody}`);
+    expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
+    expect(slide).toMatch(/rowSpan="2"/);
+    expect(slide).toMatch(/<a:tcPr [^>]*marT="0"[^>]*anchor="(?:ctr|b)"/);
+    const mergedPcts = [...slide.matchAll(/<a:spcPct val="(\d+)"\/>/g)].map((match) => Number(match[1]));
+    expect(mergedPcts.some((pct) => pct >= 50_000 && pct < 75_000)).toBe(true);
+  });
+
+  it('strips axis-aligned filled grid-bar paths overlapping lattice borders while keeping non-axis polygons', async () => {
+    // Filled 4-vertex path bar along y = 130 inside the table is stripped; an oblique triangle path across x=60..140 stays.
+    const pathBar = '0 0 0 rg 50 129.6 m 250 129.6 l 250 130.4 l 50 130.4 l h f';
+    const triangle = '0.2 0.2 0.2 rg 60 129 m 120 129 l 90 120 l h f';
+    const slide = await slideOf(`${grid([50, 150, 250], [150, 130, 110, 90])} ${pathBar} ${triangle} ${cells}`);
+    expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
+    const customShapes = slide.match(/<a:custGeom>/g) ?? [];
+    expect(customShapes).toHaveLength(1);
+  });
+
+  it('compensates Impress 360-EMU truncation drift across long tables without altering short rows', async () => {
+    // 40 rows of 14.88 pt (188,976 EMU = 524.933 hmm -> loses 336 EMU/row in Impress without compensation).
+    const rows = 40;
+    const pitch = 14.88;
+    const top = 700;
+    const ys = Array.from({ length: rows + 1 }, (_, i) => Number((top - i * pitch).toFixed(2)));
+    const rowText = Array.from({ length: rows }, (_, i) => {
+      const base = (top - (i + 0.72) * pitch).toFixed(2);
+      return `${text(55, Number(base), 10, `R${i}`)} ${text(155, Number(base), 10, `V${i}`)}`;
+    }).join(' ');
+    const slide = await slideOf(`${grid([50, 150, 250], ys)} ${rowText}`, 792);
+    expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
+    const heights = [...slide.matchAll(/<a:tr h="(\d+)"/g)].map((match) => Number(match[1]));
+    expect(heights).toHaveLength(rows);
+    const drawnTotalHmm = heights.reduce((sum, h) => sum + Math.floor(h / 360), 0);
+    const expectedTotalEmu = Math.round((ys[0] - ys[ys.length - 1]) * EMU_PER_POINT);
+    expect(Math.abs(drawnTotalHmm * 360 - expectedTotalEmu)).toBeLessThanOrEqual(3 * 360);
+  });
+
+  it('falls back to text and rules when a vertically merged cell compresses below 50% of final-row height', async () => {
+    const horizontal = [
+      '50 150 m 250 150 l S',
+      '150 144 m 250 144 l S',
+      '50 138 m 250 138 l S',
+      '50 118 m 250 118 l S',
+    ].join(' ');
+    const vertical = [50, 150, 250].map((x) => `${x} 150 m ${x} 118 l S`).join(' ');
+    const crammed = [
+      text(60, 145, 11, 'Line1'),
+      text(60, 139, 11, 'Line2'),
+      text(160, 145, 5, 'A'),
+      text(160, 139, 5, 'B'),
+      text(60, 123, 10, 'D0'),
+      text(160, 123, 10, 'D1'),
+    ].join(' ');
+    const slide = await slideOf(`0 0 0 RG 0.5 w ${horizontal} ${vertical} ${crammed}`);
+    expect(slide).not.toContain('<a:tbl>');
+    expect(slide.match(/<p:cxnSp>/g)?.length).toBeGreaterThanOrEqual(6);
   });
 });
