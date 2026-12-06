@@ -102,4 +102,11 @@ describe('the codes of a ToUnicode CMap that have text', () => {
     expect([...read.controlCodes].sort((a, b) => a - b)).toEqual([0x33, 0x35, 0x40, 0x42]);
     expect(read.endCmapIndex).toBeNull();
   });
+
+  it('advances array bfrange slots across empty hex destinations without shifting coverage or control codes', () => {
+    const cmap = '1 beginbfrange <40> <42> [<> <0018> <0041>] endbfrange';
+    const read = coverageOf(cmap);
+    expect([read.listsCodes, read.covers(0x40), read.covers(0x41), read.covers(0x42)]).toEqual([true, false, true, true]);
+    expect([...read.controlCodes]).toEqual([0x41]);
+  });
 });

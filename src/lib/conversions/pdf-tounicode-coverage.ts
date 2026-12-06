@@ -174,12 +174,14 @@ export function readToUnicodeCoverage(cmap: string): ToUnicodeCoverage | 'inheri
     }
     if (array !== null) {
       if (token.text === ARRAY_CLOSE || BLOCK_END.test(token.text)) {
-        if (array.filled > 0) marks.add(array.low, Math.min(array.high, array.low + array.filled - 1), true);
         array = null;
         if (BLOCK_END.test(token.text)) block = null;
-      } else if (hasText(token)) {
+      } else if (token.hex !== null) {
         const code = array.low + array.filled;
-        if (code <= Math.min(array.high, SINGLE_BYTE_LAST)) updateControlRange(controlFlags, code, code, token.hex);
+        if (code <= array.high) {
+          marks.add(code, code, hasText(token));
+          if (code <= SINGLE_BYTE_LAST) updateControlRange(controlFlags, code, code, token.hex);
+        }
         array.filled++;
       }
     } else if (BLOCK_END.test(token.text)) {

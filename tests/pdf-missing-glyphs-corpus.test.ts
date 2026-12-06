@@ -170,6 +170,7 @@ describe('glyphs without a Unicode value in real corpus files', () => {
       expect(bitmapRead.extracted.unmappedPages).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
 
       const mixedRead = await readPdfDocument(mixedPdf, { densityThreshold: 15, onUnmapped: 'omit' });
+      expect(mixedRead.extracted.unmappedPages).toEqual([10, 11]);
       expect(mixedRead.analyses.filter((analysis) => !analysis.hasTextLayer).map((analysis) => analysis.pageNumber)).toEqual([10, 11]);
     },
     TIMEOUT_MS
