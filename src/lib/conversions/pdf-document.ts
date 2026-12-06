@@ -180,11 +180,9 @@ interface PageNode {
   resources: PdfValue;
 }
 
-
 const SIMPLE_FONT_SUBTYPES = new Set(['Type1', 'MMType1', 'TrueType', 'Type3']);
 /** The codes of a simple font: one byte (section 9.6.5). */
 const SIMPLE_FONT_CODES = 256;
-
 
 /** The offset after the file's last `startxref` keyword. */
 const STARTXREF = /^startxref\s+(\d{1,15})/;

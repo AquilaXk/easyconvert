@@ -1047,6 +1047,44 @@ function sharedPageBackground(
   return allMatch ? firstBg : undefined;
 }
 
+interface DocumentModelInput {
+  sections: Section[];
+  images: DocumentImage[];
+  documentSize: { width: number; height: number };
+  margins: DocumentMargins;
+  bodySize: number;
+  bodyFont: DocumentModel['bodyFont'];
+  headingSizes: (number | undefined)[];
+  pages: readonly PdfPageContent[];
+  blocks: readonly PageBlock[];
+  furniture: PageFurniture;
+  furnitureShapes: ReturnType<typeof extractFurnitureShapes> | undefined;
+  keeping: PageKeeping | undefined;
+  keepPages: boolean;
+}
+
+function buildDocumentModel(input: DocumentModelInput): DocumentModel {
+  const { sections, images, documentSize, margins, bodySize, bodyFont, headingSizes, pages, blocks, furniture, furnitureShapes, keeping, keepPages } = input;
+  const headerFilled = furnitureShapes?.headerFilled === true;
+  const footerFilled = furnitureShapes?.footerFilled === true;
+  return {
+    sections,
+    images,
+    pageWidthPt: documentSize.width,
+    pageHeightPt: documentSize.height,
+    margins,
+    bodySize,
+    bodyFont,
+    headingSizes,
+    pageCount: pages.length,
+    ...(keepPages ? { pageFlow: true as const, ...furnitureDistances(furniture, pages, keeping ? bodyBottomsOf(blocks, keeping.flow) : new Map(), bodySize) } : {}),
+    ...(furniture.header.length > 0 ? { pageHeader: furnitureLines(furniture.header, bodySize, keepPages, headerFilled) } : {}),
+    ...(furnitureShapes && furnitureShapes.headerShapes.length > 0 ? { pageHeaderShapes: furnitureShapes.headerShapes } : {}),
+    ...(furniture.footer.length > 0 ? { pageFooter: furnitureLines(furniture.footer, bodySize, keepPages, footerFilled) } : {}),
+    ...(furnitureShapes && furnitureShapes.footerShapes.length > 0 ? { pageFooterShapes: furnitureShapes.footerShapes } : {}),
+  };
+}
+
 /**
  * Lays out the pages once: the document model, and the tables and lines of text of the pages for a spreadsheet.
  * @throws PdfLayoutLimitError when a page needs more than PDF_LAYOUT_MAX_STEPS_PER_PAGE steps.
@@ -1085,6 +1123,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
     blocks.flatMap((block) => (block.kind === 'paragraph' ? [block.paragraph] : [])),
     bodySize
   );
+  const headingSizes = headingSizesOf(levels);
 
   const bodyFont = dominantFont(paragraphs, fonts);
   // A document that keeps its pages sets each paragraph to wrap where the page's lines did, in the face the writer sets the text in.
@@ -1096,7 +1135,7 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   // A document of many turned runs sets those of one baseline in one frame, which the office suite opens in a fraction of the time.
   const placed = wrap ? mergeTurnedLines(blocks, (paragraph) => levels.has(paragraph), wrap) : blocks;
   const pageWidths = options.pages ? new Map(pages.map((page) => [page.pageNumber, page.width])) : undefined;
-  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed, standing: furniture.standing, facePercents, pageWidths });
+  const body = bodyOf(placed, { bodySize, levels, headingSizes, ink, flow: keeping?.flow, framed: keeping?.framed, standing: furniture.standing, facePercents, pageWidths });
   if (keeping) joinPictureColumns(body);
   const grids = gridBoxesOf(layouts, ink);
   const furnitureShapes = ink.active ? extractFurnitureShapes(pages, ink, grids, furniture) : undefined;
@@ -1132,25 +1171,21 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
     const sharedBg = sharedPageBackground(pages, pageBackgrounds);
     if (sharedBg !== undefined) sections[0].background = sharedBg;
   }
-  const carryFurnitureSizes = Boolean(options.pages);
-  const headerFilled = furnitureShapes?.headerFilled === true;
-  const footerFilled = furnitureShapes?.footerFilled === true;
-  const documentModel: DocumentModel = {
+  const documentModel = buildDocumentModel({
     sections,
     images: documentImages,
-    pageWidthPt: documentSize.width,
-    pageHeightPt: documentSize.height,
+    documentSize,
     margins,
     bodySize,
     bodyFont,
-    headingSizes: headingSizesOf(levels),
-    pageCount: pages.length,
-    ...(options.pages ? { pageFlow: true as const, ...furnitureDistances(furniture, pages, keeping ? bodyBottomsOf(blocks, keeping.flow) : new Map(), bodySize) } : {}),
-    ...(furniture.header.length > 0 ? { pageHeader: furnitureLines(furniture.header, bodySize, carryFurnitureSizes, headerFilled) } : {}),
-    ...(furnitureShapes && furnitureShapes.headerShapes.length > 0 ? { pageHeaderShapes: furnitureShapes.headerShapes } : {}),
-    ...(furniture.footer.length > 0 ? { pageFooter: furnitureLines(furniture.footer, bodySize, carryFurnitureSizes, footerFilled) } : {}),
-    ...(furnitureShapes && furnitureShapes.footerShapes.length > 0 ? { pageFooterShapes: furnitureShapes.footerShapes } : {}),
-  };
+    headingSizes,
+    pages,
+    blocks,
+    furniture,
+    furnitureShapes,
+    keeping,
+    keepPages: Boolean(options.pages),
+  });
   return { model: documentModel, tables, pageText: layouts.map((layout) => pageTextOf(layout, furniture.counters, furniture.headerBareCounters)) };
 }
 
