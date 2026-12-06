@@ -423,6 +423,18 @@ describe('side-by-side captions, sparse map legends, and two-row stacked equatio
     expect(texts.some((t) => t.includes('Surveyed Locations') && !t.includes('Coastal - Wave Runup') && !t.includes('Miles'))).toBe(true);
     expect(texts.some((t) => t.includes('Coastal - Wave Runup') && !t.includes('Surveyed Locations'))).toBe(true);
 
+    // Legend piece before a crossing caption flushes with the single caption band rather than splitting the legend across two bands.
+    const middleCaptionRow = makeRow(
+      [seg('Miles', 20, 22, 230), seg('Surveyed Locations of High Water Mark Elevations', 140, 220, 230), seg('Coastal - Wave Runup', 500, 72, 230)],
+      230
+    );
+    const middleGroups = orderRows([...supportRows, middleCaptionRow], new LayoutBudget(1), false);
+    const milesGroup = middleGroups.find((g) => g.lines.some((l) => l.text === 'Miles'));
+    const runupGroup = middleGroups.find((g) => g.lines.some((l) => l.text === 'Coastal - Wave Runup'));
+    expect(milesGroup).toBeDefined();
+    expect(runupGroup).toBeDefined();
+    expect(milesGroup!.band).toBe(runupGroup!.band);
+
     // Multi-column magazine row (>22 char fragments alongside a >45 char part) stays intact as one crosser rather than breaking column bands.
     const proseRow = makeRow(
       [

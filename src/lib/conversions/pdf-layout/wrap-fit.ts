@@ -264,15 +264,16 @@ export function wrappingFit(paragraph: Paragraph, size: number, metrics: WrapMet
   for (let index = 0; index + 1 < bounds.length; index++) {
     const [low, high] = [bounds[index], bounds[index + 1]];
     if (high - low < MIN_SPAN_PT) continue;
-    const starts = wrapStarts(words, (line) => baseOf(line) - (low + high) / 2, WRITER_LINE_SLACK_PT);
-    const score = known.filter((start) => starts.has(start)).length - EXTRA_LINE_COST * Math.abs(starts.size - paragraph.lines.length);
     const span = high - low;
     const margin = Math.min(FIT_MARGIN_PT, span / 3);
-    // On a narrow window clamped from below, keep extra margin clear of `low` (pull-up edge) because writer font rounding leans slightly narrow.
+    const upperSlackEdge = Math.max(low + margin, high - WRITER_LINE_SLACK_PT);
+    // Keep narrow-window upward bias inside `high - WRITER_LINE_SLACK_PT` and score the chosen indent directly so line counts cannot drift.
     const indent =
       preferred < low && span < FIT_MARGIN_PT * 2
-        ? high - span / 4
+        ? Math.min(upperSlackEdge, high - span / 4)
         : Math.min(high - margin, Math.max(low + margin, preferred));
+    const starts = wrapStarts(words, (line) => baseOf(line) - indent, WRITER_LINE_SLACK_PT);
+    const score = known.filter((start) => starts.has(start)).length - EXTRA_LINE_COST * Math.abs(starts.size - paragraph.lines.length);
     const distance = Math.abs(indent - preferred);
     if (!best || score > best.score || (score === best.score && distance < best.distance)) best = { indent, score, distance };
   }

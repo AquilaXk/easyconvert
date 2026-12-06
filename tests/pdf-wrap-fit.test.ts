@@ -178,20 +178,21 @@ describe('the right indent that makes the writer wrap a paragraph where the page
     expect(at(narrow)).toBeGreaterThan(at(natural));
   });
 
-  it('biases a narrow indent window toward its tighter upper bound when preferred lies below low, avoiding upward line pulls', () => {
+  it('biases a narrow indent window toward its upper slack boundary when preferred lies below low without adding an extra wrapped line', () => {
     const line1 = 'Cerium oxide phase transition';
     const line2 = 'measured pressure data nnnnnnnnnnnne';
     const widthOf = (text: string): number =>
       metrics.wordsOf([{ text, bold: false, italic: false, monospace: false }], SIZE)!.reduce((total, w, idx) => total + w.width + (idx === 0 ? 0 : w.gap), 0);
     const l1Plus = widthOf(`${line1} measured`);
     const l2Width = widthOf(line2);
-    // Sub-1 pt narrow window with preferred (0) < low (5.0).
+    // Narrow [5.0, ~6.02] window with preferred (0) < low (5.0): clamp inside high - WRITER_LINE_SLACK_PT (~5.52) so lines stay at 2.
     const room = l1Plus + 5;
     const para = paragraphOf([lineOf(line1, LEFT + widthOf(line1), 100), lineOf(line2, LEFT + l2Width, 114)]);
-    const indent = wrappingIndent(para, SIZE, metrics, () => room, 0) as number;
-    expect(indent).toBeDefined();
-    expect(indent).toBeGreaterThan(5.65);
-    expect(indent).toBeCloseTo(5.765, 2);
+    const fit = wrappingFit(para, SIZE, metrics, () => room, 0);
+    expect(fit).toBeDefined();
+    expect(fit!.lines).toBe(2);
+    expect(fit!.indent).toBeGreaterThan(5.34);
+    expect(fit!.indent).toBeLessThanOrEqual(5.55);
   });
 });
 

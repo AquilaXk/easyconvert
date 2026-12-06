@@ -391,7 +391,7 @@ export class PageFlow {
     const colIndex = columns > 1 ? this.columnIndexAt(Math.min(...segments[0].map((line) => line.box.x0)), columns, paragraph.pageNumber) : 0;
     let lineHeightPt = lineHeightOf(lines, this.baseline);
     const top = first.baseline - (lineHeightPt - DESCENT_SHARE * first.size);
-    if (this.standsAtItsPlace(first, last, top, lineHeightPt, columns, colIndex)) return this.frameFormat(paragraph, paragraph.lines.length === 1);
+    if (this.standsAtItsPlace(first, last, top, lineHeightPt, columns, colIndex)) return this.frameFormat(paragraph, true);
     // A run of columns that starts below other text starts its columns there, not at the top of the page.
     if (columns > 1 && this.columnsAbove !== columns) {
       this.columnTop = this.bottom;

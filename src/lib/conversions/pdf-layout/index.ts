@@ -877,11 +877,14 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
   /** A plain paragraph with the format its page gives it; one set as a frame is a frame for each piece of its line that stands apart. */
   // A document with many pieces that stand apart sets the pieces of a line in one frame with gap runs between them: its frames would open slowly.
   const pieceFrames = blocks.reduce((sum, block) => sum + (block.kind === 'paragraph' ? extraFramesOf(block.paragraph) : 0), 0) <= PIECE_FRAME_BUDGET;
+  const condensedPercents = facePercents
+    ? new Map([...facePercents].filter(([, percent]) => percent < 100))
+    : undefined;
   const pushText = (paragraph: Paragraph, columns: number): void => {
     const format = formatOf(paragraph, columns);
     const parts = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
     const apart = parts === undefined || pieceFrames ? parts : joinedWithGaps(parts);
-    if (apart && facePercents) setFaceWidths(apart, facePercents);
+    if (apart && condensedPercents && condensedPercents.size > 0) setFaceWidths(apart, condensedPercents);
     const fitted = framed?.has(paragraph.pageNumber) === true && columns > 1;
     const pieceGapPt = 2;
     const pageEdgeSlackPt = 3;
@@ -903,7 +906,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
           if (pw !== undefined) maxRightPt = pw - pageEdgeSlackPt;
         }
       }
-      const pieceFormat = apart ? flow?.frameFormat(piece, fitted || piece.lines.length === 1, maxRightPt) : format;
+      const pieceFormat = apart ? flow?.frameFormat(piece, fitted || (pieceFrames && piece.lines.length === 1), maxRightPt) : format;
       push(formatted(paragraphBlockOf(piece, bodySize, false, ink), pieceFormat), columnsAt(piece.pageNumber, columns), piece.pageNumber, { pageNumber: piece.pageNumber, box: piece.box });
     });
   };

@@ -918,7 +918,7 @@ const PAIR_LINE_HEIGHT_FACTOR = 1.15;
 
 function isStackedEquationPair(run: readonly Row[]): boolean {
   if (run.length !== 2 || !isTabular(run[0]) || !isTabular(run[1])) return false;
-  const size = Math.max(run[0].segments[0].size, run[1].segments[0].size);
+  const size = Math.max(rowSize(run[0]), rowSize(run[1]));
   const step = run[1].baseline - run[0].baseline;
   if (step <= 0 || step >= STACKED_STEP_SHARE * PAIR_LINE_HEIGHT_FACTOR * size) return false;
   const overlapsX = run[0].segments.some((top) =>

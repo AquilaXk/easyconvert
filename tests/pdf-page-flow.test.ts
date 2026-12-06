@@ -1396,5 +1396,33 @@ describe('the DOCX the pages are written as', () => {
     expect(apartPieces).toBeDefined();
     expect(apartPieces![0].runs[0].widthPercent).toBe(72);
     expect(apartPieces![1].runs[0].widthPercent).toBeUndefined();
+
+    // Expanded faces (>100%) must not widen split single-line frame pieces inside fixed boxes.
+    const widePara = paragraphOf([lineOf('Street', 72, 105, 200, 10)]);
+    widePara.fontKey = 'WideFace';
+    widePara.runs = [{ text: 'Street', bold: false, italic: false, monospace: false, widthPercent: 103 }];
+    widePara.lines[0].segments = [
+      { ...lineOf('G W', 72, 90, 200, 10), fontKey: 'WideFace' },
+      { ...lineOf('11th', 130, 144, 200, 10), fontKey: 'WideFace' },
+    ];
+    const wideApart = paragraphsApart(widePara);
+    expect(wideApart).toBeDefined();
+    expect(wideApart![0].runs[0].widthPercent).toBeUndefined();
+    expect(wideApart![1].runs[0].widthPercent).toBeUndefined();
+  });
+
+  it('fits multi-line frames placed by standsAtItsPlace so a wider writer face does not wrap an extra line', () => {
+    const metrics = new WrapMetrics('sans');
+    const flow = new PageFlow({ ...SETUP, wrap: { metrics, bodySize: 10 } });
+    // Establish flow bottom far below y=200 so the 3-line paragraph triggers stoodBeside -> standsAtItsPlace.
+    flow.paragraph(paragraphOf([lineOf('Below figure', 72, 180, 420, 10)]), 1);
+    const l1 = 'Ask students to brainstorm about Antarctica with a short';
+    const l2 = 'ten item pop quiz covering geography and polar science';
+    const l3 = 'continent. Have them write a true or false answer as read aloud:';
+    // Narrow PDF box width (250 pt) in a tighter PDF font so writer's Liberation Sans would wrap "aloud:" without fitting.
+    const stood = paragraphOf([lineOf(l1, 72, 322, 200, 10), lineOf(l2, 72, 322, 212, 10), lineOf(l3, 72, 322, 224, 10)]);
+    const format = flow.paragraph(stood, 1);
+    expect(format?.frame).toBeDefined();
+    expect(format!.frame!.widthPt).toBeGreaterThan(250 * 1.02);
   });
 });

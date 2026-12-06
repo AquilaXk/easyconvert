@@ -414,11 +414,12 @@ export function orderRows(rows: Row[], budget: LayoutBudget, rightToLeft: boolea
           : [];
       const hasCaptionPart =
         captionParts.length === 1 &&
+        gutters.some((gutter) => crosses(captionParts[0].subRow, gutter)) &&
         partRows.every((part) => part === captionParts[0] || part.line.text.trim().length <= LEGEND_MAX_LABEL_CHARS);
       if (hasCaptionPart) {
+        flush();
         for (const { line, subRow } of partRows) {
           if (gutters.some((gutter) => crosses(subRow, gutter))) {
-            flush();
             groups.push({ lines: [line], full: true, columns: 1, band: -1 });
           } else {
             band[columnIndexOf(line, gutters)].push(subRow);

@@ -46,9 +46,10 @@ export function paragraphsApart(paragraph: Paragraph): Paragraph[] | undefined {
   if (apart.every((groups) => groups === undefined)) return undefined;
   const parts: Paragraph[] = [];
   let plain: LayoutLine[] = [];
+  const FULL_WIDTH_PERCENT = 100;
   const widthPercent = paragraph.runs.find((run) => run.widthPercent !== undefined)?.widthPercent;
   const keepPercent = (part: Paragraph): Paragraph => {
-    if (widthPercent !== undefined && part.fontKey === paragraph.fontKey) {
+    if (widthPercent !== undefined && widthPercent < FULL_WIDTH_PERCENT && part.fontKey === paragraph.fontKey) {
       for (const run of part.runs) run.widthPercent ??= widthPercent;
     }
     return part;
