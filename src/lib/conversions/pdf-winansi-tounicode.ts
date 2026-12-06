@@ -1,4 +1,4 @@
-import { PDFDict, PDFName, type PDFDocument, type PDFFont } from 'pdf-lib';
+import type { PDFDocument, PDFFont } from 'pdf-lib';
 
 /** WinAnsiEncoding (PDF 32000-1 Annex D.2) agrees with Latin-1 below this code and from WINANSI_C1_END up. */
 const WINANSI_C1_START = 0x80;
@@ -60,16 +60,10 @@ end
 end`;
 }
 
-const TO_UNICODE_KEY = PDFName.of('ToUnicode');
-
-/**
- * Gives a font that pdf-lib embeds from the standard 14 (WinAnsiEncoding, no /ToUnicode of its own) the CMap above, so
- * text drawn with it copies and searches as the characters the encoding shows rather than as the C1 controls that
- * share the codes 0x80 to 0x9F. The font is embedded now so that its dictionary exists to receive the entry.
- */
 export async function attachWinAnsiToUnicode(doc: PDFDocument, font: PDFFont): Promise<void> {
+  const { PDFDict, PDFName } = await import('pdf-lib');
   await font.embed();
   const dict = doc.context.lookup(font.ref);
   if (!(dict instanceof PDFDict)) throw new Error('The standard font has no dictionary to attach /ToUnicode to.');
-  dict.set(TO_UNICODE_KEY, doc.context.register(doc.context.flateStream(createWinAnsiToUnicodeCMap())));
+  dict.set(PDFName.of('ToUnicode'), doc.context.register(doc.context.flateStream(createWinAnsiToUnicodeCMap())));
 }
