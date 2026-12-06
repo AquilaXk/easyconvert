@@ -312,15 +312,8 @@ class SlideXml {
     const grid = table.columnWidths.map((width) => `<a:gridCol w="${this.length(width)}"/>`).join('');
     const rowTops = rowTopsOf(table);
     const lefts = columnLefts(table);
-    let drawnBottomHmm = 0;
+    const heights = tableRowHeightsEmu(table, rowTops, (pts) => this.length(pts));
     const rows = table.rows.map((row, index) => {
-      const bottom = index + 1 < rowTops.length ? rowTops[index + 1] : table.box.y1;
-      const raw = this.length(Math.max(bottom - rowTops[index], 1));
-      const idealBottomEmu = this.length(Math.max(bottom - table.box.y0, 0));
-      const rawHmm = Math.floor(raw / HMM_EMU);
-      const driftEmu = idealBottomEmu - (drawnBottomHmm + rawHmm) * HMM_EMU;
-      const rowHeightEmu = driftEmu >= HMM_DRIFT_LIMIT_EMU ? (Math.round(idealBottomEmu / HMM_EMU) - drawnBottomHmm) * HMM_EMU : raw;
-      drawnBottomHmm += Math.floor(rowHeightEmu / HMM_EMU);
       let column = 0;
       const cells = row
         .map((cell) => {
@@ -334,7 +327,7 @@ class SlideXml {
           return this.cell(cell, table.kind === 'lattice' ? { ...border, edges: cellEdgesOf(ruled, box) } : null, fonts, fit);
         })
         .join('');
-      return `<a:tr h="${rowHeightEmu}">${cells}</a:tr>`;
+      return `<a:tr h="${heights[index]}">${cells}</a:tr>`;
     });
     const width = table.columnWidths.reduce((sum, value) => sum + value, 0);
     this.shapes.push(
@@ -360,6 +353,17 @@ class SlideXml {
   }
 
   private cellParagraph(paragraph: Paragraph, fonts: ReadonlyMap<string, PdfContentFont>, fit: CellFit | null): string {
+    if (fit !== null && paragraph.lines.length > 1) {
+      return paragraph.lines
+        .map((line) =>
+          paragraphXml(line.runs, line.size * this.placement.scale, faceOf(fonts.get(line.fontKey), line.monospace), {
+            rtl: line.rtl,
+            align: fit.inset.align,
+            linePct: fit.linePct,
+          })
+        )
+        .join('');
+    }
     return paragraphXml(paragraph.runs, paragraph.size * this.placement.scale, faceOf(fonts.get(paragraph.fontKey), paragraph.monospace), {
       rtl: paragraph.rtl,
       align: fit?.inset.align,
@@ -381,22 +385,39 @@ interface TableBorder {
 }
 
 const MIN_LATTICE_CELL_FILL = 0.26;
+const MIN_SPARSE_TABLE_ROWS = 15;
+const MIN_SPARSE_FILLED_CELLS = 20;
+const MIN_SPARSE_CELL_FILL = 0.1;
+const MIN_SPARSE_ROW_FILL = 0.5;
 
 function isRectangularGrid(table: DetectedTable): boolean {
   const columns = table.columnWidths.length;
   return columns > 0 && table.rows.every((row) => row.reduce((sum, cell) => sum + cell.colSpan, 0) === columns);
 }
 
-function latticeFillShare(table: DetectedTable): number {
+function hasEnoughFilledCells(table: DetectedTable): boolean {
   const slots = table.rows.length * table.columnWidths.length;
-  if (slots === 0) return 0;
+  if (slots === 0) return false;
   let filled = 0;
+  let filledRows = 0;
   for (const row of table.rows) {
+    let rowHasText = false;
     for (const cell of row) {
-      if (!cell.continuation && cell.paragraphs.length > 0) filled++;
+      if (!cell.continuation && cell.paragraphs.length > 0) {
+        filled++;
+        rowHasText = true;
+      }
     }
+    if (rowHasText) filledRows++;
   }
-  return filled / slots;
+  const fillShare = filled / slots;
+  if (fillShare >= MIN_LATTICE_CELL_FILL) return true;
+  return (
+    table.rows.length >= MIN_SPARSE_TABLE_ROWS &&
+    filled >= MIN_SPARSE_FILLED_CELLS &&
+    fillShare >= MIN_SPARSE_CELL_FILL &&
+    filledRows / table.rows.length >= MIN_SPARSE_ROW_FILL
+  );
 }
 
 /**
@@ -406,7 +427,7 @@ function latticeFillShare(table: DetectedTable): number {
 function isUniformlyRuled(table: DetectedTable, rules: readonly PdfContentRule[], fonts: ReadonlyMap<string, PdfContentFont>): boolean {
   if (!isRectangularGrid(table)) return false;
   if (table.kind !== 'lattice') return true;
-  if (latticeFillShare(table) < MIN_LATTICE_CELL_FILL || !rowsHoldTheirText(table, fonts)) return false;
+  if (!hasEnoughFilledCells(table) || !rowsHoldTheirText(table, fonts)) return false;
   const ink = dominantRuleInk(rules, table.box);
   return ink === null || ink.share >= UNIFORM_RULE_SHARE;
 }
@@ -492,6 +513,10 @@ function cellInset(cell: TableCell, box: DetectedTable['box'], fonts: ReadonlyMa
 
 /** Text is measured by the office suite with its own font files: a line may be this much wider than the page measured it. */
 const LINE_WIDTH_SLACK = 1.03;
+const NARROW_LINE_WIDTH_SLACK = 1.01;
+
+const lineWidthSlackOf = (line: LayoutLine, fonts: ReadonlyMap<string, PdfContentFont>): number =>
+  faceOf(fonts.get(line.fontKey), line.monospace).typeface === 'Arial Narrow' ? NARROW_LINE_WIDTH_SLACK : LINE_WIDTH_SLACK;
 
 function cellLinePercent(cell: TableCell, inset: CellInset, pitch: number): number | undefined {
   const natural = cell.paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length * paragraph.size * TABLE_LINE_HEIGHT_EM, 0);
@@ -507,10 +532,18 @@ function cellFitOf(cell: TableCell, box: DetectedTable['box'], effectivePitch: n
 }
 
 /** `effectivePitch` is `lastRowPitch` when `rowSpan > 1` because Impress adds merged-cell minimum height to the span's final row. */
-function cellHoldsItsText(cell: TableCell, box: DetectedTable['box'], fit: CellFit, effectivePitch: number): boolean {
+function cellHoldsItsText(
+  cell: TableCell,
+  box: DetectedTable['box'],
+  fit: CellFit,
+  effectivePitch: number,
+  fonts: ReadonlyMap<string, PdfContentFont>
+): boolean {
   const width = box.x1 - box.x0;
   const lines = cell.paragraphs.flatMap((paragraph) => paragraph.lines);
-  if (lines.some((line) => (line.box.x1 - line.box.x0) * LINE_WIDTH_SLACK > width - fit.inset.left - fit.inset.right + ROW_FIT_SLACK_PT)) return false;
+  if (lines.some((line) => (line.box.x1 - line.box.x0) * lineWidthSlackOf(line, fonts) > width - fit.inset.left - fit.inset.right + ROW_FIT_SLACK_PT)) {
+    return false;
+  }
   const boxPct = cellLinePercent(cell, fit.inset, box.y1 - box.y0);
   if (boxPct !== undefined && boxPct < MIN_TABLE_LINE_PCT) return false;
   const minEffectivePct = cell.rowSpan > 1 ? MIN_MERGED_LINE_PCT : MIN_TABLE_LINE_PCT;
@@ -532,7 +565,7 @@ function rowsHoldTheirText(table: DetectedTable, fonts: ReadonlyMap<string, PdfC
       const effectivePitch = cell.rowSpan > 1 ? Math.min(box.y1 - box.y0, lastRowPitch) : box.y1 - box.y0;
       const fit = cellFitOf(cell, box, effectivePitch, fonts);
       column += cell.colSpan;
-      return cellHoldsItsText(cell, box, fit, effectivePitch);
+      return cellHoldsItsText(cell, box, fit, effectivePitch, fonts);
     });
   });
 }
@@ -576,16 +609,37 @@ function isAxisBoxPath(shape: PdfContentShape): boolean {
   if (shape.kind !== 'path' || !path || path.length === 0 || shape.stroke !== undefined) return false;
   let at = 0;
   let points = 0;
+  let startX = 0;
+  let startY = 0;
+  let prevX = 0;
+  let prevY = 0;
+  let hasMove = false;
+  const onBox = (x: number, y: number): boolean =>
+    (Math.abs(x - shape.x0) <= AXIS_TOLERANCE_PT || Math.abs(x - shape.x1) <= AXIS_TOLERANCE_PT) &&
+    (Math.abs(y - shape.y0) <= AXIS_TOLERANCE_PT || Math.abs(y - shape.y1) <= AXIS_TOLERANCE_PT);
+  const axisStep = (ax: number, ay: number, bx: number, by: number): boolean =>
+    Math.abs(ax - bx) <= AXIS_TOLERANCE_PT || Math.abs(ay - by) <= AXIS_TOLERANCE_PT;
   while (at < path.length) {
     const op = path[at++];
     if (op === 0 || op === 1) {
+      if (at + 2 > path.length) return false;
       const x = path[at++];
       const y = path[at++];
-      const onX = Math.abs(x - shape.x0) <= AXIS_TOLERANCE_PT || Math.abs(x - shape.x1) <= AXIS_TOLERANCE_PT;
-      const onY = Math.abs(y - shape.y0) <= AXIS_TOLERANCE_PT || Math.abs(y - shape.y1) <= AXIS_TOLERANCE_PT;
-      if (!onX || !onY) return false;
+      if (!onBox(x, y)) return false;
+      if (op === 0) {
+        if (hasMove) return false;
+        startX = x;
+        startY = y;
+        hasMove = true;
+      } else if (!hasMove || !axisStep(prevX, prevY, x, y)) {
+        return false;
+      }
+      prevX = x;
+      prevY = y;
       points++;
-    } else if (op !== 4) {
+    } else if (op === 4) {
+      if (!hasMove || !axisStep(prevX, prevY, startX, startY)) return false;
+    } else {
       return false;
     }
   }
@@ -628,6 +682,27 @@ function rowTopsOf(table: DetectedTable): number[] {
   const { rowEdges } = table;
   if (table.kind === 'lattice' && rowEdges?.length === table.rows.length + 1) return rowEdges.slice(0, -1);
   return table.rows.map((row) => rowTopOf(row, table.box.y0));
+}
+
+/** Row heights in EMU; snaps monotonic tables onto `1/100 mm` (`360 EMU`) boundaries when Impress truncation drift reaches `HMM_DRIFT_LIMIT_EMU`. */
+function tableRowHeightsEmu(table: DetectedTable, rowTops: readonly number[], scaleLength: (pts: number) => number): number[] {
+  const raw = table.rows.map((_, index) => {
+    const bottom = index + 1 < rowTops.length ? rowTops[index + 1] : table.box.y1;
+    return scaleLength(Math.max(bottom - rowTops[index], 1));
+  });
+  const monotonic = rowTops.length > 0 && rowTops.every((top, index) => index === 0 || top >= rowTops[index - 1]) && table.box.y1 >= rowTops[rowTops.length - 1];
+  if (!monotonic) return raw;
+  const idealTotalEmu = scaleLength(Math.max(table.box.y1 - rowTops[0], 0));
+  const truncatedTotalEmu = raw.reduce((sum, height) => sum + Math.floor(height / HMM_EMU) * HMM_EMU, 0);
+  if (idealTotalEmu - truncatedTotalEmu < HMM_DRIFT_LIMIT_EMU) return raw;
+  let drawnBottomHmm = 0;
+  return table.rows.map((_, index) => {
+    const bottom = index + 1 < rowTops.length ? rowTops[index + 1] : table.box.y1;
+    const idealBottomHmm = Math.round(scaleLength(Math.max(bottom - rowTops[0], 0)) / HMM_EMU);
+    const rowHmm = Math.max(1, idealBottomHmm - drawnBottomHmm);
+    drawnBottomHmm += rowHmm;
+    return rowHmm * HMM_EMU;
+  });
 }
 
 /** The top of a table row: the highest line of its cells, or the table's top for a row of empty cells. */

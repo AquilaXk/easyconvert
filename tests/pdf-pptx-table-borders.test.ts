@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { convertFile } from '../src/lib/conversions/index';
+import { writePackage, type SlidePage } from '../src/lib/conversions/office/pdf-pptx';
+import type { LayoutLine, Paragraph, TableCell } from '../src/lib/conversions/pdf-layout/types';
+import type { PdfContentFont } from '../src/lib/conversions/pdf-text-types';
 import { onePagePdf } from './helpers/one-page-pdf';
 
 /**
@@ -112,22 +115,26 @@ describe('a ruled table written as a table of the slide', () => {
     const slide = await slideOf(`0 0 0 RG 0.5 w ${horizontal} ${vertical} ${headerAndBody}`);
     expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
     expect(slide).toMatch(/rowSpan="2"/);
+    expect(slide).toContain('<a:t>Serial No</a:t>');
+    expect(slide).toContain('<a:t>Order No</a:t>');
+    expect(slide).not.toContain('Serial No Order No');
     expect(slide).toMatch(/<a:tcPr [^>]*marT="0"[^>]*anchor="(?:ctr|b)"/);
     const mergedPcts = [...slide.matchAll(/<a:spcPct val="(\d+)"\/>/g)].map((match) => Number(match[1]));
     expect(mergedPcts.some((pct) => pct >= 50_000 && pct < 75_000)).toBe(true);
   });
 
   it('strips axis-aligned filled grid-bar paths overlapping lattice borders while keeping non-axis polygons', async () => {
-    // Filled 4-vertex path bar along y = 130 inside the table is stripped; an oblique triangle path across x=60..140 stays.
+    // Filled 4-vertex path bar along y = 130 inside the table is stripped; an oblique triangle and a corner-aligned right triangle stay.
     const pathBar = '0 0 0 rg 50 129.6 m 250 129.6 l 250 130.4 l 50 130.4 l h f';
     const triangle = '0.2 0.2 0.2 rg 60 129 m 120 129 l 90 120 l h f';
-    const slide = await slideOf(`${grid([50, 150, 250], [150, 130, 110, 90])} ${pathBar} ${triangle} ${cells}`);
+    const boxCornerTriangle = '0 0 0 rg 50 129.6 m 250 129.6 l 250 130.4 l 50 129.6 l h f';
+    const slide = await slideOf(`${grid([50, 150, 250], [150, 130, 110, 90])} ${pathBar} ${triangle} ${boxCornerTriangle} ${cells}`);
     expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
     const customShapes = slide.match(/<a:custGeom>/g) ?? [];
-    expect(customShapes).toHaveLength(1);
+    expect(customShapes).toHaveLength(2);
   });
 
-  it('compensates Impress 360-EMU truncation drift across long tables without altering short rows', async () => {
+  it('compensates Impress 360-EMU truncation drift across long tables without overshooting PowerPoint total height', async () => {
     // 40 rows of 14.88 pt (188,976 EMU = 524.933 hmm -> loses 336 EMU/row in Impress without compensation).
     const rows = 40;
     const pitch = 14.88;
@@ -142,8 +149,10 @@ describe('a ruled table written as a table of the slide', () => {
     const heights = [...slide.matchAll(/<a:tr h="(\d+)"/g)].map((match) => Number(match[1]));
     expect(heights).toHaveLength(rows);
     const drawnTotalHmm = heights.reduce((sum, h) => sum + Math.floor(h / 360), 0);
+    const drawnTotalEmu = heights.reduce((sum, h) => sum + h, 0);
     const expectedTotalEmu = Math.round((ys[0] - ys[ys.length - 1]) * EMU_PER_POINT);
-    expect(Math.abs(drawnTotalHmm * 360 - expectedTotalEmu)).toBeLessThanOrEqual(3 * 360);
+    expect(Math.abs(drawnTotalHmm * 360 - expectedTotalEmu)).toBeLessThanOrEqual(360);
+    expect(Math.abs(drawnTotalEmu - expectedTotalEmu)).toBeLessThanOrEqual(360);
   });
 
   it('falls back to text and rules when a vertically merged cell compresses below 50% of final-row height', async () => {
@@ -165,5 +174,99 @@ describe('a ruled table written as a table of the slide', () => {
     const slide = await slideOf(`0 0 0 RG 0.5 w ${horizontal} ${vertical} ${crammed}`);
     expect(slide).not.toContain('<a:tbl>');
     expect(slide.match(/<p:cxnSp>/g)?.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('emits dense multi-row ruled tables with sparse indicator columns (~17% cell fill) as <a:tbl>', async () => {
+    // 16 rows x 6 columns with 20/96 filled cells (20.8% fill, 100% row coverage, uniform ink).
+    const rows = 16;
+    const xs = [40, 80, 120, 160, 200, 240, 440];
+    const ys = Array.from({ length: rows + 1 }, (_, i) => 500 - i * 15);
+    const bodyText = Array.from({ length: rows }, (_, i) => {
+      const y = 500 - i * 15 - 11;
+      const first = text(45, y, 9, `R${i}`);
+      return i < 4 ? `${first} ${text(245, y, 9, `Note ${i}`)}` : first;
+    }).join(' ');
+    const slide = await slideOf(`${grid(xs, ys)} ${bodyText}`, 600);
+    expect(slide.match(/<a:tbl>/g)).toHaveLength(1);
+    expect(slide).not.toContain('<p:cxnSp>');
+  });
+
+  it('uses 1.01 width slack for Arial Narrow while keeping 1.03 slack for other faces', async () => {
+    const buildSlide = async (fontKey: string, fontName: string): Promise<string> => {
+      const fonts = new Map<string, PdfContentFont>([[fontKey, { name: fontName, bold: false, italic: false, monospace: false, serif: false }]]);
+      const mkCell = (label: string, x0: number, y0: number, lineWidth: number): TableCell => {
+        const line: LayoutLine = {
+          text: label,
+          box: { x0, y0, x1: x0 + lineWidth, y1: y0 + 10 },
+          baseline: y0 + 8,
+          runs: [{ text: label, bold: false, italic: false, monospace: false, color: '000000' }],
+          size: 9,
+          bold: false,
+          italic: false,
+          monospace: false,
+          rtl: false,
+          fontKey,
+          vertical: false,
+        };
+        const paragraph: Paragraph = {
+          runs: line.runs,
+          text: label,
+          lines: [line],
+          box: line.box,
+          size: 9,
+          bold: false,
+          italic: false,
+          monospace: false,
+          rtl: false,
+          fontKey,
+          firstLineX: x0,
+          leftX: x0,
+          flow: 0,
+          pageNumber: 1,
+          full: false,
+        };
+        return { paragraphs: [paragraph], colSpan: 1, rowSpan: 1, continuation: false, header: false };
+      };
+      const page: SlidePage = {
+        width: 500,
+        height: 200,
+        images: [],
+        rules: [
+          { x0: 50, y0: 50, x1: 450, y1: 50, thickness: 0.5, color: 0, z: 1 },
+          { x0: 50, y0: 70, x1: 450, y1: 70, thickness: 0.5, color: 0, z: 2 },
+          { x0: 50, y0: 90, x1: 450, y1: 90, thickness: 0.5, color: 0, z: 3 },
+          { x0: 50, y0: 50, x1: 50, y1: 90, thickness: 0.5, color: 0, z: 4 },
+          { x0: 150, y0: 50, x1: 150, y1: 90, thickness: 0.5, color: 0, z: 5 },
+          { x0: 450, y0: 50, x1: 450, y1: 90, thickness: 0.5, color: 0, z: 6 },
+        ],
+        shapes: [],
+        blocks: [
+          {
+            kind: 'table',
+            columns: 1,
+            band: 0,
+            table: {
+              kind: 'lattice',
+              pageNumber: 1,
+              box: { x0: 50, y0: 50, x1: 450, y1: 90 },
+              columnWidths: [100, 300],
+              rowEdges: [50, 70, 90],
+              rows: [
+                [mkCell('ID1', 55, 55, 20), mkCell('Long narrow text line', 152.5, 55, 293.0)],
+                [mkCell('ID2', 55, 75, 20), mkCell('Short', 152.5, 75, 30)],
+              ],
+            },
+          },
+        ],
+      };
+      const pptx = await writePackage([page], fonts, 'narrow-slack');
+      return (await JSZip.loadAsync(pptx)).file('ppt/slides/slide1.xml')!.async('string');
+    };
+    const narrowSlide = await buildSlide('F1', 'ArialNarrow');
+    expect(narrowSlide.match(/<a:tbl>/g)).toHaveLength(1);
+    expect(narrowSlide).toContain('typeface="Arial Narrow"');
+    const wideSlide = await buildSlide('F1', 'Helvetica');
+    expect(wideSlide).not.toContain('<a:tbl>');
+    expect(wideSlide.match(/<p:cxnSp>/g)?.length).toBeGreaterThanOrEqual(6);
   });
 });
