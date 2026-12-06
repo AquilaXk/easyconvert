@@ -35,6 +35,11 @@ export function isHdrTransfer(transfer: number): boolean {
   return HDR_TRANSFERS.has(transfer);
 }
 
+/** True when no CICP tag is attached or the tag describes standard sRGB primaries and transfer (safe for 8-bit SDR decode-once). */
+export function isSrgbOrUntaggedCicp(cicp: Cicp | null): boolean {
+  return cicp === null || (cicp.primaries === CICP_PRIMARIES_BT709 && cicp.transfer === CICP_TRANSFER_SRGB);
+}
+
 /** Chromaticities for the primaries code points this project converts; null for any other. */
 export function primariesOfCicp(code: number): Chromaticities | null {
   if (code === CICP_PRIMARIES_BT709) return BT709_PRIMARIES;

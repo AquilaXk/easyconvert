@@ -1,4 +1,4 @@
-import sharp, { type Metadata, type Sharp } from 'sharp';
+import sharp, { type Channels, type Metadata, type Sharp } from 'sharp';
 import { classifyRaster, type ContentClass, type Raster } from './image-content';
 import { isProfileDroppedByPngReader } from './icc-srgb';
 import { roundedToEightBits } from './image-depth';
@@ -49,10 +49,21 @@ function carriesXmp(xmp: Buffer): boolean {
   return Buffer.from(xmp.toString('utf8'), 'utf8').equals(xmp);
 }
 
-const PNG_SIGNATURE_BYTES = 8;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_SIGNATURE_BYTES = PNG_SIGNATURE.length;
 const PNG_CHUNK_OVERHEAD_BYTES = 12;
 const PNG_DENSITY_UNIT_METRE = 1;
 const INCHES_PER_METRE = 39.37007874015748;
+
+/** Single-frame raster formats the decoded-once path can unpack directly into raw samples. */
+const PLAIN_RASTER_FORMATS: ReadonlySet<string> = new Set(['png', 'jpeg', 'webp', 'tiff', 'gif', 'heif']);
+const PNG_ONLY_FORMATS: ReadonlySet<string> = new Set(['png']);
+/** Formats whose `ushort` depth in libvips holds true 16-bit integer samples (HEIF can report 10/12-bit as `ushort`). */
+const SIXTEEN_BIT_EXACT_FORMATS: ReadonlySet<string> = new Set(['png', 'tiff']);
+
+function hasPngSignature(bytes: Buffer): boolean {
+  return bytes.length >= PNG_SIGNATURE_BYTES && bytes.subarray(0, PNG_SIGNATURE_BYTES).equals(PNG_SIGNATURE);
+}
 
 /**
  * The print density a PNG states, in dots per inch as its pixels per metre give it (the chunk comes before the data, so only the
@@ -60,6 +71,7 @@ const INCHES_PER_METRE = 39.37007874015748;
  * states none, states only an aspect ratio (unit 0) or states different densities for the two axes.
  */
 export function pngDensityDpi(png: Buffer): number | undefined {
+  if (!hasPngSignature(png)) return undefined;
   for (let at = PNG_SIGNATURE_BYTES; at + PNG_CHUNK_OVERHEAD_BYTES <= png.length; at += PNG_CHUNK_OVERHEAD_BYTES + png.readUInt32BE(at)) {
     const type = png.toString('latin1', at + 4, at + 8);
     if (type === 'IDAT') return undefined;
@@ -83,10 +95,12 @@ export interface BlockHandling {
 /** No block is written again: the decoded route is for a PNG that holds none that matters. */
 const NO_BLOCKS_CARRIED: BlockHandling = { strips: false, ignoresDensity: false };
 
-/** True when the picture is a plain single-frame PNG small enough to hold decoded, given what the encoder does with its blocks. */
-export function isPlainPng(meta: Metadata, maxBytes: number = DECODED_SOURCE_MAX_BYTES, blocks: BlockHandling = NO_BLOCKS_CARRIED): boolean {
-  if (meta.format !== 'png' || (meta.pages ?? 1) !== 1) return false;
-  if (meta.hasProfile && (meta.icc === undefined || !isProfileDroppedByPngReader(meta.icc))) return false;
+/** True when the picture is a plain single-frame raster small enough to hold decoded, given what the encoder does with its blocks. */
+export function isPlainImage(meta: Metadata, maxBytes: number = DECODED_SOURCE_MAX_BYTES, blocks: BlockHandling = NO_BLOCKS_CARRIED): boolean {
+  const format = meta.format ?? '';
+  if (!PLAIN_RASTER_FORMATS.has(format) || (meta.pages ?? 1) !== 1) return false;
+  const isPng = format === 'png';
+  if (meta.hasProfile && (!isPng || meta.icc === undefined || !isProfileDroppedByPngReader(meta.icc))) return false;
   if (meta.exif !== undefined || meta.iptc !== undefined || meta.tifftagPhotoshop !== undefined) return false;
   if (!blocks.strips && meta.xmp !== undefined && !carriesXmp(meta.xmp)) return false;
   const statesDensity = meta.density !== undefined && meta.density !== DEFAULT_DENSITY_PPI;
@@ -94,10 +108,16 @@ export function isPlainPng(meta: Metadata, maxBytes: number = DECODED_SOURCE_MAX
   if (statesDensity && !densityCarried) return false;
   if (meta.orientation !== undefined && meta.orientation !== UPRIGHT_ORIENTATION) return false;
   if (meta.depth !== EIGHT_BIT_DEPTH && meta.depth !== SIXTEEN_BIT_DEPTH) return false;
+  if (meta.depth === SIXTEEN_BIT_DEPTH && !SIXTEEN_BIT_EXACT_FORMATS.has(format)) return false;
   if (!RAW_EXACT_SPACES.has(meta.space)) return false;
   // Converting an 8-bit grey picture to grey for the raw output discards its alpha band.
   if (meta.space === 'b-w' && meta.hasAlpha === true) return false;
   return decodedBytes(meta) <= maxBytes;
+}
+
+/** True when the picture is a plain single-frame PNG small enough to hold decoded, given what the encoder does with its blocks. */
+export function isPlainPng(meta: Metadata, maxBytes: number = DECODED_SOURCE_MAX_BYTES, blocks: BlockHandling = NO_BLOCKS_CARRIED): boolean {
+  return meta.format === 'png' && isPlainImage(meta, maxBytes, blocks);
 }
 
 /** The 16-bit samples of a raw buffer; a typed array needs an even offset, so a buffer that starts on an odd one is copied. */
@@ -106,7 +126,7 @@ function samples16Of(data: Buffer): Uint16Array {
   return new Uint16Array(aligned.buffer, aligned.byteOffset, aligned.length / BYTES_PER_16_BIT_SAMPLE);
 }
 
-/** The pipeline over the decoded pixels of a PNG, and what the decode already established about them. */
+/** The pipeline over the decoded pixels of a plain source, and what the decode already established about them. */
 export interface DecodedPng {
   pipeline: Sharp;
   /**
@@ -116,6 +136,8 @@ export interface DecodedPng {
   alphaIsOpaque: boolean | undefined;
   /** The decoded samples the pipeline reads, for analyses that need no native call. */
   raster: Raster;
+  /** Source format reported by metadata (for example `'png'`, `'jpeg'`, `'webp'`, `'tiff'`, `'gif'`, `'heif'`). */
+  format?: string;
 }
 
 /** True when every `stride`-th sample from `first` is `maximum`; the alpha plane of interleaved samples. */
@@ -124,6 +146,24 @@ function everySampleIs(samples: Uint8Array | Uint16Array, first: number, stride:
     if (samples[at] !== maximum) return false;
   }
   return true;
+}
+
+/** Wraps an already-decoded JS raster in a `DecodedForTarget` when `classify` is true, with no native copy. */
+export function decodedFromRaster(pipeline: Sharp, raster: Raster, format: string, classify: boolean): DecodedForTarget | null {
+  if (!classify) return null;
+  return { pipeline, alphaIsOpaque: hasOpaqueAlpha(raster.samples, raster.channels), raster, format: format || 'raw' };
+}
+
+/** Builds a raw sharp pipeline from `raster` and returns its `DecodedForTarget` alongside it when `classify` is true. */
+export function decodedRawPipeline(raster: Raster, format: string, classify: boolean): { pipeline: Sharp; decoded: DecodedForTarget | null } {
+  const pipeline = sharp(raster.samples, { raw: { width: raster.width, height: raster.height, channels: raster.channels as Channels } });
+  return { pipeline, decoded: decodedFromRaster(pipeline, raster, format, classify) };
+}
+
+/** Whether an interleaved sample buffer's alpha band is completely opaque (`undefined` when no alpha channel exists). */
+export function hasOpaqueAlpha(samples: Uint8Array | Uint16Array, channels: number): boolean | undefined {
+  if (channels !== 2 && channels !== 4) return undefined;
+  return everySampleIs(samples, channels - 1, channels, samples instanceof Uint16Array ? MAX_16_BIT_SAMPLE : MAX_8_BIT_SAMPLE);
 }
 
 /** The blocks the output of the PNG route would carry, written again by the decoded pipeline: the XMP packet, and the print density when the encoder writes one. */
@@ -148,19 +188,20 @@ function carriedBlocks(decoded: Sharp, meta: Metadata, blocks: BlockHandling): S
  * while the decode does (an encoder that reads the source file, see image-avif-direct.ts). `blocks` says what the encoder does with the
  * blocks of the PNG (see `BlockHandling`).
  */
-export async function decodePlainPngOnce(
+async function decodePlainOnce(
   pipeline: Sharp,
+  allowedFormats: ReadonlySet<string>,
   maxBytes: number = DECODED_SOURCE_MAX_BYTES,
   eightBit = false,
   onPlain?: (meta: Metadata) => Promise<void>,
   blocks: BlockHandling = NO_BLOCKS_CARRIED
 ): Promise<DecodedPng | null> {
   const meta = await metadataOf(pipeline);
-  if (!isPlainPng(meta, maxBytes, blocks)) return null;
+  if (!allowedFormats.has(meta.format ?? '') || !isPlainImage(meta, maxBytes, blocks)) return null;
   await onPlain?.(meta);
   const deep = meta.depth === SIXTEEN_BIT_DEPTH;
   const narrow = deep && eightBit && meta.space === 'rgb16';
-  // Written in the colourspace the PNG is in: left to itself the raw output turns a grey picture into three colour bands.
+  // Written in the colourspace the image is in: left to itself the raw output turns a grey picture into three colour bands.
   // The raw output carries no profile, and the decode must not convert the samples through an sRGB profile the PNG holds.
   const decoder = meta.hasProfile ? pipeline.clone().keepIccProfile() : pipeline.clone();
   const { data, info } = await (narrow ? roundedToEightBits(decoder, meta.channels) : decoder)
@@ -170,12 +211,33 @@ export async function decodePlainPngOnce(
   // The library takes the sample depth of a raw input from the typed array that holds it.
   const wide = deep && !narrow;
   const samples = wide ? samples16Of(data) : data;
-  const alphaIsOpaque = info.channels === 2 || info.channels === 4 ? everySampleIs(samples, info.channels - 1, info.channels, wide ? MAX_16_BIT_SAMPLE : MAX_8_BIT_SAMPLE) : undefined;
   return {
     pipeline: carriedBlocks(sharp(samples, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: maxInputPixels() }), meta, blocks),
-    alphaIsOpaque,
+    alphaIsOpaque: hasOpaqueAlpha(samples, info.channels),
     raster: { samples, width: info.width, height: info.height, channels: info.channels },
+    format: meta.format,
   };
+}
+
+export async function decodePlainPngOnce(
+  pipeline: Sharp,
+  maxBytes: number = DECODED_SOURCE_MAX_BYTES,
+  eightBit = false,
+  onPlain?: (meta: Metadata) => Promise<void>,
+  blocks: BlockHandling = NO_BLOCKS_CARRIED
+): Promise<DecodedPng | null> {
+  return decodePlainOnce(pipeline, PNG_ONLY_FORMATS, maxBytes, eightBit, onPlain, blocks);
+}
+
+/** `decodePlainPngOnce` extended to plain single-frame JPEG, WebP, TIFF, GIF, and SDR AVIF sources. */
+export async function decodePlainImageOnce(
+  pipeline: Sharp,
+  maxBytes: number = DECODED_SOURCE_MAX_BYTES,
+  eightBit = false,
+  onPlain?: (meta: Metadata) => Promise<void>,
+  blocks: BlockHandling = NO_BLOCKS_CARRIED
+): Promise<DecodedPng | null> {
+  return decodePlainOnce(pipeline, PLAIN_RASTER_FORMATS, maxBytes, eightBit, onPlain, blocks);
 }
 
 /** What `decodePlainPngForTarget` hands on: the decoded picture, and the content class of its 16-bit samples when it was decoded twice. */
@@ -195,20 +257,40 @@ const RGBA_CHANNELS = 4;
  * (a night sky, a radiograph) tell it from a graphic, and on 8 bits they are gone. A picture with a translucent sample is flattened
  * on 8 bits all the same: it is decoded again reduced, and keeps the content class of its 16-bit samples.
  */
+async function decodePlainForTarget(
+  pipeline: Sharp,
+  source: Buffer,
+  target: { fmt: string; changesPixels: boolean; stripsMetadata: boolean },
+  onPlain: ((meta: Metadata) => Promise<void>) | undefined,
+  allowedFormats: ReadonlySet<string>
+): Promise<DecodedForTarget | null> {
+  const { fmt, changesPixels } = target;
+  const isJpeg = JPEG_TARGETS.has(fmt);
+  const blocks: BlockHandling = { strips: target.stripsMetadata, ignoresDensity: DENSITY_FREE_TARGETS.has(fmt), exactDensity: pngDensityDpi(source) };
+  const decoded = await decodePlainOnce(pipeline, allowedFormats, undefined, isJpeg && changesPixels, onPlain, blocks);
+  if (decoded === null || !isJpeg || changesPixels) return decoded;
+  const translucentColour = decoded.alphaIsOpaque === false && decoded.raster.channels === RGBA_CHANNELS && decoded.raster.samples instanceof Uint16Array;
+  if (!translucentColour) return decoded;
+  const content = classifyRaster(decoded.raster);
+  const reduced = await decodePlainOnce(pipeline, allowedFormats, undefined, true, undefined, blocks);
+  return reduced === null ? null : { ...reduced, content };
+}
+
 export async function decodePlainPngForTarget(
   pipeline: Sharp,
   source: Buffer,
   target: { fmt: string; changesPixels: boolean; stripsMetadata: boolean },
   onPlain: ((meta: Metadata) => Promise<void>) | undefined
 ): Promise<DecodedForTarget | null> {
-  const { fmt, changesPixels } = target;
-  const isJpeg = JPEG_TARGETS.has(fmt);
-  const blocks: BlockHandling = { strips: target.stripsMetadata, ignoresDensity: DENSITY_FREE_TARGETS.has(fmt), exactDensity: pngDensityDpi(source) };
-  const decoded = await decodePlainPngOnce(pipeline, undefined, isJpeg && changesPixels, onPlain, blocks);
-  if (decoded === null || !isJpeg || changesPixels) return decoded;
-  const translucentColour = decoded.alphaIsOpaque === false && decoded.raster.channels === RGBA_CHANNELS && decoded.raster.samples instanceof Uint16Array;
-  if (!translucentColour) return decoded;
-  const content = classifyRaster(decoded.raster);
-  const reduced = await decodePlainPngOnce(pipeline, undefined, true, undefined, blocks);
-  return reduced === null ? null : { ...reduced, content };
+  return decodePlainForTarget(pipeline, source, target, onPlain, PNG_ONLY_FORMATS);
+}
+
+/** `decodePlainPngForTarget` for any plain single-frame raster format in `PLAIN_RASTER_FORMATS`. */
+export async function decodePlainImageForTarget(
+  pipeline: Sharp,
+  source: Buffer,
+  target: { fmt: string; changesPixels: boolean; stripsMetadata: boolean },
+  onPlain: ((meta: Metadata) => Promise<void>) | undefined
+): Promise<DecodedForTarget | null> {
+  return decodePlainForTarget(pipeline, source, target, onPlain, PLAIN_RASTER_FORMATS);
 }

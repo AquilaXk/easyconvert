@@ -32,13 +32,13 @@ import { decodeIco, decodeIcns } from './ico';
 import { icnsPictureBytes } from './icns-picture';
 import { setAvifColour } from './avif-colour';
 import { AVIF_ENCODER_IMAGE_LIBRARY } from './avif-cli';
-import { CICP_MATRIX_IDENTITY, CICP_PRIMARIES_BT2020, CICP_TRANSFER_PQ, type Cicp, writePngCicp } from './cicp';
+import { CICP_MATRIX_IDENTITY, CICP_PRIMARIES_BT2020, CICP_TRANSFER_PQ, type Cicp, isSrgbOrUntaggedCicp, writePngCicp } from './cicp';
 import { BT709_PRIMARIES, samePrimaries, primariesToPrimaries } from './colour-primaries';
 import { type HdrStillTarget, type ToneMapReport, NO_TONE_MAP_MESSAGE, PQ_OUTPUT_TARGETS, encodePq2020, exrNits, exrPrimaries, hdrTransferOf, holdsHdr, renderHdrStill, renderNitsAsSdr, resolveToneMap } from './hdr-image';
 import { encodeSrgb } from './hdr-tonemap';
 import { decodeLinearBt709 } from './sdr-linear';
 import { readStillCicp } from './still-cicp';
-import { pipelineFromBitmap, pipelineFromIcon } from './bitmap-pipeline';
+import { pipelineForBitmapTarget, pipelineForIconTarget, pipelineFromBitmap, pipelineFromIcon } from './bitmap-pipeline';
 import { buildOpenXpsPackage, withPngDensity96 } from './openxps';
 import { decodeLosslessJpegStrip, readIfdNumberArray, readIfdRationalArray } from './image-lossless-jpeg';
 import { HDR_FLOAT_PIXEL_BUDGET, InputPixelLimitError, QUANTIZER_PIXEL_BUDGET, RAW_SENSOR_PIXEL_BUDGET, assertEncodedImageWithinLimit, assertInputPixels, assertPixelBudget, asInputPixelLimitError, openInputImage, openLimitedSharp, resizedDimensions, rethrowInputPixelLimit } from './image-input-limits';
@@ -58,7 +58,7 @@ import { metadataOf, withHeader } from './image-metadata';
 import { findJpegEnd, JPEG_SOI_MARKER } from './image-jpeg-stream';
 import { assemblePicturePdf, type PdfPageImage } from './image-pdf-pages';
 import { DEFAULT_PRINT_DENSITY, pictureDensity, selectionDensity, type PrintDensity } from './image-print-density';
-import { decodePlainPngForTarget, type DecodedForTarget } from './image-decoded-source';
+import { decodePlainImageForTarget, decodedRawPipeline, type DecodedForTarget } from './image-decoded-source';
 import { hasSrgbPrimaries, isSrgbProfile, srgb16LutsFromProfile } from './icc-srgb';
 import { EIGHT_BIT_ONLY_TARGETS, reducesAtEncode, roundedToEightBits, SHARP_SIXTEEN_BIT_DEPTH } from './image-depth';
 import { applyDevelopmentCurve } from './image-development-curve';
@@ -1564,8 +1564,8 @@ async function convertImage(
   let tagsPq = false;
   let inputCicp: Cicp | null = null;
   let hdrRadiance: { rgb: Float32Array; width: number; height: number } | undefined;
-  // A plain PNG decoded once: its samples, whether its alpha plane is fully opaque (undefined for any other source) and the class
-  // of its 16-bit samples when the pipeline holds them reduced.
+  // A plain source decoded once or an already-decoded JS raster: its samples, whether its alpha plane is fully opaque
+  // (undefined for any other source) and the class of its 16-bit samples when the pipeline holds them reduced.
   let decoded: DecodedForTarget | null = null;
   // Whether the input was opened without its sRGB profile (see `openWithoutSrgbProfile`), which then needs no transform.
   let srgbProfileIgnored = false;
@@ -1604,15 +1604,14 @@ async function convertImage(
     return packagePageOutputs(selection, { target: fmt, baseName, extension: outputExtensionOf(fmt), frameFields }, convertPage);
   };
 
+  const classifiesContent = CONTENT_CLASSIFIED_TARGETS.has(fmt);
   try {
     if (rawDemosaiced) {
-      pipeline = sharp(rawDemosaiced.rgb, {
-        raw: { width: rawDemosaiced.width, height: rawDemosaiced.height, channels: 3 },
-      });
+      ({ pipeline, decoded } = decodedRawPipeline({ samples: rawDemosaiced.rgb, width: rawDemosaiced.width, height: rawDemosaiced.height, channels: RGB_CHANNEL_COUNT }, src, classifiesContent));
     } else if (src === 'bmp' || activeBuffer.subarray(0, 2).toString('ascii') === 'BM') {
-      pipeline = await pipelineFromBitmap(decodeBmp(activeBuffer));
+      ({ pipeline, decoded } = await pipelineForBitmapTarget(decodeBmp(activeBuffer), src, classifiesContent));
     } else if (isIconContainer(activeBuffer, src)) {
-      pipeline = await pipelineFromIcon(decodeIco(activeBuffer, requestedResizeOf(options) ?? undefined));
+      ({ pipeline, decoded } = await pipelineForIconTarget(decodeIco(activeBuffer, requestedResizeOf(options) ?? undefined), src, classifiesContent));
     } else if (src === 'icns' || activeBuffer.subarray(0, 4).toString('ascii') === 'icns') {
       pipeline = await openInputImage(await icnsPictureBytes(activeBuffer, options.signal));
     } else if (
@@ -1656,14 +1655,12 @@ async function convertImage(
         pipeline = sharp(encodePq2020(nits, exrColour, pqBitsFor(fmt)), { raw: { width: exrDecoded.width, height: exrDecoded.height, channels: RGB_CHANNEL_COUNT } });
         tagsPq = true;
       } else {
-        pipeline = sharp(rendition.rgb, {
-          raw: { width: exrDecoded.width, height: exrDecoded.height, channels: 3 },
-        });
+        ({ pipeline, decoded } = decodedRawPipeline({ samples: rendition.rgb, width: exrDecoded.width, height: exrDecoded.height, channels: RGB_CHANNEL_COUNT }, 'exr', classifiesContent));
       }
     } else if (src === 'ultrahdr') {
       const uHdr = await reconstructUltraHdr(activeBuffer);
-      const rgb16 = new Uint16Array(uHdr.width * uHdr.height * 3);
-      for (let i = 0; i < uHdr.width * uHdr.height * 3; i++) {
+      const rgb16 = new Uint16Array(uHdr.width * uHdr.height * RGB_CHANNEL_COUNT);
+      for (let i = 0; i < uHdr.width * uHdr.height * RGB_CHANNEL_COUNT; i++) {
         rgb16[i] = Math.max(0, Math.min(65535, Math.round(applyIec61966SrgbGamma(uHdr.rgbFloat[i]) * 65535.0)));
       }
       rawDemosaiced = {
@@ -1673,9 +1670,7 @@ async function convertImage(
         width: uHdr.width,
         height: uHdr.height,
       };
-      pipeline = sharp(uHdr.sdrRgb, {
-        raw: { width: uHdr.width, height: uHdr.height, channels: 3 },
-      });
+      ({ pipeline, decoded } = decodedRawPipeline({ samples: uHdr.sdrRgb, width: uHdr.width, height: uHdr.height, channels: RGB_CHANNEL_COUNT }, 'ultrahdr', classifiesContent));
     } else {
       // Multi-frame sources: animated targets keep every frame, still targets take frame 1 (or `page`),
       // multi-page documents become one image per page.
@@ -1702,10 +1697,10 @@ async function convertImage(
         if (hdr.radiance) hdrRadiance = { rgb: hdr.radiance, width: hdr.width, height: hdr.height };
         // The pipeline now holds the rendition (sRGB, or PQ for HDR output): the input's tag no longer describes it.
         inputCicp = null;
-      } else if (inputCicp === null && CONTENT_CLASSIFIED_TARGETS.has(fmt) && !frameSelection.keepsAnimation) {
-        // The content class, the alpha check and the encoder would each decode the PNG again: decode it once.
+      } else if (isSrgbOrUntaggedCicp(inputCicp) && classifiesContent && !frameSelection.keepsAnimation) {
+        // The content class, the alpha check and the encoder would each decode a plain source again: decode it once.
         const changesPixels = changesSourcePixels(options, background);
-        decoded = await decodePlainPngForTarget(pipeline, frameSelection.source, { fmt, changesPixels, stripsMetadata: options.stripMetadata === true }, startDirectAvifOn(directAvif, fmt, changesPixels, frameSelection.source, options));
+        decoded = await decodePlainImageForTarget(pipeline, frameSelection.source, { fmt, changesPixels, stripsMetadata: options.stripMetadata === true }, startDirectAvifOn(directAvif, fmt, changesPixels, frameSelection.source, options));
         pipeline = decoded?.pipeline ?? pipeline;
       }
       if (inputCicp === null && decoded === null && !frameSelection.keepsAnimation && options.stripMetadata !== true && keepsSourceBlocks(fmt, options)) {
@@ -1734,9 +1729,7 @@ async function convertImage(
     if (isRawInput) {
       const demosaiced = decodeRawBayerSensor(inputBuffer, src, options);
       if (demosaiced) {
-        pipeline = sharp(demosaiced.rgb, {
-          raw: { width: demosaiced.width, height: demosaiced.height, channels: 3 },
-        });
+        ({ pipeline, decoded } = decodedRawPipeline({ samples: demosaiced.rgb, width: demosaiced.width, height: demosaiced.height, channels: RGB_CHANNEL_COUNT }, src, classifiesContent));
       } else {
         throw new RawEngineRequiredError(`Unsupported camera RAW format '${src}': unable to decode RAW sensor data without native RAW decoder`);
       }

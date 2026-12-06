@@ -16,16 +16,16 @@ export interface JpegRequest {
   inputSpace: string | undefined;
   background: Parameters<typeof staysGrey>[1];
   /** The decode-once route's samples of the source, when it decoded one. */
-  decoded: { raster: Raster } | null;
-  /** The format of the source: only a PNG is read for noise. */
+  decoded: { raster: Raster; format?: string } | null;
+  /** The format of the source: a PNG without held samples falls back to one green-band decode; other formats read held samples only. */
   source: string;
   /** The resize the request asks for, or a falsy value: a resize averages the noise away, so a resized picture is not read. */
   resize: ResizeOptions | null | undefined;
 }
 
 /**
- * Whether the noise of the picture is read for the JPEG table (entry 266): a photograph below the full-chroma quality, from a PNG, that the
- * encoder writes at its own size. The samples are those the decode-once route holds, or else one more decode of the PNG's green band.
+ * Whether the noise of the picture is read for the JPEG table (entries 266 and 540): a photograph below the full-chroma quality that the
+ * encoder writes at its own size. The samples are those the decode-once route or an already-decoded raster holds, or else one more decode of a PNG's green band.
  */
 async function isNoisySource(pipeline: Sharp, request: JpegRequest): Promise<boolean> {
   const { options, content, decoded, source, resize } = request;
@@ -58,7 +58,8 @@ function heldRasterOf(request: JpegRequest): Raster | null {
 export async function encodeJpegFromPipeline(pipeline: Sharp, request: JpegRequest): Promise<Buffer> {
   const { options, content, decoded } = request;
   const grey = staysGrey(request.inputSpace, request.background);
-  const fromProgram = jpegliWrites(options.quality, content, grey, decoded !== null) ? await encodeJpegliFromPipeline(pipeline, options.quality, heldRasterOf(request)) : null;
+  const decodedFromPng = decoded !== null && (decoded.format ?? request.source) === 'png';
+  const fromProgram = jpegliWrites(options.quality, content, grey, decodedFromPng) ? await encodeJpegliFromPipeline(pipeline, options.quality, heldRasterOf(request)) : null;
   if (fromProgram !== null) return fromProgram;
   const jpeg = await jpegPipelineOf(pipeline, request);
   return withPipelineThreads(() => jpeg.toBuffer());

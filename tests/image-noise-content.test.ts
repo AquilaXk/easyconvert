@@ -162,11 +162,59 @@ describe('the JPEG table of a noise-dominated photograph', () => {
     }
   });
 
-  it('does not read a source that is not a PNG: a JPEG of the noisy picture keeps table 3', async () => {
+  /** Writes an uncompressed 24-bit BGR BMP so the in-memory bitmap path (`decodeBmp`) is exercised without PNG/sharp decode. */
+  const bmpOf = (make: (x: number, y: number, band: number) => number): Buffer => {
+    const rowBytes = SIDE * 3;
+    const header = Buffer.alloc(54);
+    header.write('BM', 0, 'ascii');
+    header.writeUInt32LE(54 + rowBytes * SIDE, 2);
+    header.writeUInt32LE(54, 10);
+    header.writeUInt32LE(40, 14);
+    header.writeInt32LE(SIDE, 18);
+    header.writeInt32LE(SIDE, 22);
+    header.writeUInt16LE(1, 26);
+    header.writeUInt16LE(24, 28);
+    const pixels = Buffer.alloc(rowBytes * SIDE);
+    for (let y = 0; y < SIDE; y += 1) {
+      const dstRow = (SIDE - 1 - y) * rowBytes;
+      for (let x = 0; x < SIDE; x += 1) {
+        const at = dstRow + x * 3;
+        pixels[at] = make(x, y, 2);
+        pixels[at + 1] = make(x, y, 1);
+        pixels[at + 2] = make(x, y, 0);
+      }
+    }
+    return Buffer.concat([header, pixels]);
+  };
+
+  it('reads plain JPEG, WebP, TIFF, AVIF and in-memory BMP sources from their decoded pixels without an extra decode', async () => {
     const noisy = await png(whiteNoise);
-    const jpeg = await sharp(noisy).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
-    const converted = quantisationTables((await convertImage(jpeg, 'jpg', { quality: 70 }, 'picture.jpg', 'jpg')).buffer);
-    expect(converted).toBe(await tablesOf(jpeg, 3, 70));
+    const clean = await png(grainyTexture);
+    const encodedSources: Array<[string, (src: Buffer) => Promise<Buffer>, string]> = [
+      ['jpg', (src) => sharp(src).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer(), 'jpg'],
+      ['webp', (src) => sharp(src).webp({ lossless: true }).toBuffer(), 'webp'],
+      ['tiff', (src) => sharp(src).tiff({ compression: 'lzw' }).toBuffer(), 'tiff'],
+      ['avif', (src) => sharp(src).avif({ lossless: true, effort: 1 }).toBuffer(), 'avif'],
+    ];
+    for (const [ext, encode, fmt] of encodedSources) {
+      const noisyBuf = await encode(noisy);
+      const cleanBuf = await encode(clean);
+      const convertedNoisy = quantisationTables((await convertImage(noisyBuf, 'jpg', { quality: 70 }, `picture.${ext}`, fmt)).buffer);
+      const convertedClean = quantisationTables((await convertImage(cleanBuf, 'jpg', { quality: 70 }, `picture.${ext}`, fmt)).buffer);
+      expect(convertedNoisy, `${ext} noisy`).toBe(await tablesOf(noisy, 2, 70));
+      expect(convertedClean, `${ext} clean`).toBe(await tablesOf(clean, 3, 70));
+    }
+    const noisyBmp = quantisationTables((await convertImage(bmpOf(whiteNoise), 'jpg', { quality: 70 }, 'picture.bmp', 'bmp')).buffer);
+    const cleanBmp = quantisationTables((await convertImage(bmpOf(grainyTexture), 'jpg', { quality: 70 }, 'picture.bmp', 'bmp')).buffer);
+    expect(noisyBmp, 'bmp noisy').toBe(await tablesOf(noisy, 2, 70));
+    expect(cleanBmp, 'bmp clean').toBe(await tablesOf(clean, 3, 70));
+  });
+
+  it('skips the extra green-band decode for a non-PNG with EXIF that bypasses decode-once: a noisy JPEG with EXIF keeps table 3', async () => {
+    const noisy = await png(whiteNoise);
+    const jpegWithExif = await sharp(noisy).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).withExif({ IFD0: { Copyright: 'noise test' } }).toBuffer();
+    const converted = quantisationTables((await convertImage(jpegWithExif, 'jpg', { quality: 70 }, 'picture.jpg', 'jpg')).buffer);
+    expect(converted).toBe(await tablesOf(jpegWithExif, 3, 70));
   });
 
   it('reads a 16-bit picture at its high byte', async () => {

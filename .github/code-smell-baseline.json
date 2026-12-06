@@ -559,7 +559,7 @@
     "rule": "max-lines-per-function",
     "function": "convertImage",
     "count": 1,
-    "maxValue": 574
+    "maxValue": 567
   },
   {
     "file": "src/lib/conversions/image.ts",
@@ -573,7 +573,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 2261
+    "maxValue": 2254
   },
   {
     "file": "src/lib/conversions/image.ts",

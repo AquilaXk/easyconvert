@@ -240,14 +240,16 @@ export function jpegTableDependsOnNoise(requestedQuality: number | undefined, co
 export function jpegOptionsFor(requestedQuality: number | undefined, content: ContentClass, grey: boolean = false, noisy: boolean = false): JpegOptions {
   const quality = clampQuality(requestedQuality, DEFAULT_QUALITY_BY_CODEC.jpeg);
   const chromaSubsampling = jpegChromaFor(quality);
-  const common = { quality, chromaSubsampling, optimiseCoding: true, overshootDeringing: true } satisfies JpegOptions;
+  // Photographs at 90 and above match the reference quality without overshoot deringing and gain 10% to 17% speed;
+  // graphics keep it on because disabling it loses 3.3% to 14.9% PSNR on crisp edges and text.
+  const overshootDeringing = content !== 'photo' || chromaSubsampling === '4:2:0';
+  const common = { quality, chromaSubsampling, optimiseCoding: true, overshootDeringing } satisfies JpegOptions;
   if (content === 'photo') {
     const quantisationTable = photoQuantisationTableFor(chromaSubsampling, noisy);
     return { ...common, progressive: grey, trellisQuantisation: false, quantisationTable };
   }
   // Measured on line art: trellis quantisation costs 5 to 6 dB of PSNR at the same quality number; without it,
   // with table 2, the file is 10% smaller than the reference encoder's at equal PSNR, where it was 9% larger.
-  // Overshoot deringing stays on: switching it off costs 1.5 dB on text and rules.
   const graphic = { ...common, trellisQuantisation: false, quantisationTable: GRAPHIC_JPEG_QUANTISATION_TABLE } satisfies JpegOptions;
   if (grey || chromaSubsampling === '4:2:0') return { ...graphic, progressive: false };
   return { ...graphic, progressive: true, optimiseScans: true };
@@ -282,9 +284,8 @@ export function jpegliPolicyFor(requestedQuality: number | undefined): JpegliPol
 
 /**
  * Whether the jpegli program writes the JPEG of a picture: a colour photograph at `JPEGLI_MIN_QUALITY` or above that the decode-once route holds
- * as samples (a PNG). A JPEG source is left out because its conversion has no time to spare: the library's encode of `photo-a.jpg` is at 0.93
- * of the reference's speed and the program's start costs 2 ms more than that; the grey photographs and the qualities below 88 are not measured
- * against the program and keep the library's scan (entry 515).
+ * as samples from a PNG source (entries 515 and 540). A JPEG source is left out because re-encoding `photo-a.jpg` loses up to 15 dB at quality 92
+ * against the reference grid; qualities below 88 keep mozjpeg table 3 because jpegli regresses 40 of 54 benchmark cases in SSIM/PSNR.
  */
 export function jpegliWrites(requestedQuality: number | undefined, content: ContentClass, grey: boolean, decodedFromPng: boolean): boolean {
   const quality = clampQuality(requestedQuality, DEFAULT_QUALITY_BY_CODEC.jpeg);

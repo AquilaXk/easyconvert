@@ -1,7 +1,7 @@
 import sharp, { type Sharp } from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convertImage } from '../src/lib/conversions/image';
-import { decodePlainPngOnce, isPlainPng, type DecodedPng } from '../src/lib/conversions/image-decoded-source';
+import { decodePlainImageOnce, decodePlainPngOnce, isPlainImage, isPlainPng, type DecodedPng } from '../src/lib/conversions/image-decoded-source';
 import { classifyContent, classifyRaster, greenRasterOf, isNoiseDominated, type ContentClass } from '../src/lib/conversions/image-content';
 import { flattenColour } from '../src/lib/conversions/image-background';
 import { jpegOptionsFor, webpOptionsFor } from '../src/lib/conversions/image-encoder-defaults';
@@ -158,6 +158,44 @@ describe('decodePlainPngOnce', () => {
   it('refuses a picture over the input pixel limit while decoding', async () => {
     const source = await png(3, false);
     await expect(decodePlainPngOnce(sharp(source, { limitInputPixels: WIDTH * HEIGHT - 1 }))).rejects.toThrow(/pixel/i);
+  });
+});
+
+describe('decodePlainImageOnce', () => {
+  it('decodes plain single-frame JPEG, WebP, TIFF, GIF and 8-bit AVIF sources once with matching pixels', async () => {
+    const base = await png(3, false);
+    const sources: Array<[string, Buffer]> = [
+      ['jpeg', await sharp(base).jpeg({ quality: 92 }).toBuffer()],
+      ['webp', await sharp(base).webp({ lossless: true }).toBuffer()],
+      ['tiff', await sharp(base).tiff({ compression: 'lzw' }).toBuffer()],
+      ['gif', await sharp(base).gif().toBuffer()],
+      ['heif', await sharp(base).avif({ quality: 80, effort: 1 }).toBuffer()],
+    ];
+    for (const [expectedFormat, buffer] of sources) {
+      const decoded = await decodePlainImageOnce(sharp(buffer));
+      expect(decoded, expectedFormat).not.toBeNull();
+      expect(decoded?.format).toBe(expectedFormat);
+      expect([decoded?.raster.width, decoded?.raster.height, decoded?.raster.channels]).toEqual([WIDTH, HEIGHT, 3]);
+    }
+  });
+
+  it('rejects non-PNGs with EXIF, custom ICC, non-upright orientation, custom density, 10-bit AVIF depth or multiple frames', async () => {
+    const base = await png(3, false);
+    const withExif = await sharp(base).jpeg().withExif({ IFD0: { Copyright: 'x' } }).toBuffer();
+    const withIcc = await sharp(base).jpeg().withIccProfile('p3').toBuffer();
+    const rotated = await sharp(base).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const highDpi = await sharp(base).jpeg().withMetadata({ density: 300 }).toBuffer();
+    const avif10 = await sharp(base).avif({ bitdepth: 10, quality: 80, effort: 1 }).toBuffer();
+    const frameA = await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background: { r: 20, g: 40, b: 80 } } }).png().toBuffer();
+    const frameB = await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background: { r: 200, g: 100, b: 50 } } }).png().toBuffer();
+    const webp2 = await sharp([frameA, frameB], { join: { animated: true } }).webp({ delay: [100, 100] }).toBuffer();
+
+    for (const [label, buf] of [['exif', withExif], ['icc', withIcc], ['orientation', rotated], ['density', highDpi], ['avif10', avif10]] as const) {
+      expect(await decodePlainImageOnce(sharp(buf)), label).toBeNull();
+      expect(isPlainImage(await sharp(buf).metadata()), `isPlainImage:${label}`).toBe(false);
+    }
+    expect(await decodePlainImageOnce(sharp(webp2, { animated: true })), 'animated webp').toBeNull();
+    expect(isPlainImage(await sharp(webp2, { animated: true }).metadata()), 'isPlainImage:animated webp').toBe(false);
   });
 });
 

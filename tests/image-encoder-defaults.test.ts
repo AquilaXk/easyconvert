@@ -230,6 +230,18 @@ describe('encoder choices', () => {
     expect([70, 92].map((quality) => jpegOptionsFor(quality, 'graphic').quantisationTable)).toEqual([2, 2]);
   });
 
+  it('turns overshoot deringing off only for photographs at quality 90 and above; graphics and lower qualities keep it on', () => {
+    for (const quality of [90, 92, 96, 100]) {
+      expect(jpegOptionsFor(quality, 'photo').overshootDeringing, `colour photo q=${quality}`).toBe(false);
+      expect(jpegOptionsFor(quality, 'photo', true).overshootDeringing, `grey photo q=${quality}`).toBe(false);
+      expect(jpegOptionsFor(quality, 'graphic').overshootDeringing, `graphic q=${quality}`).toBe(true);
+    }
+    for (const quality of [40, 70, 89]) {
+      expect(jpegOptionsFor(quality, 'photo').overshootDeringing, `photo q=${quality}`).toBe(true);
+      expect(jpegOptionsFor(quality, 'graphic').overshootDeringing, `graphic q=${quality}`).toBe(true);
+    }
+  });
+
   it('spends the progressive scan search only on a colour graphic at the full-chroma quality', () => {
     expect(jpegOptionsFor(92, 'graphic')).toMatchObject({ chromaSubsampling: '4:4:4', progressive: true, optimiseScans: true });
     expect(jpegOptionsFor(92, 'graphic', true)).toMatchObject({ progressive: false });

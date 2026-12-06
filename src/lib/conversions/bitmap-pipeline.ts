@@ -2,6 +2,7 @@ import zlib from 'node:zlib';
 import sharp, { type Sharp } from 'sharp';
 import type { DecodedBmp } from './bmp';
 import type { DecodedIcon } from './ico';
+import { decodedFromRaster, type DecodedForTarget } from './image-decoded-source';
 import { openInputImage } from './image-input-limits';
 
 /**
@@ -46,8 +47,29 @@ export async function pipelineFromBitmap(bitmap: DecodedBmp): Promise<Sharp> {
   return openInputImage(withIccpChunk(png, bitmap.icc));
 }
 
-/** A pipeline over the image `decodeIco` chose: PNG entries go to the library, DIB entries are already pixels. */
+/** A pipeline over the decoded bitmap's pixels, plus its in-memory raster when unprofiled and `classify` is true. */
+export async function pipelineForBitmapTarget(
+  bitmap: DecodedBmp,
+  format: string,
+  classify: boolean
+): Promise<{ pipeline: Sharp; decoded: DecodedForTarget | null }> {
+  const pipeline = await pipelineFromBitmap(bitmap);
+  const raster = { samples: bitmap.raw, width: bitmap.width, height: bitmap.height, channels: RGBA_CHANNELS };
+  return { pipeline, decoded: decodedFromRaster(pipeline, raster, format || 'bmp', classify && !bitmap.icc) };
+}
+
+/** A pipeline over the image `decodeIco` chose: PNG entries go to the library, DIB entries reuse decoded pixels when unprofiled. */
 export async function pipelineFromIcon(icon: DecodedIcon): Promise<Sharp> {
   if (icon.kind === 'png') return openInputImage(icon.png);
   return pipelineFromBitmap(icon.bitmap);
+}
+
+/** `pipelineFromIcon` returning held DIB pixels for `classify` targets when no ICC profile is attached. */
+export async function pipelineForIconTarget(
+  icon: DecodedIcon,
+  format: string,
+  classify: boolean
+): Promise<{ pipeline: Sharp; decoded: DecodedForTarget | null }> {
+  if (icon.kind === 'png') return { pipeline: await openInputImage(icon.png), decoded: null };
+  return pipelineForBitmapTarget(icon.bitmap, format || 'ico', classify);
 }
