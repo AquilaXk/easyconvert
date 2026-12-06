@@ -254,6 +254,17 @@ describe('inspectPackage', () => {
     const corruptedDir = readZipDirectory(corrupted, bounds);
     const corruptedVal = validateZipArchive(corrupted, corruptedDir, { limits: bounds });
     await expect(readValidatedZipEntry(corrupted, corruptedDir, corruptedVal, 0, bounds)).rejects.toThrow(/Invalid ZIP archive/);
+
+    // Understate declared uncompressedSize (still > 16 MiB) in both local and central headers so inflateLargeDeflate refuses over-expansion.
+    const overExpanded = Buffer.from(archiveBytes);
+    const shrunkSize = payload.length - 4096;
+    const cdOffset = overExpanded.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    expect(cdOffset).toBeGreaterThan(0);
+    overExpanded.writeUInt32LE(shrunkSize, directory.entries[0].localOffset + 22);
+    overExpanded.writeUInt32LE(shrunkSize, cdOffset + 24);
+    const shrunkDir = readZipDirectory(overExpanded, bounds);
+    const shrunkVal = validateZipArchive(overExpanded, shrunkDir, { limits: bounds });
+    await expect(readValidatedZipEntry(overExpanded, shrunkDir, shrunkVal, 0, bounds)).rejects.toThrow(/decodes to more than/);
   });
 
   it('refuses a DWF package with an encrypted non-first entry as UnprocessableCadInputError (422)', async () => {
