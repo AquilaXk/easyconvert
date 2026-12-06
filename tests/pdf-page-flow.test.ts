@@ -5,6 +5,7 @@ import { blankDocument } from '../src/lib/conversions/document-model/build';
 import type { Block, DocumentModel, PageShape, ParagraphBlock, ParagraphFormat } from '../src/lib/conversions/document-model/model';
 import { PAGE_SHAPE_BATCH_THRESHOLD, wordParagraphShapesXml } from '../src/lib/conversions/document-model/word-shape-batch';
 import { CLOSE, LINE_TO, MOVE_TO } from '../src/lib/conversions/pdf-content-shapes';
+import { paragraphsApart } from '../src/lib/conversions/pdf-layout/frame-segments';
 import { absorbFigureSpacers, hoistColumnGaps, irregularColumnPages, joinPictureColumns, PageFlow, pageSections, regularColumnGaps, type PageSetup } from '../src/lib/conversions/pdf-layout/page-flow';
 import { WrapMetrics, writtenSize } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
@@ -1318,5 +1319,82 @@ describe('the DOCX the pages are written as', () => {
     expect(afterNextSections).toHaveLength(4);
     expect(afterNextSections[3]).toContain('<w:type w:val="nextPage"/>');
     expect(afterNextPageXml).not.toContain('<w:pageBreakBefore/>');
+  });
+
+  it('fits single-line frames to maxRightPt with a 50% widthPercent floor and rejects upsizing standalone URL headings', () => {
+    const metrics = new WrapMetrics('sans');
+    const flow = new PageFlow({ ...SETUP, wrap: { metrics, bodySize: 10 } });
+    const wide = paragraphOf([lineOf('A somewhat wide equation term', 100, 160, 200, 10)]);
+    const capped = flow.frameFormat(wide, true, 175);
+    expect(capped.frame?.widthPt).toBeCloseTo(175 - 100, 2);
+    expect(wide.runs[0].widthPercent).toBeGreaterThanOrEqual(50);
+    expect(wide.runs[0].widthPercent).toBeLessThan(100);
+
+    // Hostile ultra-narrow maxRightPt clamps widthPercent at 50 instead of scaling to 0 or negative.
+    const clamped = paragraphOf([lineOf('Very wide frame text string beyond room', 100, 120, 220, 10)]);
+    flow.frameFormat(clamped, true, 125);
+    expect(clamped.runs[0].widthPercent).toBe(50);
+
+    // Standalone URLs report overflow against heading style sizes so they keep body size instead of wrapping.
+    const url = paragraphOf([lineOf('https://www.example.org/education/report', 72, 260, 120, 10)]);
+    const normalHeading = paragraphOf([lineOf('Methods', 72, 120, 140, 10)]);
+    expect(flow.headingOverflowsStyle(url, 1, 14)).toBe(true);
+    expect(flow.headingOverflowsStyle(normalHeading, 1, 14)).toBe(false);
+  });
+
+  it('preserves face widthPercent on split horizontal frame pieces and caps ahead of same-baseline neighbours', () => {
+    const fonts = [{ name: 'CondensedMath', bold: false, italic: false, monospace: false, serif: false }];
+    const items = [
+      // 12 condensed prose items to establish ~72% widthPercent on CondensedMath
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        text: `Reaction rate constant line number ${idx} of kinetics`,
+        x: 72,
+        baseline: 100 + idx * 16,
+        width: 155,
+        size: 10,
+        font: 0,
+        rtl: false,
+        angled: false,
+        vertical: false,
+      })),
+      // Two-row stacked equation (step 7 < 0.85 * 1.15 * 10 = 9.775) so rows are positioned frames split horizontally by wide gap
+      { text: 'VeryLongWideEquationComponentAlpha + ComponentBeta + Gamma', x: 72, baseline: 320, width: 110, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+      { text: '-> Product (g)', x: 210, baseline: 320, width: 70, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+      { text: '3', x: 105, baseline: 327, width: 8, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+      { text: 'm - 1', x: 210, baseline: 327, width: 35, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+    ];
+    const pageContent: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items,
+      rules: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const { model } = layoutPdf([pageContent], fonts, { pages: true });
+    const frames = model.sections
+      .flatMap((s) => s.blocks)
+      .filter((b): b is ParagraphBlock => b.type === 'paragraph' && b.format?.frame !== undefined);
+    const leftPiece = frames.find((b) => b.runs.some((r) => r.text.includes('VeryLongWideEquationComponentAlpha')));
+    const rightPiece = frames.find((b) => b.runs.some((r) => r.text.includes('Product')));
+    expect(leftPiece).toBeDefined();
+    expect(rightPiece).toBeDefined();
+    expect(leftPiece!.runs[0].widthPercent).toBeLessThan(rightPiece!.runs[0].widthPercent!);
+    expect(leftPiece!.format!.frame!.xPt + leftPiece!.format!.frame!.widthPt).toBeLessThanOrEqual(rightPiece!.format!.frame!.xPt);
+
+    const segPara = paragraphOf([lineOf('Left term', 72, 120, 200, 10)]);
+    segPara.fontKey = 'Condensed';
+    segPara.runs = [{ text: 'Left term', bold: false, italic: false, monospace: false, widthPercent: 72 }];
+    segPara.lines[0].segments = [
+      { ...lineOf('Left', 72, 95, 200, 10), fontKey: 'Condensed' },
+      { ...lineOf('Right', 150, 180, 200, 10), fontKey: 'OtherFont' },
+    ];
+    const apartPieces = paragraphsApart(segPara);
+    expect(apartPieces).toBeDefined();
+    expect(apartPieces![0].runs[0].widthPercent).toBe(72);
+    expect(apartPieces![1].runs[0].widthPercent).toBeUndefined();
   });
 });

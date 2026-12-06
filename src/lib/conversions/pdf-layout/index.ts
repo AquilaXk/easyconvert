@@ -843,6 +843,10 @@ interface BodyContext {
   framed?: ReadonlySet<number>;
   /** The header and footer lines of the pages that keep their own: frames at their places on the page. */
   standing?: ReadonlySet<Paragraph>;
+  /** Per-face horizontal scale percentages for re-derived frame pieces. */
+  facePercents?: ReadonlyMap<string, number>;
+  /** Source page widths in points to keep right-side frame pieces inside the page edge. */
+  pageWidths?: ReadonlyMap<number, number>;
 }
 
 /** Paragraphs of the page block `at` and the ones after it that stand on its page, up to the next table or picture. */
@@ -855,13 +859,13 @@ function runEndOf(blocks: PageBlock[], at: number, samePage: boolean): number {
 
 /** The blocks of the model for the page blocks, in order, with the columns, origin and page of each. */
 function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
-  const { bodySize, levels, headingSizes, ink, flow, framed, standing } = context;
+  const { bodySize, levels, headingSizes, ink, flow, framed, standing, facePercents, pageWidths } = context;
   const body: BodyBlocks = { model: [], columnsOf: [], origins: [], pageOf: [] };
   // A framed page has its paragraphs where the page had them, so its flow is one column.
   const columnsAt = (page: number, columns: number): number => (framed?.has(page) ? 1 : columns);
   const formatOf = (paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined => {
     if (framed?.has(paragraph.pageNumber) && columns > 1) return flow?.frameFormat(paragraph, true);
-    if (standing?.has(paragraph)) return flow?.frameFormat(paragraph);
+    if (standing?.has(paragraph)) return flow?.frameFormat(paragraph, paragraph.lines.length === 1);
     return flow?.paragraph(paragraph, columns, marker);
   };
   const push = (block: Block, columns: number, page: number, origin: BlockOrigin | null = null): void => {
@@ -877,11 +881,31 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     const format = formatOf(paragraph, columns);
     const parts = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
     const apart = parts === undefined || pieceFrames ? parts : joinedWithGaps(parts);
+    if (apart && facePercents) setFaceWidths(apart, facePercents);
     const fitted = framed?.has(paragraph.pageNumber) === true && columns > 1;
-    for (const piece of apart ?? [paragraph]) {
-      const pieceFormat = apart ? flow?.frameFormat(piece, fitted) : format;
+    const pieceGapPt = 2;
+    const pageEdgeSlackPt = 3;
+    const items = apart ?? [paragraph];
+    items.forEach((piece, index) => {
+      let maxRightPt: number | undefined;
+      if (apart) {
+        const next = index + 1 < items.length ? items[index + 1] : undefined;
+        const sameBaseline =
+          next !== undefined &&
+          piece.lines.length === 1 &&
+          next.lines.length === 1 &&
+          Math.abs(piece.lines[0].baseline - next.lines[0].baseline) <= Math.max(piece.size, next.size) * 0.5 &&
+          next.leftX >= piece.box.x1 + pieceGapPt;
+        if (sameBaseline) {
+          maxRightPt = next.leftX - pieceGapPt;
+        } else {
+          const pw = pageWidths?.get(piece.pageNumber);
+          if (pw !== undefined) maxRightPt = pw - pageEdgeSlackPt;
+        }
+      }
+      const pieceFormat = apart ? flow?.frameFormat(piece, fitted || piece.lines.length === 1, maxRightPt) : format;
       push(formatted(paragraphBlockOf(piece, bodySize, false, ink), pieceFormat), columnsAt(piece.pageNumber, columns), piece.pageNumber, { pageNumber: piece.pageNumber, box: piece.box });
-    }
+    });
   };
   let listId = 0;
   let at = 0;
@@ -1062,12 +1086,14 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   const bodyFont = dominantFont(paragraphs, fonts);
   // A document that keeps its pages sets each paragraph to wrap where the page's lines did, in the face the writer sets the text in.
   const wrap = options.pages ? { metrics: new WrapMetrics(bodyFont), bodySize } : undefined;
-  if (wrap) setFaceWidths(paragraphsIn(blocks), faceWidthPercents(pages, fonts, wrap.metrics));
+  const facePercents = wrap ? faceWidthPercents(pages, fonts, wrap.metrics) : undefined;
+  if (facePercents) setFaceWidths(paragraphsIn(blocks), facePercents);
   const keeping = options.pages ? pageKeepingOf(blocks, furniture, marginsOf(layouts), pages, bodySize, wrap) : undefined;
   const margins = keeping?.margins ?? marginsOf(layouts);
   // A document of many turned runs sets those of one baseline in one frame, which the office suite opens in a fraction of the time.
   const placed = wrap ? mergeTurnedLines(blocks, (paragraph) => levels.has(paragraph), wrap) : blocks;
-  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed, standing: furniture.standing });
+  const pageWidths = options.pages ? new Map(pages.map((page) => [page.pageNumber, page.width])) : undefined;
+  const body = bodyOf(placed, { bodySize, levels, headingSizes: headingSizesOf(levels), ink, flow: keeping?.flow, framed: keeping?.framed, standing: furniture.standing, facePercents, pageWidths });
   if (keeping) joinPictureColumns(body);
   const grids = gridBoxesOf(layouts, ink);
   const furnitureShapes = ink.active ? extractFurnitureShapes(pages, ink, grids, furniture) : undefined;

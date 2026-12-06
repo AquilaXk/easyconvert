@@ -46,8 +46,15 @@ export function paragraphsApart(paragraph: Paragraph): Paragraph[] | undefined {
   if (apart.every((groups) => groups === undefined)) return undefined;
   const parts: Paragraph[] = [];
   let plain: LayoutLine[] = [];
+  const widthPercent = paragraph.runs.find((run) => run.widthPercent !== undefined)?.widthPercent;
+  const keepPercent = (part: Paragraph): Paragraph => {
+    if (widthPercent !== undefined && part.fontKey === paragraph.fontKey) {
+      for (const run of part.runs) run.widthPercent ??= widthPercent;
+    }
+    return part;
+  };
   const flush = (): void => {
-    if (plain.length > 0) parts.push(paragraphOf(plain, flow, pageNumber, full));
+    if (plain.length > 0) parts.push(keepPercent(paragraphOf(plain, flow, pageNumber, full)));
     plain = [];
   };
   paragraph.lines.forEach((line, index) => {
@@ -57,7 +64,7 @@ export function paragraphsApart(paragraph: Paragraph): Paragraph[] | undefined {
       return;
     }
     flush();
-    for (const group of groups) parts.push(paragraphOf([mergeSegments([...group])], flow, pageNumber, full));
+    for (const group of groups) parts.push(keepPercent(paragraphOf([mergeSegments([...group])], flow, pageNumber, full)));
   });
   flush();
   return parts;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutPdf } from '../src/lib/conversions/pdf-layout';
+import { orderRows } from '../src/lib/conversions/pdf-layout/columns';
 import { parseListMarker } from '../src/lib/conversions/pdf-layout/lists';
 import { withoutDuplicates } from '../src/lib/conversions/pdf-layout/duplicates';
 import { LayoutBudget, PDF_LAYOUT_MAX_STEPS_PER_PAGE, PdfLayoutLimitError } from '../src/lib/conversions/pdf-layout/limits';
@@ -8,6 +9,7 @@ import { documentToHtml } from '../src/lib/conversions/document-model/html';
 import { documentToMarkdown, documentToStructuredText } from '../src/lib/conversions/document-model/markdown';
 import { documentToText } from '../src/lib/conversions/document-model/text';
 import type { DocumentModel, ListBlock } from '../src/lib/conversions/document-model/model';
+import type { LayoutLine, Row } from '../src/lib/conversions/pdf-layout/types';
 import type { PdfContentFont, PdfContentItem, PdfContentRule, PdfPageContent } from '../src/lib/conversions/pdf-text-types';
 import { expectNoHang } from './helpers/timing';
 
@@ -365,5 +367,98 @@ describe('writers on models written by hand', () => {
         '<table border="1"><thead><tr><th colspan="2">H</th></tr></thead><tbody><tr><td>a|b</td><td>c</td></tr></tbody></table>',
       ].join('\n')
     );
+  });
+});
+
+describe('side-by-side captions, sparse map legends, and two-row stacked equations', () => {
+  it('splits a sub-body pair of picture captions into two columns without splitting body-size prose rows', () => {
+    const subItems: PdfContentItem[] = [
+      // Dominant 12 pt body prose (several lines so dominantRowSize picks 12)
+      item('Body prose establishing the standard document text size across full line widths.', 50, 100, 12),
+      item('Another body paragraph continuing across the normal column measure here.', 50, 118, 12),
+      item('Third body line keeping the dominant font height strictly at twelve points.', 50, 136, 12),
+      item('Fourth body line ensuring dominant body size calculation sees twelve points.', 50, 154, 12),
+      // Two 9 pt captions side by side (<= 0.9 * 12) over two rows
+      item('Adiabatic bulk modulus of the crystal', 60, 250, 9),
+      item('Volume change measured along isotherm', 330, 250, 9),
+      item('under uniaxial hydrostatic loading.', 60, 262, 9),
+      item('during compression and unloading.', 330, 262, 9),
+    ];
+    const { model } = layoutPdf([page(subItems)], FONTS, { pages: true });
+    const twoCol = model.sections.filter((section) => section.columns === 2);
+    expect(twoCol.length).toBeGreaterThanOrEqual(1);
+    const captionTexts = twoCol.flatMap((section) => section.blocks).map((b) => (b.type === 'paragraph' || b.type === 'heading' ? b.runs.map((r) => r.text).join('') : ''));
+    expect(captionTexts.some((t) => t.includes('Adiabatic bulk modulus') && !t.includes('Volume change'))).toBe(true);
+    expect(captionTexts.some((t) => t.includes('Volume change') && !t.includes('Adiabatic bulk modulus'))).toBe(true);
+  });
+
+  it('separates a single long crossing caption from short legend labels in a >=5-column map band without splitting multi-column prose', () => {
+    const seg = (text: string, x0: number, width: number, baseline: number): LayoutLine => ({
+      runs: [{ text, bold: false, italic: false, monospace: false }],
+      text,
+      box: { x0, y0: baseline - 8, x1: x0 + width, y1: baseline + 2 },
+      baseline,
+      size: 8,
+      bold: false,
+      italic: false,
+      monospace: false,
+      rtl: false,
+      fontKey: 'Body',
+      vertical: false,
+    });
+    const makeRow = (segments: LayoutLine[], baseline: number): Row => ({ segments, baseline, top: baseline - 8, bottom: baseline + 2 });
+    const cols = [20, 140, 260, 380, 500];
+    const supportRows = [90, 115, 140, 165].map((y, idx) =>
+      makeRow(
+        cols.map((x, colIdx) => seg(`Station ${colIdx}-${idx}0`, x, 48, y)),
+        y
+      )
+    );
+    const captionRow = makeRow(
+      [seg('Surveyed Locations of High Water Mark Elevations', 20, 192, 230), seg('Coastal - Wave Runup', 380, 72, 230), seg('Miles', 500, 22, 230)],
+      230
+    );
+    const groups = orderRows([...supportRows, captionRow], new LayoutBudget(1), false);
+    const texts = groups.flatMap((g) => g.lines.map((l) => l.text));
+    expect(texts.some((t) => t.includes('Surveyed Locations') && !t.includes('Coastal - Wave Runup') && !t.includes('Miles'))).toBe(true);
+    expect(texts.some((t) => t.includes('Coastal - Wave Runup') && !t.includes('Surveyed Locations'))).toBe(true);
+
+    // Multi-column magazine row (>22 char fragments alongside a >45 char part) stays intact as one crosser rather than breaking column bands.
+    const proseRow = makeRow(
+      [
+        seg('Reading Coastal Services helps', 20, 120, 230),
+        seg('To get your technology fix before', 160, 130, 230),
+        seg('Achieving Higher Degrees of Stakeholder Participation', 310, 210, 230),
+      ],
+      230
+    );
+    const proseGroups = orderRows([...supportRows, proseRow], new LayoutBudget(1), false);
+    const proseTexts = proseGroups.flatMap((g) => g.lines.map((l) => l.text));
+    expect(proseTexts.some((t) => t.includes('Reading Coastal Services helps') && t.includes('Achieving Higher Degrees'))).toBe(true);
+  });
+
+  it('frames two-row tight math expressions without emitting a stream table and keeps hyphenated two-row prose unframed', () => {
+    const mathItems: PdfContentItem[] = [
+      item('2 * (y + 1)', 140, 100, 10),
+      item('=', 230, 100, 10),
+      item('k + 4', 260, 100, 10),
+      item('3', 165, 108, 10),
+      item('m - 1', 260, 108, 10),
+    ];
+    const mathLayout = layoutPdf([page(mathItems)], FONTS, { pages: true });
+    expect(mathLayout.tables).toHaveLength(0);
+    const framedMath = mathLayout.model.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'paragraph' && b.format?.frame !== undefined);
+    expect(framedMath.length).toBeGreaterThanOrEqual(2);
+
+    const hyphenItems: PdfContentItem[] = [
+      item('Univer-', 140, 200, 10),
+      item('Sweden', 260, 200, 10),
+      item('Gothenburg', 140, 208, 10),
+      item('Norway', 260, 208, 10),
+    ];
+    const hyphenLayout = layoutPdf([page(hyphenItems)], FONTS, { pages: true });
+    expect(hyphenLayout.tables).toHaveLength(0);
+    const framedHyphen = hyphenLayout.model.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'paragraph' && b.format?.frame !== undefined);
+    expect(framedHyphen).toHaveLength(0);
   });
 });

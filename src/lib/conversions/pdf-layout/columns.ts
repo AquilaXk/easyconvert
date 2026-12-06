@@ -221,20 +221,153 @@ function columnIndexOf(segment: LayoutLine, gutters: Gutter[]): number {
   return index;
 }
 
-function flatten(rows: Row[], columns: number, band: number): LineGroup[] {
+const WIDE_GAP_EM = 2.5;
+const LEGEND_GAP_EM = 2.0;
+const CAPTION_SPLIT_MIN_CHARS = 45;
+const CAPTION_SPLIT_MIN_WORDS = 5;
+const LEGEND_MAX_LABEL_CHARS = 22;
+const CAPTION_MIN_WIDTH_EM = 10;
+const CAPTION_MAX_LINES = 4;
+const CAPTION_CONTINUATION_LINE_FACTOR = 2.0;
+const CAPTION_BODY_RATIO = 0.9;
+
+function splitWideRowSegments(segments: readonly LayoutLine[], gapEm = WIDE_GAP_EM): LayoutLine[][] {
+  if (segments.length < 2) return [[...segments]];
+  const groups: LayoutLine[][] = [[segments[0]]];
+  for (let i = 1; i < segments.length; i++) {
+    const prev = segments[i - 1];
+    const next = segments[i];
+    if (next.box.x0 - prev.box.x1 > gapEm * Math.max(prev.size, next.size)) groups.push([next]);
+    else groups[groups.length - 1].push(next);
+  }
+  return groups;
+}
+
+function groupBounds(group: readonly LayoutLine[]): { x0: number; x1: number } {
+  return {
+    x0: Math.min(...group.map((segment) => segment.box.x0)),
+    x1: Math.max(...group.map((segment) => segment.box.x1)),
+  };
+}
+
+function dominantRowSize(rows: readonly Row[]): number {
+  const counts = new Map<number, number>();
+  for (const row of rows) {
+    if (row.table) continue;
+    for (const seg of row.segments) {
+      const sz = Math.round(seg.size * 2) / 2;
+      counts.set(sz, (counts.get(sz) ?? 0) + seg.text.length);
+    }
+  }
+  let best = 0;
+  let most = -1;
+  for (const [sz, chars] of counts) {
+    if (chars > most) {
+      most = chars;
+      best = sz;
+    }
+  }
+  return best;
+}
+
+function splitCaptionPairRun(
+  rows: readonly Row[],
+  start: number,
+  bodySize: number,
+  nextBand: { value: number }
+): { end: number; groups: LineGroup[] } | null {
+  const first = rows[start];
+  if (first.table || first.segments.length < 2) return null;
+  const parts0 = splitWideRowSegments(first.segments);
+  if (parts0.length !== 2) return null;
+  const b0Left = groupBounds(parts0[0]);
+  const b0Right = groupBounds(parts0[1]);
+  const size0 = Math.max(parts0[0][0].size, parts0[1][0].size);
+  if (bodySize > 0 && size0 > bodySize * CAPTION_BODY_RATIO) return null;
+  if (b0Left.x1 - b0Left.x0 < CAPTION_MIN_WIDTH_EM * size0 || b0Right.x1 - b0Right.x0 < CAPTION_MIN_WIDTH_EM * size0) return null;
+
+  let leftMaxX1 = b0Left.x1;
+  let rightMinX0 = b0Right.x0;
+  let pairedRows = 1;
+  const leftLines: LayoutLine[] = [mergeSegments([...parts0[0]])];
+  const rightLines: LayoutLine[] = [mergeSegments([...parts0[1]])];
+  let end = start + 1;
+
+  while (end < rows.length && leftLines.length <= CAPTION_MAX_LINES && rightLines.length <= CAPTION_MAX_LINES) {
+    const row = rows[end];
+    if (row.table) break;
+    const prev = rows[end - 1];
+    const rowSize = Math.max(...row.segments.map((s) => s.size));
+    if (row.baseline - prev.baseline > CAPTION_CONTINUATION_LINE_FACTOR * rowSize) break;
+    const parts = splitWideRowSegments(row.segments);
+    if (parts.length === 2) {
+      const bl = groupBounds(parts[0]);
+      const br = groupBounds(parts[1]);
+      if (bl.x1 >= rightMinX0 || br.x0 <= leftMaxX1) break;
+      leftMaxX1 = Math.max(leftMaxX1, bl.x1);
+      rightMinX0 = Math.min(rightMinX0, br.x0);
+      leftLines.push(mergeSegments([...parts[0]]));
+      rightLines.push(mergeSegments([...parts[1]]));
+      pairedRows++;
+      end++;
+    } else if (parts.length === 1) {
+      const b = groupBounds(parts[0]);
+      if (b.x1 <= rightMinX0 - MIN_GUTTER_POINTS && b.x0 < leftMaxX1) {
+        leftMaxX1 = Math.max(leftMaxX1, b.x1);
+        leftLines.push(mergeSegments([...parts[0]]));
+        end++;
+      } else if (b.x0 >= leftMaxX1 + MIN_GUTTER_POINTS) {
+        rightMinX0 = Math.min(rightMinX0, b.x0);
+        rightLines.push(mergeSegments([...parts[0]]));
+        end++;
+      } else {
+        break;
+      }
+    } else {
+      break;
+    }
+  }
+  if (pairedRows < 2 || leftLines.length > CAPTION_MAX_LINES || rightLines.length > CAPTION_MAX_LINES || rightMinX0 - leftMaxX1 < MIN_GUTTER_POINTS) {
+    return null;
+  }
+  const bandId = nextBand.value++;
+  return {
+    end,
+    groups: [
+      { lines: leftLines, full: false, columns: 2, band: bandId },
+      { lines: rightLines, full: false, columns: 2, band: bandId },
+    ],
+  };
+}
+
+function flatten(rows: Row[], columns: number, band: number, nextBand = { value: 10_000 }): LineGroup[] {
   const groups: LineGroup[] = [];
   let lines: LayoutLine[] = [];
   const flushLines = (): void => {
     if (lines.length > 0) groups.push({ lines, full: false, columns, band });
     lines = [];
   };
-  for (const row of rows) {
+  const bodySize = columns === 1 ? dominantRowSize(rows) : 0;
+  let index = 0;
+  while (index < rows.length) {
+    const row = rows[index];
     if (row.table) {
       flushLines();
       groups.push({ lines: [], table: row.table, full: false, columns, band });
-    } else {
-      lines.push(mergeSegments(row.segments));
+      index++;
+      continue;
     }
+    if (columns === 1) {
+      const pairRun = splitCaptionPairRun(rows, index, bodySize, nextBand);
+      if (pairRun) {
+        flushLines();
+        groups.push(...pairRun.groups);
+        index = pairRun.end;
+        continue;
+      }
+    }
+    lines.push(mergeSegments(row.segments));
+    index++;
   }
   flushLines();
   return groups;
@@ -247,7 +380,7 @@ function flatten(rows: Row[], columns: number, band: number): LineGroup[] {
 export function orderRows(rows: Row[], budget: LayoutBudget, rightToLeft: boolean, depth = 0, nextBand = { value: 0 }): LineGroup[] {
   if (rows.length === 0) return [];
   const gutters = depth < PDF_LAYOUT_MAX_DEPTH ? findGutters(rows, budget) : [];
-  if (gutters.length === 0) return flatten(rows, 1, -1);
+  if (gutters.length === 0) return flatten(rows, 1, -1, nextBand);
 
   const groups: LineGroup[] = [];
   let band: Row[][] = Array.from({ length: gutters.length + 1 }, () => []);
@@ -266,6 +399,33 @@ export function orderRows(rows: Row[], budget: LayoutBudget, rightToLeft: boolea
   for (const row of rows) {
     budget.tick(row.segments.length);
     if (gutters.some((gutter) => crosses(row, gutter))) {
+      const parts =
+        gutters.length >= 4 && !row.table && row.segments.length > 2 ? splitWideRowSegments(row.segments, LEGEND_GAP_EM) : [row.segments];
+      const partRows = parts.map((part) => {
+        const line = mergeSegments([...part]);
+        return { line, subRow: { segments: [...part], baseline: row.baseline, top: line.box.y0, bottom: line.box.y1 } as Row };
+      });
+      const captionParts =
+        partRows.length >= 3
+          ? partRows.filter(({ line }) => {
+              const text = line.text.trim();
+              return text.length >= CAPTION_SPLIT_MIN_CHARS && text.split(/\s+/u).length >= CAPTION_SPLIT_MIN_WORDS;
+            })
+          : [];
+      const hasCaptionPart =
+        captionParts.length === 1 &&
+        partRows.every((part) => part === captionParts[0] || part.line.text.trim().length <= LEGEND_MAX_LABEL_CHARS);
+      if (hasCaptionPart) {
+        for (const { line, subRow } of partRows) {
+          if (gutters.some((gutter) => crosses(subRow, gutter))) {
+            flush();
+            groups.push({ lines: [line], full: true, columns: 1, band: -1 });
+          } else {
+            band[columnIndexOf(line, gutters)].push(subRow);
+          }
+        }
+        continue;
+      }
       flush();
       if (row.table) groups.push({ lines: [], table: row.table, full: true, columns: 1, band: -1 });
       else groups.push({ lines: [mergeSegments(row.segments)], full: true, columns: 1, band: -1 });

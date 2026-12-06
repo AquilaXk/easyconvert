@@ -68,4 +68,30 @@ describe('a framed cell that holds a map', () => {
     const { remaining } = detectLatticeTables(rules, [...labels, ...title], fonts, new LayoutBudget(1), 1, { figures: paths(150, { x0: 10, y0: 460, x1: 240, y1: 590 }) });
     expect(remaining).toEqual([]);
   });
+
+  it('excludes contiguous word-spaced runs crossing outside the lattice side bounds while keeping tight cell text and zero-width items safe', () => {
+    const boxRules = [
+      { x0: 200, y0: 100, x1: 420, y1: 100, thickness: 1 },
+      { x0: 200, y0: 140, x1: 420, y1: 140, thickness: 1 },
+      { x0: 200, y0: 180, x1: 420, y1: 180, thickness: 1 },
+      { x0: 200, y0: 100, x1: 200, y1: 180, thickness: 1 },
+      { x0: 310, y0: 100, x1: 310, y1: 180, thickness: 1 },
+      { x0: 420, y0: 100, x1: 420, y1: 180, thickness: 1 },
+    ];
+    const items = [
+      run('From the', 145, 125, 42, 10),
+      run('LFA 2 Home', 190, 125, 58, 10),
+      run('packet.', 251, 125, 34, 10),
+      run('Right cell', 320, 125, 50, 10),
+      run('Slightly wide', 199, 165, 65, 10),
+      run('', 205, 165, 0, 10),
+    ];
+    const { tables, remaining } = detectLatticeTables(boxRules, items, fonts, new LayoutBudget(1), 1);
+    expect(tables).toHaveLength(1);
+    expect(remaining.map((entry) => entry.text)).toEqual(['From the', 'LFA 2 Home', 'packet.']);
+    const cellTexts = tables[0].rows.flat().map((cell) => textOf(cell));
+    expect(cellTexts.some((txt) => txt.includes('Slightly wide'))).toBe(true);
+    expect(cellTexts.some((txt) => txt.includes('Right cell'))).toBe(true);
+    expect(cellTexts.some((txt) => txt.includes('LFA 2 Home'))).toBe(false);
+  });
 });

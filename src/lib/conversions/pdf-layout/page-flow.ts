@@ -306,12 +306,12 @@ export class PageFlow {
   }
 
   /** The format of a paragraph set as a frame at its place on the page; the flow does not move. */
-  frameFormat(paragraph: Paragraph, fitted = false): ParagraphFormat {
+  frameFormat(paragraph: Paragraph, fitted = false, maxRightPt?: number): ParagraphFormat {
     const { lines } = paragraph;
     const lineHeightPt = lineHeightOf(lines, undefined);
     const x0 = Math.min(...lines.map((line) => line.box.x0));
     const x1 = Math.max(...lines.map((line) => line.box.x1));
-    const widthPt = fitted ? this.fittedFrameWidth(paragraph, x1 - x0) : x1 - x0 + Math.max(WRAP_SLACK, (x1 - x0) * WRAP_SLACK_SHARE);
+    const widthPt = fitted ? this.fittedFrameWidth(paragraph, x0, x1 - x0, maxRightPt) : x1 - x0 + Math.max(WRAP_SLACK, (x1 - x0) * WRAP_SLACK_SHARE);
     const yPt = lines[0].baseline - (lineHeightPt - DESCENT_SHARE * lines[0].size);
     return { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0, frame: { xPt: x0, yPt, widthPt } };
   }
@@ -320,9 +320,12 @@ export class PageFlow {
    * The width of a frame of a page set by frames, in which the writer breaks the paragraph where the page did, so that a face wider than
    * the page's does not set a line more and run over the frame below: the width that breaks as the page did within the room the
    * page's width has to spare (as for a paragraph in a column, `wrappingFit`), or for one line the width of the line in the writer's face.
+   * When `maxRightPt` caps the frame ahead of a neighbour or margin, scales horizontal glyph width so the line still fits on one line.
    * @param width the width of the page's lines
    */
-  private fittedFrameWidth(paragraph: Paragraph, width: number): number {
+  private fittedFrameWidth(paragraph: Paragraph, x0: number, width: number, maxRightPt?: number): number {
+    const minScalePercent = 50;
+    const fullPercent = 100;
     const slack = Math.max(WRAP_SLACK, width * WRAP_SLACK_SHARE);
     const { wrap } = this.page;
     if (!wrap) return width + slack;
@@ -330,7 +333,17 @@ export class PageFlow {
     if (paragraph.lines.length === 1) {
       const words = wrap.metrics.wordsOf(paragraph.runs, size);
       const own = words?.reduce((sum, word, index) => sum + word.width + (index === 0 ? 0 : word.gap), 0) ?? 0;
-      return Math.max(width + slack, own + WRAP_SLACK);
+      const needed = Math.max(width + slack, own + WRAP_SLACK);
+      if (maxRightPt === undefined) return needed;
+      const room = Math.max(width + WRAP_SLACK, maxRightPt - x0);
+      if (needed <= room || own <= 0) return Math.min(needed, room);
+      const target = Math.max(WRAP_SLACK, room - WRAP_SLACK);
+      const ratio = target / own;
+      for (const run of paragraph.runs) {
+        const current = run.widthPercent ?? fullPercent;
+        run.widthPercent = Math.max(minScalePercent, Math.floor(current * ratio));
+      }
+      return room;
     }
     const room = width + Math.max(WRAP_SLACK, width * FRAME_FIT_ROOM_SHARE);
     const fit = wrappingFit(paragraph, size, wrap.metrics, () => room, room - width - slack);
@@ -378,7 +391,7 @@ export class PageFlow {
     const colIndex = columns > 1 ? this.columnIndexAt(Math.min(...segments[0].map((line) => line.box.x0)), columns, paragraph.pageNumber) : 0;
     let lineHeightPt = lineHeightOf(lines, this.baseline);
     const top = first.baseline - (lineHeightPt - DESCENT_SHARE * first.size);
-    if (this.standsAtItsPlace(first, last, top, lineHeightPt, columns, colIndex)) return this.frameFormat(paragraph);
+    if (this.standsAtItsPlace(first, last, top, lineHeightPt, columns, colIndex)) return this.frameFormat(paragraph, paragraph.lines.length === 1);
     // A run of columns that starts below other text starts its columns there, not at the top of the page.
     if (columns > 1 && this.columnsAbove !== columns) {
       this.columnTop = this.bottom;
@@ -470,6 +483,7 @@ export class PageFlow {
   headingOverflowsStyle(paragraph: Paragraph, columns: number, styleSize: number): boolean {
     const { wrap } = this.page;
     if (!wrap || paragraph.lines.length !== 1 || writtenSize(styleSize) <= writtenSize(paragraph.size)) return false;
+    if (/^(?:https?:\/\/|mailto:|www\.)\S+$/i.test(paragraph.text.trim())) return true;
     const area = columns > 1 ? this.columnAreaAt(this.columnIndexAt(paragraph.lines[0].box.x0, columns, paragraph.pageNumber), columns, paragraph.pageNumber) : this.textArea(paragraph.pageNumber);
     const leftPt = columns > 1 ? 0 : Math.max(0, paragraph.leftX - area.left);
     const available = area.right - area.left - leftPt;

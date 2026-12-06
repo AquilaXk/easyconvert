@@ -416,6 +416,10 @@ function linesThrough(grid: Grid, item: PdfContentItem, r: number, budget: Layou
  * than `GRID_SIDE_SLACK_PT`: a line that starts left of the grid is a line of the text around it (a frame drawn over a column), and
  * the lines of the same paragraph that lie inside the grid would otherwise be cut off from it.
  */
+const CONTIGUOUS_BASELINE_EM = 0.25;
+const CONTIGUOUS_GAP_EM = 0.6;
+const CONTIGUOUS_OVERLAP_EM = 0.2;
+
 function rowOfItem(grid: Grid, item: PdfContentItem): number {
   const x = item.x + item.width / 2;
   const y = item.baseline - ANCHOR_RISE_EM * item.size;
@@ -425,6 +429,42 @@ function rowOfItem(grid: Grid, item: PdfContentItem): number {
   if (item.angled || x < left || x > right || y < grid.ys[0] || y > grid.ys[rows]) return -1;
   if (item.x < left - GRID_SIDE_SLACK_PT || item.x + item.width > right + GRID_SIDE_SLACK_PT) return -1;
   return Math.min(rows - 1, Math.max(0, upperIndex(grid.ys, y) - 1));
+}
+
+function contiguousLatticeExclusions(grid: Grid, items: readonly PdfContentItem[], budget: LayoutBudget): Set<PdfContentItem> {
+  const top = grid.ys[0];
+  const bottom = grid.ys[grid.ys.length - 1];
+  const left = grid.xs[0] - GRID_SIDE_SLACK_PT;
+  const right = grid.xs[grid.xs.length - 1] + GRID_SIDE_SLACK_PT;
+  const inBand = items.filter((item) => {
+    if (item.angled || item.vertical || item.text.trim() === '') return false;
+    const y = item.baseline - ANCHOR_RISE_EM * item.size;
+    return y >= top && y <= bottom;
+  });
+  inBand.sort((a, b) => a.baseline - b.baseline || a.x - b.x);
+  const excluded = new Set<PdfContentItem>();
+  let start = 0;
+  while (start < inBand.length) {
+    let end = start + 1;
+    let runsOut = inBand[start].x < left || inBand[start].x + inBand[start].width > right;
+    while (end < inBand.length) {
+      const prev = inBand[end - 1];
+      const next = inBand[end];
+      const maxSize = Math.max(prev.size, next.size);
+      const minSize = Math.min(prev.size, next.size);
+      if (Math.abs(next.baseline - inBand[start].baseline) > CONTIGUOUS_BASELINE_EM * maxSize) break;
+      const gap = next.x - (prev.x + prev.width);
+      if (gap > CONTIGUOUS_GAP_EM * minSize || gap < -CONTIGUOUS_OVERLAP_EM * minSize) break;
+      if (next.x < left || next.x + next.width > right) runsOut = true;
+      end++;
+    }
+    budget.tick(end - start);
+    if (runsOut && end - start > 1) {
+      for (let i = start; i < end; i++) excluded.add(inBand[i]);
+    }
+    start = end;
+  }
+  return excluded;
 }
 
 /** The cell of the grid that each unit of it belongs to. */
@@ -512,8 +552,9 @@ function buildLattice(
   const bottom = grid.ys[rows];
   budget.tick(items.length);
   let inside = 0;
+  const excluded = contiguousLatticeExclusions(grid, items, budget);
   for (const item of items) {
-    const r = rowOfItem(grid, item);
+    const r = excluded.has(item) ? -1 : rowOfItem(grid, item);
     if (r < 0) {
       remaining.push(item);
       continue;
@@ -872,6 +913,21 @@ function cellRow(row: Row, fonts: FontList): Row {
   return { ...row, segments };
 }
 
+const MATH_PAIR_MARK = /[=+−×÷·∂∇∑∏∫√≈≤≥≠±∣⎛⎜⎝⎞⎟⎠⎧⎨⎩⎫⎬⎭⟨⟩]|(?:\s|^)-(?:\s|$)|[\u0370-\u03ff]/;
+const PAIR_LINE_HEIGHT_FACTOR = 1.15;
+
+function isStackedEquationPair(run: readonly Row[]): boolean {
+  if (run.length !== 2 || !isTabular(run[0]) || !isTabular(run[1])) return false;
+  const size = Math.max(run[0].segments[0].size, run[1].segments[0].size);
+  const step = run[1].baseline - run[0].baseline;
+  if (step <= 0 || step >= STACKED_STEP_SHARE * PAIR_LINE_HEIGHT_FACTOR * size) return false;
+  const overlapsX = run[0].segments.some((top) =>
+    run[1].segments.some((bottom) => Math.min(top.box.x1, bottom.box.x1) > Math.max(top.box.x0, bottom.box.x0))
+  );
+  if (!overlapsX) return false;
+  return run.some((row) => row.segments.some((segment) => MATH_PAIR_MARK.test(segment.text)));
+}
+
 /** Replaces each run of rows that is a stream table with one table row. */
 export function detectStreamTables(
   pageRows: Row[],
@@ -912,6 +968,8 @@ export function detectStreamTables(
       output.push(...pageRows.slice(at, runEnd).map(positionedRow));
     } else if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });
+    } else if (isStackedEquationPair(run)) {
+      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
     } else {
       output.push(...pageRows.slice(at, runEnd).map((row) => (isBulletItem(row) ? { ...row, segments: [bulletItemLine(row)] } : row)));
     }

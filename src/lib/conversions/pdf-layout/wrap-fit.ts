@@ -266,8 +266,13 @@ export function wrappingFit(paragraph: Paragraph, size: number, metrics: WrapMet
     if (high - low < MIN_SPAN_PT) continue;
     const starts = wrapStarts(words, (line) => baseOf(line) - (low + high) / 2, WRITER_LINE_SLACK_PT);
     const score = known.filter((start) => starts.has(start)).length - EXTRA_LINE_COST * Math.abs(starts.size - paragraph.lines.length);
-    const margin = Math.min(FIT_MARGIN_PT, (high - low) / 3);
-    const indent = Math.min(high - margin, Math.max(low + margin, preferred));
+    const span = high - low;
+    const margin = Math.min(FIT_MARGIN_PT, span / 3);
+    // On a narrow window clamped from below, keep extra margin clear of `low` (pull-up edge) because writer font rounding leans slightly narrow.
+    const indent =
+      preferred < low && span < FIT_MARGIN_PT * 2
+        ? high - span / 4
+        : Math.min(high - margin, Math.max(low + margin, preferred));
     const distance = Math.abs(indent - preferred);
     if (!best || score > best.score || (score === best.score && distance < best.distance)) best = { indent, score, distance };
   }
