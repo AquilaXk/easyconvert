@@ -82,6 +82,18 @@ function rawBuffer(image: NormalizedImage): { data: Buffer; channels: 1 | 3 | 4 
   }
 }
 
+/** Normalizes raster brush bytes (PNG/JPEG/TIFF/GIF/WebP) to a clean PNG buffer, or returns null when undecodable. */
+export async function imageBytesToPng(data: Uint8Array): Promise<Buffer | null> {
+  if (data.length === 0) return null;
+  const bytes = Buffer.from(data);
+  try {
+    return await sharp(bytes, { limitInputPixels: RAW_LIMIT_PIXELS }).png().toBuffer();
+  } catch {
+    reportConversionWarning('An embedded XPS brush image could not be decoded and is omitted.');
+    return null;
+  }
+}
+
 /** The PNG of a picture of a sheet, or null (with a warning) when its encoding is not read. */
 export async function imageToPng(image: NormalizedImage): Promise<Buffer | null> {
   const bytes = Buffer.from(image.data);

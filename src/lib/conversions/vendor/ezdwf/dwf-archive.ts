@@ -7,7 +7,7 @@
  * checks every local header against the central directory and refuses overlapping entries. The size, entry-count, ratio and name limits of the Rust code are
  * kept as they are.
  */
-import { readZipDirectory, readZipEntries, type ZipDirectory, type ZipDirectoryEntry } from '../../archive-zip-reader';
+import { readValidatedZipEntry, readZipDirectory, validateZipArchive, type ValidatedZipArchive, type ZipArchiveEntry, type ZipDirectory, type ZipDirectoryEntry } from '../../archive-zip-reader';
 import { dwfErrors, DwfError } from './dwf-error';
 import type { ArchiveEntry } from './dwf-model';
 import type { ParseOptions } from './dwf-options';
@@ -44,6 +44,7 @@ const METHOD_LABELS = new Map<number, string>([
 export class PackageArchive {
   private readonly entryList: ArchiveEntry[] = [];
   private readonly entryIndices = new Map<string, number>();
+  private validated: ValidatedZipArchive | null = null;
 
   private constructor(
     private readonly data: Buffer,
@@ -113,30 +114,36 @@ export class PackageArchive {
     return this.entryIndices.has(normalizedName);
   }
 
+  private ensureValidated(): ValidatedZipArchive {
+    if (this.validated === null) {
+      this.validated = validateZipArchive(this.data, this.directory, {
+        limits: {
+          MAX_FILES: this.options.maxArchiveEntries,
+          MAX_UNCOMPRESSED_SIZE: this.options.maxTotalUncompressedSize,
+          MAX_RATIO: this.options.maxCompressionRatio,
+        },
+      });
+    }
+    return this.validated;
+  }
+
   async readEntry(normalizedName: string, limit: number): Promise<Buffer> {
     const index = this.entryIndices.get(normalizedName);
     if (index === undefined) throw dwfErrors.missingEntry(normalizedName);
     const entry = this.entryList[index];
     if (entry.encrypted) throw dwfErrors.encryptedEntry(entry.originalName);
     if (entry.uncompressedSize > limit) throw dwfErrors.xmlSizeLimitExceeded(normalizedName, entry.uncompressedSize, limit);
-    const original = entry.originalName;
-    let files;
+    let file: ZipArchiveEntry;
     try {
-      files = await readZipEntries(this.data, this.directory, {
-        limits: {
-          MAX_FILES: this.options.maxArchiveEntries,
-          MAX_UNCOMPRESSED_SIZE: this.options.maxTotalUncompressedSize,
-          MAX_RATIO: this.options.maxCompressionRatio,
-        },
-        select: (name) => name === originalCanonical(original),
-        includeDirectories: true,
+      const validated = this.ensureValidated();
+      file = await readValidatedZipEntry(this.data, this.directory, validated, index, {
+        MAX_UNCOMPRESSED_SIZE: this.options.maxTotalUncompressedSize,
+        MAX_RATIO: this.options.maxCompressionRatio,
       });
     } catch (error) {
       if (error instanceof DwfError) throw error;
       throw dwfErrors.invalidArchive(`failed to read ${JSON.stringify(normalizedName)}: ${(error as Error).message}`);
     }
-    const file = files[0];
-    if (!file) throw dwfErrors.missingEntry(normalizedName);
     if (file.buffer.length > limit) throw dwfErrors.xmlSizeLimitExceeded(normalizedName, file.buffer.length, limit);
     if (file.buffer.length !== entry.uncompressedSize) {
       throw dwfErrors.invalidArchive(`entry ${JSON.stringify(normalizedName)} declared ${entry.uncompressedSize} bytes but decoded to ${file.buffer.length} bytes`);
@@ -160,12 +167,4 @@ export class PackageArchive {
   entryNames(): string[] {
     return this.entryList.map((entry) => entry.normalizedName);
   }
-}
-
-/** The name `readZipEntries` returns for an entry: separators unified and empty and `.` segments dropped. */
-function originalCanonical(name: string): string {
-  return name
-    .split(/[\\/]/)
-    .filter((segment) => segment !== '' && segment !== '.')
-    .join('/');
 }

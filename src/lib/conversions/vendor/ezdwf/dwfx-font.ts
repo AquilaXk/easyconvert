@@ -108,7 +108,12 @@ class Face {
   private outlines: ReturnType<typeof readGlyfOutlines> | null = null;
 
   constructor(private readonly font: Buffer) {
-    const parsed = decodeSfnt(font, 'font');
+    let parsed: ReturnType<typeof decodeSfnt>;
+    try {
+      parsed = decodeSfnt(font, 'font');
+    } catch (error) {
+      throw new GlyphOutlineError(`packaged OpenType font could not be parsed: ${(error as Error).message}`);
+    }
     if (parsed.flavor !== 'TrueType') throw new GlyphOutlineError('packaged OpenType font could not be parsed: CFF outlines are not read');
     const head = parsed.tables['head']?.data;
     const maxp = parsed.tables['maxp']?.data;

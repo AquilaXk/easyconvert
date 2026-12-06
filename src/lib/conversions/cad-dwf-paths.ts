@@ -1,4 +1,5 @@
-import type { NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, NormalizedStyle, Point2D, Rgba } from './vendor/ezdwf/normalized';
+import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts';
+import type { Affine2D, NormalizedBrush, NormalizedEntity, NormalizedGeometry, NormalizedPathFigure, NormalizedSheet, NormalizedStyle, Point2D, Rgba } from './vendor/ezdwf/normalized';
 import { MappedEntityList } from './vendor/ezdwf/normalized-list';
 
 /**
@@ -280,6 +281,178 @@ export function gouraudParts(geometry: NormalizedGeometry): ColoredPart[] | null
 export interface EntityInk {
   stroke: { color: Rgb; alpha: number; width: number; dash: number[]; cap: 'butt' | 'round' | 'square'; join: 'miter' | 'round' | 'bevel' } | null;
   fill: { color: Rgb; alpha: number; evenOdd: boolean } | null;
+  strokeBrush: NormalizedBrush | null;
+  fillBrush: NormalizedBrush | null;
+}
+
+export interface WhipTextLayout {
+  text: string;
+  /** Baseline origin in sheet units (before toPage). */
+  position: Point2D;
+  /** Unscaled font em-height in points. */
+  heightPt: number;
+  /** Counter-clockwise baseline angle in degrees (Y-up sheet coordinates). */
+  rotationDeg: number;
+  /** Horizontal scale factor applied along the rotated baseline. */
+  scaleX: number;
+  /** Oblique slant tan(angle) along the rotated baseline (positive leans top-right). */
+  shear: number;
+  bold: boolean;
+  italic: boolean;
+  fontName: string | null;
+}
+
+const WHIP_SCALE_MIN = 0.05;
+const WHIP_SCALE_MAX = 20;
+const WHIP_SHEAR_MAX = 2;
+const WHIP_WIDTH_SCALE_UNIT = 1024;
+const WHIP_OBLIQUE_TURN = 65_536;
+
+const HELVETICA_FACES = [
+  FontNames.Helvetica,
+  FontNames.HelveticaBold,
+  FontNames.HelveticaOblique,
+  FontNames.HelveticaBoldOblique,
+] as const;
+const helveticaCache = new Map<string, { face: Font; table: Int32Array }>();
+const LATIN_CODES = 256;
+const MISSING_GLYPH_WIDTH = -1;
+const FALLBACK_GLYPH_MILLE = 556;
+const PER_MILLE = 1000;
+
+function helveticaMetrics(bold: boolean, italic: boolean): { face: Font; table: Int32Array } {
+  const name = HELVETICA_FACES[(bold ? 1 : 0) + (italic ? 2 : 0)];
+  let entry = helveticaCache.get(name);
+  if (!entry) {
+    const face = Font.load(name);
+    const table = new Int32Array(LATIN_CODES).fill(MISSING_GLYPH_WIDTH);
+    for (let code = 0; code < LATIN_CODES; code += 1) {
+      if (!Encodings.WinAnsi.canEncodeUnicodeCodePoint(code)) continue;
+      const width = face.getWidthOfGlyph(Encodings.WinAnsi.encodeUnicodeCodePoint(code).name);
+      if (width !== undefined) table[code] = width;
+    }
+    entry = { face, table };
+    helveticaCache.set(name, entry);
+  }
+  return entry;
+}
+
+/** Approximates unscaled horizontal width of `text` in points using Helvetica standard-font metrics. */
+export function measureHelveticaWidthPt(text: string, heightPt: number, bold: boolean, italic: boolean): number {
+  const { face, table } = helveticaMetrics(bold, italic);
+  let units = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.codePointAt(index);
+    if (code === undefined) continue;
+    if (code > 0xffff) index += 1;
+    let glyphWidth = code < LATIN_CODES ? table[code] : MISSING_GLYPH_WIDTH;
+    if (glyphWidth < 0 && Encodings.WinAnsi.canEncodeUnicodeCodePoint(code)) {
+      glyphWidth = face.getWidthOfGlyph(Encodings.WinAnsi.encodeUnicodeCodePoint(code).name) ?? MISSING_GLYPH_WIDTH;
+    }
+    units += glyphWidth >= 0 ? glyphWidth : FALLBACK_GLYPH_MILLE;
+  }
+  return (units * heightPt) / PER_MILLE;
+}
+
+export function mulAffine(left: Affine2D, right: Affine2D): Affine2D {
+  return {
+    a: left.a * right.a + left.c * right.b,
+    b: left.b * right.a + left.d * right.b,
+    c: left.a * right.c + left.c * right.d,
+    d: left.b * right.c + left.d * right.d,
+    e: left.a * right.e + left.c * right.f + left.e,
+    f: left.b * right.e + left.d * right.f + left.f,
+  };
+}
+
+export function translateAffine(tx: number, ty: number): Affine2D {
+  return { a: 1, b: 0, c: 0, d: 1, e: tx, f: ty };
+}
+
+/** Maps brush-local XPS coordinates through `brushTransform` into Y-down page coordinates scaled by `userScale`. */
+export function pageBrushMatrix(brushTransform: Affine2D, page: SheetPage, userScale = 1): Affine2D {
+  const scale = page.scale * userScale;
+  return {
+    a: brushTransform.a * scale,
+    b: -brushTransform.b * scale,
+    c: brushTransform.c * scale,
+    d: -brushTransform.d * scale,
+    e: (brushTransform.e - page.minX) * scale,
+    f: (page.maxY - brushTransform.f) * scale,
+  };
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function obliqueShearFromW2d(oblique: number | null, italic: boolean): number {
+  if (italic || oblique === null || oblique === 0) return 0;
+  let degrees = ((oblique % WHIP_OBLIQUE_TURN) * 360) / WHIP_OBLIQUE_TURN;
+  if (degrees > 180) degrees -= 360;
+  if (Math.abs(degrees) < 1e-3) return 0;
+  const shear = Math.tan((degrees * Math.PI) / 180);
+  return Math.abs(shear) < 1e-4 ? 0 : clamp(shear, -WHIP_SHEAR_MAX, WHIP_SHEAR_MAX);
+}
+
+/**
+ * Resolves WHIP/W2D text placement, rotation, horizontal scale and oblique shear from optional bounding quadrangle `[b0, b1, b2, b3]`,
+ * falling back to `SetFont` height, rotation, `widthScale` and `oblique` when bounds are absent or degenerate.
+ */
+export function fitWhipText(
+  entity: NormalizedEntity,
+  page: SheetPage,
+  measureWidthPt: (text: string, heightPt: number, bold: boolean, italic: boolean, fontName: string | null) => number
+): WhipTextLayout | null {
+  if (entity.geometry.kind !== 'text' || entity.geometry.text === '') return null;
+  const { text, position, bounds } = entity.geometry;
+  const font = entity.style.font;
+  const bold = font.bold === true;
+  const italic = font.italic === true;
+  const fontName = font.canonicalName ?? font.name;
+  const styleHeightPt = (entity.style.fontHeight ?? 0) * page.scale;
+
+  if (bounds !== null) {
+    const [b0, b1, , b3] = bounds;
+    const ux = b1.x - b0.x;
+    const uy = b1.y - b0.y;
+    const uLen = Math.hypot(ux, uy);
+    const vx = b3.x - b0.x;
+    const vy = b3.y - b0.y;
+    const cross = ux * vy - uy * vx;
+    if (uLen > 1e-9 && Number.isFinite(cross) && Math.abs(cross) > 1e-12) {
+      const uhx = ux / uLen;
+      const uhy = uy / uLen;
+      const nhx = cross >= 0 ? -uhy : uhy;
+      const nhy = cross >= 0 ? uhx : -uhx;
+      const perpUnits = vx * nhx + vy * nhy;
+      const perpPt = perpUnits * page.scale;
+      const heightPt = styleHeightPt > 0 && styleHeightPt <= perpPt * 1.2 ? styleHeightPt : perpPt;
+      if (!(heightPt > 0)) return null;
+      const rotationDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+      const targetWidthPt = uLen * page.scale;
+      const naturalWidthPt = measureWidthPt(text, heightPt, bold, italic, fontName);
+      const scaleX = naturalWidthPt > 1e-6 ? clamp(targetWidthPt / naturalWidthPt, WHIP_SCALE_MIN, WHIP_SCALE_MAX) : 1;
+      const vTan = vx * uhx + vy * uhy;
+      const rawShear = perpUnits > 1e-9 && !italic ? vTan / perpUnits : 0;
+      const shear = Math.abs(rawShear) < 1e-4 ? 0 : clamp(rawShear, -WHIP_SHEAR_MAX, WHIP_SHEAR_MAX);
+      return { text, position, heightPt, rotationDeg, scaleX, shear, bold, italic, fontName };
+    }
+  }
+
+  if (!(styleHeightPt > 0)) return null;
+  const rawScaleX = font.widthScale !== null && font.widthScale > 0 ? font.widthScale / WHIP_WIDTH_SCALE_UNIT : 1;
+  return {
+    text,
+    position,
+    heightPt: styleHeightPt,
+    rotationDeg: entity.style.fontRotationDegrees ?? 0,
+    scaleX: clamp(rawScaleX, WHIP_SCALE_MIN, WHIP_SCALE_MAX),
+    shear: obliqueShearFromW2d(font.oblique, italic),
+    bold,
+    italic,
+    fontName,
+  };
 }
 
 const BLACK: Rgb = [0, 0, 0];
@@ -338,6 +511,23 @@ function inkColor(entity: NormalizedEntity, color: Rgba | null): Rgba | null {
   return entry === null ? null : [entry[0], entry[1], entry[2], 255];
 }
 
+function representativeBrushColor(brush: NormalizedBrush): { color: Rgb; alpha: number } {
+  switch (brush.kind) {
+    case 'solid':
+      return { color: [brush.color[0], brush.color[1], brush.color[2]], alpha: (brush.color[3] / 255) * brush.opacity };
+    case 'linear_gradient':
+    case 'radial_gradient': {
+      const stop = brush.brush.stops[0]?.color ?? [0, 0, 0, 255];
+      return { color: [stop[0], stop[1], stop[2]], alpha: (stop[3] / 255) * brush.brush.opacity };
+    }
+    case 'image':
+    case 'visual':
+      return { color: BLACK, alpha: brush.brush.opacity };
+    case 'unsupported':
+      return { color: BLACK, alpha: 1 };
+  }
+}
+
 /**
  * The pen and the fill of an entity. A W2D entity strokes its outline and fills it only when the fill mode of the stream is on; an XPS path strokes
  * with its stroke brush and fills with its fill brush. The width is in points.
@@ -348,8 +538,8 @@ export function entityInk(entity: NormalizedEntity, page: SheetPage): EntityInk 
   const alpha = (color: Rgba | null): number => (color === null ? 1 : (color[3] / 255) * style.opacity);
   const strokeSource = inkColor(entity, style.strokeColor ?? style.color);
   const fillSource = inkColor(entity, style.fillColor ?? style.color);
-  const widthPt = Math.max((isXps ? (style.strokeThickness ?? 0) : (style.nominalStrokeWidth ?? 0)) * (isXps ? page.scale : page.scale), HAIRLINE_PT);
-  const stroke: EntityInk['stroke'] = {
+  const widthPt = Math.max((isXps ? (style.strokeThickness ?? 0) : (style.nominalStrokeWidth ?? 0)) * page.scale, HAIRLINE_PT);
+  const strokeBase: NonNullable<EntityInk['stroke']> = {
     color: rgbOf(strokeSource),
     alpha: alpha(strokeSource),
     width: widthPt,
@@ -358,15 +548,31 @@ export function entityInk(entity: NormalizedEntity, page: SheetPage): EntityInk 
     join: JOINS[(style.strokeLineJoin ?? '').toLowerCase()] ?? 'round',
   };
   if (isXps) {
-    const fillColor = style.fillColor;
-    return { stroke: style.strokeColor === null ? null : stroke, fill: fillColor === null ? null : { color: rgbOf(fillColor), alpha: alpha(fillColor), evenOdd: false } };
+    const evenOdd = entity.geometry.kind === 'path' && entity.geometry.fillRule === 'even_odd';
+    const fillBrush = style.fillBrush !== null && style.fillBrush.kind !== 'unsupported' ? style.fillBrush : null;
+    const strokeBrush = style.strokeBrush !== null && style.strokeBrush.kind !== 'unsupported' ? style.strokeBrush : null;
+    let fill: EntityInk['fill'] = null;
+    if (style.fillColor !== null) {
+      fill = { color: rgbOf(style.fillColor), alpha: alpha(style.fillColor), evenOdd };
+    } else if (fillBrush !== null) {
+      const rep = representativeBrushColor(fillBrush);
+      fill = { color: rep.color, alpha: rep.alpha * style.opacity, evenOdd };
+    }
+    let xpsStroke: EntityInk['stroke'] = null;
+    if (style.strokeColor !== null) {
+      xpsStroke = strokeBase;
+    } else if (strokeBrush !== null) {
+      const rep = representativeBrushColor(strokeBrush);
+      xpsStroke = { ...strokeBase, color: rep.color, alpha: rep.alpha * style.opacity };
+    }
+    return { stroke: xpsStroke, fill, strokeBrush, fillBrush };
   }
   const geometry = entity.geometry.kind;
   const alwaysFilled = geometry === 'contour_set' || geometry === 'polytriangle' || geometry === 'textured_polytriangle' || geometry === 'gouraud_polytriangle';
   const closedShape = ['polygon', 'circle', 'ellipse'].includes(geometry);
   const filled = alwaysFilled || (style.fill && closedShape);
-  if (filled) return { stroke: null, fill: { color: rgbOf(fillSource), alpha: alpha(fillSource), evenOdd: geometry === 'contour_set' } };
-  return { stroke, fill: null };
+  if (filled) return { stroke: null, fill: { color: rgbOf(fillSource), alpha: alpha(fillSource), evenOdd: geometry === 'contour_set' }, strokeBrush: null, fillBrush: null };
+  return { stroke: strokeBase, fill: null, strokeBrush: null, fillBrush: null };
 }
 
 const mapPoint = (point: Point2D, dx: number, dy: number, scale: number): Point2D => ({ x: (point.x + dx) * scale, y: (point.y + dy) * scale });

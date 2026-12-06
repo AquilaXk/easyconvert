@@ -477,6 +477,47 @@ export function inflateChunkHint(statedBytes: number): number {
   return Math.min(Math.max(statedBytes + 1, INFLATE_CHUNK_MIN_BYTES), INFLATE_CHUNK_MAX_BYTES);
 }
 
+async function inflateLargeDeflate(data: Buffer, entry: ZipDirectoryEntry, cap: number): Promise<Buffer> {
+  const target = Buffer.allocUnsafe(entry.uncompressedSize);
+  let written = 0;
+  return new Promise<Buffer>((resolve, reject) => {
+    const inflater = zlib.createInflateRaw({ maxOutputLength: cap, chunkSize: INFLATE_CHUNK_MAX_BYTES });
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      inflater.destroy();
+      reject(err);
+    };
+    inflater.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      if (written + chunk.length > entry.uncompressedSize) {
+        fail(malformed(`'${entry.name}' decodes to more than the ${entry.uncompressedSize} bytes it declares`));
+        return;
+      }
+      chunk.copy(target, written);
+      written += chunk.length;
+    });
+    inflater.on('error', (error: Error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+        fail(malformed(`'${entry.name}' decodes to more than the ${entry.uncompressedSize} bytes it declares`));
+      } else {
+        fail(malformed(`'${entry.name}' is not a valid deflate stream: ${error.message}`));
+      }
+    });
+    inflater.on('end', () => {
+      if (settled) return;
+      if (written !== entry.uncompressedSize) {
+        fail(malformed(`'${entry.name}' decodes to ${written} bytes but declares ${entry.uncompressedSize}`));
+        return;
+      }
+      settled = true;
+      resolve(target);
+    });
+    inflater.end(data);
+  });
+}
+
 async function inflateEntry(data: Buffer, entry: ZipDirectoryEntry): Promise<Buffer> {
   if (entry.method === METHOD_STORED) {
     if (data.length !== entry.uncompressedSize) {
@@ -485,6 +526,9 @@ async function inflateEntry(data: Buffer, entry: ZipDirectoryEntry): Promise<Buf
     return Buffer.from(data);
   }
   const cap = Math.max(entry.uncompressedSize, 1);
+  if (entry.uncompressedSize > INFLATE_CHUNK_MAX_BYTES) {
+    return inflateLargeDeflate(data, entry, cap);
+  }
   const output = await new Promise<Buffer>((resolve, reject) => {
     zlib.inflateRaw(data, { maxOutputLength: cap, chunkSize: inflateChunkHint(entry.uncompressedSize) }, (error, result) => {
       if (!error) {
@@ -579,15 +623,19 @@ function modifiedMsOf(entry: ZipDirectoryEntry): number | undefined {
   return dosDateTimeMs(entry.dosDateTime);
 }
 
-/**
- * The entries of a ZIP archive in central directory order, duplicates included, directories only when asked for. The
- * checks are those of {@link readZipFiles}: this is its body, and it returns the same files in the same order.
- */
-export async function readZipEntries(
+/** Pre-validated ZIP central directory listing and non-overlapping local entry ranges. */
+export interface ValidatedZipArchive {
+  listing: ListedArchiveEntry[];
+  ranges: Array<EntryData & { headerStart: number }>;
+  skippedLinks: string[];
+}
+
+/** Validates entry names, listing bounds, local headers, and non-overlapping byte ranges once per archive. */
+export function validateZipArchive(
   buf: Buffer,
   directory: ZipDirectory,
-  options: ZipReadOptions & { includeDirectories?: boolean }
-): Promise<ZipArchiveEntry[]> {
+  options: Pick<ZipReadOptions, 'limits' | 'skipLinks'>
+): ValidatedZipArchive {
   const { limits } = options;
   const entries = directory.entries;
   if (zipDirectoryHasEncryptedEntry(directory)) {
@@ -614,15 +662,62 @@ export async function readZipEntries(
     if (error instanceof UnsafeArchiveError && error.reason === 'entry-count') throw new DecompressionLimitError(error.message);
     throw error;
   }
-  options.onSkippedLinks?.(skippedLinks);
 
   const ranges = entries.map((entry) => locateEntryData(buf, entry, directory.directoryStart));
   assertNoOverlap(ranges);
+  return { listing, ranges, skippedLinks };
+}
+
+/** Inflates and CRC-checks one entry from a previously validated ZIP archive without re-scanning other headers. */
+export async function readValidatedZipEntry(
+  buf: Buffer,
+  directory: ZipDirectory,
+  validated: ValidatedZipArchive,
+  index: number,
+  limits: Pick<ArchiveExtractionLimits, 'MAX_UNCOMPRESSED_SIZE' | 'MAX_RATIO'>
+): Promise<ZipArchiveEntry> {
+  const entry = directory.entries[index];
+  const listed = validated.listing[index];
+  const filename = canonicalName(entry.name);
+  if (filename === '') throw new UnsafeArchiveError('invalid-entry-name', 'Archive contains an entry with an empty name or one holding NUL or a line break.');
+  if (listed.isDirectory) {
+    return { filename, isDirectory: true, buffer: Buffer.alloc(0), mode: unixPermissionsOf(entry), mtimeMs: modifiedMsOf(entry) };
+  }
+  assertDecodable(entry);
+  if (entry.uncompressedSize > limits.MAX_UNCOMPRESSED_SIZE) {
+    throw new DecompressionLimitError(
+      `Archive bomb detected: uncompressed size exceeds limit of ${limits.MAX_UNCOMPRESSED_SIZE} bytes (${Math.round(limits.MAX_UNCOMPRESSED_SIZE / (1024 * 1024))}MB)`
+    );
+  }
+  if (exceedsArchiveRatio(entry.uncompressedSize, buf.length, limits.MAX_RATIO)) {
+    throw new DecompressionLimitError(
+      `Archive bomb detected: compression ratio (${(entry.uncompressedSize / buf.length).toFixed(1)}:1) exceeds ${limits.MAX_RATIO}:1 limit`
+    );
+  }
+  const range = validated.ranges[index];
+  const bytes = await inflateEntry(buf.subarray(range.start, range.end), entry);
+  if (zlib.crc32(bytes) !== entry.crc) throw malformed(`'${entry.name}' does not match its CRC-32`);
+  return { filename, isDirectory: false, buffer: bytes, mode: unixPermissionsOf(entry), mtimeMs: modifiedMsOf(entry) };
+}
+
+/**
+ * The entries of a ZIP archive in central directory order, duplicates included, directories only when asked for. The
+ * checks are those of {@link readZipFiles}: this is its body, and it returns the same files in the same order.
+ */
+export async function readZipEntries(
+  buf: Buffer,
+  directory: ZipDirectory,
+  options: ZipReadOptions & { includeDirectories?: boolean }
+): Promise<ZipArchiveEntry[]> {
+  const { limits } = options;
+  const entries = directory.entries;
+  const validated = validateZipArchive(buf, directory, options);
+  options.onSkippedLinks?.(validated.skippedLinks);
 
   const selected: Array<{ entry: ZipDirectoryEntry; data: EntryData; filename: string; isDirectory: boolean }> = [];
   let declaredTotal = 0;
   entries.forEach((entry, index) => {
-    const listed = listing[index];
+    const listed = validated.listing[index];
     if (listed.linkKind !== null) return;
     if (listed.isDirectory && !options.includeDirectories) return;
     const filename = canonicalName(entry.name);
@@ -637,7 +732,7 @@ export async function readZipEntries(
         `Archive bomb detected: uncompressed size exceeds limit of ${limits.MAX_UNCOMPRESSED_SIZE} bytes (${Math.round(limits.MAX_UNCOMPRESSED_SIZE / (1024 * 1024))}MB)`
       );
     }
-    selected.push({ entry, data: ranges[index], filename, isDirectory: listed.isDirectory });
+    selected.push({ entry, data: validated.ranges[index], filename, isDirectory: listed.isDirectory });
   });
   if (exceedsArchiveRatio(declaredTotal, buf.length, limits.MAX_RATIO)) {
     throw new DecompressionLimitError(

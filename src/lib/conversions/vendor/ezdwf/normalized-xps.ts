@@ -75,7 +75,7 @@ export function normalizeXpsEntity(
     entity.clip === null
       ? []
       : [{ fillRule: entity.clip.fillRule, figures: normalizeXpsPath(entity.clip, composeAffine(transform, affineFromXps(entity.clip.transform))) }];
-  const style = normalizeXpsStyle(entity.style, entity.geometry, transform, font);
+  const style = normalizeXpsStyle(entity.style, entity.geometry, transform, font, pageIndex, documentIndex, resourceHref);
   for (const group of entity.canvasGroups) style.opacity *= group.opacity;
   style.visible &&= style.opacity > 0;
   style.layerName = entity.canvasName;
@@ -209,7 +209,15 @@ function vectorAngle(left: [number, number], right: [number, number]): number {
   return Math.atan2(cross, dot);
 }
 
-function normalizeXpsStyle(style: XpsStyle, geometry: XpsGeometry, transform: Affine2D, font: W2dFont): NormalizedStyle {
+function normalizeXpsStyle(
+  style: XpsStyle,
+  geometry: XpsGeometry,
+  transform: Affine2D,
+  font: W2dFont,
+  pageIndex: number,
+  documentIndex: number,
+  resourceHref: string
+): NormalizedStyle {
   const strokeColor = solidColor(style.stroke);
   const fillColor = solidColor(style.fill);
   let fontHeight: number | null = null;
@@ -240,8 +248,8 @@ function normalizeXpsStyle(style: XpsStyle, geometry: XpsGeometry, transform: Af
     opacity: style.opacity,
     strokeDashArray: style.strokeDashArray.map((value) => value * style.strokeThickness * scale),
     strokeDashOffset: style.strokeDashOffset * style.strokeThickness * scale,
-    fillBrush: style.fill === null ? null : normalizeXpsBrush(style.fill, transform),
-    strokeBrush: style.stroke === null ? null : normalizeXpsBrush(style.stroke, transform),
+    fillBrush: style.fill === null ? null : normalizeXpsBrush(style.fill, transform, pageIndex, documentIndex, resourceHref),
+    strokeBrush: style.stroke === null ? null : normalizeXpsBrush(style.stroke, transform, pageIndex, documentIndex, resourceHref),
     strokeThickness: style.strokeThickness * scale,
     strokeLineJoin: style.strokeLineJoin,
     strokeStartLineCap: style.strokeStartLineCap,
@@ -249,7 +257,9 @@ function normalizeXpsStyle(style: XpsStyle, geometry: XpsGeometry, transform: Af
   };
 }
 
-function normalizeXpsBrush(brush: XpsBrush, transform: Affine2D): NormalizedBrush {
+const VISUAL_LOCAL_TRANSFORM: Affine2D = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 };
+
+function normalizeXpsBrush(brush: XpsBrush, transform: Affine2D, pageIndex: number, documentIndex: number, resourceHref: string): NormalizedBrush {
   switch (brush.kind) {
     case 'solid':
       return { kind: 'solid', color: [...brush.color] as Rgba, opacity: brush.opacity };
@@ -273,6 +283,55 @@ function normalizeXpsBrush(brush: XpsBrush, transform: Affine2D): NormalizedBrus
           viewbox: brush.viewbox,
           viewport: brush.viewport === null ? null : boxBounds(brush.viewport, brushTransform),
           sourceViewport: brush.viewport,
+          viewboxUnits: brush.viewboxUnits,
+          viewportUnits: brush.viewportUnits,
+          tileMode: brush.tileMode,
+          transform: brushTransform,
+          opacity: brush.opacity,
+        },
+      };
+    }
+    case 'linear_gradient':
+      return {
+        kind: 'linear_gradient',
+        brush: {
+          startPoint: { x: brush.startPoint.x, y: brush.startPoint.y },
+          endPoint: { x: brush.endPoint.x, y: brush.endPoint.y },
+          stops: brush.stops.map((stop) => ({ color: [...stop.color] as Rgba, offset: stop.offset })),
+          spreadMethod: brush.spreadMethod,
+          mappingMode: brush.mappingMode,
+          colorInterpolationMode: brush.colorInterpolationMode,
+          transform: composeAffine(transform, affineFromXps(brush.transform)),
+          opacity: brush.opacity,
+        },
+      };
+    case 'radial_gradient':
+      return {
+        kind: 'radial_gradient',
+        brush: {
+          center: { x: brush.center.x, y: brush.center.y },
+          gradientOrigin: { x: brush.gradientOrigin.x, y: brush.gradientOrigin.y },
+          radiusX: brush.radiusX,
+          radiusY: brush.radiusY,
+          stops: brush.stops.map((stop) => ({ color: [...stop.color] as Rgba, offset: stop.offset })),
+          spreadMethod: brush.spreadMethod,
+          mappingMode: brush.mappingMode,
+          colorInterpolationMode: brush.colorInterpolationMode,
+          transform: composeAffine(transform, affineFromXps(brush.transform)),
+          opacity: brush.opacity,
+        },
+      };
+    case 'visual': {
+      const brushTransform = composeAffine(transform, affineFromXps(brush.transform));
+      const entities = brush.visuals.map((child, childIndex) =>
+        normalizeXpsEntity(child, VISUAL_LOCAL_TRANSFORM, pageIndex, documentIndex, childIndex, resourceHref)
+      );
+      return {
+        kind: 'visual',
+        brush: {
+          entities,
+          viewbox: [...brush.viewbox] as [number, number, number, number],
+          viewport: [...brush.viewport] as [number, number, number, number],
           viewboxUnits: brush.viewboxUnits,
           viewportUnits: brush.viewportUnits,
           tileMode: brush.tileMode,

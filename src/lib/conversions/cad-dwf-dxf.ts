@@ -1,5 +1,5 @@
 import { reportConversionWarning } from './conversion-warnings';
-import { entityInk, figureCommands, geometryCommands, gouraudParts, onPage, sheetPage, type PathCommand, type Rgb, type SheetPage } from './cad-dwf-paths';
+import { entityInk, figureCommands, fitWhipText, geometryCommands, gouraudParts, measureHelveticaWidthPt, onPage, sheetPage, type PathCommand, type Rgb, type SheetPage } from './cad-dwf-paths';
 import type { NormalizedEntity, NormalizedSheet, Point2D } from './vendor/ezdwf/normalized';
 
 /**
@@ -206,15 +206,25 @@ function curveEntity(
   );
 }
 
-function textEntity(entity: NormalizedEntity, props: Properties): string | null {
-  if (entity.geometry.kind !== 'text' || entity.geometry.text === '') return null;
-  const height = entity.style.fontHeight ?? 0;
+function textEntity(entity: NormalizedEntity, props: Properties, page: SheetPage): string | null {
+  const layout = fitWhipText(entity, page, (text, heightPt, bold, italic) => measureHelveticaWidthPt(text, heightPt, bold, italic));
+  if (layout === null) return null;
+  const height = layout.heightPt / page.scale;
   if (!(height > 0)) return null;
-  const at = entity.geometry.position;
-  return (
-    code(0, 'TEXT') + propertyGroups(props) + code(100, 'AcDbText') + code(10, real(at.x)) + code(20, real(at.y)) + code(30, 0) + code(40, real(height)) +
-    code(1, asciiText(entity.geometry.text)) + code(50, real(normalizedDegrees(entity.style.fontRotationDegrees ?? 0))) + code(100, 'AcDbText')
-  );
+  const at = layout.position;
+  let out =
+    code(0, 'TEXT') +
+    propertyGroups(props) +
+    code(100, 'AcDbText') +
+    code(10, real(at.x)) +
+    code(20, real(at.y)) +
+    code(30, 0) +
+    code(40, real(height)) +
+    code(1, asciiText(layout.text)) +
+    code(50, real(normalizedDegrees(layout.rotationDeg)));
+  if (Math.abs(layout.scaleX - 1) > 1e-4) out += code(41, real(layout.scaleX));
+  if (Math.abs(layout.shear) > 1e-4) out += code(51, real((Math.atan(layout.shear) * 180) / Math.PI));
+  return out + code(100, 'AcDbText');
 }
 
 function entityRecords(entity: NormalizedEntity, props: Properties, page: SheetPage): string[] {
@@ -257,7 +267,7 @@ function entityRecords(entity: NormalizedEntity, props: Properties, page: SheetP
     }
     case 'text': {
       if (entity.glyphOutline !== null) return flattenedFigures(entity, props);
-      const record = textEntity(entity, props);
+      const record = textEntity(entity, props, page);
       return record === null ? [] : [record];
     }
     case 'image':

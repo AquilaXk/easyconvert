@@ -3,9 +3,10 @@ import { createZipArchive } from './archive';
 import { convertDwgToDxfAs, convertDxfToDwg } from './cad-dwg-writer';
 import { sheetToDxf } from './cad-dwf-dxf';
 import { sheetsToPdf } from './cad-dwf-pdf';
-import { readDwfDocument, type DwfDocument } from './cad-dwf-reader';
+import { openDwfDocumentStream } from './cad-dwf-reader';
 import { sheetToSvg } from './cad-dwf-svg';
 import { reportConversionWarning } from './conversion-warnings';
+import type { Diagnostic } from './vendor/ezdwf/dwf-model';
 import type { NormalizedSheet } from './vendor/ezdwf/normalized';
 
 /**
@@ -27,18 +28,20 @@ const MAX_NAME_CHARS = 64;
 /** Renders the SVG of a sheet as the raster or PostScript target; the SVG writer declares the size it wrote. */
 export type DwfSvgRenderer = (svg: Buffer, written: { width: number; height: number }, name: string) => Promise<ConversionResult>;
 
-function sheetsOf(document: DwfDocument, options: ConversionOptions): NormalizedSheet[] {
-  return options.allLayouts === true ? document.sheets : document.sheets.slice(0, 1);
-}
-
-function reportDiagnostics(document: DwfDocument): void {
-  for (const diagnostic of document.diagnostics) {
+function reportDiagnostics(diagnostics: readonly Diagnostic[]): void {
+  const seen = new Set<string>();
+  for (const diagnostic of diagnostics) {
+    let warning: string | null = null;
     if (TRUNCATION_CODES.has(diagnostic.code)) {
-      reportConversionWarning(`Part of the drawing is not read: ${diagnostic.message}`);
+      warning = `Part of the drawing is not read: ${diagnostic.message}`;
     } else if (diagnostic.code === 'unsupported_xps_brush') {
-      reportConversionWarning('A gradient or visual fill of the DWFx file is not drawn.');
+      warning = 'A gradient or visual fill of the DWFx file is not drawn.';
     } else if (diagnostic.code === 'W2D_RESTRICTED_CONTENT') {
-      reportConversionWarning('The file holds encrypted or signed content that is not read.');
+      warning = 'The file holds encrypted or signed content that is not read.';
+    }
+    if (warning !== null && !seen.has(warning)) {
+      seen.add(warning);
+      reportConversionWarning(warning);
     }
   }
 }
@@ -67,15 +70,17 @@ async function dxfOf(sheet: NormalizedSheet, options: ConversionOptions): Promis
   return convertDwgToDxfAs(await convertDxfToDwg(dxf, options), options);
 }
 
-/** The result for a target, from the sheets of a DWF file. */
-async function writeTarget(sheets: NormalizedSheet[], tgt: string, options: ConversionOptions, baseName: string, renderSvg: DwfSvgRenderer): Promise<ConversionResult> {
+/** The result for a target, from the streamed sheets of a DWF file. */
+async function writeTarget(sheets: AsyncIterable<NormalizedSheet>, tgt: string, options: ConversionOptions, baseName: string, renderSvg: DwfSvgRenderer): Promise<ConversionResult> {
   if (tgt === 'pdf') {
     const pdf = await sheetsToPdf(sheets);
     return { buffer: pdf, mimeType: MIME_TYPES.pdf, filename: `${baseName}.pdf`, size: pdf.length };
   }
   const files: { filename: string; buffer: Buffer; mimeType?: string }[] = [];
-  for (const [index, sheet] of sheets.entries()) {
+  let index = 0;
+  for await (const sheet of sheets) {
     const name = entryName(baseName, index, sheet, tgt);
+    index += 1;
     if (tgt === 'svg') {
       files.push({ filename: name, buffer: Buffer.from((await sheetToSvg(sheet, sheet.name)).svg, 'utf-8') });
     } else if (tgt === 'dxf') {
@@ -102,8 +107,9 @@ export async function convertDwfSource(
   if (tgt !== 'pdf' && tgt !== 'svg' && tgt !== 'dxf' && tgt !== 'dwg' && !RASTER_TARGETS.has(tgt)) {
     throw new UnsupportedTargetError(`Unsupported DWF conversion from .dwf to .${tgt}`);
   }
-  // The sheets that are not converted are not decoded: a plot set of 19 sheets and 612,188 entities holds 32,000 in the first.
-  const document = await readDwfDocument(input, baseName, options.allLayouts === true ? Number.POSITIVE_INFINITY : 1);
-  reportDiagnostics(document);
-  return writeTarget(sheetsOf(document, options), tgt, options, baseName, renderSvg);
+  // Sheets are inflated, decoded, rendered and dropped one at a time so multi-sheet allLayouts sets keep bounded peak memory.
+  const stream = await openDwfDocumentStream(input, baseName, options.allLayouts === true ? Number.POSITIVE_INFINITY : 1);
+  const result = await writeTarget(stream.sheets, tgt, options, baseName, renderSvg);
+  reportDiagnostics(stream.diagnostics);
+  return result;
 }

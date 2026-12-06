@@ -5,9 +5,10 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { convertFile } from '../src/lib/conversions';
 import { readDwfDocument } from '../src/lib/conversions/cad-dwf-reader';
+import { PackageArchive } from '../src/lib/conversions/vendor/ezdwf/dwf-archive';
 import { sheetToDxf } from '../src/lib/conversions/cad-dwf-dxf';
 import { sheetToSvg } from '../src/lib/conversions/cad-dwf-svg';
 import { geometryTypeName } from '../src/lib/conversions/vendor/ezdwf/normalized';
@@ -337,5 +338,225 @@ describe('files that are not drawings, are damaged or are hostile', () => {
       for (let flips = 0; flips < 3; flips += 1) copy[next() % copy.length] = next() & 0xff;
       await outcome(copy);
     }
+  }, TIMEOUT_MS);
+});
+
+async function make19SheetDwf(): Promise<Buffer> {
+  const zip = new JSZip();
+  const sections: string[] = [];
+  for (let i = 1; i <= 19; i += 1) {
+    const dir = `s${i}`;
+    sections.push(
+      `<dwf:Section type="com.autodesk.dwf.ePlot" name="Sheet${i}"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="${dir}/descriptor.xml"/><dwf:Resource role="2d streaming graphics" mime="application/x-w2d" href="${dir}/main.w2d"/></dwf:Toc></dwf:Section>`
+    );
+    zip.file(
+      `${dir}/descriptor.xml`,
+      `<ePlot:Page xmlns:ePlot="DWF-ePlot:1.2" version="1.2" plotOrder="${i}" name="Sheet ${i}"><ePlot:Paper units="mm" width="100" height="80"/><ePlot:Resources><ePlot:GraphicResource role="2d streaming graphics" mime="application/x-w2d" href="${dir}/main.w2d"/></ePlot:Resources></ePlot:Page>`
+    );
+    zip.file(`${dir}/main.w2d`, `(W2D V06.00)(Line 10 10 ${10 + i * 3} 70)(Text 15 40 'S${i}')`);
+  }
+  zip.file('manifest.xml', `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${sections.join('')}</dwf:Sections></dwf:Manifest>`);
+  return Buffer.concat([Buffer.from('(DWF V06.00)'), await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })]);
+}
+
+async function makeBrushTestDwfx(): Promise<Buffer> {
+  const tilePng = await sharp({
+    create: { width: 2, height: 2, channels: 4, background: { r: 0, g: 180, b: 80, alpha: 1 } },
+  })
+    .png()
+    .toBuffer();
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/><Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/><Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/><Default Extension="png" ContentType="image/png"/></Types>'
+  );
+  zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" Target="/FixedDocSeq.fdseq" Id="R1"/></Relationships>');
+  zip.file('FixedDocSeq.fdseq', '<FixedDocumentSequence xmlns="http://schemas.microsoft.com/xps/2005/06"><DocumentReference Source="/Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>');
+  zip.file('Documents/1/FixedDocument.fdoc', '<FixedDocument xmlns="http://schemas.microsoft.com/xps/2005/06"><PageContent Source="Pages/1.fpage"/></FixedDocument>');
+  zip.file('Documents/1/Resources/tile.png', tilePng);
+  zip.file(
+    'Documents/1/Pages/1.fpage',
+    `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" xmlns:x="http://schemas.microsoft.com/xps/2005/06" Width="200" Height="200">
+      <Path Data="M 0,0 L 100,0 L 100,100 L 0,100 Z">
+        <Path.Fill>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="50,0" SpreadMethod="Reflect">
+            <LinearGradientBrush.GradientStops>
+              <GradientStop Color="#ffff0000" Offset="0"/>
+              <GradientStop Color="#ff0000ff" Offset="1"/>
+            </LinearGradientBrush.GradientStops>
+          </LinearGradientBrush>
+        </Path.Fill>
+      </Path>
+      <Path Data="M 100,0 L 200,0 L 200,100 L 100,100 Z">
+        <Path.Fill>
+          <RadialGradientBrush Center="150,50" GradientOrigin="150,50" RadiusX="45" RadiusY="25" SpreadMethod="Repeat">
+            <RadialGradientBrush.GradientStops>
+              <GradientStop Color="#ffffff00" Offset="0"/>
+              <GradientStop Color="#ff220044" Offset="1"/>
+            </RadialGradientBrush.GradientStops>
+          </RadialGradientBrush>
+        </Path.Fill>
+      </Path>
+      <Path Data="M 0,100 L 100,100 L 100,200 L 0,200 Z">
+        <Path.Fill>
+          <ImageBrush ImageSource="../Resources/tile.png" Viewbox="0,0,2,2" Viewport="0,100,25,25" TileMode="Tile"/>
+        </Path.Fill>
+      </Path>
+      <Path Data="M 100,100 L 200,100 L 200,200 L 100,200 Z">
+        <Path.Fill>
+          <VisualBrush Viewbox="0,0,10,10" Viewport="100,100,40,40" TileMode="None">
+            <VisualBrush.Visual>
+              <Canvas><Path Data="M 0,0 L 10,0 L 10,10 L 0,10 Z" Fill="#ff8800cc"/></Canvas>
+            </VisualBrush.Visual>
+          </VisualBrush>
+        </Path.Fill>
+      </Path>
+    </FixedPage>`
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('sheet-by-sheet streaming, DWFx brushes and WHIP text bounds (entry 538)', () => {
+  it('streams a 19-sheet DWF package one sheet at a time with allLayouts and never inflates sheets 2..19 without it', async () => {
+    const plot19 = await make19SheetDwf();
+    const origReadEntry = PackageArchive.prototype.readEntry;
+    const readEntries: string[] = [];
+    const spy = vi.spyOn(PackageArchive.prototype, 'readEntry').mockImplementation(async function (this: PackageArchive, entry: string, maxBytes: number) {
+      readEntries.push(entry);
+      return origReadEntry.call(this, entry, maxBytes);
+    });
+    try {
+      const single = await convertFile(plot19, 'dwf', 'pdf', {}, 'plot19.dwf');
+      expect((await PDFDocument.load(single.buffer)).getPageCount()).toBe(1);
+      const w2dReadsSingle = readEntries.filter((entry) => entry.endsWith('.w2d'));
+      expect(w2dReadsSingle).toEqual(['s1/main.w2d']);
+
+      readEntries.length = 0;
+      const allPdf = await convertFile(plot19, 'dwf', 'pdf', { allLayouts: true }, 'plot19.dwf');
+      expect((await PDFDocument.load(allPdf.buffer)).getPageCount()).toBe(19);
+      const w2dReadsAll = readEntries.filter((entry) => entry.endsWith('.w2d'));
+      expect(w2dReadsAll).toHaveLength(19);
+
+      const allSvg = await convertFile(plot19, 'dwf', 'svg', { allLayouts: true }, 'plot19.dwf');
+      const archive = await JSZip.loadAsync(allSvg.buffer);
+      expect(Object.keys(archive.files).filter((name) => name.endsWith('.svg'))).toHaveLength(19);
+    } finally {
+      spy.mockRestore();
+    }
+  }, TIMEOUT_MS);
+
+  it('draws DWFx VisualBrush and ImageBrush on ezdwf-fuzz-visual-image-font.dwfx without unsupported_xps_brush warnings', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'ezdwf-fuzz-visual-image-font.dwfx');
+    const svg = await convertFile(bytes, 'dwf', 'svg', {}, 'fuzz.dwf');
+    const png = await convertFile(bytes, 'dwf', 'png', {}, 'fuzz.dwf');
+    const pdf = await convertFile(bytes, 'dwf', 'pdf', {}, 'fuzz.dwf');
+    expect((svg.metadata?.warnings as string[] | undefined) ?? []).not.toContain('A gradient or visual fill of the DWFx file is not drawn.');
+    expect((pdf.metadata?.warnings as string[] | undefined) ?? []).not.toContain('A gradient or visual fill of the DWFx file is not drawn.');
+    const svgText = svg.buffer.toString('utf-8');
+    expect(svgText).toContain('<pattern ');
+    const meta = await sharp(png.buffer).metadata();
+    const raw = await sharp(png.buffer).raw().toBuffer();
+    const px = (fx: number, fy: number) => {
+      const x = Math.min(meta.width! - 1, Math.max(0, Math.round(fx * meta.width!)));
+      const y = Math.min(meta.height! - 1, Math.max(0, Math.round(fy * meta.height!)));
+      const offset = (y * meta.width! + x) * meta.channels!;
+      return [raw[offset], raw[offset + 1], raw[offset + 2]];
+    };
+    expect(px(8 / 64, 8 / 64)[0]).toBeGreaterThan(px(8 / 64, 8 / 64)[2]);
+    expect(px(56 / 64, 8 / 64)[2]).toBeGreaterThan(200);
+    expect(px(56 / 64, 56 / 64)).toEqual([255, 255, 255]);
+    expect((await PDFDocument.load(pdf.buffer)).getPageCount()).toBe(1);
+  }, TIMEOUT_MS);
+
+  it('renders LinearGradientBrush, RadialGradientBrush, ImageBrush and TileMode=None VisualBrush cleanly in SVG, PNG and PDF', async () => {
+    const dwfx = await makeBrushTestDwfx();
+    const svgRes = await convertFile(dwfx, 'dwf', 'svg', {}, 'brushes.dwf');
+    const pngRes = await convertFile(dwfx, 'dwf', 'png', {}, 'brushes.dwf');
+    const pdfRes = await convertFile(dwfx, 'dwf', 'pdf', {}, 'brushes.dwf');
+    expect((svgRes.metadata?.warnings as string[] | undefined) ?? []).toEqual([]);
+    expect((pdfRes.metadata?.warnings as string[] | undefined) ?? []).toEqual([]);
+    const svgText = svgRes.buffer.toString('utf-8');
+    expect(svgText).toContain('<linearGradient');
+    expect(svgText).toContain('<radialGradient');
+    expect(svgText).toContain('data:image/png;base64,');
+
+    const checkQuadrants = async (pngBuf: Buffer): Promise<void> => {
+      const meta = await sharp(pngBuf).metadata();
+      const raw = await sharp(pngBuf).raw().toBuffer();
+      const sample = (fx: number, fy: number) => {
+        const x = Math.min(meta.width! - 1, Math.max(0, Math.round(fx * meta.width!)));
+        const y = Math.min(meta.height! - 1, Math.max(0, Math.round(fy * meta.height!)));
+        const i = (y * meta.width! + x) * meta.channels!;
+        return [raw[i], raw[i + 1], raw[i + 2]];
+      };
+      // LinearGradient Reflect: x=5 -> red-ish, x=50 -> blue-ish, x=95 -> red-ish
+      expect(sample(0.02, 0.25)[0]).toBeGreaterThan(sample(0.02, 0.25)[2]);
+      expect(sample(0.25, 0.25)[2]).toBeGreaterThan(sample(0.25, 0.25)[0]);
+      // RadialGradient: center (150,50) yellow-ish vs outer edge purple
+      expect(sample(0.75, 0.25)[0]).toBeGreaterThan(180);
+      expect(sample(0.75, 0.25)[1]).toBeGreaterThan(150);
+      // ImageBrush: green tile (2,180,80) covers bottom-left quadrant including x=80,y=180
+      expect(sample(0.4, 0.9)[1]).toBeGreaterThan(120);
+      expect(sample(0.4, 0.9)[0]).toBeLessThan(60);
+      // VisualBrush TileMode=None: Viewport (100..140, 100..140) is purple, (180, 180) outside Viewport stays white!
+      expect(sample(0.6, 0.6)[0]).toBeGreaterThan(90);
+      expect(sample(0.6, 0.6)[2]).toBeGreaterThan(140);
+      expect(sample(0.9, 0.9)).toEqual([255, 255, 255]);
+    };
+
+    await checkQuadrants(pngRes.buffer);
+    const pdftoppm = getOracleToolPath('pdftoppm');
+    if (pdftoppm !== null) {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'dwfx-brushes-'));
+      try {
+        const pdfPath = path.join(dir, 'brushes.pdf');
+        writeFileSync(pdfPath, pdfRes.buffer);
+        execFileSync(pdftoppm, ['-png', '-r', '150', pdfPath, path.join(dir, 'page')]);
+        await checkQuadrants(readFileSync(path.join(dir, 'page-1.png')));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }, TIMEOUT_MS);
+
+  it('fits WHIP text to bounding quadrangles and falls back to SetFont widthScale/oblique when bounds are degenerate', async (ctx) => {
+    const synthetic = Buffer.from(
+      "(W2D V06.00)(Color 0 0 0 255)(Font (Height 20)(Rotation 16384))(Text 10 50 'COMPRESSED_LONG_LABEL' (Bounds (10,50)(70,50)(70,70)(10,70)))" +
+        "(Font (Height 20)(Rotation 0))(Text 120 50 'ROT' (Bounds (120,50)(120,140)(100,140)(100,50)))" +
+        "(Font (Height 20)(Rotation 16384)(Widthscale 512)(Oblique 2731))(Text 10 150 'FALLBACK' (Bounds (10,150)(10,150)(10,150)(10,150)))"
+    );
+    const svg = (await convertFile(synthetic, 'dwf', 'svg', {}, 'textfit.dwf')).buffer.toString('utf-8');
+    // Compressed horizontal text: stale Rotation 90 overridden to 0, compressed horizontally (scale < 0.5)
+    const compLine = svg.split('\n').find((line) => line.includes('COMPRESSED_LONG_LABEL')) ?? '';
+    expect(compLine).not.toContain('rotate(');
+    const compScaleMatch = compLine.match(/scale\(([-0-9.]+) 1\)/);
+    expect(compScaleMatch).not.toBeNull();
+    expect(Number(compScaleMatch?.[1])).toBeLessThan(0.5);
+    // Vertical text: bounds direction is +90 deg despite SetFont.Rotation 0
+    const rotLine = svg.split('\n').find((line) => line.includes('>ROT<')) ?? '';
+    expect(rotLine).toContain('rotate(-90)');
+    // Degenerate zero-area bounds: falls back to Widthscale 512 -> 0.5 and Oblique 2731 -> ~15 deg skew
+    const fbLine = svg.split('\n').find((line) => line.includes('FALLBACK')) ?? '';
+    expect(fbLine).toContain('scale(0.5 1)');
+    expect(fbLine).toContain('skewX(-15.');
+
+    const dxf = (await convertFile(synthetic, 'dwf', 'dxf', {}, 'textfit.dwf')).buffer.toString('latin1');
+    expect(dxf).toContain('\n41\n0.5\n');
+    expect(dxf).toContain('\n50\n90\n');
+    expect(dxf).toContain('\n51\n15.');
+
+    const tika = await requireRealworldSample(ctx, 'tika-testdwf2010.dwf');
+    const tikaSvg = (await convertFile(tika.bytes, 'dwf', 'svg', {}, 'tika.dwf')).buffer.toString('utf-8');
+    expect(tikaSvg.split('\n').find((line) => line.includes('CORY')) ?? '').toContain('rotate(-90)');
+
+    const plan = await requireRealworldSample(ctx, 'benign-documents-1605-3-plan-namene-model.dwf');
+    const planSvg = (await convertFile(plan.bytes, 'dwf', 'svg', {}, 'plan.dwf')).buffer.toString('utf-8');
+    const coordLine = planSvg.split('\n').find((line) => line.includes('9028')) ?? '';
+    expect(coordLine).not.toContain('rotate(');
+    expect(coordLine).toContain('scale(');
+
+    const obliqueSample = await requireRealworldSample(ctx, 'benign-documents-807045.dwf');
+    const obliqueSvg = (await convertFile(obliqueSample.bytes, 'dwf', 'svg', {}, 'oblique.dwf')).buffer.toString('utf-8');
+    expect(obliqueSvg).toContain('skewX(');
   }, TIMEOUT_MS);
 });

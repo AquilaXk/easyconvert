@@ -2,10 +2,10 @@ import { CadExpansionLimitError, CorruptStreamError, DecompressionLimitError, Un
 import { DwfError, type DwfErrorKind } from './vendor/ezdwf/dwf-error';
 import { detectFormat } from './vendor/ezdwf/dwf-format';
 import { versionToString, type Diagnostic, type DwfFormat } from './vendor/ezdwf/dwf-model';
-import { inspectPackage } from './vendor/ezdwf/dwf-package';
+import { decodeSectionStreams, inspectPackage, openDwfPackage } from './vendor/ezdwf/dwf-package';
 import { defaultParseOptions, type ParseOptions } from './vendor/ezdwf/dwf-options';
-import { inspectDwfx } from './vendor/ezdwf/dwfx-parser';
-import { normalizeDwfx, normalizePackage, normalizeStream, type NormalizedSheet } from './vendor/ezdwf/normalized';
+import { inspectDwfx, openDwfxPackage, streamDwfxPages } from './vendor/ezdwf/dwfx-parser';
+import { normalizeDwfx, normalizeDwfxPage, normalizePackage, normalizePackageSection, normalizeStream, type NormalizedSheet } from './vendor/ezdwf/normalized';
 import { decodeW2d } from './vendor/ezdwf/w2d-decoder';
 
 /**
@@ -100,6 +100,79 @@ export async function readDwfDocument(data: Buffer, name = 'drawing.dwf', maxShe
     }
     const version = format.kind === 'dwfx' ? null : versionToString(format.version);
     return { kind: format.kind, release: version, sheets: inPlotOrder(sheets), diagnostics };
+  } catch (error) {
+    if (error instanceof DwfError) throw refusalOfDwfError(error);
+    throw error;
+  }
+}
+
+/** What the streaming reader returns: metadata upfront and sheets inflated and decoded one at a time in plot order. */
+export interface DwfDocumentStream {
+  kind: DwfFormat['kind'];
+  release: string | null;
+  sheetCount: number;
+  sheets: AsyncIterable<NormalizedSheet>;
+  diagnostics: Diagnostic[];
+}
+
+const NO_2D_SHEETS_MESSAGE = 'The DWF file holds no 2D sheet: it has no ePlot page (a package of 3D models only has nothing to draw).';
+
+/**
+ * Opens a DWF, DWFx, or legacy W2D document and streams its sheets one by one in plot order so `allLayouts` multi-sheet conversions do not keep all
+ * inflated/decoded sheets resident in memory at once.
+ */
+export async function openDwfDocumentStream(data: Buffer, name = 'drawing.dwf', maxSheets = Number.POSITIVE_INFINITY): Promise<DwfDocumentStream> {
+  try {
+    const format = await detectFormat(data, DWF_PARSE_OPTIONS);
+    const diagnostics: Diagnostic[] = [];
+    const release = format.kind === 'dwfx' ? null : versionToString(format.version);
+
+    if (format.kind === 'dwf_package') {
+      const opened = await openDwfPackage(data, DWF_PARSE_OPTIONS, maxSheets);
+      if (opened.sheetCount === 0) throw new UnprocessableCadInputError(NO_2D_SHEETS_MESSAGE);
+      const sheets = (async function* (): AsyncGenerator<NormalizedSheet> {
+        try {
+          for (const { section, sectionIndex } of opened.selectedSections) {
+            diagnostics.push(...(await decodeSectionStreams(section, opened.archive, DWF_PARSE_OPTIONS)));
+            const normalized = normalizePackageSection(section, sectionIndex);
+            section.w2dStreams = [];
+            if (normalized !== null) yield normalized;
+          }
+        } catch (error) {
+          if (error instanceof DwfError) throw refusalOfDwfError(error);
+          throw error;
+        }
+      })();
+      return { kind: format.kind, release, sheetCount: opened.sheetCount, sheets, diagnostics };
+    }
+
+    if (format.kind === 'dwfx') {
+      const opened = await openDwfxPackage(data, DWF_PARSE_OPTIONS);
+      if (opened.sheetCount === 0) throw new UnprocessableCadInputError(NO_2D_SHEETS_MESSAGE);
+      const sheets = (async function* (): AsyncGenerator<NormalizedSheet> {
+        try {
+          for await (const { documentIndex, pageIndex, page, diagnostics: pageDiagnostics } of streamDwfxPages(opened, DWF_PARSE_OPTIONS, maxSheets)) {
+            diagnostics.push(...pageDiagnostics);
+            const normalized = normalizeDwfxPage(page, pageIndex, documentIndex);
+            page.entities = [];
+            yield normalized;
+          }
+        } catch (error) {
+          if (error instanceof DwfError) throw refusalOfDwfError(error);
+          throw error;
+        }
+      })();
+      return { kind: format.kind, release, sheetCount: opened.sheetCount, sheets, diagnostics };
+    }
+
+    const stream = decodeW2d(data, name, DWF_PARSE_OPTIONS);
+    diagnostics.push(...stream.diagnostics);
+    const normalized = normalizeStream(stream).sheets;
+    if (normalized.length === 0) throw new UnprocessableCadInputError(NO_2D_SHEETS_MESSAGE);
+    const sheets = (async function* (): AsyncGenerator<NormalizedSheet> {
+      yield normalized[0];
+    })();
+    return { kind: format.kind, release, sheetCount: normalized.length, sheets, diagnostics };
   } catch (error) {
     if (error instanceof DwfError) throw refusalOfDwfError(error);
     throw error;

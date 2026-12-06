@@ -313,12 +313,21 @@ function parseOptionalColor(values: Attributes, key: string, document: string, e
 
 // --- mod.rs ---
 
+export interface OpenDwfPackage {
+  format: DwfPackage['format'];
+  archive: PackageArchive;
+  manifest: DwfManifest;
+  /** The ePlot sections selected for decoding, in plot order. */
+  selectedSections: Array<{ section: DwfSection; sectionIndex: number }>;
+  /** Total number of ePlot sheets in the manifest (even when `maxSheets` limits decoding). */
+  sheetCount: number;
+}
+
 /**
- * Inspect a DWF 6 package and resolve its manifest and ePlot descriptors. `maxSheets` limits how many sheets have their W2D streams decoded: the first ones in
- * plot order (a sheet without `plotOrder` after those with one, the order of the manifest between equals); the other sheets keep their descriptor and have no
- * streams. The default decodes every sheet, as the source does.
+ * Opens a DWF 6 package, parses its manifest and ePlot descriptors (needed for plot order and validation), and selects up to `maxSheets` sections in plot order
+ * without inflating or decoding any W2D stream yet.
  */
-export async function inspectPackage(data: Buffer, options: ParseOptions, maxSheets = Number.POSITIVE_INFINITY): Promise<DwfPackage> {
+export async function openDwfPackage(data: Buffer, options: ParseOptions, maxSheets = Number.POSITIVE_INFINITY): Promise<OpenDwfPackage> {
   const format = await detectFormat(data, options);
   if (format.kind !== 'dwf_package') throw dwfErrors.unsupportedFormat(formatToDisplay(format));
   const prefixLen = formatPackagePrefixLen(format);
@@ -330,8 +339,8 @@ export async function inspectPackage(data: Buffer, options: ParseOptions, maxShe
     const version = formatVersion(format);
     if (version !== null) manifest.version = versionToString(version);
   }
-  const diagnostics: DwfPackage['diagnostics'] = [];
 
+  let sheetCount = 0;
   for (const section of manifest.sections) {
     for (const resource of section.resources) {
       if (!archive.contains(resource.normalizedHref)) throw dwfErrors.missingResource(section.name, resource.href, resource.normalizedHref);
@@ -347,40 +356,61 @@ export async function inspectPackage(data: Buffer, options: ParseOptions, maxShe
       if (!archive.contains(resource.normalizedHref)) throw dwfErrors.missingResource(section.name, resource.href, resource.normalizedHref);
     }
     section.page = page;
+    sheetCount += 1;
   }
 
-  for (const section of sheetsToDecode(manifest.sections, maxSheets)) {
-    const w2dResources = section.resources.filter((resource) => resource.mime.toLowerCase() === 'application/x-w2d');
-    for (const resource of w2dResources) {
-      const bytes = await archive.readEntry(resource.normalizedHref, options.maxEntrySize);
-      const stream = decodeW2d(bytes, resource.normalizedHref, options);
-      stream.href = resource.href;
-      stream.role = resource.role;
-      stream.mime = resource.mime;
-      const pageResource = section.page?.resources.find((candidate) => candidate.normalizedHref === resource.normalizedHref);
-      if (pageResource !== undefined) {
-        stream.transform = pageResource.transform;
-        stream.clip = pageResource.clip;
-      }
-      for (const diagnostic of stream.diagnostics) diagnostic.section = section.name;
-      diagnostics.push(...stream.diagnostics);
-      section.w2dStreams.push(stream);
+  return { format, archive, manifest, selectedSections: sheetsToDecode(manifest.sections, maxSheets), sheetCount };
+}
+
+/** Inflates and decodes the W2D streams of one ePlot section, returning its diagnostics. */
+export async function decodeSectionStreams(
+  section: DwfSection,
+  archive: PackageArchive,
+  options: ParseOptions
+): Promise<DwfPackage['diagnostics']> {
+  const sectionDiagnostics: DwfPackage['diagnostics'] = [];
+  const w2dResources = section.resources.filter((resource) => resource.mime.toLowerCase() === 'application/x-w2d');
+  for (const resource of w2dResources) {
+    const bytes = await archive.readEntry(resource.normalizedHref, options.maxEntrySize);
+    const stream = decodeW2d(bytes, resource.normalizedHref, options);
+    stream.href = resource.href;
+    stream.role = resource.role;
+    stream.mime = resource.mime;
+    const pageResource = section.page?.resources.find((candidate) => candidate.normalizedHref === resource.normalizedHref);
+    if (pageResource !== undefined) {
+      stream.transform = pageResource.transform;
+      stream.clip = pageResource.clip;
     }
+    for (const diagnostic of stream.diagnostics) diagnostic.section = section.name;
+    sectionDiagnostics.push(...stream.diagnostics);
+    section.w2dStreams.push(stream);
   }
+  return sectionDiagnostics;
+}
 
-  return { format, entries: [...archive.entries()], manifest, diagnostics };
+/**
+ * Inspect a DWF 6 package and resolve its manifest and ePlot descriptors. `maxSheets` limits how many sheets have their W2D streams decoded: the first ones in
+ * plot order (a sheet without `plotOrder` after those with one, the order of the manifest between equals); the other sheets keep their descriptor and have no
+ * streams. The default decodes every sheet, as the source does.
+ */
+export async function inspectPackage(data: Buffer, options: ParseOptions, maxSheets = Number.POSITIVE_INFINITY): Promise<DwfPackage> {
+  const opened = await openDwfPackage(data, options, maxSheets);
+  const diagnostics: DwfPackage['diagnostics'] = [];
+  for (const { section } of opened.selectedSections) {
+    diagnostics.push(...(await decodeSectionStreams(section, opened.archive, options)));
+  }
+  return { format: opened.format, entries: [...opened.archive.entries()], manifest: opened.manifest, diagnostics };
 }
 
 /** The ePlot sections whose streams are decoded: all of them, or the first `maxSheets` in plot order. */
-function sheetsToDecode(sections: DwfSection[], maxSheets: number): DwfSection[] {
-  const sheets = sections.filter((section) => section.page !== null);
-  if (!(maxSheets < sheets.length)) return sheets;
-  const order = (section: DwfSection): number => section.page?.plotOrder ?? Number.MAX_SAFE_INTEGER;
-  return sheets
-    .map((section, index) => ({ section, index }))
-    .sort((a, b) => order(a.section) - order(b.section) || a.index - b.index)
-    .slice(0, maxSheets)
-    .map(({ section }) => section);
+function sheetsToDecode(sections: DwfSection[], maxSheets: number): Array<{ section: DwfSection; sectionIndex: number }> {
+  const sheets: Array<{ section: DwfSection; sectionIndex: number }> = [];
+  sections.forEach((section, sectionIndex) => {
+    if (section.page !== null) sheets.push({ section, sectionIndex });
+  });
+  const order = (entry: { section: DwfSection }): number => entry.section.page?.plotOrder ?? Number.MAX_SAFE_INTEGER;
+  const sorted = [...sheets].sort((a, b) => order(a) - order(b) || a.sectionIndex - b.sectionIndex);
+  return maxSheets < sorted.length ? sorted.slice(0, maxSheets) : sorted;
 }
 
 function formatToDisplay(format: DwfPackage['format']): string {

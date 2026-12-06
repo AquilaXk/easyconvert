@@ -3,8 +3,7 @@
  * (commit ec8548d0ca7fba4355d8611e0474afde2bc1c446), MIT License,
  * Copyright (c) 2026 neka-nat. The licence text is in the LICENSE file of this directory; see also NOTICE and docs/licensing.md.
  *
- * Not ported: the gradient, visual and opacity-mask brushes and the canvas compositing groups beyond their opacity and clip. A brush the port does not
- * resolve is `unsupported` (kept with its element name and reported as a diagnostic), the way the Rust code keeps a ContextColor brush.
+ * Extended beyond the Rust crate to support LinearGradientBrush, RadialGradientBrush, and VisualBrush in XPS FixedPages and ResourceDictionaries.
  */
 import type { ArchiveEntry, Diagnostic, DwfFormat } from './dwf-model';
 
@@ -100,6 +99,15 @@ export function physicalSizeDip(metadata: XpsImageMetadata): [number, number] {
   return [(metadata.pixelWidth * 96) / metadata.dpiX, (metadata.pixelHeight * 96) / metadata.dpiY];
 }
 
+export interface XpsGradientStop {
+  color: [number, number, number, number];
+  offset: number;
+}
+
+export type XpsSpreadMethod = 'pad' | 'reflect' | 'repeat';
+export type XpsMappingMode = 'absolute' | 'relative';
+export type XpsColorInterpolationMode = 'srgb' | 'scrgb';
+
 export type XpsBrush =
   | { kind: 'solid'; color: [number, number, number, number]; opacity: number }
   | {
@@ -112,6 +120,41 @@ export type XpsBrush =
       imageMetadata: XpsImageMetadata | null;
       viewbox: [number, number, number, number] | null;
       viewport: [number, number, number, number] | null;
+      viewboxUnits: string;
+      viewportUnits: string;
+      tileMode: string | null;
+      transform: XpsMatrix;
+      opacity: number;
+    }
+  | {
+      kind: 'linear_gradient';
+      startPoint: XpsPoint;
+      endPoint: XpsPoint;
+      stops: XpsGradientStop[];
+      spreadMethod: XpsSpreadMethod;
+      mappingMode: XpsMappingMode;
+      colorInterpolationMode: XpsColorInterpolationMode;
+      transform: XpsMatrix;
+      opacity: number;
+    }
+  | {
+      kind: 'radial_gradient';
+      center: XpsPoint;
+      gradientOrigin: XpsPoint;
+      radiusX: number;
+      radiusY: number;
+      stops: XpsGradientStop[];
+      spreadMethod: XpsSpreadMethod;
+      mappingMode: XpsMappingMode;
+      colorInterpolationMode: XpsColorInterpolationMode;
+      transform: XpsMatrix;
+      opacity: number;
+    }
+  | {
+      kind: 'visual';
+      visuals: XpsEntity[];
+      viewbox: [number, number, number, number];
+      viewport: [number, number, number, number];
       viewboxUnits: string;
       viewportUnits: string;
       tileMode: string | null;

@@ -1,13 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as zlib from 'node:zlib';
 import JSZip from 'jszip';
+import { type ArchiveExtractionLimits } from '../src/lib/conversions/archive-extraction-safety';
+import { readValidatedZipEntry, readZipDirectory, readZipEntries, validateZipArchive } from '../src/lib/conversions/archive-zip-reader';
+import { openDwfDocumentStream } from '../src/lib/conversions/cad-dwf-reader';
+import { PackageArchive } from '../src/lib/conversions/vendor/ezdwf/dwf-archive';
 import { defaultParseOptions } from '../src/lib/conversions/vendor/ezdwf/dwf-options';
 import { DwfError } from '../src/lib/conversions/vendor/ezdwf/dwf-error';
 import { detectFormat } from '../src/lib/conversions/vendor/ezdwf/dwf-format';
 import { inspectPackage } from '../src/lib/conversions/vendor/ezdwf/dwf-package';
+import { inspectDwfx } from '../src/lib/conversions/vendor/ezdwf/dwfx-parser';
 import { adler32, EXPECTED_DICTIONARY_ADLER32, w2dZlibDictionary } from '../src/lib/conversions/vendor/ezdwf/w2d-compression';
 import { decodeW2d } from '../src/lib/conversions/vendor/ezdwf/w2d-decoder';
 import { normalizeStream } from '../src/lib/conversions/vendor/ezdwf/normalized';
+import { CadExpansionLimitError, DecompressionLimitError } from '../src/lib/types';
 
 /*
  * The translation of the ezdwf parser (src/lib/conversions/vendor/ezdwf/, MIT, see its PROVENANCE.md). The streams below are written by hand
@@ -155,5 +161,176 @@ describe('inspectPackage', () => {
     const data = await packageOf({ 'manifest.xml': manifest, 's1\\descriptor.xml': descriptor, 's1\\main.w2d': '(W2D V06.00)' + '(Line 0 0 1 1)'.repeat(2000) });
     await expect(inspectPackage(data, { ...options, maxEntrySize: 100 })).rejects.toThrow(/exceeding configured limit 100/);
     await expect(inspectPackage(data, { ...options, maxCompressionRatio: 2 })).rejects.toThrow(/compression ratio/);
+  });
+
+  it('streams allLayouts DWF packages one sheet at a time in plot order and fails closed on a hostile later sheet', async () => {
+    const section = (name: string): string =>
+      `<dwf:Section type="com.autodesk.dwf.ePlot" name="${name}"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="${name}/descriptor.xml"/><dwf:Resource role="2d streaming graphics" mime="application/x-w2d" href="${name}/main.w2d"/></dwf:Toc></dwf:Section>`;
+    const page = (name: string, order: number, dir: string): string =>
+      `<ePlot:Page xmlns:ePlot="DWF-ePlot:1.2" version="1.2" plotOrder="${order}" name="${name}"><ePlot:Resources><ePlot:GraphicResource role="2d streaming graphics" mime="application/x-w2d" href="${dir}/main.w2d"/></ePlot:Resources></ePlot:Page>`;
+    const data = await packageOf({
+      'manifest.xml': `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${section('s2')}${section('s1')}${section('s3')}</dwf:Sections></dwf:Manifest>`,
+      's2/descriptor.xml': page('Second', 2, 's2'),
+      's2/main.w2d': '(W2D V06.00)(Line 0 0 2 2)',
+      's1/descriptor.xml': page('First', 1, 's1'),
+      's1/main.w2d': '(W2D V06.00)(Line 0 0 1 1)',
+      's3/descriptor.xml': page('Third', 3, 's3'),
+      's3/main.w2d': '(W2D V06.00)(Line 0 0 3 3)',
+    });
+    const origReadEntry = PackageArchive.prototype.readEntry;
+    const streamSpy = vi.spyOn(PackageArchive.prototype, 'readEntry');
+    const events: string[] = [];
+    streamSpy.mockImplementation(async function (this: PackageArchive, entry: string, maxBytes: number) {
+      events.push(`read:${entry}`);
+      return origReadEntry.call(this, entry, maxBytes);
+    });
+    try {
+      const opened = await openDwfDocumentStream(data, 'multi.dwf');
+      expect(events).toEqual(['manifest.xml', 's2/descriptor.xml', 's1/descriptor.xml', 's3/descriptor.xml'].map((name) => `read:${name}`));
+      const yielded: string[] = [];
+      for await (const sheet of opened.sheets) {
+        events.push(`yield:${sheet.name}`);
+        yielded.push(sheet.name);
+      }
+      expect(yielded).toEqual(['First', 'Second', 'Third']);
+      expect(events.slice(4)).toEqual([
+        'read:s1/main.w2d',
+        'yield:First',
+        'read:s2/main.w2d',
+        'yield:Second',
+        'read:s3/main.w2d',
+        'yield:Third',
+      ]);
+    } finally {
+      streamSpy.mockRestore();
+    }
+
+    const zipBombSecond = new JSZip();
+    zipBombSecond.file('manifest.xml', `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${section('good')}${section('bomb')}</dwf:Sections></dwf:Manifest>`);
+    zipBombSecond.file('good/descriptor.xml', page('Good', 1, 'good'));
+    zipBombSecond.file('good/main.w2d', '(W2D V06.00)(Line 0 0 1 1)');
+    zipBombSecond.file('bomb/descriptor.xml', page('Bomb', 2, 'bomb'));
+    zipBombSecond.file('bomb/main.w2d', Buffer.alloc(40 * 1024 * 1024));
+    const bombBuf = Buffer.concat([Buffer.from('(DWF V06.00)'), await zipBombSecond.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } })]);
+    await expect(openDwfDocumentStream(bombBuf, 'bomb2.dwf')).rejects.toBeInstanceOf(DecompressionLimitError);
+
+    const w2dBombSecond = new JSZip();
+    w2dBombSecond.file('manifest.xml', `<dwf:Manifest xmlns:dwf="DWF-Manifest:6.0" version="6.0"><dwf:Sections>${section('good')}${section('bomb')}</dwf:Sections></dwf:Manifest>`);
+    w2dBombSecond.file('good/descriptor.xml', page('Good', 1, 'good'));
+    w2dBombSecond.file('good/main.w2d', '(W2D V06.00)(Line 0 0 1 1)');
+    w2dBombSecond.file('bomb/descriptor.xml', page('Bomb', 2, 'bomb'));
+    w2dBombSecond.file('bomb/main.w2d', `(W2D V06.00)(Polyline 5000000 ${'0 0 '.repeat(20)})`);
+    const w2dBombBuf = Buffer.concat([Buffer.from('(DWF V06.00)'), await w2dBombSecond.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })]);
+    const w2dStream = await openDwfDocumentStream(w2dBombBuf, 'w2d-bomb2.dwf');
+    const iterator = w2dStream.sheets[Symbol.asyncIterator]();
+    const firstResult = await iterator.next();
+    expect(firstResult.done).toBe(false);
+    expect(firstResult.value.name).toBe('Good');
+    await expect(iterator.next()).rejects.toBeInstanceOf(CadExpansionLimitError);
+  });
+
+  it('validates and streams large deflate entries past the 10 MiB threshold identically to whole-archive reads', async () => {
+    const zip = new JSZip();
+    const payload = Buffer.alloc(10 * 1024 * 1024 + 65_536);
+    for (let i = 0; i < payload.length; i += 17) payload[i] = (i * 31) & 0xff;
+    zip.file('large.bin', payload);
+    const archiveBytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 1 } });
+    const bounds: ArchiveExtractionLimits = {
+      MAX_FILES: 100,
+      MAX_UNCOMPRESSED_SIZE: 64 * 1024 * 1024,
+      MAX_RATIO: 1000,
+    };
+    const directory = readZipDirectory(archiveBytes, bounds);
+    const validated = validateZipArchive(archiveBytes, directory, { limits: bounds });
+    const entry = await readValidatedZipEntry(archiveBytes, directory, validated, 0, bounds);
+    const full = await readZipEntries(archiveBytes, directory, { limits: bounds });
+    expect(entry.buffer.length).toBe(payload.length);
+    expect(entry.buffer.equals(payload)).toBe(true);
+    expect(full[0].buffer.equals(payload)).toBe(true);
+  });
+});
+
+async function buildDwfx(pageXml: string, extraFiles: Record<string, Buffer | string> = {}): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/><Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/><Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="xml" ContentType="application/vnd.ms-package.xps-resourcedictionary+xml"/></Types>'
+  );
+  zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" Target="/FixedDocSeq.fdseq" Id="R1"/></Relationships>');
+  zip.file('FixedDocSeq.fdseq', '<FixedDocumentSequence xmlns="http://schemas.microsoft.com/xps/2005/06"><DocumentReference Source="/Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>');
+  zip.file('Documents/1/FixedDocument.fdoc', '<FixedDocument xmlns="http://schemas.microsoft.com/xps/2005/06"><PageContent Source="Pages/1.fpage"/></FixedDocument>');
+  zip.file('Documents/1/Pages/1.fpage', pageXml);
+  for (const [name, content] of Object.entries(extraFiles)) zip.file(name, content);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('DWFx gradients and visual brushes', () => {
+  it('parses LinearGradientBrush, RadialGradientBrush, static ResourceDictionary visuals and nested VisualBrush without unsupported_xps_brush', async () => {
+    const pageXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" xmlns:x="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100" xml:lang="en-US">
+      <FixedPage.Resources>
+        <ResourceDictionary>
+          <LinearGradientBrush x:Key="linRes" StartPoint="0,0" EndPoint="1,1" MappingMode="RelativeToBoundingBox" SpreadMethod="Reflect">
+            <LinearGradientBrush.GradientStops>
+              <GradientStop Color="#ffff0000" Offset="0"/>
+              <GradientStop Color="#ff0000ff" Offset="1"/>
+            </LinearGradientBrush.GradientStops>
+          </LinearGradientBrush>
+          <Canvas x:Key="tileCanvas">
+            <Path Data="M 0,0 L 10,0 L 10,10 L 0,10 Z" Fill="#ff00aa00"/>
+          </Canvas>
+          <VisualBrush x:Key="visRes" Visual="{StaticResource tileCanvas}" Viewbox="0,0,10,10" Viewport="0,0,20,20" TileMode="FlipX"/>
+        </ResourceDictionary>
+      </FixedPage.Resources>
+      <Path Data="M 0,0 L 40,0 L 40,40 L 0,40 Z" Fill="{StaticResource linRes}"/>
+      <Path Data="M 50,0 L 90,0 L 90,40 L 50,40 Z">
+        <Path.Fill>
+          <RadialGradientBrush Center="70,20" GradientOrigin="65,15" RadiusX="20" RadiusY="10" SpreadMethod="Repeat">
+            <RadialGradientBrush.GradientStops>
+              <GradientStop Color="#ffffff00" Offset="0"/>
+              <GradientStop Color="#ff000000" Offset="1"/>
+            </RadialGradientBrush.GradientStops>
+          </RadialGradientBrush>
+        </Path.Fill>
+      </Path>
+      <Path Data="M 0,50 L 90,50 L 90,90 L 0,90 Z" Fill="{StaticResource visRes}"/>
+    </FixedPage>`;
+    const dwfx = await buildDwfx(pageXml);
+    const pkg = await inspectDwfx(dwfx, options);
+    const entities = pkg.documents[0].pages[0].entities;
+    expect(entities.map((entity) => entity.style.fill?.kind)).toEqual(['linear_gradient', 'radial_gradient', 'visual']);
+    expect(pkg.diagnostics.filter((diag) => diag.code === 'unsupported_xps_brush')).toEqual([]);
+  });
+
+  it('refuses cyclic VisualBrush references, excessive VisualBrush nesting depth and stop-less gradients', async () => {
+    const cyclicXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" xmlns:x="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100">
+      <FixedPage.Resources>
+        <ResourceDictionary>
+          <Canvas x:Key="loop">
+            <Path Data="M 0,0 L 10,0 L 10,10 Z">
+              <Path.Fill><VisualBrush Visual="{StaticResource loop}" Viewbox="0,0,10,10" Viewport="0,0,10,10"/></Path.Fill>
+            </Path>
+          </Canvas>
+        </ResourceDictionary>
+      </FixedPage.Resources>
+      <Path Data="M 0,0 L 10,0 L 10,10 Z"/>
+    </FixedPage>`;
+    await expect(inspectDwfx(await buildDwfx(cyclicXml), options)).rejects.toThrow(/cyclic VisualBrush/);
+
+    let inner = '<Canvas><Path Data="M 0,0 L 1,1" Fill="#ff000000"/></Canvas>';
+    for (let depth = 0; depth < 9; depth += 1) {
+      inner = `<Canvas><Path Data="M 0,0 L 10,0 L 10,10 Z"><Path.Fill><VisualBrush Viewbox="0,0,10,10" Viewport="0,0,10,10"><VisualBrush.Visual>${inner}</VisualBrush.Visual></VisualBrush></Path.Fill></Path></Canvas>`;
+    }
+    const deepXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100"><Path Data="M 0,0 L 10,0 L 10,10 Z"><Path.Fill><VisualBrush Viewbox="0,0,10,10" Viewport="0,0,10,10"><VisualBrush.Visual>${inner}</VisualBrush.Visual></VisualBrush></Path.Fill></Path></FixedPage>`;
+    await expect(inspectDwfx(await buildDwfx(deepXml), options)).rejects.toBeInstanceOf(DwfError);
+
+    const noStopXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100"><Path Data="M 0,0 L 10,0 L 10,10 Z"><Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="10,10"/></Path.Fill></Path></FixedPage>`;
+    await expect(inspectDwfx(await buildDwfx(noStopXml), options)).rejects.toThrow(/requires at least one GradientStop/);
+  });
+
+  it('degrades ContextColor gradient stops to unsupported_xps_brush warning without crashing', async () => {
+    const contextColorXml = `<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="100" Height="100"><Path Data="M 0,0 L 10,0 L 10,10 Z"><Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="10,10"><LinearGradientBrush.GradientStops><GradientStop Color="ContextColor /Profile.icc 0,0,0,1" Offset="0"/><GradientStop Color="#ff000000" Offset="1"/></LinearGradientBrush.GradientStops></LinearGradientBrush></Path.Fill></Path></FixedPage>`;
+    const pkg = await inspectDwfx(await buildDwfx(contextColorXml), options);
+    expect(pkg.documents[0].pages[0].entities[0].style.fill).toEqual({ kind: 'unsupported', brushType: 'LinearGradientBrush.ContextColor' });
+    expect(pkg.diagnostics.some((diag) => diag.code === 'unsupported_xps_brush')).toBe(true);
   });
 });

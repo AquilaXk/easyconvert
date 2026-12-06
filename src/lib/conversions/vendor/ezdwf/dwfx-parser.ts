@@ -5,16 +5,15 @@
  *
  * What is ported: the OPC graph (content types, relationships, FixedDocumentSequence, FixedDocument, FixedPage), the FixedPage walk (Canvas transform, clip
  * and opacity; Path with abbreviated and explicit geometry; Glyphs with packaged-font outlines), resource dictionaries (inline and remote, keyed brushes,
- * geometries and matrices), solid and image brushes, and every limit of the Rust parser. What is not: gradient and visual brushes, opacity masks and
- * VisualBrush markup (they are read past and reported as `unsupported_xps_brush`), and the second pass over the markup that the Rust code uses to find the
- * resource scope of an element by byte offset: the walk keeps the scopes on a stack instead, which gives the same scopes because XPS dictionaries come
- * first in their scope.
+ * visuals, geometries and matrices), solid, image, linear/radial gradient and visual brushes, and every limit of the Rust parser. What is not: opacity masks
+ * (they are read past) and the second pass over the markup that the Rust code uses to find the resource scope of an element by byte offset: the walk keeps
+ * the scopes on a stack instead, which gives the same scopes because XPS dictionaries come first in their scope.
  */
 import sharp from 'sharp';
 import { PackageArchive } from './dwf-archive';
 import { dwfErrors, DwfError } from './dwf-error';
 import { detectFormat } from './dwf-format';
-import type { Diagnostic } from './dwf-model';
+import type { Diagnostic, DwfFormat } from './dwf-model';
 import type { ParseOptions } from './dwf-options';
 import { normalizeXmlEncoding, readXmlEvents, requiredAttribute, type XmlEvent } from './dwf-xml';
 import { buildGlyphOutline, GlyphOutlineError, isObfuscatedFont, prepareFontData, validateGlyphSpec } from './dwfx-font';
@@ -29,15 +28,19 @@ import {
   type XpsBrush,
   type XpsCanvasGroup,
   type XpsClip,
+  type XpsColorInterpolationMode,
   type XpsDocument,
   type XpsEntity,
   type XpsGlyphs,
+  type XpsGradientStop,
+  type XpsMappingMode,
   type XpsMatrix,
   type XpsPage,
   type XpsPathFigure,
   type XpsPathGeometry,
   type XpsPathSegment,
   type XpsPoint,
+  type XpsSpreadMethod,
   type XpsStyle,
 } from './dwfx-model';
 import { parseAbbreviatedGeometry, type SegmentBudget } from './dwfx-path';
@@ -46,20 +49,22 @@ import { parseF64 } from './rust-parse';
 const CONTENT_TYPES_PART = '[Content_Types].xml';
 const ROOT_RELATIONSHIPS_PART = '_rels/.rels';
 const REQUIRED_RESOURCE_RELATIONSHIP_SUFFIX = '/required-resource';
+const MAX_XPS_VISUAL_BRUSH_DEPTH = 8;
 
 type Attributes = Map<string, string>;
 
-/** Inspect a DWFx OPC/XPS package and decode its ordered FixedPage visuals. */
-export async function inspectDwfx(data: Buffer, options: ParseOptions): Promise<DwfxPackage> {
-  return inspectDwfxImpl(data, options, true);
+export interface OpenDwfxPackage {
+  format: DwfFormat;
+  archive: PackageArchive;
+  contentTypes: OpcContentType[];
+  relationships: OpcRelationship[];
+  documentSequence: string;
+  documents: Array<{ partName: string; relationships: OpcRelationship[]; pageParts: string[] }>;
+  sheetCount: number;
 }
 
-/** Inspect DWFx without materializing packaged-font outlines. */
-export async function inspectDwfxWithoutGlyphOutlines(data: Buffer, options: ParseOptions): Promise<DwfxPackage> {
-  return inspectDwfxImpl(data, options, false);
-}
-
-async function inspectDwfxImpl(data: Buffer, options: ParseOptions, resolveGlyphOutlines: boolean): Promise<DwfxPackage> {
+/** Opens a DWFx OPC package and reads its document/page directory without inflating any FixedPage XML yet. */
+export async function openDwfxPackage(data: Buffer, options: ParseOptions): Promise<OpenDwfxPackage> {
   const format = await detectFormat(data, options);
   if (format.kind !== 'dwfx') throw dwfErrors.unsupportedFormat(format.kind);
 
@@ -96,9 +101,8 @@ async function inspectDwfxImpl(data: Buffer, options: ParseOptions, resolveGlyph
   const documentSources = parseReferenceSources(sequenceXml, documentSequence, 'FixedDocumentSequence', 'DocumentReference', options);
   if (documentSources.length === 0) throw dwfErrors.invalidXps(documentSequence, 'FixedDocumentSequence contains no DocumentReference');
 
-  const documents: XpsDocument[] = [];
-  const diagnostics: Diagnostic[] = [];
-  const fontCache = new Map<string, PreparedFontResource>();
+  const documents: OpenDwfxPackage['documents'] = [];
+  let sheetCount = 0;
   for (const source of documentSources) {
     const documentPart = resolveInternalTarget(documentSequence, source);
     requirePart(archive, documentSequence, source, documentPart);
@@ -107,23 +111,72 @@ async function inspectDwfxImpl(data: Buffer, options: ParseOptions, resolveGlyph
     const documentXml = await archive.readEntry(documentPart, options.maxXmlSize);
     const pageSources = parseReferenceSources(documentXml, documentPart, 'FixedDocument', 'PageContent', options);
     if (pageSources.length === 0) throw dwfErrors.invalidXps(documentPart, 'FixedDocument contains no PageContent');
-
-    const pages: XpsPage[] = [];
+    const pageParts: string[] = [];
     for (const pageSource of pageSources) {
       const pagePart = resolveInternalTarget(documentPart, pageSource);
       requirePart(archive, documentPart, pageSource, pagePart);
-      const pageRelationships = await readPartRelationships(archive, pagePart, options, relationships);
-      const pageXml = await archive.readEntry(pagePart, options.maxXmlSize);
-      const page = await parseFixedPage(pageXml, pagePart, archive, options);
-      page.relationships = pageRelationships;
-      await hydratePageResources(page, archive, contentTypes, options, diagnostics, fontCache, resolveGlyphOutlines);
-      diagnostics.push(...page.diagnostics);
-      pages.push(page);
+      pageParts.push(pagePart);
+      sheetCount += 1;
     }
-    documents.push({ partName: documentPart, relationships: documentRelationships, pages });
+    documents.push({ partName: documentPart, relationships: documentRelationships, pageParts });
   }
 
-  return { format, entries: [...archive.entries()], contentTypes, relationships, documentSequence, documents, diagnostics };
+  return { format, archive, contentTypes, relationships, documentSequence, documents, sheetCount };
+}
+
+/** Streams FixedPage objects one at a time up to `maxSheets` so callers can draw and discard each page. */
+export async function* streamDwfxPages(
+  opened: OpenDwfxPackage,
+  options: ParseOptions,
+  maxSheets = Number.POSITIVE_INFINITY,
+  resolveGlyphOutlines = true
+): AsyncGenerator<{ documentIndex: number; pageIndex: number; page: XpsPage; diagnostics: Diagnostic[] }> {
+  const fontCache = new Map<string, PreparedFontResource>();
+  let pageIndex = 0;
+  for (let documentIndex = 0; documentIndex < opened.documents.length; documentIndex += 1) {
+    const doc = opened.documents[documentIndex];
+    for (const pagePart of doc.pageParts) {
+      if (pageIndex >= maxSheets) return;
+      const pageRelationships = await readPartRelationships(opened.archive, pagePart, options, opened.relationships);
+      const pageXml = await opened.archive.readEntry(pagePart, options.maxXmlSize);
+      const page = await parseFixedPage(pageXml, pagePart, opened.archive, options);
+      page.relationships = pageRelationships;
+      const diagnostics: Diagnostic[] = [];
+      await hydratePageResources(page, opened.archive, opened.contentTypes, options, diagnostics, fontCache, resolveGlyphOutlines);
+      diagnostics.push(...page.diagnostics);
+      yield { documentIndex, pageIndex, page, diagnostics };
+      pageIndex += 1;
+    }
+  }
+}
+
+/** Inspect a DWFx OPC/XPS package and decode its ordered FixedPage visuals. */
+export async function inspectDwfx(data: Buffer, options: ParseOptions): Promise<DwfxPackage> {
+  return inspectDwfxImpl(data, options, true);
+}
+
+/** Inspect DWFx without materializing packaged-font outlines. */
+export async function inspectDwfxWithoutGlyphOutlines(data: Buffer, options: ParseOptions): Promise<DwfxPackage> {
+  return inspectDwfxImpl(data, options, false);
+}
+
+async function inspectDwfxImpl(data: Buffer, options: ParseOptions, resolveGlyphOutlines: boolean): Promise<DwfxPackage> {
+  const opened = await openDwfxPackage(data, options);
+  const documents: XpsDocument[] = opened.documents.map((doc) => ({ partName: doc.partName, relationships: doc.relationships, pages: [] }));
+  const diagnostics: Diagnostic[] = [];
+  for await (const { documentIndex, page, diagnostics: pageDiagnostics } of streamDwfxPages(opened, options, Number.POSITIVE_INFINITY, resolveGlyphOutlines)) {
+    documents[documentIndex].pages.push(page);
+    diagnostics.push(...pageDiagnostics);
+  }
+  return {
+    format: opened.format,
+    entries: [...opened.archive.entries()],
+    contentTypes: opened.contentTypes,
+    relationships: opened.relationships,
+    documentSequence: opened.documentSequence,
+    documents,
+    diagnostics,
+  };
 }
 
 // --- OPC parts ---
@@ -555,7 +608,8 @@ function pageName(part: string): string {
 type ResourceValue =
   | { kind: 'brush'; brush: XpsBrush }
   | { kind: 'geometry'; geometry: XpsPathGeometry }
-  | { kind: 'matrix'; matrix: XpsMatrix };
+  | { kind: 'matrix'; matrix: XpsMatrix }
+  | { kind: 'visual'; entities: XpsEntity[] };
 
 type ResourceScope = Map<string, ResourceValue>;
 
@@ -606,6 +660,26 @@ function parseBrushValue(value: string, document: string, resources: ResourceSco
   return { kind: 'solid', color: parseColor(value, document), opacity: 1 };
 }
 
+function parseSpreadMethod(values: Attributes, document: string, context: string): XpsSpreadMethod {
+  const value = (values.get('SpreadMethod') ?? 'Pad').toLowerCase();
+  if (value === 'pad' || value === 'reflect' || value === 'repeat') return value;
+  throw dwfErrors.invalidXps(document, `${context}.SpreadMethod is invalid: ${JSON.stringify(values.get('SpreadMethod'))}`);
+}
+
+function parseMappingMode(values: Attributes, document: string, context: string): XpsMappingMode {
+  const value = (values.get('MappingMode') ?? 'Absolute').toLowerCase();
+  if (value === 'absolute') return 'absolute';
+  if (value === 'relativetoboundingbox') return 'relative';
+  throw dwfErrors.invalidXps(document, `${context}.MappingMode is invalid: ${JSON.stringify(values.get('MappingMode'))}`);
+}
+
+function parseColorInterpolationMode(values: Attributes, document: string, context: string): XpsColorInterpolationMode {
+  const value = (values.get('ColorInterpolationMode') ?? 'SRgbLinearInterpolation').toLowerCase();
+  if (value === 'srgblinearinterpolation') return 'srgb';
+  if (value === 'scrgblinearinterpolation') return 'scrgb';
+  throw dwfErrors.invalidXps(document, `${context}.ColorInterpolationMode is invalid: ${JSON.stringify(values.get('ColorInterpolationMode'))}`);
+}
+
 function parseBrushElement(name: string, values: Attributes, document: string, resources: ResourceScope[]): XpsBrush {
   const opacity = parseOptionalOpacity(values, document, name) ?? 1;
   switch (name) {
@@ -624,6 +698,53 @@ function parseBrushElement(name: string, values: Attributes, document: string, r
         contentType: null,
         data: new Uint8Array(0),
         imageMetadata: null,
+        viewbox: parseRequiredBox(values, 'Viewbox', document, name),
+        viewport: parseRequiredBox(values, 'Viewport', document, name),
+        viewboxUnits: absoluteUnits(values, 'ViewboxUnits', document, name),
+        viewportUnits: absoluteUnits(values, 'ViewportUnits', document, name),
+        tileMode: parseTileMode(values, document, name),
+        transform,
+        opacity,
+      };
+    }
+    case 'LinearGradientBrush': {
+      const transform = parseResourceMatrix(values.get('Transform'), document, name, resources);
+      return {
+        kind: 'linear_gradient',
+        startPoint: parsePoint(requiredAttribute(values, 'StartPoint', document, name), document, `${name}.StartPoint`),
+        endPoint: parsePoint(requiredAttribute(values, 'EndPoint', document, name), document, `${name}.EndPoint`),
+        stops: [],
+        spreadMethod: parseSpreadMethod(values, document, name),
+        mappingMode: parseMappingMode(values, document, name),
+        colorInterpolationMode: parseColorInterpolationMode(values, document, name),
+        transform,
+        opacity,
+      };
+    }
+    case 'RadialGradientBrush': {
+      const transform = parseResourceMatrix(values.get('Transform'), document, name, resources);
+      const radiusX = parseRequiredF64(values, 'RadiusX', document, name);
+      const radiusY = parseRequiredF64(values, 'RadiusY', document, name);
+      if (radiusX < 0 || radiusY < 0) throw dwfErrors.invalidXps(document, `${name} RadiusX and RadiusY must be non-negative`);
+      return {
+        kind: 'radial_gradient',
+        center: parsePoint(requiredAttribute(values, 'Center', document, name), document, `${name}.Center`),
+        gradientOrigin: parsePoint(requiredAttribute(values, 'GradientOrigin', document, name), document, `${name}.GradientOrigin`),
+        radiusX,
+        radiusY,
+        stops: [],
+        spreadMethod: parseSpreadMethod(values, document, name),
+        mappingMode: parseMappingMode(values, document, name),
+        colorInterpolationMode: parseColorInterpolationMode(values, document, name),
+        transform,
+        opacity,
+      };
+    }
+    case 'VisualBrush': {
+      const transform = parseResourceMatrix(values.get('Transform'), document, name, resources);
+      return {
+        kind: 'visual',
+        visuals: [],
         viewbox: parseRequiredBox(values, 'Viewbox', document, name),
         viewport: parseRequiredBox(values, 'Viewport', document, name),
         viewboxUnits: absoluteUnits(values, 'ViewboxUnits', document, name),
@@ -735,14 +856,150 @@ function newGeometry(values: Attributes, document: string, budget: SegmentBudget
   return geometry;
 }
 
-/** Parses the entries of a ResourceDictionary document: keyed brushes, path geometries and matrix transforms. */
-function parseResourceDictionaryEntries(
+interface VisualParseContext {
+  document: string;
+  archive: PackageArchive;
+  options: ParseOptions;
+  budget: SegmentBudget;
+  visualCount: { count: number };
+  brushDepth: number;
+  activeVisualKeys: Set<string>;
+}
+
+function entitySegmentCost(entity: XpsEntity): number {
+  let segments = entity.geometry.kind === 'path' ? pathGeometrySegmentCount(entity.geometry.geometry) : 0;
+  if (entity.clip !== null) segments += pathGeometrySegmentCount(entity.clip);
+  for (const clip of entity.clipChain) segments += pathGeometrySegmentCount(clip.geometry);
+  for (const brush of [entity.style.fill, entity.style.stroke]) {
+    if (brush !== null && brush.kind === 'visual') {
+      for (const child of brush.visuals) segments += entitySegmentCost(child);
+    }
+  }
+  return segments;
+}
+
+function entityVisualCost(entity: XpsEntity): number {
+  let count = 1;
+  for (const brush of [entity.style.fill, entity.style.stroke]) {
+    if (brush !== null && brush.kind === 'visual') {
+      for (const child of brush.visuals) count += entityVisualCost(child);
+    }
+  }
+  return count;
+}
+
+class BrushAccumulator {
+  contextColor = false;
+  visualDepth = 0;
+  visualEvents: XmlEvent[] | null = null;
+  hasInlineVisual = false;
+
+  constructor(
+    readonly element: string,
+    readonly target: BrushTarget,
+    readonly brush: XpsBrush,
+    readonly offset: number,
+    private readonly visualRefAttr: string | undefined,
+    private readonly scopes: ResourceScope[],
+    private readonly context: VisualParseContext
+  ) {}
+
+  start(name: string, values: Attributes, parent: string | null, offset: number, empty: boolean): void {
+    if (this.visualDepth > 0) {
+      this.visualEvents?.push({ type: empty ? 'empty' : 'start', name, attributes: values, position: offset });
+      if (!empty) this.visualDepth += 1;
+      return;
+    }
+    if (name === 'MatrixTransform' && parent === `${this.element}.Transform`) {
+      if (this.brush.kind === 'image' || this.brush.kind === 'linear_gradient' || this.brush.kind === 'radial_gradient' || this.brush.kind === 'visual') {
+        this.brush.transform = parseMatrix(requiredAttribute(values, 'Matrix', this.context.document, 'MatrixTransform'), this.context.document, 'brush MatrixTransform.Matrix');
+      }
+      return;
+    }
+    if (name === 'GradientStop' && (this.brush.kind === 'linear_gradient' || this.brush.kind === 'radial_gradient')) {
+      if (parent === `${this.element}.GradientStops` || parent === this.element) {
+        const colorRaw = requiredAttribute(values, 'Color', this.context.document, 'GradientStop');
+        const stopOffset = parseRequiredF64(values, 'Offset', this.context.document, 'GradientStop');
+        if (colorRaw.trimStart().startsWith('ContextColor ')) this.contextColor = true;
+        else this.brush.stops.push({ color: parseColor(colorRaw, this.context.document), offset: stopOffset });
+      }
+      return;
+    }
+    if (name === `${this.element}.Visual` && this.brush.kind === 'visual') {
+      if (this.visualRefAttr !== undefined) throw dwfErrors.invalidXps(this.context.document, 'VisualBrush cannot combine Visual attribute with VisualBrush.Visual');
+      if (this.hasInlineVisual) throw dwfErrors.invalidXps(this.context.document, 'VisualBrush specifies Visual more than once');
+      this.hasInlineVisual = true;
+      if (!empty) {
+        this.visualDepth = 1;
+        this.visualEvents = [];
+      }
+    }
+  }
+
+  end(name: string, offset: number): void {
+    if (this.visualDepth > 0) {
+      this.visualDepth -= 1;
+      if (this.visualDepth > 0) {
+        this.visualEvents?.push({ type: 'end', name, position: offset });
+      }
+    }
+  }
+
+  async finish(): Promise<{ brush: XpsBrush; diagnostics: Diagnostic[] }> {
+    const diagnostics: Diagnostic[] = [];
+    if (this.brush.kind === 'linear_gradient' || this.brush.kind === 'radial_gradient') {
+      if (this.contextColor) return { brush: { kind: 'unsupported', brushType: `${this.element}.ContextColor` }, diagnostics };
+      if (this.brush.stops.length === 0) throw dwfErrors.invalidXps(this.context.document, `${this.element} requires at least one GradientStop`);
+      this.brush.stops.sort((a, b) => a.offset - b.offset);
+      return { brush: this.brush, diagnostics };
+    }
+    if (this.brush.kind === 'visual') {
+      if (this.context.brushDepth >= MAX_XPS_VISUAL_BRUSH_DEPTH) {
+        throw dwfErrors.xpsVisualLimitExceeded(this.context.document, this.context.options.maxXpsVisuals);
+      }
+      if (this.visualRefAttr !== undefined) {
+        const key = staticResourceKey(this.visualRefAttr);
+        if (key === null) throw dwfErrors.invalidXps(this.context.document, `invalid VisualBrush.Visual ${JSON.stringify(this.visualRefAttr)}`);
+        if (this.context.activeVisualKeys.has(key)) throw dwfErrors.invalidXps(this.context.document, `cyclic VisualBrush resource ${JSON.stringify(key)}`);
+        const found = findResource(this.scopes, key);
+        if (found === undefined) throw dwfErrors.invalidXps(this.context.document, `unknown visual resource ${JSON.stringify(key)}`);
+        if (found.kind !== 'visual') throw dwfErrors.invalidXps(this.context.document, `resource ${JSON.stringify(key)} is not a visual`);
+        let segmentCost = 0;
+        let visualCost = 0;
+        for (const entity of found.entities) {
+          segmentCost += entitySegmentCost(entity);
+          visualCost += entityVisualCost(entity);
+        }
+        if (segmentCost > this.context.budget.remaining) {
+          throw dwfErrors.xpsPathSegmentLimitExceeded(this.context.document, this.context.options.maxXpsPathSegments);
+        }
+        if (this.context.visualCount.count + visualCost > this.context.options.maxXpsVisuals) {
+          throw dwfErrors.xpsVisualLimitExceeded(this.context.document, this.context.options.maxXpsVisuals);
+        }
+        this.context.budget.remaining -= segmentCost;
+        this.context.visualCount.count += visualCost;
+        this.brush.visuals = structuredClone(found.entities);
+        return { brush: this.brush, diagnostics };
+      }
+      if (this.visualEvents !== null && this.visualEvents.length > 0) {
+        const parsed = await parseVisualSubtreeEvents(this.visualEvents, this.scopes, { ...this.context, brushDepth: this.context.brushDepth + 1 });
+        this.brush.visuals = parsed.entities;
+        diagnostics.push(...parsed.diagnostics);
+        return { brush: this.brush, diagnostics };
+      }
+      throw dwfErrors.invalidXps(this.context.document, 'VisualBrush requires a Visual attribute or VisualBrush.Visual element');
+    }
+    return { brush: this.brush, diagnostics };
+  }
+}
+
+/** Parses the entries of a ResourceDictionary document: keyed brushes, visuals, path geometries and matrix transforms. */
+async function parseResourceDictionaryEntries(
   events: XmlEvent[],
-  document: string,
-  options: ParseOptions,
   available: ResourceScope,
-  budget: SegmentBudget
-): ResourceScope {
+  context: VisualParseContext
+): Promise<ResourceScope> {
+  const { document, options, budget } = context;
   const stack: string[] = [];
   const output: ResourceScope = new Map();
   const insert = (key: string, value: ResourceValue): void => {
@@ -750,14 +1007,17 @@ function parseResourceDictionaryEntries(
     output.set(key, value);
     available.set(key, value);
   };
-  let entry: { key: string; accumulator: GeometryAccumulator; depth: number } | null = null;
+  let geometryEntry: { key: string; accumulator: GeometryAccumulator; depth: number } | null = null;
+  let brushEntry: { key: string; accumulator: BrushAccumulator; depth: number } | null = null;
+  let visualEntry: { key: string; events: XmlEvent[]; depth: number } | null = null;
+
   for (const event of events) {
     if (event.type === 'start' || event.type === 'empty') {
       const { name, attributes: values } = event;
       const parent = stack.length > 0 ? stack[stack.length - 1] : null;
       if (stack.length === 0) {
         if (name !== 'ResourceDictionary') throw dwfErrors.invalidXps(document, 'resource dictionary has an invalid root');
-      } else if (stack.length === 1 && entry === null) {
+      } else if (stack.length === 1 && geometryEntry === null && brushEntry === null && visualEntry === null) {
         const key = values.get('Key');
         if (key !== undefined) {
           switch (name) {
@@ -765,13 +1025,34 @@ function parseResourceDictionaryEntries(
             case 'ImageBrush':
             case 'LinearGradientBrush':
             case 'RadialGradientBrush':
-            case 'VisualBrush':
-              insert(key, { kind: 'brush', brush: parseBrushElement(name, values, document, [available]) });
+            case 'VisualBrush': {
+              const brush = parseBrushElement(name, values, document, [available]);
+              const acc = new BrushAccumulator(name, 'ignored', brush, event.position, values.get('Visual'), [available], context);
+              if (event.type === 'empty') {
+                const finished = await acc.finish();
+                insert(key, { kind: 'brush', brush: finished.brush });
+              } else {
+                brushEntry = { key, accumulator: acc, depth: stack.length };
+              }
+              break;
+            }
+            case 'Canvas':
+            case 'Path':
+            case 'Glyphs':
+              if (event.type === 'empty') {
+                const parsed = await parseVisualSubtreeEvents([event], [available], {
+                  ...context,
+                  activeVisualKeys: new Set([...context.activeVisualKeys, key]),
+                });
+                insert(key, { kind: 'visual', entities: parsed.entities });
+              } else {
+                visualEntry = { key, events: [event], depth: stack.length };
+              }
               break;
             case 'PathGeometry': {
               const geometry = newGeometry(values, document, budget, options, [available]);
               if (event.type === 'empty') insert(key, { kind: 'geometry', geometry });
-              else entry = { key, accumulator: new GeometryAccumulator(geometry, document, budget, options.maxXpsPathSegments), depth: stack.length };
+              else geometryEntry = { key, accumulator: new GeometryAccumulator(geometry, document, budget, options.maxXpsPathSegments), depth: stack.length };
               break;
             }
             case 'MatrixTransform':
@@ -781,25 +1062,47 @@ function parseResourceDictionaryEntries(
               break;
           }
         }
-      } else if (entry !== null) {
-        if (name === 'PathFigure') entry.accumulator.startFigure(values);
-        else if (['PolyLineSegment', 'PolyBezierSegment', 'PolyQuadraticBezierSegment', 'ArcSegment'].includes(name)) entry.accumulator.segment(name, values);
+      } else if (geometryEntry !== null) {
+        if (name === 'PathFigure') geometryEntry.accumulator.startFigure(values);
+        else if (['PolyLineSegment', 'PolyBezierSegment', 'PolyQuadraticBezierSegment', 'ArcSegment'].includes(name)) geometryEntry.accumulator.segment(name, values);
         else if (name === 'MatrixTransform' && parent === 'PathGeometry.Transform') {
-          entry.accumulator.geometry.transform = parseMatrix(requiredAttribute(values, 'Matrix', document, 'MatrixTransform'), document, 'PathGeometry.Transform');
+          geometryEntry.accumulator.geometry.transform = parseMatrix(requiredAttribute(values, 'Matrix', document, 'MatrixTransform'), document, 'PathGeometry.Transform');
         }
-        if (name === 'PathFigure' && event.type === 'empty') entry.accumulator.finishFigure();
+        if (name === 'PathFigure' && event.type === 'empty') geometryEntry.accumulator.finishFigure();
+      } else if (brushEntry !== null) {
+        brushEntry.accumulator.start(name, values, parent, event.position, event.type === 'empty');
+      } else if (visualEntry !== null) {
+        visualEntry.events.push(event);
       }
       if (event.type === 'start') {
         stack.push(name);
         checkDepth(stack.length, document, options);
       }
     } else if (event.type === 'end') {
-      if (entry !== null) {
-        if (event.name === 'PathFigure') entry.accumulator.finishFigure();
-        else if (event.name === 'PathGeometry' && stack.length === entry.depth + 1) {
-          if (entry.accumulator.figure !== null) throw dwfErrors.invalidXps(document, 'PathGeometry resource ended inside PathFigure');
-          insert(entry.key, { kind: 'geometry', geometry: entry.accumulator.geometry });
-          entry = null;
+      if (geometryEntry !== null) {
+        if (event.name === 'PathFigure') geometryEntry.accumulator.finishFigure();
+        else if (event.name === 'PathGeometry' && stack.length === geometryEntry.depth + 1) {
+          if (geometryEntry.accumulator.figure !== null) throw dwfErrors.invalidXps(document, 'PathGeometry resource ended inside PathFigure');
+          insert(geometryEntry.key, { kind: 'geometry', geometry: geometryEntry.accumulator.geometry });
+          geometryEntry = null;
+        }
+      } else if (brushEntry !== null) {
+        if (stack.length === brushEntry.depth + 1 && event.name === brushEntry.accumulator.element) {
+          const finished = await brushEntry.accumulator.finish();
+          insert(brushEntry.key, { kind: 'brush', brush: finished.brush });
+          brushEntry = null;
+        } else {
+          brushEntry.accumulator.end(event.name, event.position);
+        }
+      } else if (visualEntry !== null) {
+        visualEntry.events.push(event);
+        if (stack.length === visualEntry.depth + 1) {
+          const key = visualEntry.key;
+          const nextKeys = new Set(context.activeVisualKeys);
+          nextKeys.add(key);
+          const parsed = await parseVisualSubtreeEvents(visualEntry.events, [available], { ...context, activeVisualKeys: nextKeys });
+          insert(key, { kind: 'visual', entities: parsed.entities });
+          visualEntry = null;
         }
       }
       popElement(stack, event.name, document);
@@ -839,15 +1142,38 @@ interface GlyphBuilder {
 type GeometryTarget = 'canvas_clip' | 'path_clip' | 'path_data' | 'glyph_clip';
 type BrushTarget = 'path_fill' | 'path_stroke' | 'glyph_fill' | 'ignored';
 
-interface BrushBuilder {
-  element: string;
-  target: BrushTarget;
-  brush: XpsBrush;
+interface SubtreeParserOptions {
+  inheritedScopes: ResourceScope[];
+  budget: SegmentBudget;
+  visualCount: { count: number };
+  brushDepth: number;
+  activeVisualKeys: Set<string>;
 }
 
 async function parseFixedPage(xml: Uint8Array, document: string, archive: PackageArchive, options: ParseOptions): Promise<XpsPage> {
   const events = xmlEventsOf(xml, document, options);
   const parser = new FixedPageParser(document, archive, options);
+  await drivePageEvents(events, parser, document, options);
+  return parser.finish();
+}
+
+async function parseVisualSubtreeEvents(
+  events: XmlEvent[],
+  inheritedScopes: ResourceScope[],
+  context: VisualParseContext
+): Promise<{ entities: XpsEntity[]; diagnostics: Diagnostic[] }> {
+  const parser = new FixedPageParser(context.document, context.archive, context.options, {
+    inheritedScopes,
+    budget: context.budget,
+    visualCount: context.visualCount,
+    brushDepth: context.brushDepth,
+    activeVisualKeys: context.activeVisualKeys,
+  });
+  await drivePageEvents(events, parser, context.document, context.options);
+  return parser.finishVisualSubtree();
+}
+
+async function drivePageEvents(events: XmlEvent[], parser: FixedPageParser, document: string, options: ParseOptions): Promise<void> {
   const stack: string[] = [];
   for (const event of events) {
     switch (event.type) {
@@ -859,11 +1185,11 @@ async function parseFixedPage(xml: Uint8Array, document: string, archive: Packag
       }
       case 'empty': {
         await parser.start(event.name, event.attributes, stack, event.position, true);
-        parser.finishEmpty(event.name, event.position);
+        await parser.finishEmpty(event.name);
         break;
       }
       case 'end': {
-        parser.end(event.name, event.position);
+        await parser.end(event.name, event.position);
         const open = stack.pop();
         if (open === undefined) throw dwfErrors.invalidXml(document, `unexpected closing element ${JSON.stringify(event.name)}`);
         if (open !== event.name) throw dwfErrors.invalidXml(document, `closing element ${JSON.stringify(event.name)} does not match ${JSON.stringify(open)}`);
@@ -876,20 +1202,26 @@ async function parseFixedPage(xml: Uint8Array, document: string, archive: Packag
     }
   }
   if (stack.length > 0) throw dwfErrors.invalidXps(document, 'physical EOF occurred before all elements closed');
-  return parser.finish();
 }
 
 class FixedPageParser {
-  private rootSeen = false;
+  private readonly visualSubtree: boolean;
+  private rootSeen: boolean;
   private page: XpsPage | null = null;
+  private readonly subtreeEntities: XpsEntity[] = [];
+  private readonly subDiagnostics: Diagnostic[] = [];
   private readonly canvas: CanvasState[] = [];
+  private readonly inheritedScopes: ResourceScope[];
   private pageScope: ResourceScope = new Map();
   private path: PathBuilder | null = null;
   private glyph: GlyphBuilder | null = null;
   private explicitGeometry: { target: GeometryTarget; accumulator: GeometryAccumulator } | null = null;
-  private brush: BrushBuilder | null = null;
+  private brush: BrushAccumulator | null = null;
   private nextCanvasId = 0;
   private readonly budget: SegmentBudget;
+  private readonly visualCount: { count: number };
+  private readonly brushDepth: number;
+  private readonly activeVisualKeys: Set<string>;
   private dictionaryDepth = 0;
   private dictionaryEvents: XmlEvent[] | null = null;
   private dictionaryStartScope: ResourceScope | null = null;
@@ -898,13 +1230,32 @@ class FixedPageParser {
   constructor(
     private readonly document: string,
     private readonly archive: PackageArchive,
-    private readonly options: ParseOptions
+    private readonly options: ParseOptions,
+    subtree?: SubtreeParserOptions
   ) {
-    this.budget = { remaining: options.maxXpsPathSegments };
+    this.visualSubtree = subtree !== undefined;
+    this.rootSeen = this.visualSubtree;
+    this.inheritedScopes = subtree?.inheritedScopes ?? [];
+    this.budget = subtree?.budget ?? { remaining: options.maxXpsPathSegments };
+    this.visualCount = subtree?.visualCount ?? { count: 0 };
+    this.brushDepth = subtree?.brushDepth ?? 0;
+    this.activeVisualKeys = subtree?.activeVisualKeys ?? new Set();
   }
 
   private scopes(): ResourceScope[] {
-    return [this.pageScope, ...this.canvas.map((canvas) => canvas.resourceScope)];
+    return [...this.inheritedScopes, this.pageScope, ...this.canvas.map((canvas) => canvas.resourceScope)];
+  }
+
+  private visualContext(): VisualParseContext {
+    return {
+      document: this.document,
+      archive: this.archive,
+      options: this.options,
+      budget: this.budget,
+      visualCount: this.visualCount,
+      brushDepth: this.brushDepth,
+      activeVisualKeys: this.activeVisualKeys,
+    };
   }
 
   private invalid(context: string): DwfError {
@@ -913,9 +1264,14 @@ class FixedPageParser {
 
   async start(name: string, values: Attributes, stack: string[], offset: number, empty: boolean): Promise<void> {
     const parent = stack.length > 0 ? stack[stack.length - 1] : null;
-    if (stack.length === 0 && name !== 'FixedPage') throw this.invalid(`element ${name} appeared outside FixedPage`);
+    if (stack.length === 0) {
+      if (!this.visualSubtree && name !== 'FixedPage') throw this.invalid(`element ${name} appeared outside FixedPage`);
+      if (this.visualSubtree && name !== 'Canvas' && name !== 'Path' && name !== 'Glyphs') {
+        throw this.invalid(`VisualBrush root must be Canvas, Path, or Glyphs, got ${name}`);
+      }
+    }
     if (name === 'FixedPage') {
-      if (this.rootSeen || stack.length > 0) throw this.invalid('FixedPage must be the unique root');
+      if (this.visualSubtree || this.rootSeen || stack.length > 0) throw this.invalid('FixedPage must be the unique root');
       this.rootSeen = true;
       const width = parseRequiredF64(values, 'Width', this.document, 'FixedPage');
       const height = parseRequiredF64(values, 'Height', this.document, 'FixedPage');
@@ -941,6 +1297,9 @@ class FixedPageParser {
       if (parent !== 'FixedPage.Resources' && parent !== 'Canvas.Resources') {
         throw this.invalid('ResourceDictionary must be the value of FixedPage.Resources or Canvas.Resources');
       }
+      if (this.visualSubtree && parent !== 'Canvas.Resources') {
+        throw this.invalid('ResourceDictionary in VisualBrush must be the value of Canvas.Resources');
+      }
       this.dictionaryStartScope = parent === 'Canvas.Resources' && this.canvas.length > 0 ? this.canvas[this.canvas.length - 1].resourceScope : this.pageScope;
       if (empty) {
         await this.finishDictionary([{ type: 'empty', name, attributes: values, position: offset }]);
@@ -957,9 +1316,7 @@ class FixedPageParser {
     }
 
     if (this.brush !== null) {
-      if (name === 'MatrixTransform' && parent === `${this.brush.element}.Transform` && this.brush.brush.kind === 'image') {
-        this.brush.brush.transform = parseMatrix(requiredAttribute(values, 'Matrix', this.document, 'MatrixTransform'), this.document, 'brush MatrixTransform.Matrix');
-      }
+      this.brush.start(name, values, parent, offset, empty);
       return;
     }
 
@@ -999,7 +1356,7 @@ class FixedPageParser {
       case 'LinearGradientBrush':
       case 'RadialGradientBrush':
       case 'VisualBrush':
-        this.visualBrush(name, values, parent, empty);
+        this.visualBrush(name, values, parent, offset);
         break;
       case 'MatrixTransform':
         this.propertyTransform(values, parent);
@@ -1022,18 +1379,19 @@ class FixedPageParser {
       if (scope.has(key)) throw this.invalid(`duplicate XPS resource key ${JSON.stringify(key)} in one scope`);
       scope.set(key, value);
     }
-    (this.page as XpsPage).resourceDictionaries = [...this.remoteParts];
+    if (this.page !== null) this.page.resourceDictionaries = [...this.remoteParts];
     this.dictionaryEvents = null;
     this.dictionaryDepth = 0;
   }
 
   /** A dictionary written inside the page: it has no Source. */
-  private finishInlineDictionary(events: XmlEvent[]): void {
+  private async finishInlineDictionary(events: XmlEvent[]): Promise<void> {
     const first = events[0];
     if ((first.type === 'start' || first.type === 'empty') && first.attributes.has('Source')) {
       throw this.invalid('ResourceDictionary Source cannot be combined with child resources');
     }
-    this.mergeDictionary(parseResourceDictionaryEntries(events, this.document, this.options, this.availableScopes(), this.budget));
+    const entries = await parseResourceDictionaryEntries(events, this.availableScopes(), this.visualContext());
+    this.mergeDictionary(entries);
   }
 
   /** An empty dictionary element: a remote part when it names a Source. */
@@ -1041,7 +1399,7 @@ class FixedPageParser {
     const first = events[0];
     const source = first.type === 'empty' ? first.attributes.get('Source') : undefined;
     if (source === undefined) {
-      this.finishInlineDictionary(events);
+      await this.finishInlineDictionary(events);
       return;
     }
     const remotePart = resolveInternalTarget(this.document, source);
@@ -1052,23 +1410,23 @@ class FixedPageParser {
     if (rootEvent && (rootEvent.type === 'start' || rootEvent.type === 'empty') && rootEvent.attributes.has('Source')) {
       throw dwfErrors.invalidXps(remotePart, 'a remote ResourceDictionary cannot reference another remote dictionary');
     }
-    const entries = parseResourceDictionaryEntries(remoteEvents, remotePart, this.options, new Map(), this.budget);
+    const entries = await parseResourceDictionaryEntries(remoteEvents, new Map(), { ...this.visualContext(), document: remotePart });
     if (!this.remoteParts.includes(remotePart)) this.remoteParts.push(remotePart);
     this.mergeDictionary(entries);
   }
 
-  finishEmpty(name: string, endOffset: number): void {
+  async finishEmpty(name: string): Promise<void> {
     if (name === 'ResourceDictionary' || this.dictionaryDepth > 0) return;
     if (this.brush !== null) {
-      if (this.brush.element === name) this.finishBrush();
+      if (this.brush.element === name && this.brush.visualDepth === 0) await this.finishBrush();
       return;
     }
     switch (name) {
       case 'Path':
-        this.finishPath(endOffset);
+        this.finishPath(0);
         break;
       case 'Glyphs':
-        this.finishGlyph(endOffset);
+        this.finishGlyph(0);
         break;
       case 'PathFigure':
         this.explicitGeometry?.accumulator.finishFigure();
@@ -1078,17 +1436,21 @@ class FixedPageParser {
     }
   }
 
-  end(name: string, endOffset: number): void {
+  async end(name: string, endOffset: number): Promise<void> {
     if (this.dictionaryDepth > 0) {
       this.dictionaryEvents?.push({ type: 'end', name, position: endOffset });
       this.dictionaryDepth -= 1;
       if (this.dictionaryDepth === 0 && name === 'ResourceDictionary') {
-        this.finishInlineDictionary(this.dictionaryEvents as XmlEvent[]);
+        await this.finishInlineDictionary(this.dictionaryEvents as XmlEvent[]);
       }
       return;
     }
     if (this.brush !== null) {
-      if (this.brush.element === name) this.finishBrush();
+      if (this.brush.element === name && this.brush.visualDepth === 0) {
+        await this.finishBrush();
+      } else {
+        this.brush.end(name, endOffset);
+      }
       return;
     }
     switch (name) {
@@ -1113,11 +1475,18 @@ class FixedPageParser {
   }
 
   finish(): XpsPage {
-    if (!this.rootSeen) throw this.invalid('FixedPage root is missing');
+    if (!this.rootSeen || this.page === null) throw this.invalid('FixedPage root is missing');
     if (this.path !== null || this.glyph !== null || this.explicitGeometry !== null || this.brush !== null || this.canvas.length > 0) {
       throw this.invalid('FixedPage ended with an incomplete visual');
     }
-    return this.page as XpsPage;
+    return this.page;
+  }
+
+  finishVisualSubtree(): { entities: XpsEntity[]; diagnostics: Diagnostic[] } {
+    if (this.path !== null || this.glyph !== null || this.explicitGeometry !== null || this.brush !== null || this.canvas.length > 0) {
+      throw this.invalid('VisualBrush ended with an incomplete visual');
+    }
+    return { entities: this.subtreeEntities, diagnostics: this.subDiagnostics };
   }
 
   private currentCanvas(): CanvasState {
@@ -1285,7 +1654,7 @@ class FixedPageParser {
     }
   }
 
-  private visualBrush(name: string, values: Attributes, parent: string | null, empty: boolean): void {
+  private visualBrush(name: string, values: Attributes, parent: string | null, offset: number): void {
     let target: BrushTarget;
     switch (parent) {
       case 'Path.Fill':
@@ -1300,22 +1669,25 @@ class FixedPageParser {
       default:
         target = 'ignored';
     }
-    const brush = parseBrushElement(name, values, this.document, this.scopes());
-    this.brush = { element: name, target, brush };
-    if (empty) this.finishBrush();
+    const scopes = this.scopes();
+    const brush = parseBrushElement(name, values, this.document, scopes);
+    this.brush = new BrushAccumulator(name, target, brush, offset, values.get('Visual'), scopes, this.visualContext());
   }
 
-  private finishBrush(): void {
-    const builder = this.brush;
-    if (builder === null) return;
+  private async finishBrush(): Promise<void> {
+    const accumulator = this.brush;
+    if (accumulator === null) return;
     this.brush = null;
-    if (builder.target === 'ignored') return;
-    if (builder.brush.kind === 'image' && builder.brush.opacity !== undefined) {
-      // an image brush keeps its own transform and opacity
+    const finished = await accumulator.finish();
+    for (const diagnostic of finished.diagnostics) this.pushDiagnostic(diagnostic);
+    if (accumulator.target === 'ignored') return;
+    const brush = finished.brush;
+    if (brush.kind === 'unsupported') {
+      this.warning('unsupported_xps_brush', `${brush.brushType} is retained in raw data but has no resolved solid preview`, accumulator.offset);
     }
-    const style = builder.target === 'glyph_fill' ? (this.glyph as GlyphBuilder).entity.style : (this.path as PathBuilder).entity.style;
-    if (builder.target === 'path_stroke') style.stroke = builder.brush;
-    else style.fill = builder.brush;
+    const style = accumulator.target === 'glyph_fill' ? (this.glyph as GlyphBuilder).entity.style : (this.path as PathBuilder).entity.style;
+    if (accumulator.target === 'path_stroke') style.stroke = brush;
+    else style.fill = brush;
   }
 
   private propertyTransform(values: Attributes, parent: string | null): void {
@@ -1372,20 +1744,25 @@ class FixedPageParser {
   }
 
   private pushEntity(entity: XpsEntity): void {
-    const page = this.page as XpsPage;
-    if (page.entities.length >= this.options.maxXpsVisuals) throw dwfErrors.xpsVisualLimitExceeded(this.document, this.options.maxXpsVisuals);
-    page.entities.push(entity);
+    if (this.visualCount.count >= this.options.maxXpsVisuals) throw dwfErrors.xpsVisualLimitExceeded(this.document, this.options.maxXpsVisuals);
+    this.visualCount.count += 1;
+    if (this.page !== null) this.page.entities.push(entity);
+    else this.subtreeEntities.push(entity);
+  }
+
+  private pushDiagnostic(diagnostic: Diagnostic): void {
+    if (this.page !== null) this.page.diagnostics.push(diagnostic);
+    else this.subDiagnostics.push(diagnostic);
   }
 
   private warning(code: string, message: string, offset: number): void {
-    const page = this.page;
-    if (page === null) return;
-    page.diagnostics.push({
+    const sectionName = this.page?.name ?? pageName(this.document);
+    this.pushDiagnostic({
       code,
       severity: 'warning',
       message,
       action: 'preserved_raw',
-      section: page.name,
+      section: sectionName,
       resource: this.document,
       offset,
       details: new Map(),
@@ -1435,8 +1812,25 @@ async function hydratePageResources(
 ): Promise<void> {
   const pagePart = page.partName;
   for (const dictionary of page.resourceDictionaries) warnIfUnrelated(diagnostics, pagePart, dictionary, page.relationships, 'remote resource dictionary');
-  let outlineSegmentsRemaining = options.maxXpsPathSegments;
-  for (const entity of page.entities) {
+  const outlineBudget: SegmentBudget = { remaining: options.maxXpsPathSegments };
+  await hydrateEntityList(page.entities, page, archive, contentTypes, options, diagnostics, fontCache, resolveGlyphOutlines, outlineBudget, 0);
+}
+
+async function hydrateEntityList(
+  entities: XpsEntity[],
+  page: XpsPage,
+  archive: PackageArchive,
+  contentTypes: OpcContentType[],
+  options: ParseOptions,
+  diagnostics: Diagnostic[],
+  fontCache: Map<string, PreparedFontResource>,
+  resolveGlyphOutlines: boolean,
+  outlineBudget: SegmentBudget,
+  depth: number
+): Promise<void> {
+  if (depth > MAX_XPS_VISUAL_BRUSH_DEPTH) throw dwfErrors.xpsVisualLimitExceeded(page.partName, options.maxXpsVisuals);
+  const pagePart = page.partName;
+  for (const entity of entities) {
     if (entity.geometry.kind === 'glyphs') {
       const glyphs = entity.geometry.glyphs;
       const normalized = resolveInternalTarget(glyphs.fontResourcePart, glyphs.fontUri);
@@ -1467,8 +1861,8 @@ async function hydratePageResources(
             try {
               const outline = buildGlyphOutline(glyphs, font.data);
               const segmentCount = pathGeometrySegmentCount(outline);
-              if (segmentCount > outlineSegmentsRemaining) throw dwfErrors.xpsPathSegmentLimitExceeded(pagePart, options.maxXpsPathSegments);
-              outlineSegmentsRemaining -= segmentCount;
+              if (segmentCount > outlineBudget.remaining) throw dwfErrors.xpsPathSegmentLimitExceeded(pagePart, options.maxXpsPathSegments);
+              outlineBudget.remaining -= segmentCount;
               glyphs.outline = outline;
             } catch (error) {
               if (!(error instanceof GlyphOutlineError)) throw error;
@@ -1482,7 +1876,11 @@ async function hydratePageResources(
       }
     }
     for (const brush of [entity.style.fill, entity.style.stroke]) {
-      if (brush !== null && brush.kind === 'image') await hydrateImageBrush(brush, archive, contentTypes, options, diagnostics, page);
+      if (brush === null) continue;
+      if (brush.kind === 'image') await hydrateImageBrush(brush, archive, contentTypes, options, diagnostics, page);
+      else if (brush.kind === 'visual') {
+        await hydrateEntityList(brush.visuals, page, archive, contentTypes, options, diagnostics, fontCache, resolveGlyphOutlines, outlineBudget, depth + 1);
+      }
     }
   }
 }

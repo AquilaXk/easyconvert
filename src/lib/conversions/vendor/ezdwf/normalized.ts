@@ -6,12 +6,12 @@
  * Backend-neutral 2D entities in bottom-left-origin paper coordinates. W2D logical integers remain available through the raw model. This module applies
  * DWF ePlot or XPS transforms and keeps source indexes so callers can move between normalized and raw entities without reparsing or guessing.
  *
- * Differences from the Rust file: the XPS gradient, visual and opacity-mask brushes are not normalized (see dwfx-model.ts), so a normalized style carries the
- * solid and image brushes only; `Math.fma` is not available, so `mul_add` is a multiply and an add.
+ * Differences from the Rust file: the XPS opacity-mask brushes and canvas compositing groups beyond opacity/clip are not normalized, while solid, image,
+ * linear/radial gradient, and visual brushes are normalized; `Math.fma` is not available, so `mul_add` is a multiply and an add.
  */
 import { dwfErrors, DwfError } from './dwf-error';
 import type { DwfPackage, DwfSection } from './dwf-model';
-import type { DwfxPackage, XpsBrush, XpsEntity, XpsMatrix, XpsPathGeometry, XpsPoint } from './dwfx-model';
+import type { DwfxPackage, XpsBrush, XpsColorInterpolationMode, XpsEntity, XpsMappingMode, XpsMatrix, XpsPage, XpsPathGeometry, XpsPoint, XpsSpreadMethod } from './dwfx-model';
 import {
   defaultW2dFont,
   type W2dEntity,
@@ -117,9 +117,56 @@ export interface NormalizedImageBrush {
   opacity: number;
 }
 
+export interface NormalizedGradientStop {
+  color: Rgba;
+  offset: number;
+}
+
+export interface NormalizedLinearGradientBrush {
+  startPoint: Point2D;
+  endPoint: Point2D;
+  stops: NormalizedGradientStop[];
+  spreadMethod: XpsSpreadMethod;
+  mappingMode: XpsMappingMode;
+  colorInterpolationMode: XpsColorInterpolationMode;
+  /** Maps brush-local XPS coordinates to normalized paper coordinates (when `mappingMode` is `'absolute'`). */
+  transform: Affine2D;
+  opacity: number;
+}
+
+export interface NormalizedRadialGradientBrush {
+  center: Point2D;
+  gradientOrigin: Point2D;
+  radiusX: number;
+  radiusY: number;
+  stops: NormalizedGradientStop[];
+  spreadMethod: XpsSpreadMethod;
+  mappingMode: XpsMappingMode;
+  colorInterpolationMode: XpsColorInterpolationMode;
+  /** Maps brush-local XPS coordinates to normalized paper coordinates (when `mappingMode` is `'absolute'`). */
+  transform: Affine2D;
+  opacity: number;
+}
+
+export interface NormalizedVisualBrush {
+  /** Child entities normalized in the visual's local XPS coordinate space (reflected by `{ a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 }`). */
+  entities: NormalizedEntity[];
+  viewbox: [number, number, number, number];
+  viewport: [number, number, number, number];
+  viewboxUnits: string;
+  viewportUnits: string;
+  tileMode: string | null;
+  /** Maps brush-local XPS coordinates to normalized paper coordinates. */
+  transform: Affine2D;
+  opacity: number;
+}
+
 export type NormalizedBrush =
   | { kind: 'solid'; color: Rgba; opacity: number }
   | { kind: 'image'; brush: NormalizedImageBrush }
+  | { kind: 'linear_gradient'; brush: NormalizedLinearGradientBrush }
+  | { kind: 'radial_gradient'; brush: NormalizedRadialGradientBrush }
+  | { kind: 'visual'; brush: NormalizedVisualBrush }
   | { kind: 'unsupported'; brushType: string };
 
 export interface NormalizedStyle {
@@ -274,44 +321,50 @@ export interface NormalizedDrawing {
   sheets: NormalizedSheet[];
 }
 
+/** Normalize a single decoded ePlot section into paper coordinates. */
+export function normalizePackageSection(section: DwfSection, sectionIndex: number): NormalizedSheet | null {
+  const page = section.page;
+  if (page === null) return null;
+  const entityParts: NormalizedEntityList[] = [];
+  const markupParts: NormalizedEntityList[] = [];
+  const paper = page.paper;
+  const paperBounds: [number, number, number, number] | null =
+    paper !== null && paper.width !== null && paper.height !== null ? [0, 0, paper.width, paper.height] : null;
+  const contentShift = paperBounds === null ? null : offPaperShift(section, paperBounds);
+  const [shiftX, shiftY] = contentShift ?? [0, 0];
+  section.w2dStreams.forEach((stream, streamIndex) => {
+    const isMarkup = isMarkupRole(stream.role);
+    const transform = { ...affineFromResource(stream.transform, section.name, stream.href) };
+    transform.e += shiftX;
+    transform.f += shiftY;
+    const list = new StreamEntityList(stream.entities, { transform, sectionIndex, streamIndex, resourceHref: stream.href, resourceRole: stream.role, isMarkup });
+    (isMarkup ? markupParts : entityParts).push(list);
+  });
+  const entities = new ChainedEntityList(entityParts);
+  const markupEntities = new ChainedEntityList(markupParts);
+  const clip = paper?.clip ? sliceBox(paper.clip) : null;
+  return {
+    sectionIndex,
+    name: page.name,
+    title: section.title,
+    plotOrder: page.plotOrder,
+    units: paper?.units ?? null,
+    paperBounds,
+    clip,
+    backgroundColor: paper?.color ?? null,
+    contentBounds: geometryBounds(entities),
+    contentShift,
+    entities,
+    markupEntities,
+  };
+}
+
 /** Build a backend-neutral drawing in each ePlot page's paper coordinates. Markup-role streams stay out of the primary drawing view. */
 export function normalizePackage(pkg: DwfPackage): NormalizedDrawing {
   const sheets: NormalizedSheet[] = [];
   pkg.manifest.sections.forEach((section, sectionIndex) => {
-    const page = section.page;
-    if (page === null) return;
-    const entityParts: NormalizedEntityList[] = [];
-    const markupParts: NormalizedEntityList[] = [];
-    const paper = page.paper;
-    const paperBounds: [number, number, number, number] | null =
-      paper !== null && paper.width !== null && paper.height !== null ? [0, 0, paper.width, paper.height] : null;
-    const contentShift = paperBounds === null ? null : offPaperShift(section, paperBounds);
-    const [shiftX, shiftY] = contentShift ?? [0, 0];
-    section.w2dStreams.forEach((stream, streamIndex) => {
-      const isMarkup = isMarkupRole(stream.role);
-      const transform = { ...affineFromResource(stream.transform, section.name, stream.href) };
-      transform.e += shiftX;
-      transform.f += shiftY;
-      const list = new StreamEntityList(stream.entities, { transform, sectionIndex, streamIndex, resourceHref: stream.href, resourceRole: stream.role, isMarkup });
-      (isMarkup ? markupParts : entityParts).push(list);
-    });
-    const entities = new ChainedEntityList(entityParts);
-    const markupEntities = new ChainedEntityList(markupParts);
-    const clip = paper?.clip ? sliceBox(paper.clip) : null;
-    sheets.push({
-      sectionIndex,
-      name: page.name,
-      title: section.title,
-      plotOrder: page.plotOrder,
-      units: paper?.units ?? null,
-      paperBounds,
-      clip,
-      backgroundColor: paper?.color ?? null,
-      contentBounds: geometryBounds(entities),
-      contentShift,
-      entities,
-      markupEntities,
-    });
+    const sheet = normalizePackageSection(section, sectionIndex);
+    if (sheet !== null) sheets.push(sheet);
   });
   return { sheets };
 }
@@ -365,6 +418,28 @@ function farRangeShift(stream: W2dStream): [number, number] | null {
   return result[0] !== 0 || result[1] !== 0 ? result : null;
 }
 
+/** Normalize a single XPS FixedPage into bottom-left, positive-Y-up paper coordinates. */
+export function normalizeDwfxPage(page: XpsPage, pageIndex: number, documentIndex: number): NormalizedSheet {
+  const pageTransform: Affine2D = { a: 1, b: 0, c: 0, d: -1, e: 0, f: page.height };
+  const entities = page.entities.map((entity: XpsEntity, entityIndex: number) =>
+    normalizeXpsEntity(entity, pageTransform, pageIndex, documentIndex, entityIndex, page.partName)
+  );
+  return {
+    sectionIndex: pageIndex,
+    name: page.name,
+    title: null,
+    plotOrder: pageIndex,
+    units: 'dip',
+    paperBounds: [0, 0, page.width, page.height],
+    clip: page.contentBox === null ? null : xpsBoxToPaper(page.contentBox, page.height),
+    backgroundColor: [255, 255, 255],
+    contentBounds: geometryBounds(entities),
+    contentShift: null,
+    entities,
+    markupEntities: [],
+  };
+}
+
 /**
  * Build the backend-neutral paper-space view for a DWFx OPC/XPS package. XPS coordinates use a top-left origin with positive Y downward. The normalized
  * API uses the same bottom-left, positive-Y-up paper convention as DWF ePlot, so the page-height reflection is applied after every XPS visual transform.
@@ -374,24 +449,7 @@ export function normalizeDwfx(pkg: DwfxPackage): NormalizedDrawing {
   let pageIndex = 0;
   pkg.documents.forEach((document, documentIndex) => {
     for (const page of document.pages) {
-      const pageTransform: Affine2D = { a: 1, b: 0, c: 0, d: -1, e: 0, f: page.height };
-      const entities = page.entities.map((entity: XpsEntity, entityIndex: number) =>
-        normalizeXpsEntity(entity, pageTransform, pageIndex, documentIndex, entityIndex, page.partName)
-      );
-      sheets.push({
-        sectionIndex: pageIndex,
-        name: page.name,
-        title: null,
-        plotOrder: pageIndex,
-        units: 'dip',
-        paperBounds: [0, 0, page.width, page.height],
-        clip: page.contentBox === null ? null : xpsBoxToPaper(page.contentBox, page.height),
-        backgroundColor: [255, 255, 255],
-        contentBounds: geometryBounds(entities),
-        contentShift: null,
-        entities,
-        markupEntities: [],
-      });
+      sheets.push(normalizeDwfxPage(page, pageIndex, documentIndex));
       pageIndex += 1;
     }
   });
