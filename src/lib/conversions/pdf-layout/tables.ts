@@ -733,12 +733,49 @@ function rowSize(row: Row): number {
   return Math.max(...row.segments.map((segment) => segment.size));
 }
 
+function columnBand(x: number, table: DetectedTable): number {
+  let cursor = table.box.x0;
+  for (let i = 0; i + 1 < table.columnWidths.length; i++) {
+    cursor += table.columnWidths[i];
+    if (x <= cursor) return i;
+  }
+  return Math.max(0, table.columnWidths.length - 1);
+}
+
+function rowBandSizes(row: Row, table: DetectedTable): Map<number, number> {
+  const sizes = new Map<number, number>();
+  for (const segment of row.segments) {
+    const start = columnBand(segment.box.x0 + 1, table);
+    const end = columnBand(segment.box.x1 - 1, table);
+    for (let band = start; band <= end; band++) {
+      const current = sizes.get(band) ?? 0;
+      if (segment.size > current) sizes.set(band, segment.size);
+    }
+  }
+  return sizes;
+}
+
 /** Whether most rows of the run stand so close above one another that their lines overlap: numerators over denominators, the rows of a matrix. */
-function isStackedEquation(run: readonly Row[]): boolean {
+function isStackedEquation(run: readonly Row[], table: DetectedTable): boolean {
   let stacked = 0;
+  let prevBands = rowBandSizes(run[0], table);
   for (let i = 1; i < run.length; i++) {
-    const room = DESCENT_EM * rowSize(run[i - 1]) + ASCENT_EM * rowSize(run[i]);
+    const curBands = rowBandSizes(run[i], table);
+    let prevSize = 0;
+    let curSize = 0;
+    for (const [band, size] of curBands) {
+      const above = prevBands.get(band);
+      if (above === undefined) continue;
+      if (above > prevSize) prevSize = above;
+      if (size > curSize) curSize = size;
+    }
+    if (prevSize === 0) {
+      prevSize = rowSize(run[i - 1]);
+      curSize = rowSize(run[i]);
+    }
+    const room = DESCENT_EM * prevSize + ASCENT_EM * curSize;
     if (run[i].baseline - run[i - 1].baseline < STACKED_STEP_SHARE * room) stacked++;
+    prevBands = curBands;
   }
   return stacked > STACKED_SHARE * (run.length - 1);
 }
@@ -874,7 +911,7 @@ export function detectStreamTables(
     const run = rows.slice(at, runEnd);
     tableNumber++;
     const table = buildStreamTable(run, { fonts, budget, pageNumber, tableNumber, obstacles, photos });
-    if (table && isStackedEquation(run)) {
+    if (table && isStackedEquation(run, table)) {
       output.push(...pageRows.slice(at, runEnd).map(positionedRow));
     } else if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });

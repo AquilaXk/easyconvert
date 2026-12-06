@@ -1235,6 +1235,17 @@ function renderDocumentSections(ctx: SectionRenderContext): string[] {
       else bodyParts.push(piece.render(), documentPart.fillerParagraph(sectPr()));
     });
     if (pieces.length === 0 && !last) bodyParts.push(documentPart.fillerParagraph(sectPr()));
+    const next = sections[sectionIndex + 1];
+    if (
+      !last &&
+      sectionIndex > 0 &&
+      (section.breakType ?? 'continuous') === 'continuous' &&
+      next?.breakType === 'nextPage' &&
+      (hasHeader || hasFooter || next.pageWidthPt !== section.pageWidthPt || next.pageHeightPt !== section.pageHeightPt || next.marginTopPt !== section.marginTopPt)
+    ) {
+      // LibreOffice Writer closes a non-first continuous section inside <text:section> and skips the nextPage master-page switch unless an empty continuous section closes it first.
+      bodyParts.push(documentPart.fillerParagraph(sectPr()));
+    }
   });
   return bodyParts;
 }

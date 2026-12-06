@@ -63,4 +63,19 @@ describe('rows of an equation that stand closer than a line', () => {
     const { tables } = layoutPdf([page], FONTS, { pages: true });
     expect(tables).toHaveLength(1);
   });
+
+  it('keeps a map-label table when a large heading sits in another column and small labels stack in their own column', () => {
+    // Reproduces govdocs1-000029: 5.8 pt labels 5.9 pt apart in column 0 sit beside an 18 pt district label in column 1
+    // (with nothing directly below PIERCE in column 1), plus one tighter pair that stays at 2/3 under whole-row max sizing.
+    const rows = [
+      { baseline: 200, pieces: [['Camp Murray', 100, 5.8], ['PIERCE', 400, 18], ['Zone A', 700, 5.8]] },
+      { baseline: 205.9, pieces: [['National Guard', 100, 5.8], ['Zone B', 700, 5.8]] },
+      { baseline: 210, pieces: [['Base Gate', 100, 5.8], ['Sector 1', 400, 5.8], ['Zone C', 700, 5.8]] },
+      { baseline: 224, pieces: [['176th St E', 100, 5.8], ['Orting', 400, 5.8], ['Zone D', 700, 5.8]] },
+    ] as const;
+    const items = rows.flatMap((row) => row.pieces.map(([text, x, size]) => item(text, x, row.baseline, size)));
+    const page: PdfPageContent = { pageNumber: 1, width: 2592, height: 2880, items, rules: [], images: [], unmappedGlyphs: 0, operatorsSkipped: false, rulesTruncated: false };
+    const { tables } = layoutPdf([page], FONTS, { pages: true });
+    expect(tables).toHaveLength(1);
+  });
 });

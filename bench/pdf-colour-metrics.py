@@ -108,24 +108,91 @@ def iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def derotated(page):
-    """The drawings of a page in the page space a viewer shows. `get_drawings()` reports the coordinates of the unrotated page, and a
-    printed document is not rotated, so a source page with a /Rotate entry is turned by the page's own rotation matrix."""
-    drawings = page.get_drawings()
-    if not page.rotation:
-        return drawings
-    matrix = page.rotation_matrix
-    for drawing in drawings:
-        drawing["rect"] = fitz.Rect(drawing["rect"]) * matrix
-        items = []
-        for item in drawing["items"]:
-            if item[0] == "re":
-                items.append(("re", fitz.Rect(item[1]) * matrix) + tuple(item[2:]))
-            elif item[0] == "qu":
-                items.append(("qu", item[1] * matrix))
+CLIP_OVERLAP_TOL = 0.5
+CLIP_EPS = 1e-3
+PAGE_SIZE_TOL = 0.5
+
+
+def clip_segment(p1, p2, clip):
+    """Clips segment p1..p2 to clip box using Liang-Barsky, returning (q1, q2) or None."""
+    x0, y0, x1, y1 = p1.x, p1.y, p2.x, p2.y
+    dx, dy = x1 - x0, y1 - y0
+    eps_x = CLIP_OVERLAP_TOL if abs(dx) <= CLIP_OVERLAP_TOL else 0.01
+    eps_y = CLIP_OVERLAP_TOL if abs(dy) <= CLIP_OVERLAP_TOL else 0.01
+    t0, t1 = 0.0, 1.0
+    for p, q in [(-dx, x0 - (clip.x0 - eps_x)), (dx, (clip.x1 + eps_x) - x0), (-dy, y0 - (clip.y0 - eps_y)), (dy, (clip.y1 + eps_y) - y0)]:
+        if abs(p) < 1e-12:
+            if q < 0:
+                return None
+        else:
+            t = q / p
+            if p < 0:
+                t0 = max(t0, t)
             else:
-                items.append((item[0],) + tuple(point * matrix for point in item[1:]))
-        drawing["items"] = items
+                t1 = min(t1, t)
+    if t0 > t1:
+        return None
+    return (
+        fitz.Point(min(clip.x1, max(clip.x0, x0 + t0 * dx)), min(clip.y1, max(clip.y0, y0 + t0 * dy))),
+        fitz.Point(min(clip.x1, max(clip.x0, x0 + t1 * dx)), min(clip.y1, max(clip.y0, y0 + t1 * dy))),
+    )
+
+
+def drawing_disjoint_from_clip(rect, clip):
+    """Whether `rect` lies outside `clip`, keeping a 0.5 pt perpendicular margin for axis lines along the edge."""
+    if clip.width <= 0.1 or clip.height <= 0.1:
+        return True
+    if rect.width <= 0.1:
+        return rect.x0 < clip.x0 - CLIP_OVERLAP_TOL or rect.x0 > clip.x1 + CLIP_OVERLAP_TOL or rect.y1 <= clip.y0 + CLIP_EPS or rect.y0 >= clip.y1 - CLIP_EPS
+    if rect.height <= 0.1:
+        return rect.y0 < clip.y0 - CLIP_OVERLAP_TOL or rect.y0 > clip.y1 + CLIP_OVERLAP_TOL or rect.x1 <= clip.x0 + CLIP_EPS or rect.x0 >= clip.x1 - CLIP_EPS
+    return rect.x1 <= clip.x0 + CLIP_EPS or rect.x0 >= clip.x1 - CLIP_EPS or rect.y1 <= clip.y0 + CLIP_EPS or rect.y0 >= clip.y1 - CLIP_EPS
+
+
+def derotated(page):
+    """The drawings of a page in viewer space, paired with their active clip box and coalescing split fill+stroke paths."""
+    raw = page.get_drawings(extended=True)
+    matrix = page.rotation_matrix if page.rotation else None
+    page_rect = page.rect
+    stack = []
+    drawings = []
+    for raw_drawing in raw:
+        level = raw_drawing["level"]
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        kind = raw_drawing.get("type")
+        if kind == "clip":
+            current = stack[-1][1] if stack else page_rect
+            scissor = fitz.Rect(raw_drawing.get("scissor") or raw_drawing["rect"])
+            if matrix is not None:
+                scissor = scissor * matrix
+            nx0, ny0 = max(current.x0, scissor.x0), max(current.y0, scissor.y0)
+            nx1, ny1 = max(nx0, min(current.x1, scissor.x1)), max(ny0, min(current.y1, scissor.y1))
+            stack.append((level, fitz.Rect(nx0, ny0, nx1, ny1)))
+            continue
+        if kind == "group":
+            continue
+        rect = fitz.Rect(raw_drawing["rect"])
+        if matrix is not None:
+            rect = rect * matrix
+        items = []
+        for item in raw_drawing["items"]:
+            if item[0] == "re":
+                r = fitz.Rect(item[1]) * matrix if matrix is not None else fitz.Rect(item[1])
+                items.append(("re", r) + tuple(item[2:]))
+            elif item[0] == "qu":
+                q = item[1] * matrix if matrix is not None else item[1]
+                items.append(("qu", q))
+            else:
+                pts = tuple(point * matrix for point in item[1:]) if matrix is not None else tuple(item[1:])
+                items.append((item[0],) + pts)
+        if kind == "s" and drawings and drawings[-1].get("type") == "f" and drawings[-1]["items"] == items and drawings[-1]["rect"] == rect:
+            prev = drawings[-1]
+            prev["type"] = "fs"
+            prev["color"] = raw_drawing.get("color")
+            prev["width"] = raw_drawing.get("width", 0)
+            continue
+        drawings.append({**raw_drawing, "rect": rect, "items": items, "_clip": stack[-1][1] if stack else page_rect})
     return drawings
 
 
@@ -134,18 +201,24 @@ def shapes_of(page):
     width, height = page.rect.width, page.rect.height
     shapes = []
     for drawing in derotated(page):
-        rect = drawing["rect"]
+        clip = drawing["_clip"]
+        raw_rect = drawing["rect"]
+        if drawing_disjoint_from_clip(raw_rect, clip):
+            continue
+        clamped = fitz.Rect(max(raw_rect.x0, clip.x0), max(raw_rect.y0, clip.y0), min(raw_rect.x1, clip.x1), min(raw_rect.y1, clip.y1))
         fill = drawing.get("fill")
         stroke = drawing.get("color")
         items = drawing["items"]
         is_rect = len(items) == 1 and items[0][0] in ("re", "qu")
         if fill is not None:
+            is_filled_box = is_rect or (all(i[0] == "l" for i in items) and fills_its_box(items, raw_rect))
+            rect = clamped if is_rect else raw_rect
             colour = rgb255(fill)
             area = rect.width * rect.height
             paper = all(v >= WHITE for v in colour)
             page_sized = area >= PAGE_FILL_SHARE * width * height
             if not paper and not page_sized:
-                if is_rect or (all(i[0] == "l" for i in items) and fills_its_box(items, rect)):
+                if is_filled_box:
                     if min(rect.width, rect.height) <= THIN and max(rect.width, rect.height) >= max(MIN_LINE_LENGTH, RULE_ASPECT * min(rect.width, rect.height)):
                         shapes.append(line_of(rect, colour))
                     elif area >= MIN_BOX_AREA:
@@ -156,26 +229,37 @@ def shapes_of(page):
             colour = rgb255(stroke)
             curve_box = None
             for item in items:
-                if item[0] == "l" and drawing.get("width", 0) > THIN:
-                    # A stroke wider than a rule is a bar, which is how a converted document writes it.
-                    shapes.append(bar_of(item[1], item[2], drawing["width"], colour))
-                elif item[0] == "l":
-                    add_line(shapes, item[1], item[2], colour)
+                if item[0] == "l":
+                    clipped = clip_segment(item[1], item[2], clip)
+                    if clipped is None:
+                        continue
+                    if drawing.get("width", 0) > THIN:
+                        # A stroke wider than a rule is a bar, which is how a converted document writes it.
+                        shapes.append(bar_of(clipped[0], clipped[1], drawing["width"], colour))
+                    else:
+                        add_line(shapes, clipped[0], clipped[1], colour)
                 elif item[0] == "re":
                     r = item[1]
-                    add_line(shapes, fitz.Point(r.x0, r.y0), fitz.Point(r.x1, r.y0), colour)
-                    add_line(shapes, fitz.Point(r.x1, r.y0), fitz.Point(r.x1, r.y1), colour)
-                    add_line(shapes, fitz.Point(r.x1, r.y1), fitz.Point(r.x0, r.y1), colour)
-                    add_line(shapes, fitz.Point(r.x0, r.y1), fitz.Point(r.x0, r.y0), colour)
+                    for a, b in [
+                        (fitz.Point(r.x0, r.y0), fitz.Point(r.x1, r.y0)),
+                        (fitz.Point(r.x1, r.y0), fitz.Point(r.x1, r.y1)),
+                        (fitz.Point(r.x1, r.y1), fitz.Point(r.x0, r.y1)),
+                        (fitz.Point(r.x0, r.y1), fitz.Point(r.x0, r.y0)),
+                    ]:
+                        clipped = clip_segment(a, b, clip)
+                        if clipped is not None:
+                            add_line(shapes, clipped[0], clipped[1], colour)
                 elif item[0] == "qu":
                     q = item[1]
                     pts = [q.ul, q.ur, q.lr, q.ll]
                     for i in range(4):
-                        add_line(shapes, pts[i], pts[(i + 1) % 4], colour)
+                        clipped = clip_segment(pts[i], pts[(i + 1) % 4], clip)
+                        if clipped is not None:
+                            add_line(shapes, clipped[0], clipped[1], colour)
                 elif item[0] == "c":
-                    curve_box = rect if curve_box is None else curve_box
+                    curve_box = raw_rect
             if curve_box is not None and fill is None:
-                shapes.append({"kind": "curve", "box": box_of(rect), "colour": colour})
+                shapes.append({"kind": "curve", "box": box_of(curve_box), "colour": colour})
     return merge_boxes(merge_lines(shapes))
 
 
@@ -336,13 +420,16 @@ def ssim_channel(a, b, win=7):
 
 
 def page_ssim(source_page, drawn_page):
-    """Grey SSIM and mean-of-channels SSIM of the drawn page against the source page at SSIM_DPI (the drawn page is scaled to the source's size)."""
+    """Grey SSIM and mean-of-channels SSIM of the drawn page against the source page at SSIM_DPI (a larger drawn page is cropped to the source's size; a smaller one is scaled to it)."""
     a = render_gray_rgb(source_page, SSIM_DPI)
     height, width = a.shape[:2]
-    zoom_x = width / drawn_page.rect.width / (SSIM_DPI / 72)
-    zoom_y = height / drawn_page.rect.height / (SSIM_DPI / 72)
-    pix = drawn_page.get_pixmap(matrix=fitz.Matrix(SSIM_DPI / 72 * zoom_x, SSIM_DPI / 72 * zoom_y), colorspace=fitz.csRGB, alpha=False)
-    b = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).astype(np.float64)
+    if drawn_page.rect.width >= source_page.rect.width - PAGE_SIZE_TOL and drawn_page.rect.height >= source_page.rect.height - PAGE_SIZE_TOL:
+        b = render_gray_rgb(drawn_page, SSIM_DPI)
+    else:
+        zoom_x = width / drawn_page.rect.width / (SSIM_DPI / 72)
+        zoom_y = height / drawn_page.rect.height / (SSIM_DPI / 72)
+        pix = drawn_page.get_pixmap(matrix=fitz.Matrix(SSIM_DPI / 72 * zoom_x, SSIM_DPI / 72 * zoom_y), colorspace=fitz.csRGB, alpha=False)
+        b = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).astype(np.float64)
     h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
     a, b = a[:h, :w], b[:h, :w]
     grey = np.array([0.299, 0.587, 0.114])

@@ -21,7 +21,12 @@ interface Shapes {
   byKind: Record<string, [number, number]>;
 }
 
-function scoreOf(source: Buffer, drawn: Buffer): Shapes {
+interface Metrics {
+  shapes: Shapes;
+  ssim: { grey: number; rgb: number; mae: number };
+}
+
+function metricsOf(source: Buffer, drawn: Buffer): Metrics {
   const python = getOracleToolPath('python3');
   if (!python) throw new OracleToolMissingError('python3');
   if (spawnSync(python, ['-I', '-c', 'import pymupdf, numpy'], { encoding: 'utf8' }).status !== 0) throw new OracleToolMissingError('pymupdf', 'PyMuPDF is not importable');
@@ -31,11 +36,13 @@ function scoreOf(source: Buffer, drawn: Buffer): Shapes {
     fs.writeFileSync(path.join(dir, 'drawn.pdf'), drawn);
     const run = spawnSync(python, ['-I', METRICS, 'placed', path.join(dir, 'source.pdf'), path.join(dir, 'drawn.pdf')], { encoding: 'utf8' });
     expect(run.status, run.stderr).toBe(0);
-    return (JSON.parse(run.stdout) as { shapes: Shapes }).shapes;
+    return JSON.parse(run.stdout) as Metrics;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const scoreOf = (source: Buffer, drawn: Buffer): Shapes => metricsOf(source, drawn).shapes;
 
 describe('shape metric, source side', () => {
   oracleTest('reads a rotated source page in the page space a viewer shows', ['python3'], () => {
@@ -54,5 +61,25 @@ describe('shape metric, source side', () => {
     const shapes = scoreOf(source, drawn);
     expect(shapes.byKind.line).toEqual([1, 1]);
     expect(shapes.byKind.poly).toBeUndefined();
+  });
+
+  oracleTest('crops a larger drawn page to the source page instead of stretching it onto it', ['python3'], () => {
+    const drawBar = '0.2 0.2 0.2 rg 40 30 40 100 re f';
+    const source = onePagePdf(drawBar, { width: 200, height: 150 });
+    const drawn = onePagePdf(drawBar, { width: 400, height: 150 });
+    const { ssim } = metricsOf(source, drawn);
+    expect(ssim.grey).toBeGreaterThan(0.99);
+    expect(ssim.mae).toBeLessThan(0.005);
+  });
+
+  oracleTest('clips shape geometry to its active PDF clip path and drops disjoint shapes', ['python3'], () => {
+    const source = onePagePdf(
+      'q 10 10 100 80 re W n 1 0 0 RG 1 w 0 50 m 150 50 l S 0 0 1 RG 1 w 200 50 m 260 50 l S Q',
+      { width: 300, height: 200 }
+    );
+    const drawn = onePagePdf('1 0 0 RG 1 w 10 50 m 110 50 l S', { width: 300, height: 200 });
+    const shapes = scoreOf(source, drawn);
+    expect(shapes.source).toBe(1);
+    expect(shapes.matched).toBe(1);
   });
 });

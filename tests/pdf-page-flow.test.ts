@@ -1257,4 +1257,23 @@ describe('the DOCX the pages are written as', () => {
     expect(edgeXml).not.toMatch(/<a:ext[^>]*\b(?:cx|cy)="(?:0|-)/);
     expect(edgeXml).not.toMatch(/<a:path[^>]*\b(?:w|h)="(?:0|-)/);
   });
+
+  it('closes a non-first continuous section with an empty continuous section before a nextPage footer transition', async () => {
+    const { xml } = await documentXml([formatted('title')], (model) => {
+      model.pageFooter = [[run('1957 Footer')]];
+      model.sections = [
+        { columns: 1, blocks: [formatted('title')] },
+        { columns: 2, blocks: [formatted('two-column body')], breakType: 'continuous' },
+        { columns: 1, blocks: [formatted('second page')], breakType: 'nextPage', omitsFooter: true },
+      ];
+    });
+    const sections = [...xml.matchAll(/<w:sectPr>.*?<\/w:sectPr>/g)].map((m) => m[0]);
+    expect(sections).toHaveLength(4);
+    expect(sections[1]).toContain('<w:type w:val="continuous"/>');
+    expect(sections[1]).toContain('r:id="rIdFooter1"');
+    expect(sections[2]).toContain('<w:type w:val="continuous"/>');
+    expect(sections[2]).toContain('r:id="rIdFooter1"');
+    expect(sections[3]).toContain('<w:type w:val="nextPage"/>');
+    expect(sections[3]).toContain('r:id="rIdFooter2"');
+  });
 });
