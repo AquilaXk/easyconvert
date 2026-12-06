@@ -16,15 +16,15 @@
 #   sudo bash deploy/oci/docker-user-firewall.sh --check
 #   sudo bash deploy/oci/docker-user-firewall.sh --apply
 #
+# The egress subnet is fixed at 172.30.240.0/24 to match the literal in docker-compose.prod.yml.
 # Environment overrides:
-#   EASYCONVERT_EGRESS_SUBNET  default 172.30.240.0/24 (matches docker-compose.prod.yml)
 #   SIBLING_BRIDGES_CIDRS      space-separated private CIDRs isolated from EasyConvert egress
 #                              (default "172.16.0.0/12 10.0.0.0/8 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10")
 #   CONTAINER_BRIDGE_IFACE     iptables interface pattern of the Docker bridges (default br-+, Compose networks)
 set -euo pipefail
 
 MODE="${1:---check}"
-EGRESS_SUBNET="${EASYCONVERT_EGRESS_SUBNET:-172.30.240.0/24}"
+EGRESS_SUBNET="172.30.240.0/24"
 SIBLING_CIDRS="${SIBLING_BRIDGES_CIDRS:-172.16.0.0/12 10.0.0.0/8 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10}"
 IMDS_CIDR="169.254.169.254/32"
 IMDS6_CIDR="fd00:c1::a9fe:a9fe/128"

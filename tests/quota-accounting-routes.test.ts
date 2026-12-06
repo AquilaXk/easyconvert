@@ -801,8 +801,8 @@ describe('what a request is charged', () => {
 describe('the anonymous allowance behind the production proxy', () => {
   const root = path.join(__dirname, '..');
   const compose = fs.readFileSync(path.join(root, 'docker-compose.prod.yml'), 'utf-8');
-  /** The trust declaration the production stack starts with when the operator sets none. */
-  const productionTrustedProxies = /TRUSTED_PROXIES: \$\{EASYCONVERT_TRUSTED_PROXIES:-([^}]+)\}/.exec(compose)?.[1] ?? '';
+  /** The trust declaration the production stack starts with (pinned literal in docker-compose.prod.yml). */
+  const productionTrustedProxies = /TRUSTED_PROXIES:\s*([^\s#]+)/.exec(compose)?.[1] ?? '';
 
   beforeEach(() => {
     vi.stubEnv('TRUSTED_PROXIES', productionTrustedProxies);

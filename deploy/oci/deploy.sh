@@ -56,10 +56,10 @@ SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 ALLOWLIST="${ENV_ALLOWLIST:-$SCRIPT_DIR/env-allowlist.txt}"
 NGINX_SITE_FILE="${NGINX_SITE_FILE:-/etc/nginx/sites-available/easyconvert}"
 KEEP_RELEASES=2
-# Settings that shape the host (which directory Docker bind mounts as scratch, the egress network, the metrics address) come from
-# this script and the root-owned compose file, never from the env secret: the runner user writes ENV_FILE, root runs Docker on the
-# result. filter_env drops these keys whatever the allowlist says; host_settings writes the values deploy() uses instead.
-HOST_PINNED_KEYS=(EASYCONVERT_SCRATCH_DIR EASYCONVERT_EGRESS_SUBNET EASYCONVERT_EGRESS_GATEWAY EASYCONVERT_METRICS_HOST)
+# Settings that shape the host (the scratch bind mount, egress network, metrics address, trusted proxies and published web port)
+# come from this script and the root-owned compose file, never from the env secret: the runner user writes ENV_FILE, root runs
+# Docker on the result. filter_env drops these keys whatever the allowlist says; host_settings writes the values deploy() uses.
+HOST_PINNED_KEYS=(EASYCONVERT_SCRATCH_DIR EASYCONVERT_EGRESS_SUBNET EASYCONVERT_EGRESS_GATEWAY EASYCONVERT_METRICS_HOST EASYCONVERT_TRUSTED_PROXIES EASYCONVERT_WEB_PORT)
 # Stale temporary entries across each worker's /tmp and job staging entries older than two hours. Live LibreOffice pool profile
 # directories (`libreoffice_*`) keep their inner files untouched when the directory itself or any entry inside it is newer than
 # two hours, so the scheduled cron sweep is safe while workers run; deploy.sh still stops the previous workers before sweeping.
@@ -233,7 +233,8 @@ budget() { # budget <cpus> <memory GiB>, empty for the launch default
 
 # The settings of HOST_PINNED_KEYS that deploy() writes to the release env after the filtered secret. The scratch directory is the
 # mounted loop file system of step 2 in docs/deploy-oci.md under $DATA_ROOT. The metrics address is the backend network when the
-# monitoring profile is on and otherwise the compose default (loopback). The egress subnet and gateway are fixed in the compose file.
+# monitoring profile is on and otherwise the compose default (loopback). The egress subnet, gateway, trusted proxies and web port
+# are fixed as literals in the compose file.
 host_settings() { # host_settings <filtered-env>
   printf 'EASYCONVERT_SCRATCH_DIR=%s/easyconvert/scratch\n' "$DATA_ROOT"
   if [ -n "$(env_value "$1" ALERTMANAGER_WEBHOOK_URL)" ]; then printf 'EASYCONVERT_METRICS_HOST=backend\n'; fi

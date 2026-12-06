@@ -83,24 +83,24 @@ const mebibytes = (value: string | undefined): number => {
 };
 
 describe('docker-compose.prod.yml network exposure', () => {
-  it('publishes only the web service, on the loopback address, on a port the other service does not use', () => {
+  it('publishes only the web service, on the loopback address, on a pinned port the other service does not use', () => {
     const published = Object.entries(compose.services).flatMap(([name, service]) => (service.ports ?? []).map((port) => ({ name, port })));
     expect(published.map(({ name }) => name)).toEqual(['web']);
     for (const { port } of published) expect(port).toMatch(LOOPBACK_PORT);
-    const hostPort = Number(/^127\.0\.0\.1:\$\{EASYCONVERT_WEB_PORT:-(\d+)\}:3000$/.exec(published[0].port)?.[1]);
+    const hostPort = Number(/^127\.0\.0\.1:(\d+):3000$/.exec(published[0].port)?.[1]);
     const TAKEN_BY_THE_OTHER_SERVICE = [15432, 9000, 9001, 8080, 8082, 9090, 9093, 3100, 3000, 32080];
     expect(hostPort).toBe(8090);
     expect(TAKEN_BY_THE_OTHER_SERVICE).not.toContain(hostPort);
   });
 
-  it('keeps Redis off every published port and on the internal network only, disables egress ICC, and narrows TRUSTED_PROXIES to the egress gateway /32', () => {
+  it('keeps Redis off every published port and on the internal network only, disables egress ICC, and pins TRUSTED_PROXIES to the egress gateway /32', () => {
     const redis = compose.services.redis;
     expect(redis.ports).toBeUndefined();
     expect(redis.networks).toEqual(['backend']);
     expect(compose.networks.backend.internal).toBe(true);
     expect(compose.networks.egress.driver_opts?.['com.docker.network.bridge.enable_icc']).toBe('false');
     expect(compose.networks.egress.ipam?.config?.[0]).toEqual({ subnet: '172.30.240.0/24', gateway: '172.30.240.1' });
-    expect(compose.services.web.environment?.TRUSTED_PROXIES).toBe('${EASYCONVERT_TRUSTED_PROXIES:-127.0.0.1/32,172.30.240.1/32}');
+    expect(compose.services.web.environment?.TRUSTED_PROXIES).toBe('127.0.0.1/32,172.30.240.1/32');
     for (const name of ['web', 'worker']) expect(compose.services[name].networks).toEqual(['backend', 'egress']);
   });
 
@@ -904,7 +904,14 @@ describe('env allowlist', () => {
     Object.entries(service.environment ?? {}).filter(([, value]) => value === null).map(([name]) => name)
   );
   const SET_BY_THE_DEPLOY_JOB = ['ANONYMOUS_DAILY_LIMIT', 'EASYCONVERT_WEB_IMAGE', 'EASYCONVERT_WORKER_IMAGE'];
-  const PINNED_BY_THE_HOST = ['EASYCONVERT_EGRESS_GATEWAY', 'EASYCONVERT_EGRESS_SUBNET', 'EASYCONVERT_METRICS_HOST', 'EASYCONVERT_SCRATCH_DIR'];
+  const PINNED_BY_THE_HOST = [
+    'EASYCONVERT_EGRESS_GATEWAY',
+    'EASYCONVERT_EGRESS_SUBNET',
+    'EASYCONVERT_METRICS_HOST',
+    'EASYCONVERT_SCRATCH_DIR',
+    'EASYCONVERT_TRUSTED_PROXIES',
+    'EASYCONVERT_WEB_PORT',
+  ];
 
   it('is sorted and has no duplicate', () => {
     expect(allowlist).toEqual([...new Set(allowlist)].sort());
@@ -930,9 +937,9 @@ describe('env allowlist', () => {
     for (const name of SET_BY_THE_DEPLOY_JOB) expect(allowlist).not.toContain(name);
   });
 
-  it('keeps the settings that shape the host (scratch bind mount, egress network, metrics address) out of the secret', () => {
+  it('keeps the settings that shape the host (scratch bind mount, egress network, metrics address, trusted proxies, web port) out of the secret', () => {
     for (const name of PINNED_BY_THE_HOST) expect(allowlist, name).not.toContain(name);
-    expect(composeText).not.toMatch(/EASYCONVERT_EGRESS/);
+    expect(composeText).not.toMatch(/EASYCONVERT_(EGRESS|TRUSTED_PROXIES|WEB_PORT)/);
   });
 
   it('passes the five retention settings through to every application service with no default, and lets them through', () => {
@@ -1036,14 +1043,27 @@ describe('deploy.sh filter-env', () => {
 describe('deploy.sh filter-env host settings', () => {
   it('drops the settings that deploy.sh pins even when an allowlist lists them, and names the line by its number only', () => {
     const allowlist = path.join(tmpdir(), `oci-pin-allowlist-${process.pid}.txt`);
-    writeFileSync(allowlist, 'APP_URL\nEASYCONVERT_SCRATCH_DIR\nEASYCONVERT_EGRESS_SUBNET\nEASYCONVERT_EGRESS_GATEWAY\nEASYCONVERT_METRICS_HOST\n');
+    writeFileSync(
+      allowlist,
+      'APP_URL\nEASYCONVERT_SCRATCH_DIR\nEASYCONVERT_EGRESS_SUBNET\nEASYCONVERT_EGRESS_GATEWAY\nEASYCONVERT_METRICS_HOST\nEASYCONVERT_TRUSTED_PROXIES\nEASYCONVERT_WEB_PORT\n'
+    );
     try {
-      const input = ['APP_URL=https://x.test', 'EASYCONVERT_SCRATCH_DIR=/etc', 'EASYCONVERT_EGRESS_SUBNET=10.0.0.0/8', 'EASYCONVERT_EGRESS_GATEWAY=10.0.0.1', 'EASYCONVERT_METRICS_HOST=0.0.0.0'].join('\n');
+      const input = [
+        'APP_URL=https://x.test',
+        'EASYCONVERT_SCRATCH_DIR=/etc',
+        'EASYCONVERT_EGRESS_SUBNET=10.0.0.0/8',
+        'EASYCONVERT_EGRESS_GATEWAY=10.0.0.1',
+        'EASYCONVERT_METRICS_HOST=0.0.0.0',
+        'EASYCONVERT_TRUSTED_PROXIES=0.0.0.0/0,::/0',
+        'EASYCONVERT_WEB_PORT=80',
+      ].join('\n');
       const result = run(['filter-env'], { input, env: { ENV_ALLOWLIST: allowlist } });
       expect(result.status).toBe(0);
       expect(result.stdout).toBe('APP_URL=https://x.test\n');
-      expect(result.stderr.trim().split('\n')).toEqual([2, 3, 4, 5].map((n) => `[deploy] dropped a line of the env secret: line ${n} sets a host setting that deploy.sh pins`));
-      for (const text of ['/etc', '10.0.0.', '0.0.0.0', 'EASYCONVERT_']) expect(result.stderr).not.toContain(text);
+      expect(result.stderr.trim().split('\n')).toEqual(
+        [2, 3, 4, 5, 6, 7].map((n) => `[deploy] dropped a line of the env secret: line ${n} sets a host setting that deploy.sh pins`)
+      );
+      for (const text of ['/etc', '10.0.0.', '0.0.0.0', '::/0', '=80', 'EASYCONVERT_']) expect(result.stderr).not.toContain(text);
     } finally {
       rmSync(allowlist, { force: true });
     }
@@ -1510,6 +1530,8 @@ exit 0`
       'EASYCONVERT_EGRESS_SUBNET=10.0.0.0/8',
       'EASYCONVERT_EGRESS_GATEWAY=10.0.0.1',
       'EASYCONVERT_METRICS_HOST=0.0.0.0',
+      'EASYCONVERT_TRUSTED_PROXIES=0.0.0.0/0,::/0',
+      'EASYCONVERT_WEB_PORT=80',
     ];
     const releaseEnv = (): string => readFileSync(path.join(home, 'releases', currentRelease(), '.env'), 'utf-8');
 
@@ -1519,9 +1541,11 @@ exit 0`
       expect(result.status, result.stderr).toBe(0);
       const env = releaseEnv().split('\n');
       expect(env.filter((line) => line.startsWith('EASYCONVERT_SCRATCH_DIR='))).toEqual([`EASYCONVERT_SCRATCH_DIR=${PINNED_SCRATCH}`]);
-      expect(env.filter((line) => /^EASYCONVERT_(EGRESS|METRICS)/.test(line))).toEqual([]);
+      expect(env.filter((line) => /^EASYCONVERT_(EGRESS|METRICS|TRUSTED_PROXIES|WEB_PORT)/.test(line))).toEqual([]);
       expect(releaseEnv()).not.toContain('other-service');
+      expect(releaseEnv()).not.toContain('0.0.0.0/0');
       expect(result.stderr).not.toContain('other-service');
+      expect(result.stderr).not.toContain('0.0.0.0/0');
     });
 
     it('writes the scratch directory of the host when the env file names none', () => {
@@ -3361,5 +3385,17 @@ esac
     expect(runFw('--check').status).toBe(0);
     const repairedLines = readFileSync(v4State, 'utf8').split('\n').filter(Boolean);
     expect(repairedLines).toEqual(v4Lines);
+  }, 15_000);
+
+  it('ignores EASYCONVERT_EGRESS_SUBNET from the environment and enforces the compose literal 172.30.240.0/24', () => {
+    const applied = runFw('--apply', { EASYCONVERT_EGRESS_SUBNET: '10.99.0.0/24' });
+    expect(applied.status, applied.stderr).toBe(0);
+    const v4Text = readFileSync(v4State, 'utf8');
+    expect(v4Text).not.toContain('10.99.0.0/24');
+    expect(v4Text).toContain('-s 172.30.240.0/24 -m conntrack --ctstate RELATED,ESTABLISHED');
+    expect(v4Text).toContain('-s 172.30.240.0/24 -d 172.16.0.0/12');
+
+    const checked = runFw('--check', { EASYCONVERT_EGRESS_SUBNET: '10.99.0.0/24' });
+    expect(checked.status, checked.stderr).toBe(0);
   }, 15_000);
 });

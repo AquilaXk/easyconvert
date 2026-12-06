@@ -218,7 +218,7 @@ services:
         condition: service_healthy
         required: false
     ports:
-      - "127.0.0.1:${EASYCONVERT_WEB_PORT:-8090}:3000"
+      - "127.0.0.1:8090:3000"
     cpus: ${EASYCONVERT_WEB_CPUS:-1.2}
     cpu_shares: 512
     mem_limit: ${EASYCONVERT_WEB_MEMORY:-5632m}
@@ -245,7 +245,7 @@ services:
       AUTH_MAIL_DAILY_WARN:
       AUTH_MAIL_DAILY_VERIFY_CAP:
       AUTH_MAIL_DAILY_HARD_CAP:
-      # Paid plans: all seven empty means they are not on sale (the pricing page says "coming soon"); a part of them stops the start.
+      # Paid plans: all thirteen empty means they are not on sale (the pricing page says "coming soon"); a part of them stops the start.
       PADDLE_API_KEY:
       PADDLE_WEBHOOK_SECRET:
       PADDLE_CLIENT_TOKEN:
@@ -262,7 +262,8 @@ services:
       # The host reverse proxy is the only hop that can reach the published port; it overwrites X-Forwarded-For with the client
       # address that the CDN in front of the origin reported (deploy/oci/nginx-easyconvert.conf), docs/client-ip-trust.md.
       # Trust only loopback and the exact `egress` bridge gateway /32 so no container on any bridge can forge X-Forwarded-For.
-      TRUSTED_PROXIES: ${EASYCONVERT_TRUSTED_PROXIES:-127.0.0.1/32,172.30.240.1/32}
+      # The value is a literal: the env file is written by the runner user, so it cannot widen the trusted proxies.
+      TRUSTED_PROXIES: 127.0.0.1/32,172.30.240.1/32
     volumes:
       - type: bind
         source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
