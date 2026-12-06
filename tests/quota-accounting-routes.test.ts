@@ -3,6 +3,7 @@ import path from 'node:path';
 import type Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { parse as parseYaml } from 'yaml';
 
 vi.mock('undici', async (importOriginal) => ({
   ...(await importOriginal<typeof import('undici')>()),
@@ -800,9 +801,12 @@ describe('what a request is charged', () => {
 
 describe('the anonymous allowance behind the production proxy', () => {
   const root = path.join(__dirname, '..');
-  const compose = fs.readFileSync(path.join(root, 'docker-compose.prod.yml'), 'utf-8');
+  const compose = parseYaml(fs.readFileSync(path.join(root, 'docker-compose.prod.yml'), 'utf-8'), { merge: true }) as {
+    services?: { web?: { environment?: Record<string, unknown> } };
+  };
   /** The trust declaration the production stack starts with (pinned literal in docker-compose.prod.yml). */
-  const productionTrustedProxies = /TRUSTED_PROXIES:\s*([^\s#]+)/.exec(compose)?.[1] ?? '';
+  const rawTrustedProxies = compose.services?.web?.environment?.TRUSTED_PROXIES;
+  const productionTrustedProxies = typeof rawTrustedProxies === 'string' ? rawTrustedProxies : '';
 
   beforeEach(() => {
     vi.stubEnv('TRUSTED_PROXIES', productionTrustedProxies);
@@ -819,8 +823,9 @@ describe('the anonymous allowance behind the production proxy', () => {
   const reserve = (forwardedFor: string) =>
     validateApiAccess(anonymousRequest(forwardedFor), { requiredUnits: 1, allowAnonymous: true });
 
-  it('starts with a trust declaration when the operator sets none', () => {
+  it('starts with a pinned literal trust declaration when the operator sets none', () => {
     expect(productionTrustedProxies).not.toBe('');
+    expect(productionTrustedProxies).not.toContain('${');
   });
 
   it('counts each visitor by the address the proxy reports, so one visitor using the allowance leaves another theirs', async () => {

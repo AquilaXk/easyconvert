@@ -1542,10 +1542,11 @@ exit 0`
       const env = releaseEnv().split('\n');
       expect(env.filter((line) => line.startsWith('EASYCONVERT_SCRATCH_DIR='))).toEqual([`EASYCONVERT_SCRATCH_DIR=${PINNED_SCRATCH}`]);
       expect(env.filter((line) => /^EASYCONVERT_(EGRESS|METRICS|TRUSTED_PROXIES|WEB_PORT)/.test(line))).toEqual([]);
-      expect(releaseEnv()).not.toContain('other-service');
-      expect(releaseEnv()).not.toContain('0.0.0.0/0');
-      expect(result.stderr).not.toContain('other-service');
-      expect(result.stderr).not.toContain('0.0.0.0/0');
+      for (const leaked of ['other-service', '0.0.0.0/0', '::/0', 'EASYCONVERT_TRUSTED_PROXIES', 'EASYCONVERT_WEB_PORT']) {
+        expect(releaseEnv()).not.toContain(leaked);
+        expect(result.stderr).not.toContain(leaked);
+      }
+      expect(result.stderr).not.toContain('=80');
     });
 
     it('writes the scratch directory of the host when the env file names none', () => {
@@ -3387,15 +3388,21 @@ esac
     expect(repairedLines).toEqual(v4Lines);
   }, 15_000);
 
-  it('ignores EASYCONVERT_EGRESS_SUBNET from the environment and enforces the compose literal 172.30.240.0/24', () => {
-    const applied = runFw('--apply', { EASYCONVERT_EGRESS_SUBNET: '10.99.0.0/24' });
+  it('ignores EASYCONVERT_EGRESS_SUBNET and EGRESS_SUBNET from the environment and enforces the compose egress literal', () => {
+    const composeEgressSubnet = compose.networks.egress.ipam?.config?.[0]?.subnet;
+    expect(composeEgressSubnet).toBe('172.30.240.0/24');
+    expect(read('deploy/oci/docker-user-firewall.sh')).not.toContain('EASYCONVERT_EGRESS_SUBNET');
+
+    const hostileEnv = { EASYCONVERT_EGRESS_SUBNET: '10.99.0.0/24', EGRESS_SUBNET: '10.98.0.0/24' };
+    const applied = runFw('--apply', hostileEnv);
     expect(applied.status, applied.stderr).toBe(0);
     const v4Text = readFileSync(v4State, 'utf8');
     expect(v4Text).not.toContain('10.99.0.0/24');
-    expect(v4Text).toContain('-s 172.30.240.0/24 -m conntrack --ctstate RELATED,ESTABLISHED');
-    expect(v4Text).toContain('-s 172.30.240.0/24 -d 172.16.0.0/12');
+    expect(v4Text).not.toContain('10.98.0.0/24');
+    expect(v4Text).toContain(`-s ${composeEgressSubnet} -m conntrack --ctstate RELATED,ESTABLISHED`);
+    expect(v4Text).toContain(`-s ${composeEgressSubnet} -d 172.16.0.0/12`);
 
-    const checked = runFw('--check', { EASYCONVERT_EGRESS_SUBNET: '10.99.0.0/24' });
+    const checked = runFw('--check', hostileEnv);
     expect(checked.status, checked.stderr).toBe(0);
   }, 15_000);
 });
