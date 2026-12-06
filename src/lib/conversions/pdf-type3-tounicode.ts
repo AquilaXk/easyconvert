@@ -34,6 +34,9 @@ const TYPE3_SUBTYPE = 'Type3';
 const SIMPLE_FONT_CODES = 0x100;
 const MAX_DIFFERENCES_ITEMS = 4096;
 const MIN_OT1_LOWERCASE = 8;
+const MIN_BITMAP_C0_INDEX_NAMES = 16;
+const MIN_BITMAP_TOTAL_INDEX_NAMES = 32;
+const BITMAP_INDEX_NAME = /^[ai]\d+$/;
 const SPACE = 0x20;
 const DELETE = 0x7f;
 const PROSE_MARK_OR_DIGIT = /^[.,\-0-9()]$/;
@@ -100,6 +103,30 @@ function namesByCode(differences: ReadonlyArray<number | string | null>): Map<nu
     }
   }
   return byCode;
+}
+
+/** Resolves a simple font `/Differences` array into a code-to-glyph-name map, bounded by `MAX_DIFFERENCES_ITEMS`. */
+export function differenceGlyphNames(differences: ReadonlyArray<number | string | null> | null): Map<number, string> {
+  if (differences === null || differences.length > MAX_DIFFERENCES_ITEMS) return new Map();
+  return namesByCode(differences);
+}
+
+/**
+ * Whether a pdf.js Type 3 `/Differences` lookup array uses sequential index glyph names (`a0`, `a1`, ..., or `i0`, ...)
+ * starting in the C0 control range rather than ASCII/character names (`issue918` has `< 16` in C0 and starts at `>= 16`).
+ */
+export function isSequentialBitmapType3Differences(differences: ArrayLike<string | null | undefined> | undefined): boolean {
+  if (differences === undefined || differences.length > MAX_DIFFERENCES_ITEMS) return false;
+  const limit = Math.min(differences.length, SIMPLE_FONT_CODES);
+  let c0Count = 0;
+  let totalCount = 0;
+  for (let code = 0; code < limit; code++) {
+    const name = differences[code];
+    if (typeof name !== 'string' || !BITMAP_INDEX_NAME.test(name)) continue;
+    totalCount++;
+    if (code < SPACE) c0Count++;
+  }
+  return c0Count >= MIN_BITMAP_C0_INDEX_NAMES && totalCount >= MIN_BITMAP_TOTAL_INDEX_NAMES;
 }
 
 /**

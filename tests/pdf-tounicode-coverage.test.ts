@@ -73,4 +73,33 @@ describe('the codes of a ToUnicode CMap that have text', () => {
     expect(read.covers(3)).toBe(true);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
+
+  it('records single-byte codes mapped to non-whitespace C0/DEL control codes and finds endcmap', () => {
+    const cmap = [
+      'begincmap',
+      '1 begincodespacerange <00> <FF> endcodespacerange',
+      '4 beginbfchar',
+      '<30> <0030>',
+      '<33> <0018>',
+      '<09> <0009>',
+      '<34> <007F>',
+      'endbfchar',
+      'endcmap',
+    ].join('\n');
+    const read = coverageOf(cmap);
+    expect([...read.controlCodes].sort((a, b) => a - b)).toEqual([0x33, 0x34]);
+    expect(read.endCmapIndex).toBe(cmap.indexOf('endcmap'));
+  });
+
+  it('clears a recorded control code when a later entry gives printable text and tracks bfrange entries', () => {
+    const cmap = [
+      'begincmap',
+      '1 beginbfrange <33> <35> <0017> endbfrange',
+      '1 beginbfchar <34> <0034> endbfchar',
+      '1 beginbfrange <40> <42> [<0018> <0041> <000B>] endbfrange',
+    ].join('\n');
+    const read = coverageOf(cmap);
+    expect([...read.controlCodes].sort((a, b) => a - b)).toEqual([0x33, 0x35, 0x40, 0x42]);
+    expect(read.endCmapIndex).toBeNull();
+  });
 });

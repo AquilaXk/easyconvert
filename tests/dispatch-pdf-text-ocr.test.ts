@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
+import { requireRealworldSample } from './helpers/realworld-sample';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { hasTesseractLanguage } from './helpers/tessdata';
 
@@ -39,5 +40,18 @@ describe.skipIf(skipUnless('eng.traineddata (Tesseract English data)', hasTesser
     const result = await dispatchConversion(pdf, 'pdf', 'txt', {}, 'scan.pdf');
     expect(result.engineUsed).toBe('internal-fallback');
     expect(result.buffer.toString('utf-8').toUpperCase()).toContain(WORD);
+  }, OCR_TIMEOUT_MS);
+
+  it('recognizes sequential a<n> Type 3 bitmap PDFs through OCR when requested instead of emitting Latin-1 mojibake', async (ctx) => {
+    const { bytes: bitmapPdf } = await requireRealworldSample(ctx, 'govdocs1-001494.pdf');
+    const { bytes: mixedPdf } = await requireRealworldSample(ctx, 'govdocs1-004507.pdf');
+
+    const ocr1494 = await dispatchConversion(bitmapPdf, 'pdf', 'txt', { ocrEnabled: true, pages: '1' }, 'govdocs1-001494.pdf');
+    expect(ocr1494.engineUsed).toBe('internal-fallback');
+    expect(ocr1494.buffer.toString('utf-8')).toContain('Characteristics of coronal mass ejections');
+
+    const ocr4507 = await dispatchConversion(mixedPdf, 'pdf', 'txt', { ocrEnabled: true, pages: '10' }, 'govdocs1-004507.pdf');
+    expect(ocr4507.engineUsed).toBe('internal-fallback');
+    expect(ocr4507.buffer.toString('utf-8')).toContain('NTIS Price Schedules');
   }, OCR_TIMEOUT_MS);
 });

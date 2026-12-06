@@ -141,24 +141,38 @@ function pageWithMappedText(page: PdfPageContent): PdfPageContent | null {
  */
 export function documentFromJob(job: PdfTextJobResult, options: ExtractPdfOptions = {}): ReadPdfResult {
   const omit = options.onUnmapped === 'omit';
-  const unmapped = new Set(job.content.filter((page) => page.unmappedGlyphs > visibleGlyphsOf(page.items)).map((page) => page.pageNumber));
+  const unmapped = new Set(
+    job.content
+      .filter((page) => {
+        const bitmapGlyphs = omit ? (page.bitmapType3Glyphs ?? 0) : 0;
+        return page.unmappedGlyphs + bitmapGlyphs > Math.max(0, visibleGlyphsOf(page.items) - bitmapGlyphs);
+      })
+      .map((page) => page.pageNumber)
+  );
   // OCR recognizes a page it is handed as drawn, so with OCR the page text is not kept whatever it holds.
   const reduced = new Map<number, PdfPageContent>();
   for (const page of job.content) {
-    const mapped = unmapped.has(page.pageNumber) && !omit ? pageWithMappedText(page) : null;
-    if (mapped !== null) reduced.set(page.pageNumber, mapped);
+    if (unmapped.has(page.pageNumber) && !omit) {
+      const mapped = pageWithMappedText(page);
+      if (mapped !== null) reduced.set(page.pageNumber, mapped);
+    } else if (omit && !unmapped.has(page.pageNumber) && (page.bitmapType3Glyphs ?? 0) > 0) {
+      reduced.set(page.pageNumber, { ...page, items: page.items.filter((item) => item.bitmapType3 !== true) });
+    }
   }
   const unreadable = new Set([...unmapped].filter((pageNumber) => !reduced.has(pageNumber)));
   const unmappedPages = [...unreadable];
   const pages = job.content.map((page) => reduced.get(page.pageNumber) ?? (unreadable.has(page.pageNumber) ? withoutPageText(page, !omit) : page));
   const someTextReads = pages.some((page) => visibleGlyphsOf(page.items) > 0);
   if (unmappedPages.length > 0 && !someTextReads && !omit) throw new PdfTextUnmappedError(unmappedPages);
-  const trimmed = job.content.filter((page) => reduced.has(page.pageNumber) && (reduced.get(page.pageNumber) as PdfPageContent).items.length < page.items.length);
+  const trimmed = !omit
+    ? job.content.filter((page) => reduced.has(page.pageNumber) && (reduced.get(page.pageNumber) as PdfPageContent).items.length < page.items.length)
+    : [];
   reportLeftOut(job.content, pages, unreadable, trimmed.map((page) => page.pageNumber), !omit);
   const { model, tables, pageText } = layoutPdf(pages, job.fonts, { pages: options.pages });
   // A page is read for its geometry and analysis when its text is, and not when OCR is to recognize it: one left out, or one that
   // kept its text without the runs of a Type 3 font, whose characters the geometry and the analysis (read from every run) would carry.
-  const recognized = new Set([...unreadable, ...trimmed.map((page) => page.pageNumber)]);
+  const bitmapRecognized = omit ? [...reduced.keys()] : [];
+  const recognized = new Set([...unreadable, ...trimmed.map((page) => page.pageNumber), ...bitmapRecognized]);
   const geometry = new Map([...job.geometry].filter(([pageNumber]) => !recognized.has(pageNumber)));
   const analyses: PdfPageAnalysis[] = job.analyses.map((analysis) =>
     recognized.has(analysis.pageNumber) ? { ...analysis, charCount: 0, wordCount: 0, hasTextLayer: false, text: '' } : analysis

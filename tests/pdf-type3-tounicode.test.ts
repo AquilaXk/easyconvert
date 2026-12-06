@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { withFontProgramToUnicode } from '../src/lib/conversions/pdf-font-tounicode';
 import { pdfjsReadableBytes } from '../src/lib/conversions/pdf-reader-input';
 import { assertPdfStreamsWithinLimits } from '../src/lib/conversions/pdf-stream-guard';
-import { extractPdfDocument } from '../src/lib/conversions/pdf-text-document';
-import { type Type3FontInput, type3GlyphTexts } from '../src/lib/conversions/pdf-type3-tounicode';
+import { extractPdfDocument, readPdfDocument } from '../src/lib/conversions/pdf-text-document';
+import { type Type3FontInput, isSequentialBitmapType3Differences, type3GlyphTexts } from '../src/lib/conversions/pdf-type3-tounicode';
+import { winAnsiCodePoint } from '../src/lib/conversions/pdf-winansi-tounicode';
 import { DecompressionLimitError } from '../src/lib/types';
 import { extraObjectNumber, rawPdf } from './helpers/raw-pdf';
 
@@ -244,5 +245,110 @@ describe('Type 3 /ToUnicode completion end to end', () => {
     const bombPdf = type3Pdf({ glyphs, show: [97], toUnicode: bomb });
     expect(() => pdfjsReadableBytes(bombPdf, { content: true, pictures: false })).toThrow(DecompressionLimitError);
     await expect(extractPdfDocument(bombPdf)).rejects.toThrow(DecompressionLimitError);
+  });
+});
+
+function simpleFontPdf(options: {
+  subtype?: 'Type1' | 'TrueType';
+  encoding: string;
+  toUnicode: string;
+  show: readonly number[];
+  firstChar?: number;
+  widths?: readonly number[];
+}): Buffer {
+  const firstExtra = extraObjectNumber(1);
+  const fontObj = firstExtra;
+  const encodingIsName = options.encoding.startsWith('/');
+  const encodingObj = encodingIsName ? null : firstExtra + 1;
+  const toUnicodeObj = encodingIsName ? firstExtra + 1 : firstExtra + 2;
+  const widthsLine = options.widths ? `/FirstChar ${options.firstChar ?? 0} /LastChar ${(options.firstChar ?? 0) + options.widths.length - 1} /Widths [${options.widths.join(' ')}]` : '';
+  const extraObjects = [
+    `<< /Type /Font /Subtype /${options.subtype ?? 'Type1'} /BaseFont /TestFace ${encodingIsName ? `/Encoding ${options.encoding}` : `/Encoding ${encodingObj} 0 R`} ${widthsLine} /ToUnicode ${toUnicodeObj} 0 R >>`,
+    ...(encodingIsName ? [] : [options.encoding]),
+    `<< /Length ${Buffer.byteLength(options.toUnicode, 'latin1')} >>\nstream\n${options.toUnicode}\nendstream`,
+  ];
+  const content = `BT\n/F1 12 Tf\n1 0 0 1 72 700 Tm\n${pdfStringHex(options.show)} Tj\nET`;
+  return rawPdf([{ width: 612, height: 792, fonts: `/F1 ${fontObj} 0 R`, content }], extraObjects);
+}
+
+describe('WinAnsi C0 control-code /ToUnicode repair and sequential bitmap Type 3 classification', () => {
+  it('resolves printable WinAnsi codes and rejects unused C1 slots and control codes', () => {
+    expect(winAnsiCodePoint(0x33)).toBe(0x33);
+    expect(winAnsiCodePoint(0x80)).toBe(0x20ac);
+    expect(winAnsiCodePoint(0x95)).toBe(0x2022);
+    expect(winAnsiCodePoint(0x81)).toBeNull();
+    expect(winAnsiCodePoint(0x9d)).toBeNull();
+    expect(winAnsiCodePoint(0x18)).toBeNull();
+    expect(winAnsiCodePoint(0x7f)).toBeNull();
+  });
+
+  it('repairs Type1 WinAnsi and /Differences C0 control-code ToUnicode entries while keeping .notdef and zero-width glyphs unmapped', async () => {
+    const cmap = (extraLine = '') => [
+      '/CIDInit /ProcSet findresource begin',
+      '12 dict begin begincmap',
+      '/CMapName /Broken-ToUnicode def /CMapType 2 def',
+      '1 begincodespacerange <00> <FF> endcodespacerange',
+      '3 beginbfchar',
+      '<30> <0030>',
+      '<33> <0018>',
+      '<34> <0018>',
+      'endbfchar',
+      extraLine,
+      'endcmap CMapName currentdict /CMap defineresource pop end end',
+    ].join('\n');
+
+    const repaired = simpleFontPdf({
+      encoding: '/WinAnsiEncoding',
+      toUnicode: cmap(),
+      show: [0x30, 0x33, 0x34],
+      firstChar: 0x30,
+      widths: [444, 444, 444, 444, 444],
+    });
+    const read = await extractPdfDocument(repaired);
+    expect(read.text.trim()).toBe('034');
+    expect(read.pages[0]?.unmappedGlyphs).toBe(0);
+
+    const diffRepaired = simpleFontPdf({
+      encoding: '<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [51 /adieresis 52 /.notdef] >>',
+      toUnicode: cmap(),
+      show: [0x30, 0x33, 0x34],
+      firstChar: 0x30,
+      widths: [444, 444, 444, 444, 444],
+    });
+    const readDiff = await extractPdfDocument(diffRepaired);
+    expect(readDiff.text.trim()).toBe('0ä');
+    expect(readDiff.pages[0]?.unmappedGlyphs).toBe(1);
+
+    const zeroWidth = simpleFontPdf({
+      encoding: '/WinAnsiEncoding',
+      toUnicode: cmap(),
+      show: [0x30, 0x33],
+      firstChar: 0x30,
+      widths: [444, 444, 444, 0],
+    });
+    const readZero = await extractPdfDocument(zeroWidth);
+    expect(readZero.pages[0]?.unmappedGlyphs).toBe(1);
+  });
+
+  it('distinguishes sequential a0..aN bitmap Type 3 fonts from ASCII-aligned sparse and figure fonts under size bounds', () => {
+    const seq = Array.from({ length: 64 }, (_, i) => `a${i}`);
+    expect(isSequentialBitmapType3Differences(seq)).toBe(true);
+    const sparse = Array.from({ length: 128 }, (_, i) => (i >= 44 && i !== 60 ? `a${i}` : '.notdef'));
+    expect(isSequentialBitmapType3Differences(sparse)).toBe(false);
+    expect(isSequentialBitmapType3Differences(['a0', 'a1', 'a2'])).toBe(false);
+    expect(isSequentialBitmapType3Differences(Array.from({ length: 4097 }, (_, i) => `a${i}`))).toBe(false);
+  });
+
+  it('routes synthetic sequential bitmap Type 3 pages to OCR when onUnmapped is omit while keeping non-OCR behavior', async () => {
+    const glyphs: Array<[number, string]> = Array.from({ length: 64 }, (_, i) => [i, `a${i}`]);
+    const visible = Array.from({ length: 20 }, (_, i) => 36 + i);
+    const pdf = type3Pdf({ glyphs, show: [5, 6, ...visible] });
+    const withOcr = await readPdfDocument(pdf, { densityThreshold: 15, onUnmapped: 'omit' });
+    expect(withOcr.analyses[0]?.hasTextLayer).toBe(false);
+    expect(withOcr.extracted.unmappedPages).toEqual([1]);
+
+    const withoutOcr = await readPdfDocument(pdf, { densityThreshold: 15, onUnmapped: 'throw' });
+    expect(withoutOcr.analyses[0]?.hasTextLayer).toBe(true);
+    expect(withoutOcr.extracted.unmappedPages).toEqual([]);
   });
 });

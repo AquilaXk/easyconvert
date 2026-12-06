@@ -47,6 +47,10 @@ export interface ToUnicodeCoverage {
   listsCodes: boolean;
   /** Whether the code has text in the map. */
   covers(code: number): boolean;
+  /** Single-byte codes (`0..255`) mapped to a single non-whitespace C0 or DEL control code. */
+  controlCodes: ReadonlySet<number>;
+  /** Byte offset of `endcmap` inside the scanned CMap string, or null when absent. */
+  endCmapIndex: number | null;
 }
 
 /** The low 32 bits of the code a hex string spells, as pdf.js reads it (`strToInt`: `(n << 8) | byte`, then `>>> 0`). */
@@ -56,8 +60,44 @@ function codeOf(digits: string): number {
   return Number.parseInt(even.slice(-8) || '0', 16);
 }
 
+const SINGLE_BYTE_LAST = 0xff;
+const C0_END = 0x20;
+const DEL = 0x7f;
+
+function compactHex(hex: string | null): string | null {
+  if (hex === null) return null;
+  const compact = /\s/.test(hex) ? hex.replace(/\s/g, '') : hex;
+  return compact.length > 0 ? compact : null;
+}
+
+function isNonWhitespaceControl(cp: number): boolean {
+  return (cp >= 0 && cp < C0_END && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) || cp === DEL;
+}
+
+function singleUnitCodePoint(hex: string | null): number | null {
+  const compact = compactHex(hex);
+  if (compact === null || (compact.length !== 2 && compact.length !== 4)) return null;
+  return Number.parseInt(compact, 16);
+}
+
+function updateControlRange(flags: Uint8Array, low: number, high: number, destHex: string | null): void {
+  if (low > SINGLE_BYTE_LAST) return;
+  const cap = Math.min(high, SINGLE_BYTE_LAST);
+  flags.fill(0, low, cap + 1);
+  const base = singleUnitCodePoint(destHex);
+  if (base === null) return;
+  if (base < C0_END) {
+    const c0End = Math.min(cap, low + (C0_END - 1 - base));
+    for (let code = low, cp = base; code <= c0End; code++, cp++) {
+      if (isNonWhitespaceControl(cp)) flags[code] = 1;
+    }
+  }
+  const delCode = low + (DEL - base);
+  if (delCode >= low && delCode <= cap) flags[delCode] = 1;
+}
+
 function hasText(token: Token): boolean {
-  return token.hex !== null && token.hex.replace(/\s/g, '').length > 0;
+  return compactHex(token.hex) !== null;
 }
 
 function fits(operand: Operand, { text, hex }: Token): boolean {
@@ -103,12 +143,15 @@ function hasDestination(block: string, entry: readonly Token[]): boolean {
 }
 
 /** Records the entry the operands make, if they make one. */
-function record(block: string, operands: readonly Operand[], entry: readonly Token[], marks: Marks): void {
+function record(block: string, operands: readonly Operand[], entry: readonly Token[], marks: Marks, controlFlags: Uint8Array): void {
   if (!operands.every((operand, index) => fits(operand, entry[index]))) return;
   const low = codeOf(entry[0].hex as string);
   const high = operands.length === 3 ? codeOf(entry[1].hex as string) : low;
   if (operands.length === 3 && !isRange(low, high)) return;
   marks.add(low, high, hasDestination(block, entry));
+  if (block === 'beginbfchar' || block === 'beginbfrange') {
+    updateControlRange(controlFlags, low, high, entry[entry.length - 1].hex);
+  }
 }
 
 /**
@@ -117,19 +160,26 @@ function record(block: string, operands: readonly Operand[], entry: readonly Tok
  */
 export function readToUnicodeCoverage(cmap: string): ToUnicodeCoverage | 'inherits' {
   const marks = new Marks();
+  const controlFlags = new Uint8Array(SINGLE_BYTE_LAST + 1);
+  let endCmapIndex: number | null = null;
   let block: string | null = null;
   let entry: Token[] = [];
   let array: { low: number; high: number; filled: number } | null = null;
   for (const match of cmap.matchAll(TOKEN)) {
     const token: Token = { text: match[0], hex: match[1] ?? null };
     if (token.text === USECMAP) return 'inherits';
-    if (token.text === END_CMAP) break;
+    if (token.text === END_CMAP) {
+      endCmapIndex = match.index ?? null;
+      break;
+    }
     if (array !== null) {
       if (token.text === ARRAY_CLOSE || BLOCK_END.test(token.text)) {
         if (array.filled > 0) marks.add(array.low, Math.min(array.high, array.low + array.filled - 1), true);
         array = null;
         if (BLOCK_END.test(token.text)) block = null;
       } else if (hasText(token)) {
+        const code = array.low + array.filled;
+        if (code <= Math.min(array.high, SINGLE_BYTE_LAST)) updateControlRange(controlFlags, code, code, token.hex);
         array.filled++;
       }
     } else if (BLOCK_END.test(token.text)) {
@@ -145,10 +195,14 @@ export function readToUnicodeCoverage(cmap: string): ToUnicodeCoverage | 'inheri
         const [low, high] = [codeOf(entry[0].hex as string), codeOf(entry[1].hex as string)];
         if (isRange(low, high)) array = { low, high, filled: 0 };
       } else {
-        record(block, operands, entry, marks);
+        record(block, operands, entry, marks, controlFlags);
       }
       entry = [];
     }
   }
-  return { listsCodes: marks.listsCodes, covers: (code) => marks.covers(code) };
+  const controlCodes = new Set<number>();
+  for (let code = 0; code <= SINGLE_BYTE_LAST; code++) {
+    if (controlFlags[code] === 1) controlCodes.add(code);
+  }
+  return { listsCodes: marks.listsCodes, covers: (code) => marks.covers(code), controlCodes, endCmapIndex };
 }

@@ -199,6 +199,11 @@ export interface PdfContentItem {
    */
   type3Font?: true;
   /**
+   * Set on a run from a sequential bitmap Type 3 font (`/Differences` uses `a0..aN`/`i0..iN` starting in C0, no character
+   * names, and no valid Unicode mapping): its codes 32..255 emit Latin-1 mojibake that must route to OCR when enabled (entry 537).
+   */
+  bitmapType3?: true;
+  /**
    * Only in a job that reads colour, and only on a run with a colour other than black: the colour of the characters of `text`,
    * stretch by stretch in text order. A stretch ends at `end` (UTF-16 units) and the last one ends at the end of the text.
    */
@@ -385,6 +390,8 @@ export interface PdfPageContent {
   unmappedGlyphs: number;
   /** Of `unmappedGlyphs`, the glyphs of Type 3 fonts: programs that draw what they please, so the lines of a figure are among them (entry 227). */
   unmappedType3Glyphs?: number;
+  /** Visible glyphs from sequential bitmap Type 3 fonts (`a0..aN`) whose codes `>= 32` read as Latin-1 mojibake rather than text (entry 537). */
+  bitmapType3Glyphs?: number;
   /** The operator list was not read (too many items or operators): no rules, images or font names for the page. */
   operatorsSkipped: boolean;
   /** Rules beyond the per-page cap were dropped. */

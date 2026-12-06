@@ -41,6 +41,8 @@ export interface SimpleFontDictionary {
   hasToUnicode: boolean;
   /** /BaseFont as written, a subset tag included. */
   baseFont: string | null;
+  /** Name of /Encoding (or /BaseEncoding in an /Encoding dictionary), or null when absent or not a name. */
+  encoding: string | null;
   /** The items of the /Differences array of an /Encoding dictionary (section 9.6.5.1): integer codes and glyph names, null for any other item; null when there is no array. */
   differences: ReadonlyArray<number | string | null> | null;
   /** /FirstChar, or null when absent or not an integer. */

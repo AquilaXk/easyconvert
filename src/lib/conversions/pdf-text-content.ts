@@ -2,6 +2,7 @@ import { BLACK, GlyphColours, ItemColours, parseColour, type Rgb } from './pdf-c
 import { extentOf, isLightColour, markFillBehindLightText, ShapeCollector, type Paint, type Subpath } from './pdf-content-shapes';
 import { hasUnmappedGlyphs, isNamedByCharacters, recoverUnmappedGlyphs, type RecoverableFont } from './pdf-glyph-recovery';
 import { mapOpenSymbolAccent } from './pdf-opensymbol-map';
+import { isSequentialBitmapType3Differences } from './pdf-type3-tounicode';
 import { MAX_STENCIL_PLACEMENTS, type PaintBox } from './pdf-stencil-tiles';
 import { ImageExtractor, type ImageSource } from './pdf-text-images';
 import {
@@ -363,7 +364,7 @@ function textItemsOf(
   fonts: FontTable,
   pageNumber: number,
   reading: { unmappedMark: string; colours: ItemColours | null }
-): { items: PdfContentItem[]; unmapped: number; unmappedType3: number } {
+): { items: PdfContentItem[]; unmapped: number; unmappedType3: number; bitmapType3Glyphs: number } {
   const { unmappedMark, colours } = reading;
   checkItemLimits(content, pageNumber);
   const items: PdfContentItem[] = [];
@@ -372,6 +373,7 @@ function textItemsOf(
   let unmapped = 0;
   let unmappedType3 = 0;
   const type3Fonts = new Map<string, boolean>();
+  const unmappedFonts = new Set<string>();
   // The font of each item, for the pass over a page that is mostly unmapped.
   const itemFonts: string[] = [];
   // A ligature name makes a glyph several characters long, so the page limit is read again over the recovered text.
@@ -405,6 +407,7 @@ function textItemsOf(
       const recovered = recoverUnmappedGlyphs(text, font, PDF_TEXT_MAX_CHARS_PER_PAGE - characters, unmappedMark);
       text = recovered.text;
       unmapped += recovered.unmapped;
+      if (recovered.unmapped > 0) unmappedFonts.add(candidate.fontName);
       if (font?.type === TYPE3_FONT) unmappedType3 += recovered.unmapped;
     }
     characters += text.length;
@@ -440,7 +443,37 @@ function textItemsOf(
     unmapped += attachPendingOpenSymbolAccents(pendingAccents, items, itemCandidates, characters, pageNumber);
   }
   if (unmapped > 0 && unmapped > visibleGlyphsOf(items)) markType3Items(page, items, itemFonts);
-  return { items, unmapped, unmappedType3 };
+  const bitmapType3Glyphs = unmappedFonts.size > 0 ? markBitmapType3Items(page, items, itemFonts, unmappedFonts) : 0;
+  return { items, unmapped, unmappedType3, bitmapType3Glyphs };
+}
+
+/**
+ * Marks items drawn with a sequential bitmap Type 3 font (`a0..aN` / `i0..iN`, no character names) that emitted unmapped
+ * control codes on the page, and returns the count of visible mojibake glyphs they hold for OCR routing.
+ */
+function markBitmapType3Items(
+  page: ContentPage,
+  items: PdfContentItem[],
+  itemFonts: readonly string[],
+  unmappedFonts: ReadonlySet<string>
+): number {
+  const isBitmapType3 = new Map<string, boolean>();
+  const marked: PdfContentItem[] = [];
+  items.forEach((item, index) => {
+    const name = itemFonts[index];
+    if (!isBitmapType3.has(name)) {
+      const font = unmappedFonts.has(name) ? resolvedFont(page, name) : null;
+      isBitmapType3.set(
+        name,
+        font !== null && font.type === TYPE3_FONT && !isNamedByCharacters(font) && isSequentialBitmapType3Differences(font.differences)
+      );
+    }
+    if (isBitmapType3.get(name) === true) {
+      item.bitmapType3 = true;
+      marked.push(item);
+    }
+  });
+  return marked.length > 0 ? visibleGlyphsOf(marked) : 0;
 }
 
 /**
@@ -1350,7 +1383,7 @@ export async function readPageContent(
   if (imageExtractor) await imageExtractor.attach(pageNumber - 1, page, scan.images, scan.sources, paintBoxes(scan));
   else if (scan.images.length > PDF_CONTENT_MAX_IMAGES_PER_PAGE) scan.images.length = PDF_CONTENT_MAX_IMAGES_PER_PAGE;
   // Fonts are described after the operator list is read: pdfjs resolves their names while it runs.
-  const { items, unmapped, unmappedType3 } = textItemsOf(page, content, viewport, fonts, pageNumber, { unmappedMark, colours: scan.glyphs ? new ItemColours(scan.glyphs.glyphs) : null });
+  const { items, unmapped, unmappedType3, bitmapType3Glyphs } = textItemsOf(page, content, viewport, fonts, pageNumber, { unmappedMark, colours: scan.glyphs ? new ItemColours(scan.glyphs.glyphs) : null });
   if (scan.shapes) markFillBehindLightText(items, scan.shapes);
   return {
     pageNumber,
@@ -1362,6 +1395,7 @@ export async function readPageContent(
     ...(scan.shapes ? { shapes: scan.shapes } : {}),
     unmappedGlyphs: unmapped,
     ...(unmappedType3 > 0 ? { unmappedType3Glyphs: unmappedType3 } : {}),
+    ...(bitmapType3Glyphs > 0 ? { bitmapType3Glyphs } : {}),
     operatorsSkipped,
     rulesTruncated: scan.rulesTruncated,
   };

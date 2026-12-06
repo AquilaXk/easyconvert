@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureCached } from '../bench/realworld/fetch';
 import { readManifest } from '../bench/realworld/manifest';
-import { extractPdfDocument } from '../src/lib/conversions/pdf-text-document';
+import { extractPdfDocument, readPdfDocument } from '../src/lib/conversions/pdf-text-document';
 import { extractTextWithExternalPdftotext } from './helpers/differential-oracle';
+import { requireRealworldSample } from './helpers/realworld-sample';
 import { isStrictMode, skipWithoutTools } from './helpers/strict-skip';
 
 /**
@@ -129,6 +130,62 @@ describe('glyphs without a Unicode value in real corpus files', () => {
       const reference = countOf(extractTextWithExternalPdftotext(pdf) ?? '');
       // The words themselves are not compared: the bitmap font's spacing splits some of them ("p owering") in both readers.
       for (const [character, count] of reference) expect({ character, ours: ours.get(character) ?? 0 }).toEqual({ character, ours: expect.toSatisfy((n: number) => n >= count * MIN_SHARE) });
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'govdocs1-000314.pdf: repairs Univers-CondensedBold C0 control-code page digits 138..143 with zero unmapped glyphs',
+    async (ctx) => {
+      const pdf = await corpusFile('govdocs1-000314.pdf');
+      // skip-ok: corpusFile returns null only outside ORACLE_STRICT_MODE; under strict mode it throws.
+      if (!pdf) return ctx.skip();
+      const { extracted } = await readPdfDocument(pdf, { onUnmapped: 'omit' });
+      expect(extracted.pages.reduce((total, page) => total + page.unmappedGlyphs, 0)).toBe(0);
+      for (const [pageNumber, expectedPageNumber] of [
+        [2, '138'],
+        [3, '139'],
+        [4, '140'],
+        [5, '141'],
+        [6, '142'],
+        [7, '143'],
+      ] as const) {
+        const pageItems = extracted.pages.find((entry) => entry.pageNumber === pageNumber)?.items.map((item) => item.text).join('') ?? '';
+        expect(pageItems).toContain(expectedPageNumber);
+      }
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'govdocs1-001494.pdf and govdocs1-004507.pdf: routes sequential a<n> Type 3 bitmap pages to OCR when OCR is on',
+    async (ctx) => {
+      const bitmapPdf = await corpusFile('govdocs1-001494.pdf');
+      const mixedPdf = await corpusFile('govdocs1-004507.pdf');
+      // skip-ok: corpusFile returns null only outside ORACLE_STRICT_MODE; under strict mode it throws.
+      if (!bitmapPdf || !mixedPdf) return ctx.skip();
+
+      const bitmapRead = await readPdfDocument(bitmapPdf, { densityThreshold: 15, onUnmapped: 'omit' });
+      expect(bitmapRead.analyses.every((analysis) => !analysis.hasTextLayer)).toBe(true);
+      expect(bitmapRead.extracted.unmappedPages).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
+
+      const mixedRead = await readPdfDocument(mixedPdf, { densityThreshold: 15, onUnmapped: 'omit' });
+      expect(mixedRead.analyses.filter((analysis) => !analysis.hasTextLayer).map((analysis) => analysis.pageNumber)).toEqual([10, 11]);
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'cc-0400651.pdf and govdocs1-000159.pdf: confirms proprietary PUA glyphs stay unmapped',
+    async (ctx) => {
+      const { bytes: msPmincho } = await requireRealworldSample(ctx, 'cc-0400651.pdf');
+      const { bytes: tnrDot } = await requireRealworldSample(ctx, 'govdocs1-000159.pdf');
+
+      const readMs = await readPdfDocument(msPmincho, { onUnmapped: 'omit' });
+      expect(readMs.extracted.pages[0]?.unmappedGlyphs).toBe(22);
+
+      const readDot = await readPdfDocument(tnrDot, { onUnmapped: 'omit', select: { page: 47 } });
+      expect(readDot.extracted.pages[0]?.unmappedGlyphs).toBe(2);
     },
     TIMEOUT_MS
   );

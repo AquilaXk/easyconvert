@@ -4,11 +4,13 @@ import { parseCff } from './font-cff';
 import type { CompositeFontDictionary, PdfDocument, PdfUpdateBase, SimpleFontDictionary } from './pdf-document';
 import { type PdfObjectDefinition, withIncrementalUpdate } from './pdf-incremental-update';
 import { glyphNumberTexts, isSlotFont, slotFontTexts } from './pdf-glyph-number-fonts';
+import { glyphNameToText } from './pdf-glyph-names';
 import { type CodeText, numericGlyphNameTexts } from './pdf-numeric-glyph-names';
 import { symbolOrderTexts } from './pdf-text-symbol-order';
 import { PDF_CONTENT_MAX_FONTS } from './pdf-text-types';
 import { readToUnicodeCoverage, type ToUnicodeCoverage } from './pdf-tounicode-coverage';
-import { type SimpleTextEntry, type3GlyphTexts } from './pdf-type3-tounicode';
+import { differenceGlyphNames, type SimpleTextEntry, type3GlyphTexts } from './pdf-type3-tounicode';
+import { winAnsiCodePoint } from './pdf-winansi-tounicode';
 import { type CidText, standardOrderTexts } from './standard-font-glyph-order';
 import { type UnicodeCmap, readGlyphCount, readUnicodeCmap, sfntTableTags } from './truetype-cmap';
 
@@ -98,6 +100,10 @@ interface MapBody {
   gaps: Gap[];
   /** The font's own ToUnicode map, which follows the entries and wins over them; null when the entries are the whole map. */
   own: string | null;
+  /** Replacement entries appended inside `own` before `endcmap` so they win over malformed entries (e.g. C0 controls). */
+  overrides?: MapEntry[];
+  /** Offset of `endcmap` inside `own` when `overrides` are inserted. */
+  endCmapIndex?: number | null;
 }
 
 interface FontMap {
@@ -328,28 +334,79 @@ interface MapBudget {
   copiedBytes: number;
 }
 
-const codesOf = ({ entries, gaps }: MapBody): number => entries.length + gaps.reduce((sum, [first, last]) => sum + last - first + 1, 0);
+const codesOf = ({ entries, gaps, overrides }: MapBody): number =>
+  entries.length + (overrides?.length ?? 0) + gaps.reduce((sum, [first, last]) => sum + last - first + 1, 0);
 
 function simpleEntriesBody(entries: MapEntry[]): MapBody | null {
   return entries.length > 0 ? { entries, gaps: [], own: null } : null;
 }
 
+const NON_WHITESPACE_CONTROL = (cp: number): boolean => (cp >= 0 && cp < 0x20 && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) || cp === 0x7f;
+
+function isControlOnlyText(text: string): boolean {
+  const cp = text.codePointAt(0);
+  return cp !== undefined && text.length === String.fromCodePoint(cp).length && NON_WHITESPACE_CONTROL(cp);
+}
+
 /**
- * Map completion for a simple font with a partial /ToUnicode stream:
- *  - Type 3 fonts: unmapped character-named glyphs, proportional OT1 ligatures, and typographic punctuation names (`leaderdot`, `thindash`, `thrqtrEMdash`, `emlowln`);
- *  - Slot fonts (pdf-glyph-number-fonts.ts): Advent 3B2 `AdvP4C4E74` width-verified `C0` (`−`) and `C1` (`·`), AMS Symbols A `MSAM` slot 4
- *    (the black square), and the opening double quote `C0127` of `PSOwstdutch`.
+ * Resolves single-byte codes that a non-Type3 simple font's `/ToUnicode` maps to non-whitespace C0/DEL control codes
+ * back to printable text via `/Differences` (AGL) or `WinAnsiEncoding`, verified against positive `/Widths`.
+ */
+function controlOverrideTexts(font: SimpleFontDictionary, controlCodes: ReadonlySet<number>): MapEntry[] {
+  const diffNames = differenceGlyphNames(font.differences);
+  const winAnsi = font.encoding === 'WinAnsiEncoding';
+  if (diffNames.size === 0 && !winAnsi) return [];
+  const entries: MapEntry[] = [];
+  for (const code of [...controlCodes].sort((a, b) => a - b)) {
+    if (font.widths !== null && font.firstChar !== null) {
+      const index = code - font.firstChar;
+      if (index >= 0 && index < font.widths.length) {
+        const width = font.widths[index];
+        if (width !== null && (!Number.isFinite(width) || width <= 0)) continue;
+      }
+    }
+    let text: string | null = null;
+    const diffName = diffNames.get(code);
+    if (diffName !== undefined) {
+      text = glyphNameToText(diffName);
+    } else if (winAnsi) {
+      const cp = winAnsiCodePoint(code);
+      if (cp !== null) text = String.fromCodePoint(cp);
+    }
+    if (text !== null && text.length > 0 && !isControlOnlyText(text)) entries.push([code, text]);
+  }
+  return entries;
+}
+
+/**
+ * Map completion for a simple font with a partial or control-corrupted `/ToUnicode` stream:
+ *  - Type 3 fonts: unmapped character-named glyphs, proportional OT1 ligatures, and typographic punctuation names;
+ *  - Slot fonts (pdf-glyph-number-fonts.ts): Advent 3B2 `AdvP4C4E74`, AMS Symbols A `MSAM`, `PSOwstdutch`;
+ *  - Simple non-Type3 fonts whose `/ToUnicode` maps printable codes to C0/DEL control codes (`govdocs1-000314.pdf`).
  */
 function mapCompletingSimple(font: SimpleFontDictionary, known: Known): MapBody | null {
-  if ((font.subtype !== 'Type3' && !isSlotFont(font.baseFont)) || !font.text.trimEnd().endsWith('>>')) return null;
-  const entriesFor = (covered?: (code: number) => boolean): MapEntry[] => (font.subtype === 'Type3' ? type3GlyphTexts(font, covered) : slotFontTexts(font, covered));
+  const isType3 = font.subtype === 'Type3';
+  const isSlot = isSlotFont(font.baseFont);
+  const mayHaveControls = !isType3 && (font.encoding === 'WinAnsiEncoding' || font.differences !== null);
+  if ((!isType3 && !isSlot && !mayHaveControls) || !font.text.trimEnd().endsWith('>>')) return null;
+  const entriesFor = (covered?: (code: number) => boolean): MapEntry[] => {
+    if (isType3) return type3GlyphTexts(font, covered);
+    return isSlot ? slotFontTexts(font, covered) : [];
+  };
   const data = font.toUnicodeData();
   if (data === null) return null;
   const { text, coverage } = ownMapOf(data, known);
   if (coverage === 'inherits') return null;
   if (!coverage.listsCodes) return simpleEntriesBody(entriesFor());
   const entries = entriesFor((code) => coverage.covers(code));
-  return entries.length > 0 ? { entries, gaps: [], own: text } : null;
+  const overrides = !isType3 && coverage.controlCodes.size > 0 ? controlOverrideTexts(font, coverage.controlCodes) : [];
+  if (entries.length === 0 && overrides.length === 0) return null;
+  return {
+    entries,
+    gaps: [],
+    own: text,
+    ...(overrides.length > 0 ? { overrides, endCmapIndex: coverage.endCmapIndex } : {}),
+  };
 }
 
 function simpleFontBody(font: SimpleFontDictionary, numericEntries: CodeText[], known: Known): MapBody | null {
@@ -427,7 +484,19 @@ function bodyBlocks({ entries, gaps }: MapBody, codeBytes: CodeBytes): string[] 
  */
 function toUnicodeCMap(body: MapBody, codeBytes: CodeBytes): string {
   const blocks = bodyBlocks(body, codeBytes);
-  if (body.own !== null) return [...blocks, body.own].join('\n');
+  if (body.own !== null) {
+    let own = body.own;
+    if (body.overrides && body.overrides.length > 0) {
+      const digits = codeBytes * 2;
+      const lines = body.overrides.map(([code, target]) => `<${hex(code, digits)}> <${utf16Hex(target)}>`);
+      const overrideText = blocksOf(lines, 'bfchar').join('\n');
+      own =
+        body.endCmapIndex != null
+          ? `${own.slice(0, body.endCmapIndex)}\n${overrideText}\n${own.slice(body.endCmapIndex)}`
+          : `${own}\n${overrideText}`;
+    }
+    return [...blocks, own].join('\n');
+  }
   const digits = codeBytes * 2;
   return [
     '/CIDInit /ProcSet findresource begin',

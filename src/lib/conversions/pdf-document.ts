@@ -1395,7 +1395,10 @@ export class PdfDocument {
     const dict = this.resolveDict({ kind: 'ref', num });
     const subtype = dict?.entries.get('Subtype');
     if (!entry || entry.stream || !dict || !isName(subtype) || !SIMPLE_FONT_SUBTYPES.has(subtype.value)) return null;
-    const differences = this.resolve(this.resolveDict(dict.entries.get('Encoding'))?.entries.get('Differences'));
+    const encodingValue = dict.entries.get('Encoding');
+    const encodingDict = this.resolveDict(encodingValue);
+    const encodingName = encodingDict ? this.resolve(encodingDict.entries.get('BaseEncoding')) : this.resolve(encodingValue);
+    const differences = this.resolve(encodingDict?.entries.get('Differences'));
     const baseFont = this.resolve(dict.entries.get('BaseFont'));
     const firstChar = this.resolve(dict.entries.get('FirstChar'));
     const widths = this.resolve(dict.entries.get('Widths'));
@@ -1412,6 +1415,7 @@ export class PdfDocument {
       text: entry.source.slice(entry.start, entry.end),
       hasToUnicode: dict.entries.has('ToUnicode'),
       baseFont: isName(baseFont) ? baseFont.value : null,
+      encoding: isName(encodingName) ? encodingName.value : null,
       firstChar: typeof firstChar === 'number' && Number.isInteger(firstChar) ? firstChar : null,
       widths: resolvedWidths ? resolvedWidths.map((value) => (typeof value === 'number' ? value : null)) : null,
       differences: isArray(differences) ? differences.items.map(diffItem) : null,
