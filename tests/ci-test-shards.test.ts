@@ -151,6 +151,26 @@ describe('per-file overhead and tie-breaking', () => {
     expect(shards.map((shard) => shard.files.length).sort((a, b) => a - b)).toEqual([7, 8]);
   });
 
+  it('bounds tie-breaking to the true minimum load instead of chaining epsilon drift across shards', () => {
+    // Before 'probe' (0.5 s), shards hold loads [9, 9+0.8e-9, 9+1.6e-9, 9+2.4e-9] with [3, 2, 1, 0] items.
+    // Only shards 1 and 2 sit within 1e-9 s of the true minimum load (9), so shard 2 must win over shard 4.
+    const shards = planShards(
+      ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'probe'],
+      { x1: 5, x2: 4, x3: 3, x4: 2, x5: 1, x6: 1, probe: 0.5 },
+      4,
+      [0, 4 + 0.8e-9, 7 + 1.6e-9, 9 + 2.4e-9],
+      0
+    );
+    expect(shards[1].files).toContain('probe');
+    expect(shards[3].files).toEqual([]);
+  });
+
+  it('ignores inherited Object.prototype keys when checking recorded durations', () => {
+    expect(unrecordedFiles(['toString', 'tests/a.test.ts'], { 'tests/a.test.ts': 1 })).toEqual(['toString']);
+    const shards = planShards(['toString', 'tests/a.test.ts'], { 'tests/a.test.ts': 1 }, 2, [], FILE_OVERHEAD_SECONDS);
+    expect(shards.map(load)).toEqual([1 + FILE_OVERHEAD_SECONDS, 1 + FILE_OVERHEAD_SECONDS]);
+  });
+
   it('returns empty zero-load shards when given no files', () => {
     expect(planTestShards([], {}, 3)).toEqual([
       { load: 0, files: [] },
@@ -224,11 +244,20 @@ describe('invalid input', () => {
     }
   );
 
-  it('refuses a shard index outside the count on the command line', () => {
-    for (const args of [['0', '6'], ['7', '6'], ['x', '6'], ['1']]) {
+  it.each([null, '12', 42, {}])('refuses non-array baseLoads %j with a typed error', (baseLoads) => {
+    expect(() => planShards(['tests/a.test.ts'], { 'tests/a.test.ts': 1 }, 2, baseLoads as unknown as number[])).toThrow(ShardPlanError);
+  });
+
+  it('refuses a shard index outside the count or extra arguments on the command line', () => {
+    for (const args of [['0', '6'], ['7', '6'], ['x', '6'], ['1'], ['1', '6', 'extra']]) {
       const result = spawnSync('node', [PLANNER, ...args], { encoding: 'utf-8' });
       expect(result.status, args.join(' ')).toBe(1);
       expect(result.stderr).toMatch(/usage: ci-test-shards\.mjs <index> <count>/);
+    }
+    for (const args of [['--summary'], ['--summary', '6', 'extra']]) {
+      const result = spawnSync('node', [PLANNER, ...args], { encoding: 'utf-8' });
+      expect(result.status, args.join(' ')).toBe(1);
+      expect(result.stderr).toMatch(/usage: ci-test-shards\.mjs --summary <count>/);
     }
   });
 
@@ -238,14 +267,16 @@ describe('invalid input', () => {
     expect(result.stdout.trim().split('\n')).toEqual(planTestShards(FILES, DURATIONS, CI_SHARDS)[1].files);
   });
 
-  it('prints one balanced summary line per shard for --summary', () => {
+  it('prints the planned balanced file counts and loads for --summary', () => {
     const result = spawnSync('node', [PLANNER, '--summary', String(CI_SHARDS)], { encoding: 'utf-8' });
     expect(result.status).toBe(0);
     const lines = result.stdout.trim().split('\n');
+    const expected = planTestShards(FILES, DURATIONS, CI_SHARDS);
     expect(lines).toHaveLength(CI_SHARDS + 1);
     for (let i = 0; i < CI_SHARDS; i += 1) {
-      expect(lines[i]).toMatch(new RegExp(`^shard ${i + 1}: \\d+ files, [\\d.]+ s$`));
+      expect(lines[i]).toBe(`shard ${i + 1}: ${expected[i].files.length} files, ${expected[i].load.toFixed(1)} s`);
     }
+    expect(lines[CI_SHARDS]).toBe(`${unrecordedFiles(FILES, DURATIONS).length} of ${FILES.length} files have no recorded duration`);
   });
 });
 

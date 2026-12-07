@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Splits the sharded vitest files into shards of about equal duration.
 //
-// `vitest --shard=i/n` splits by file count and pays no attention to how long a file runs, so one shard could hold
-// several of the slowest files and set the wall time of the whole CI run. This planner packs the files by their
-// recorded duration (longest first, always into the lightest shard), so the slowest shard stays close to the mean.
+// `vitest --shard=i/n` splits by file count and ignores recorded run time, so one shard can hold several slow files and
+// set the wall time of the CI run. This planner packs files longest-first into the lightest shard. For test shards, it
+// adds FILE_OVERHEAD_SECONDS (1.5 s) per file to cover Vitest startup cost and prevent 0 s files from piling onto one shard.
 //
 //   node scripts/ci-test-shards.mjs <index> <count>      prints the test files of shard <index> (1-based), one per line
 //   node scripts/ci-test-shards.mjs --summary <count>    prints the planned load of every shard
@@ -42,8 +42,7 @@ const EXCLUDED_FILES = new Set([
 export const MAX_SHARDS = 64;
 /**
  * Fixed per-file Vitest worker overhead in seconds (transform, setup, import, and environment cost).
- * Grounded in CI runner measurements and prevents 0 s files from piling onto one shard
- * (docs/policy-decisions.md, entry 544).
+ * Measured from CI runner logs to stop 0 s files from piling onto one shard (docs/policy-decisions.md, entry 544).
  */
 export const FILE_OVERHEAD_SECONDS = 1.5;
 const MS_PER_SECOND = 1000;
@@ -55,7 +54,7 @@ export class ShardPlanError extends Error {}
 
 /** The sharded files that have no entry in the table: each is planned at the median, whatever it really takes. */
 export function unrecordedFiles(files, durations) {
-  return files.filter((file) => !(file in durations));
+  return files.filter((file) => !Object.hasOwn(durations, file));
 }
 
 /** The table without the entries of files the sharded job does not run (deleted, renamed or moved out of the shards). */
@@ -101,11 +100,17 @@ function median(values) {
 }
 
 function pickLightestShard(shards) {
+  let minLoad = shards[0].load;
+  for (let i = 1; i < shards.length; i += 1) {
+    if (shards[i].load < minLoad) minLoad = shards[i].load;
+  }
+  const tieCeiling = minLoad + LOAD_TIE_EPSILON;
   let lightest = shards[0];
+  let bestCount = Number.POSITIVE_INFINITY;
   for (const shard of shards) {
-    const delta = shard.load - lightest.load;
-    if (delta < -LOAD_TIE_EPSILON || (Math.abs(delta) <= LOAD_TIE_EPSILON && shard.files.length < lightest.files.length)) {
+    if (shard.load <= tieCeiling && shard.files.length < bestCount) {
       lightest = shard;
+      bestCount = shard.files.length;
     }
   }
   return lightest;
@@ -121,16 +126,16 @@ export function planShards(files, durations, count, baseLoads = [], itemOverhead
   if (!Number.isInteger(count) || count < 1 || count > MAX_SHARDS) {
     throw new ShardPlanError(`the shard count must be an integer from 1 to ${MAX_SHARDS}, got ${count}`);
   }
-  if (baseLoads.length > count || baseLoads.some((load) => typeof load !== 'number' || !Number.isFinite(load) || load < 0)) {
+  if (!Array.isArray(baseLoads) || baseLoads.length > count || baseLoads.some((load) => typeof load !== 'number' || !Number.isFinite(load) || load < 0)) {
     throw new ShardPlanError(`the base loads must be at most ${count} non-negative numbers`);
   }
   if (typeof itemOverhead !== 'number' || !Number.isFinite(itemOverhead) || itemOverhead < 0) {
     throw new ShardPlanError(`the item overhead must be a non-negative finite number, got ${itemOverhead}`);
   }
-  const fallback = median(files.filter((file) => file in durations).map((file) => durations[file]));
+  const fallback = median(files.filter((file) => Object.hasOwn(durations, file)).map((file) => durations[file]));
   const weighted = files.map((file) => ({
     file,
-    seconds: (file in durations ? durations[file] : fallback) + itemOverhead,
+    seconds: (Object.hasOwn(durations, file) ? durations[file] : fallback) + itemOverhead,
   }));
   weighted.sort((a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   const shards = Array.from({ length: count }, (_, index) => ({ load: baseLoads[index] ?? 0, files: [] }));
@@ -144,8 +149,8 @@ export function planShards(files, durations, count, baseLoads = [], itemOverhead
 }
 
 /**
- * Packs sharded Vitest files into `count` shards, adding `fileOverhead` seconds per file so Vitest per-file startup
- * cost is budgeted and 0 s files cannot pile onto one shard (docs/policy-decisions.md, entry 544).
+ * Packs sharded Vitest files into `count` shards with `fileOverhead` seconds per file.
+ * Budgets per-file startup cost and stops 0 s files from piling onto one shard (docs/policy-decisions.md, entry 544).
  */
 export function planTestShards(files, durations, count, fileOverhead = FILE_OVERHEAD_SECONDS) {
   return planShards(files, durations, count, [], fileOverhead);
@@ -193,6 +198,9 @@ function main(argv) {
   const files = listShardedTests();
   const durations = loadDurations();
   if (first === '--summary') {
+    if (rest.length !== 1) {
+      throw new ShardPlanError(`usage: ci-test-shards.mjs --summary <count>, got ${argv.join(' ')}`);
+    }
     const shards = planTestShards(files, durations, Number(rest[0]));
     shards.forEach((shard, index) => console.log(`shard ${index + 1}: ${shard.files.length} files, ${shard.load.toFixed(1)} s`));
     console.log(`${unrecordedFiles(files, durations).length} of ${files.length} files have no recorded duration`);
@@ -200,7 +208,7 @@ function main(argv) {
   }
   const index = Number(first);
   const count = Number(rest[0]);
-  if (!Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
+  if (rest.length !== 1 || !Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
     throw new ShardPlanError(`usage: ci-test-shards.mjs <index> <count>, got ${argv.join(' ')}`);
   }
   console.log(planTestShards(files, durations, count)[index - 1].files.join('\n'));
