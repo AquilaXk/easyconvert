@@ -180,6 +180,7 @@ describe('locale routing of pages', () => {
   });
 
   it('negotiates the language from Accept-Language on the root only', async () => {
+    expect((await answer('/', { 'accept-language': 'en-US,en;q=0.9' })).rewrite).toBe(`${ORIGIN}/en`);
     expect(await answer('/', KOREAN_BROWSER)).toMatchObject({ status: 307, location: `${ORIGIN}/ko` });
     expect(await answer('/', { 'accept-language': 'es-MX,es;q=0.9,en;q=0.5' })).toMatchObject({ status: 307, location: `${ORIGIN}/es` });
     expect(await answer('/', { 'accept-language': 'de-DE,de;q=0.9,en;q=0.5' })).toMatchObject({ status: 307, location: `${ORIGIN}/de` });
@@ -190,8 +191,11 @@ describe('locale routing of pages', () => {
   });
 
   it('follows a chosen language on the root, and writes no cookie on any other page', async () => {
-    expect(await answer('/', { cookie: 'NEXT_LOCALE=ko' })).toMatchObject({ status: 307, location: `${ORIGIN}/ko` });
+    for (const locale of ['ko', 'es', 'de', 'fr'] as const) {
+      expect(await answer('/', { cookie: `NEXT_LOCALE=${locale}` }), locale).toMatchObject({ status: 307, location: `${ORIGIN}/${locale}` });
+    }
     expect((await answer('/', { ...KOREAN_BROWSER, cookie: 'NEXT_LOCALE=en' })).location).toBeNull();
+    expect((await answer('/', { ...KOREAN_BROWSER, cookie: 'NEXT_LOCALE=en' })).rewrite).toBe(`${ORIGIN}/en`);
     expect((await answer('/ko/api-docs', { cookie: 'NEXT_LOCALE=en' })).setCookie).toBeNull();
     expect((await answer('/api-docs', { cookie: 'NEXT_LOCALE=ko' })).setCookie).toBeNull();
   });

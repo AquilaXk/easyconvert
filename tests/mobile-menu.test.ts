@@ -68,6 +68,7 @@ describe('the mobile menu', () => {
     expect(names).toEqual(expect.arrayContaining(['Log in', 'Sign up', 'Pricing']));
     for (const group of sheet.querySelectorAll('button[aria-expanded]')) expect(group.getAttribute('aria-expanded')).toBe('false');
     expect(sheet.querySelector('#mobile-menu-tools')?.hasAttribute('hidden')).toBe(true);
+    expect(sheet.querySelectorAll('a[hreflang]')).toHaveLength(0);
     expect(focusable(sheet).filter((el) => el.getAttribute('href')?.endsWith('-converter'))).toEqual([]);
   });
 

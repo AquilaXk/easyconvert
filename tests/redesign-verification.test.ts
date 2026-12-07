@@ -94,11 +94,6 @@ describe('Redesign & Free Static Architecture Verification', () => {
       { text: 'Formats', href: '/#format-catalog' },
       { text: 'API Docs', href: '/api-docs' },
       { text: 'Pricing', href: '/pricing' },
-      { text: 'English', href: '/' },
-      { text: '한국어', href: '/ko' },
-      { text: 'Español', href: '/es' },
-      { text: 'Deutsch', href: '/de' },
-      { text: 'Français', href: '/fr' },
       { text: 'Log in', href: '/auth' },
       { text: 'Sign up', href: '/auth?tab=register' },
     ]);
@@ -142,7 +137,8 @@ describe('Redesign & Free Static Architecture Verification', () => {
     const text = visibleText(footer);
     expect(text).toMatch(/© 2026 EasyConvert(?!\.com)/);
     expect(text).not.toMatch(/Encrypted transfer/);
-    expect(missingFrom(hrefs, ['/accessibility', '/api-docs', '/privacy', '/terms', '/contact'])).toEqual([]);
+    expect(missingFrom(hrefs, ['/accessibility', '/api-docs', '/privacy', '/terms', '/contact', '/', '/ko', '/es', '/de', '/fr'])).toEqual([]);
+    expect(select(footer, 'button', 'aria-label', 'Language: English')).toHaveLength(1);
   });
 
   it('verifies the frequent conversions of every category are supported pairs, and the home page has no popular-conversion cards', () => {

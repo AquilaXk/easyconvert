@@ -8,7 +8,6 @@ import { useThemeToggle } from '@/hooks/useThemeToggle';
 import BrandLogo from './BrandLogo';
 import UserNav from './UserNav';
 import MobileMenu from './MobileMenu';
-import LanguageSwitcher from './LanguageSwitcher';
 import { primaryLinksFor, TOOL_GROUP_BY_KEY, type SiteLink, type ToolGroup } from './site-links';
 import { useWebsiteCaptureEnabled } from './CaptureAvailabilityProvider';
 import { useViewerAccount } from '@/hooks/useViewerPlan';
@@ -211,9 +210,7 @@ export default function Header({
           </nav>
         </div>
 
-        <div className="h-full flex items-center gap-1.5 shrink-0">
-          <LanguageSwitcher className="hidden lg:flex lg:h-full lg:items-center" />
-
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleDarkMode}

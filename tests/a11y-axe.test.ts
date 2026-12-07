@@ -210,7 +210,7 @@ describe('keyboard and target-size guards that jsdom can see', () => {
     expect(violations.map(describeViolation)).toEqual([]);
   });
 
-  it('passes WCAG 2.1 AA with the Header LanguageSwitcher popover open', async () => {
+  it('passes WCAG 2.1 AA with the Footer LanguageSwitcher popover open', async () => {
     document.documentElement.lang = 'fr';
     document.title = 'EasyConvert';
     await mount('fr', () =>
@@ -218,10 +218,12 @@ describe('keyboard and target-size guards that jsdom can see', () => {
         'div',
         null,
         createElement(Header),
-        createElement('main', { id: 'main-content' }, createElement('h1', null, 'EasyConvert'))
+        createElement('main', { id: 'main-content' }, createElement('h1', null, 'EasyConvert')),
+        createElement(Footer)
       )
     );
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Langue : Français"]');
+    expect(document.querySelector('header button[aria-label="Langue : Français"]')).toBeNull();
+    const trigger = document.querySelector<HTMLButtonElement>('footer button[aria-label="Langue : Français"]');
     expect(trigger).not.toBeNull();
     await act(async () => trigger!.click());
     expect(trigger!.getAttribute('aria-expanded')).toBe('true');

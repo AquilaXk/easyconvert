@@ -10,7 +10,6 @@ import { useViewerAccount } from '@/hooks/useViewerPlan';
 import type { SessionUser } from '@/lib/viewer-plan';
 import BrandLogo from './BrandLogo';
 import UserNav from './UserNav';
-import LanguageSwitcher from './LanguageSwitcher';
 import { API_LINKS, primaryLinksFor, toolGroupsFor, type SiteLink, type ToolGroup } from './site-links';
 import { useWebsiteCaptureEnabled } from './CaptureAvailabilityProvider';
 
@@ -232,10 +231,6 @@ export default function MobileMenu({
 
         <div className="pt-4 border-t border-rule">
           <UserNav mobile onItemClick={onClose} initialUser={initialUser} />
-        </div>
-
-        <div className="pt-4 border-t border-rule">
-          <LanguageSwitcher variant="inline" />
         </div>
       </div>
     </dialog>

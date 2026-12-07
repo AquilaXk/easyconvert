@@ -49,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mountSwitcher(locale: AppLocale, variant: 'menu' | 'inline' = 'menu'): Promise<HTMLElement> {
+async function mountSwitcher(locale: AppLocale): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -59,7 +59,7 @@ async function mountSwitcher(locale: AppLocale, variant: 'menu' | 'inline' = 'me
         locale,
         messages: testMessages(locale),
         timeZone: 'UTC',
-        children: createElement(LanguageSwitcher, { variant }),
+        children: createElement(LanguageSwitcher),
       })
     );
   });
@@ -102,8 +102,9 @@ describe('additional UI locales (es, de, fr)', () => {
     }
   });
 
-  it('opens and dismisses the desktop LanguageSwitcher disclosure with localized aria-label, Escape focus return, and outside click', async () => {
-    const host = await mountSwitcher('fr', 'menu');
+  it('opens and dismisses the footer LanguageSwitcher popover with localized aria-label, cookie write, Escape focus return, and outside click', async () => {
+    document.cookie = 'NEXT_LOCALE=; path=/; max-age=0';
+    const host = await mountSwitcher('fr');
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
     expect(trigger).not.toBeNull();
     expect(trigger?.getAttribute('aria-label')).toBe('Langue : Français');
@@ -113,6 +114,7 @@ describe('additional UI locales (es, de, fr)', () => {
     expect(panelId).toBeTruthy();
     const panel = document.getElementById(panelId!);
     expect(panel?.hidden).toBe(true);
+    expect(panel?.className).toContain('bottom-full');
 
     await act(async () => {
       trigger!.click();
@@ -179,10 +181,27 @@ describe('additional UI locales (es, de, fr)', () => {
     expect(panel?.hidden).toBe(false);
     const currentLink = links.find((link) => link.getAttribute('hreflang') === 'fr')!;
     await act(async () => {
+      currentLink.addEventListener('click', (event) => event.preventDefault(), { once: true });
       currentLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
+    expect(document.cookie).not.toContain('NEXT_LOCALE=fr');
+
+    // Selecting a different locale writes NEXT_LOCALE and closes the popover.
+    await act(async () => {
+      trigger!.click();
+    });
+    const germanLink = links.find((link) => link.getAttribute('hreflang') === 'de')!;
+    await act(async () => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+      germanLink.addEventListener('click', (event) => event.preventDefault(), { once: true });
+      germanLink.dispatchEvent(click);
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
+    expect(document.cookie).toContain('NEXT_LOCALE=de');
+    document.cookie = 'NEXT_LOCALE=; path=/; max-age=0';
   });
 
   it('produces localized OpenGraph metadata, alternates, and OG preview cards for es, de, and fr', async () => {

@@ -8,7 +8,7 @@ vi.mock('next/navigation', async (importOriginal) => ({
 }));
 
 import LanguageSwitcher from '../src/components/LanguageSwitcher';
-import { links, renderDom } from './helpers/rendered-dom';
+import { attrOf, links, renderDom, select } from './helpers/rendered-dom';
 
 const EXPECTED_LINKS = [
   { text: 'English', href: '/png-to-jpg?tab=register&error=oauth_denied' },
@@ -30,7 +30,23 @@ describe('the language selector', () => {
     }
   });
 
-  it('renders the inline variant for the mobile menu with all five locales', () => {
-    expect(links(renderDom(createElement(LanguageSwitcher, { variant: 'inline' }), 'es'))).toEqual(EXPECTED_LINKS);
+  it('renders a closed upward popover button with five hidden SSR hrefLang links and marks the active locale', () => {
+    const dom = renderDom(createElement(LanguageSwitcher), 'es');
+    const [trigger] = select(dom, 'button', 'aria-expanded', 'false');
+    expect(trigger).toBeDefined();
+    expect(attrOf(trigger, 'aria-label')).toBe('Idioma: Español');
+
+    const [panel] = select(dom, 'div', 'hidden', '');
+    expect(panel).toBeDefined();
+    expect(attrOf(panel, 'class')).toContain('bottom-full');
+
+    const anchors = select(panel, 'a');
+    expect(anchors.map((a) => ({ hrefLang: attrOf(a, 'hreflang'), lang: attrOf(a, 'lang'), current: attrOf(a, 'aria-current') }))).toEqual([
+      { hrefLang: 'en', lang: 'en', current: null },
+      { hrefLang: 'ko', lang: 'ko', current: null },
+      { hrefLang: 'es', lang: 'es', current: 'true' },
+      { hrefLang: 'de', lang: 'de', current: null },
+      { hrefLang: 'fr', lang: 'fr', current: null },
+    ]);
   });
 });
