@@ -171,6 +171,18 @@ describe('additional UI locales (es, de, fr)', () => {
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
+
+    // Selecting the active locale link closes the popover without mutating the locale cookie.
+    await act(async () => {
+      trigger!.click();
+    });
+    expect(panel?.hidden).toBe(false);
+    const currentLink = links.find((link) => link.getAttribute('hreflang') === 'fr')!;
+    await act(async () => {
+      currentLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
   });
 
   it('produces localized OpenGraph metadata, alternates, and OG preview cards for es, de, and fr', async () => {

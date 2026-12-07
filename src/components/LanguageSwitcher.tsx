@@ -51,7 +51,7 @@ function LanguageLinks({
                 onClick={isCurrent ? undefined : () => rememberLocale(target)}
                 lang={target}
                 aria-current={isCurrent ? 'true' : undefined}
-                className={`min-h-[44px] px-2.5 inline-flex items-center rounded-xs border text-sm transition-colors ${
+                className={`min-h-[44px] px-2 inline-flex items-center rounded-xs border text-sm transition-colors ${
                   isCurrent
                     ? 'border-rule bg-surface font-medium text-ink'
                     : 'border-transparent font-normal text-ink-2 hover:text-ink hover:bg-surface/60'
@@ -120,7 +120,7 @@ export default function LanguageSwitcher({
   if (variant === 'inline') {
     return (
       <nav aria-label={t('label')} className={className}>
-        <div className="mb-2 px-1 inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+        <div className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
           <Globe aria-hidden="true" className="size-3.5 shrink-0" />
           <span>{t('label')}</span>
         </div>
@@ -133,7 +133,7 @@ export default function LanguageSwitcher({
 
   return (
     <nav aria-label={t('label')} className={`relative ${className}`.trim()}>
-      <Popover className="relative">
+      <Popover className="relative h-full flex items-center">
         {({ open, close }) => (
           <>
             <PopoverButton
@@ -155,7 +155,7 @@ export default function LanguageSwitcher({
 
             <PopoverPanel
               unmount={false}
-              className="absolute right-0 top-full mt-1.5 w-40 rounded-xs bg-surface text-ink border border-rule dark:border-rule-strong/60 shadow-elev-2 p-1 z-50"
+              className="absolute right-0 top-full mt-1 w-40 rounded-xs bg-surface text-ink border border-rule dark:border-rule-strong/60 shadow-elev-2 p-1 z-50"
             >
               <Suspense fallback={<LanguageLinks query="" variant="menu" onSelect={close} />}>
                 <LanguageLinksWithQuery variant="menu" onSelect={close} />

@@ -211,8 +211,8 @@ export default function Header({
           </nav>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <LanguageSwitcher className="hidden lg:block" />
+        <div className="h-full flex items-center gap-1.5 shrink-0">
+          <LanguageSwitcher className="hidden lg:flex lg:h-full lg:items-center" />
 
           <button
             type="button"
