@@ -137,19 +137,23 @@ describe('the request route', () => {
   it('writes the mail in the language of the page, English by default', async () => {
     await passwordAccount('english', { emailVerified: true });
     await passwordAccount('korean', { emailVerified: true });
+    await passwordAccount('french', { emailVerified: true });
     await passwordAccount('other', { emailVerified: true });
     await Promise.all([
       requestReset(jsonPost(REQUEST_URL, { email: 'english@fixture.test' })),
       requestReset(jsonPost(REQUEST_URL, { email: 'korean@fixture.test', locale: 'ko' })),
-      requestReset(jsonPost(REQUEST_URL, { email: 'other@fixture.test', locale: 'fr' })),
+      requestReset(jsonPost(REQUEST_URL, { email: 'french@fixture.test', locale: 'fr' })),
+      requestReset(jsonPost(REQUEST_URL, { email: 'other@fixture.test', locale: 'ja' })),
     ]);
-    await vi.waitFor(() => expect(mail.sendMail).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(mail.sendMail).toHaveBeenCalledTimes(4));
     const byRecipient = Object.fromEntries(mail.sendMail.mock.calls.map(([message]) => [message.to, message]));
     expect(byRecipient['english@fixture.test'].subject).toBe('Reset your EasyConvert password');
     expect(byRecipient['english@fixture.test'].text).toContain('works once');
     expect(byRecipient['korean@fixture.test'].subject).toContain('비밀번호');
     expect(byRecipient['korean@fixture.test'].text).toContain('https://convert.fixture.test/ko/auth/reset-password#token=');
     expect(byRecipient['korean@fixture.test'].text).toMatch(/요\.\n/);
+    expect(byRecipient['french@fixture.test'].subject).toBe('Réinitialisez votre mot de passe EasyConvert');
+    expect(byRecipient['french@fixture.test'].text).toContain('https://convert.fixture.test/fr/auth/reset-password#token=');
     expect(byRecipient['other@fixture.test'].subject).toBe('Reset your EasyConvert password');
   });
 
