@@ -24,6 +24,17 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'DELETE /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'POST /api/webhooks/dlq/{id}/replay': 'webhook dead letters are an operator tool',
   'POST /api/v1/webhooks/secrets/rotate': 'it rotates the secret of a webhook endpoint, which only the dashboard registers',
+  'POST /api/v1/presets': 'presets are an account automation setting published in the OpenAPI document',
+  'GET /api/v1/presets': 'presets are an account automation setting published in the OpenAPI document',
+  'GET /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
+  'PATCH /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
+  'DELETE /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
+  'POST /api/v1/watched-sources': 'watched sources are an account automation setting published in the OpenAPI document',
+  'GET /api/v1/watched-sources': 'watched sources are an account automation setting published in the OpenAPI document',
+  'GET /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
+  'PATCH /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
+  'DELETE /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
+  'POST /api/v1/watched-sources/{id}/poll': 'watched sources are an account automation setting published in the OpenAPI document',
 };
 
 function publishedOperations(): string[] {

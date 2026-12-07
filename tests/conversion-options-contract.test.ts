@@ -69,13 +69,13 @@ describe('POST /api/v1/convert in the OpenAPI document', () => {
     post = spec.paths['/api/v1/convert'].post;
   });
 
-  it('documents the webhook fields the route reads from the form', () => {
+  it('documents the form text fields the route reads from the form', () => {
     const route = fs.readFileSync(path.join(ROOT, 'src', 'app', 'api', 'v1', 'convert', 'route.ts'), 'utf-8');
     const textFields = [...(/const TEXT_FIELDS = \[([^\]]*)\]/.exec(route)?.[1] ?? '').matchAll(/'(\w+)'/g)].map((match) => match[1]);
-    expect(textFields).toEqual(['sourceFormat', 'options', 'webhookUrl', 'webhookSecret']);
+    expect(textFields).toEqual(['targetFormat', 'sourceFormat', 'options', 'webhookUrl', 'webhookSecret', 'presetId']);
     const properties = post.requestBody.content['multipart/form-data'].schema.properties;
     for (const field of textFields) expect(Object.keys(properties), field).toContain(field);
-    expect(post.requestBody.content['multipart/form-data'].schema.required).toEqual(['file', 'targetFormat']);
+    expect(post.requestBody.content['multipart/form-data'].schema.required).toEqual(['file']);
   });
 
   it('documents the Prefer header and the raw query parameter the route reads', () => {

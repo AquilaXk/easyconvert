@@ -829,6 +829,8 @@ describe('Batch 2 security adversarial hardening (RED -> GREEN)', () => {
           return Promise.resolve(['0', []]);
         },
         exists: async (...keys: string[]) => keys.filter((k) => redisEntries.has(k)).length,
+        smembers: async () => [],
+        zrem: async () => 0,
         del: async (...keys: string[]) => {
           delCalls.push(keys);
           let removed = 0;

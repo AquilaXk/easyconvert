@@ -41,6 +41,8 @@ export const PROBLEM_TYPE_STATUSES = {
   'byos-invalid-endpoint': 400,
   'byos-provider-unavailable': 400,
   'byos-credential-limit': 409,
+  'preset-limit': 409,
+  'watched-source-limit': 409,
   'idempotency-key-reused': 422,
   'idempotency-key-in-flight': 409,
   'idempotency-response-not-kept': 409,

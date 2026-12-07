@@ -42,6 +42,9 @@ const NOT_ABOUT_THE_WORKER = new Set([
   'StorageUnavailableError',
   // Website capture is switched off on this server (policy 270): a 422 about configuration that no retry changes, not a missing tool.
   'CaptureUnavailableError',
+  // The preset and watched-source stores (Redis) are down: 503 store errors that fail closed (policy 547), not missing worker tools.
+  'PresetStoreUnavailableError',
+  'WatchedSourceStoreUnavailableError',
 ]);
 
 function sourceFiles(directory: string): string[] {
