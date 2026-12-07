@@ -79,8 +79,8 @@ describe('the language selector', () => {
     }
     const activeAnchor = anchors.find((a) => attrOf(a, 'aria-current') === 'true');
     if (!activeAnchor) throw new Error('Expected active locale anchor');
-    expect(attrOf(activeAnchor, 'class')).toContain('bg-rule/55');
-    expect(attrOf(activeAnchor, 'class')).toContain('dark:bg-rule');
+    expect(attrOf(activeAnchor, 'class')).toContain('bg-rule/75');
+    expect(attrOf(activeAnchor, 'class')).not.toContain('dark:');
     expect(attrOf(activeAnchor, 'class')).toContain('forced-colors:underline');
   });
 });

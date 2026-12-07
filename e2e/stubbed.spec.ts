@@ -8,7 +8,7 @@ import {
   uploadFileAndStartConvert,
 } from './helpers';
 
-const SMOKE_ROUTES = ['/', '/png-to-webp', '/pricing', '/api-docs', '/auth', '/ko'] as const;
+const SMOKE_ROUTES = ['/', '/png-to-webp', '/pricing', '/api-docs', '/auth', '/ko', '/es', '/de', '/fr'] as const;
 
 test.describe('Stubbed browser UI and conversion flows', () => {
   test('switches locales (/ <-> /ko) and toggles light/dark theme cleanly', async ({ page }) => {
@@ -17,12 +17,15 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await expect(page.locator('#main-content')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
-    const toKorean = page.locator('nav a[href="/ko"][lang="ko"]').first();
+    const footerLangButton = page.locator('footer nav button[aria-expanded]').first();
+    await footerLangButton.click();
+    const toKorean = page.locator('footer nav a[href="/ko"][lang="ko"]').first();
     await toKorean.click();
     await expect(page).toHaveURL(/\/ko$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
 
-    const toEnglish = page.locator('nav a[href="/"][lang="en"]').first();
+    await footerLangButton.click();
+    const toEnglish = page.locator('footer nav a[href="/"][lang="en"]').first();
     await toEnglish.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
