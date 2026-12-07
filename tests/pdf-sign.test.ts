@@ -67,19 +67,45 @@ function generateCertBundle(workDir: string, prefix: string, commonName: string,
 }
 
 function generateExpiredBundle(workDir: string): { certPem: string; keyPem: string; p12Base64: string } {
+  const caDir = path.join(workDir, 'expired-ca');
+  const newCertsDir = path.join(caDir, 'newcerts');
+  fs.mkdirSync(newCertsDir, { recursive: true });
+  const indexPath = path.join(caDir, 'index.txt');
+  const serialPath = path.join(caDir, 'serial');
+  fs.writeFileSync(indexPath, '');
+  fs.writeFileSync(serialPath, '1000\n');
+
   const keyPath = path.join(workDir, 'expired-key.pem');
   const certPath = path.join(workDir, 'expired-cert.pem');
   const csrPath = path.join(workDir, 'expired.csr');
-  const extPath = path.join(workDir, 'expired.cnf');
+  const caConfPath = path.join(workDir, 'expired.cnf');
   const p12Path = path.join(workDir, 'expired.p12');
 
-  fs.writeFileSync(extPath, '[ca]\ndefault_ca = CA_default\n[CA_default]\n');
+  fs.writeFileSync(
+    caConfPath,
+    [
+      '[ca]',
+      'default_ca = CA_default',
+      '[CA_default]',
+      `dir = ${caDir}`,
+      `database = ${indexPath}`,
+      `new_certs_dir = ${newCertsDir}`,
+      `serial = ${serialPath}`,
+      'default_md = sha256',
+      'policy = policy_anything',
+      '[policy_anything]',
+      'commonName = supplied',
+      '',
+    ].join('\n')
+  );
   execFileSync('openssl', ['genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', keyPath], { stdio: 'pipe' });
   execFileSync('openssl', ['req', '-new', '-key', keyPath, '-out', csrPath, '-subj', '/CN=Expired Signer'], { stdio: 'pipe' });
-  // Create a self-signed certificate whose validity window lies strictly in the past (2020-01-01 .. 2020-01-02)
+  // Create a self-signed certificate whose validity window lies strictly in the past (2020-01-01 .. 2020-01-02).
+  // Uses `openssl ca -selfsign -startdate/-enddate` for OpenSSL 3.0+ compatibility (`x509 -not_before` requires OpenSSL 3.2+).
   execFileSync('openssl', [
-    'x509', '-req', '-in', csrPath, '-signkey', keyPath, '-out', certPath,
-    '-not_before', '20200101000000Z', '-not_after', '20200102000000Z',
+    'ca', '-batch', '-selfsign', '-notext', '-config', caConfPath,
+    '-keyfile', keyPath, '-in', csrPath, '-out', certPath,
+    '-startdate', '20200101000000Z', '-enddate', '20200102000000Z',
   ], { stdio: 'pipe' });
   execFileSync('openssl', ['pkcs12', '-export', '-inkey', keyPath, '-in', certPath, '-out', p12Path, '-passout', 'pass:'], { stdio: 'pipe' });
 
