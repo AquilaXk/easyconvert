@@ -230,6 +230,16 @@ describe('the options schema refuses every server-only key', () => {
     expect(result.problem?.invalidParams).toEqual([{ name: 'disableNativeEngine', reason: 'server_only_option' }]);
   });
 
+  it('refuses sealedSignCredentials on both flat options and nested options.sign', () => {
+    const flat = validateOrProblem(ConversionOptionsSchema, { sealedSignCredentials: 'ecj1:forged' });
+    expect(flat.ok).toBe(false);
+    expect(flat.problem?.invalidParams).toEqual([{ name: 'sealedSignCredentials', reason: 'server_only_option' }]);
+
+    const nested = validateOrProblem(ConversionOptionsSchema, { sign: { sealedSignCredentials: 'ecj1:forged' } });
+    expect(nested.ok).toBe(false);
+    expect(nested.problem?.invalidParams).toEqual([{ name: 'sign.sealedSignCredentials', reason: 'server_only_option' }]);
+  });
+
   const subtitleSources = ['/etc/passwd', '../../secrets/subs.srt', 'uploads/another-user/subs.srt'];
   for (const input of subtitleSources) {
     it(`refuses subtitles.input ${JSON.stringify(input)}: an external subtitle file is not a public option`, () => {

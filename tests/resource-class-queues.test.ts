@@ -202,6 +202,9 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       expect(resolveNodeResourceClass({ op: 'ocr' })).toBe('memory');
       expect(resolveNodeResourceClass({ op: 'archive.create', targetFormat: 'zip' })).toBe('cpu');
       expect(resolveNodeResourceClass({ op: 'archive.extract' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'pdf.sign' })).toBe('light');
+      expect(resolveNodeResourceClass({ op: 'pdf.redact' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'pdf.redact', options: { redact: { dpi: 300 } } })).toBe('memory');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'mp4' })).toBe('gpu');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'stl' })).toBe('memory');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'pdf' })).toBe('cpu');

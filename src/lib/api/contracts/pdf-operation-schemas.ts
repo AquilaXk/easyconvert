@@ -1,4 +1,5 @@
 import { pageSpecSchema } from './page-spec-schema';
+import { SERVER_ONLY_KEYWORD } from './server-only-options';
 
 /** Options of the PDF page operations of a job graph: split, rotate, reorder and optimize. */
 
@@ -166,6 +167,7 @@ export const PdfSignOptionsSchema = {
   $id: 'https://easyconvert.local/schemas/pdf-sign-options.json',
   type: 'object',
   additionalProperties: false,
+  [SERVER_ONLY_KEYWORD]: ['sealedSignCredentials'],
   description:
     'Cryptographic PKCS#7 / PAdES-BES detached digital signature options for `pdf.sign` nodes. Provide either `p12Base64` or both `certificatePem` and `privateKeyPem`.',
   properties: {

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import sharp from 'sharp';
 import { protectPdf, redactPdf, validatePdfRedactOptions } from '../src/lib/conversions/pdf-postprocess';
+import { findPatternMatchesInText, MAX_REDACT_PAGE_SCAN_CHARS } from '../src/lib/conversions/pdf-postprocess/redact-patterns';
 import { PdfPostprocessError, UnsupportedOptionError } from '../src/lib/types';
 
 function extractTextWithPdftotext(workDir: string, name: string, pdf: Buffer): string {
@@ -303,5 +304,364 @@ describe('pdf.redact permanent destruction engine', () => {
     await expect(
       redactPdf(samplePdf, { regions: [{ page: 99, x: 0, y: 0, width: 50, height: 20 }] })
     ).rejects.toThrow(UnsupportedOptionError);
+  });
+
+  it('preserves inherited /Pages /Resources when adding overlayText without breaking surviving text or sibling pages', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page1 = doc.addPage([612, 792]);
+    page1.drawText('SecretToken KeepPageOneText', { x: 50, y: 700, size: 12, font });
+    const page2 = doc.addPage([612, 792]);
+    page2.drawText('KeepSiblingPageTwoText', { x: 50, y: 700, size: 12, font });
+
+    // Move combined /Resources strictly onto /Pages (ISO 32000-1 §7.7.3.4 inheritance)
+    const pagesTree = doc.catalog.lookup(PDFName.of('Pages'), PDFDict);
+    const sharedFonts = doc.context.obj({});
+    for (const p of [page1, page2]) {
+      const fonts = p.node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('Font'), PDFDict);
+      for (const [k, v] of fonts.entries()) sharedFonts.set(k, v);
+      p.node.delete(PDFName.of('Resources'));
+    }
+    pagesTree.set(PDFName.of('Resources'), doc.context.obj({ Font: sharedFonts }));
+
+    const inheritedPdf = Buffer.from(await doc.save({ useObjectStreams: false }));
+    const redacted = await redactPdf(inheritedPdf, {
+      patterns: ['SecretToken'],
+      overlayText: 'REDACTED',
+      mode: 'stream',
+    });
+
+    verifyQpdfCheck(workDir, 'redact-inherited-res.pdf', redacted);
+    const extracted = extractTextWithPdftotext(workDir, 'redact-inherited-res.pdf', redacted);
+    expect(extracted).not.toContain('SecretToken');
+    expect(extracted).toContain('REDACTED');
+    expect(extracted).toContain('KeepPageOneText');
+    expect(extracted).toContain('KeepSiblingPageTwoText');
+
+    // Original font entry on page 1 must survive alongside _ECRedactF, and page 2 must stay clean
+    const reloaded = await PDFDocument.load(redacted);
+    const p1Res = reloaded.getPage(0).node.lookup(PDFName.of('Resources'), PDFDict);
+    const p1Fonts = p1Res.lookup(PDFName.of('Font'), PDFDict);
+    const fontKeys = [...p1Fonts.keys()].map((k) => k.decodeText());
+    expect(fontKeys.some((k) => k.startsWith('_ECRedactF'))).toBe(true);
+    expect(fontKeys.some((k) => !k.startsWith('_ECRedactF'))).toBe(true);
+
+    const pagesRes = reloaded.catalog.lookup(PDFName.of('Pages'), PDFDict).lookupMaybe(PDFName.of('Resources'), PDFDict);
+    const pagesFonts = pagesRes ? pagesRes.lookupMaybe(PDFName.of('Font'), PDFDict) : undefined;
+    if (pagesFonts) {
+      expect([...pagesFonts.keys()].some((k) => k.decodeText().startsWith('_ECRedactF'))).toBe(false);
+    }
+  });
+
+  it('redacts cross-line PII phone numbers and line-wrapped literal patterns in stream and auto modes without pixel leaks', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('Phone: (555)', { x: 50, y: 720, size: 12, font });
+    page.drawText('123-4567 call back', { x: 50, y: 704, size: 12, font });
+    page.drawText('CONFIDENTIAL', { x: 50, y: 660, size: 12, font });
+    page.drawText('ALPHA PROJECT', { x: 50, y: 644, size: 12, font });
+    page.drawText('Surviving Footer Line', { x: 50, y: 500, size: 12, font });
+    const wrappedPdf = Buffer.from(await doc.save());
+
+    for (const mode of ['stream', 'auto'] as const) {
+      const redacted = await redactPdf(wrappedPdf, {
+        preset: 'pii',
+        patterns: ['CONFIDENTIAL ALPHA'],
+        mode,
+      });
+      verifyQpdfCheck(workDir, `redact-wrap-${mode}.pdf`, redacted);
+      const extracted = extractTextWithPdftotext(workDir, `redact-wrap-${mode}.pdf`, redacted);
+      const qdfText = decompressPdfWithQpdf(workDir, `redact-wrap-${mode}.pdf`, redacted);
+      expect(extracted).not.toContain('555');
+      expect(extracted).not.toContain('123-4567');
+      expect(extracted).not.toContain('CONFIDENTIAL');
+      expect(extracted).not.toContain('ALPHA');
+      expect(extracted).toContain('Surviving Footer Line');
+      expect(qdfText).not.toContain('123-4567');
+      expect(qdfText).not.toContain('CONFIDENTIAL');
+
+      const checkPrefix = path.join(workDir, `verify-wrap-${mode}`);
+      execFileSync('pdftoppm', ['-r', '72', '-f', '1', '-l', '1', '-png', '-singlefile', path.join(workDir, `redact-wrap-${mode}.pdf`), checkPrefix], { stdio: 'pipe' });
+      const rendered = await sharp(`${checkPrefix}.png`).raw().toBuffer({ resolveWithObject: true });
+      // Sample pixels on line 1 "(555)" (x ~ 102, PDF y ~ 724 -> top-down y = 68) and line 2 "123-4567" (x ~ 72, PDF y ~ 708 -> top-down y = 84)
+      for (const [px, py] of [[102, 68], [72, 84], [80, 128], [65, 144]] as const) {
+        const idx = (py * rendered.info.width + px) * rendered.info.channels;
+        expect(rendered.data[idx]).toBeLessThan(20);
+        expect(rendered.data[idx + 1]).toBeLessThan(20);
+        expect(rendered.data[idx + 2]).toBeLessThan(20);
+      }
+    }
+  });
+
+  it('scans full dense pages past 32 KiB without silent truncation and fails closed above the hard page cap', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 1600]);
+    const fillerLine = 'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliet Kilo Lima Mike November Oscar Papa Quebec Romeo ';
+    // > 36,000 characters before the PII tail line
+    for (let i = 0; i < 340; i++) {
+      page.drawText(`${String(i).padStart(3, '0')} ${fillerLine}`, { x: 20, y: 1580 - i * 4.4, size: 4, font });
+    }
+    page.drawText('Tail SSN 123-45-6789 TAILSECRET', { x: 20, y: 60, size: 10, font });
+    const densePdf = Buffer.from(await doc.save());
+
+    const redacted = await redactPdf(densePdf, {
+      preset: 'pii',
+      patterns: ['TAILSECRET'],
+      mode: 'stream',
+    });
+    verifyQpdfCheck(workDir, 'redact-dense.pdf', redacted);
+    const extracted = extractTextWithPdftotext(workDir, 'redact-dense.pdf', redacted);
+    const qdfText = decompressPdfWithQpdf(workDir, 'redact-dense.pdf', redacted);
+    expect(extracted).not.toContain('123-45-6789');
+    expect(extracted).not.toContain('TAILSECRET');
+    expect(qdfText).not.toContain('123-45-6789');
+    expect(qdfText).not.toContain('TAILSECRET');
+    expect(extracted).toContain('Alpha Bravo');
+
+    expect(() =>
+      findPatternMatchesInText('A'.repeat(MAX_REDACT_PAGE_SCAN_CHARS + 1), ['TAILSECRET'], undefined, false)
+    ).toThrow(PdfPostprocessError);
+  });
+
+  it('destroys boundary glyphs in proportional-font partial tokens (no leading 1 or a leaked)', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('KeepLeft i:123-45-6789WWWWWWWWWW KeepRight', { x: 50, y: 720, size: 12, font });
+    page.drawText('PrefixWord li:alice@example.com SuffixWord', { x: 50, y: 690, size: 12, font });
+    const propPdf = Buffer.from(await doc.save());
+
+    const redacted = await redactPdf(propPdf, {
+      preset: 'pii',
+      mode: 'stream',
+    });
+    verifyQpdfCheck(workDir, 'redact-prop-boundary.pdf', redacted);
+    const extracted = extractTextWithPdftotext(workDir, 'redact-prop-boundary.pdf', redacted);
+    const qdfText = decompressPdfWithQpdf(workDir, 'redact-prop-boundary.pdf', redacted);
+
+    for (const leaked of ['123-45-6789', '23-45-6789', 'i:1', '123', 'alice@example.com', 'lice@example.com', 'li:a', 'alice']) {
+      expect(extracted.includes(leaked)).toBe(false);
+      expect(qdfText.includes(leaked)).toBe(false);
+    }
+    expect(extracted.trim().split(/\s+/).sort()).toEqual(['KeepLeft', 'KeepRight', 'PrefixWord', 'SuffixWord']);
+  });
+
+  it('cleans hierarchical AcroForm parent /V and /Kids widgets across both stream and rasterize modes', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page1 = doc.addPage([612, 792]);
+    page1.drawText('Form page one header', { x: 50, y: 730, size: 12, font });
+    const page2 = doc.addPage([612, 792]);
+    page2.drawText('Form page two header', { x: 50, y: 730, size: 12, font });
+
+    const widget1 = doc.context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      Rect: [50, 650, 250, 680],
+      P: page1.ref,
+    });
+    const widget1Ref = doc.context.register(widget1);
+    const parentSecretField = doc.context.obj({
+      FT: 'Tx',
+      T: PDFString.of('secretField'),
+      V: PDFString.of('SECRET-FORM-VALUE'),
+      DV: PDFString.of('SECRET-DEFAULT-VALUE'),
+      Kids: [widget1Ref],
+    });
+    const parentSecretRef = doc.context.register(parentSecretField);
+    widget1.set(PDFName.of('Parent'), parentSecretRef);
+    page1.node.set(PDFName.of('Annots'), doc.context.obj([widget1Ref]));
+
+    const widget2 = doc.context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      Rect: [50, 650, 250, 680],
+      P: page2.ref,
+    });
+    const widget2Ref = doc.context.register(widget2);
+    const parentPublicField = doc.context.obj({
+      FT: 'Tx',
+      T: PDFString.of('publicField'),
+      V: PDFString.of('PUBLIC-FORM-OK'),
+      Kids: [widget2Ref],
+    });
+    const parentPublicRef = doc.context.register(parentPublicField);
+    widget2.set(PDFName.of('Parent'), parentPublicRef);
+    page2.node.set(PDFName.of('Annots'), doc.context.obj([widget2Ref]));
+
+    doc.catalog.set(
+      PDFName.of('AcroForm'),
+      doc.context.obj({
+        Fields: [parentSecretRef, parentPublicRef],
+      })
+    );
+    const formPdf = Buffer.from(await doc.save());
+
+    for (const mode of ['stream', 'rasterize'] as const) {
+      const byRegion = await redactPdf(formPdf, {
+        regions: [{ page: 1, x: 50, y: 650, width: 200, height: 30 }],
+        mode,
+        dpi: 150,
+      });
+      verifyQpdfCheck(workDir, `redact-acroform-${mode}.pdf`, byRegion);
+      const qdfText = decompressPdfWithQpdf(workDir, `redact-acroform-${mode}.pdf`, byRegion);
+      expect(qdfText.includes('SECRET-FORM-VALUE')).toBe(false);
+      expect(qdfText.includes('SECRET-DEFAULT-VALUE')).toBe(false);
+      expect(qdfText.includes('PUBLIC-FORM-OK')).toBe(true);
+
+      const reloaded = await PDFDocument.load(byRegion);
+      const fields = reloaded.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('Fields'), PDFArray);
+      expect(fields.size()).toBe(1);
+      const survivingField = reloaded.context.lookupMaybe(fields.get(0), PDFDict)!;
+      expect(survivingField.lookup(PDFName.of('T'), PDFString).decodeText()).toBe('publicField');
+    }
+
+    const byPattern = await redactPdf(formPdf, {
+      patterns: ['SECRET-FORM-VALUE'],
+      pages: '1',
+      mode: 'stream',
+    });
+    verifyQpdfCheck(workDir, 'redact-acroform-pattern.pdf', byPattern);
+    const patternQdf = decompressPdfWithQpdf(workDir, 'redact-acroform-pattern.pdf', byPattern);
+    expect(patternQdf.includes('SECRET-FORM-VALUE')).toBe(false);
+    expect(patternQdf.includes('SECRET-DEFAULT-VALUE')).toBe(false);
+    expect(patternQdf.includes('PUBLIC-FORM-OK')).toBe(true);
+    const reloadedPattern = await PDFDocument.load(byPattern);
+    expect(reloadedPattern.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('Fields'), PDFArray).size()).toBe(1);
+  });
+
+  it('isolates unbalanced q/Q, top-level Y-flip cm, and clip paths before drawing redaction boxes', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    // Ensure /F1 font resource exists
+    page.drawText('', { x: 0, y: 0, size: 12, font });
+    const fontDict = page.node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('Font'), PDFDict);
+    const fontKey = [...fontDict.keys()][0].decodeText();
+
+    // Unbalanced leading Q + top-level Y-flip (pdfkit/Skia style) + unclosed q with tiny clip path
+    const rawStream = [
+      'Q',
+      '1 0 0 -1 0 792 cm',
+      'BT',
+      `/${fontKey} 12 Tf`,
+      '1 0 0 -1 50 100 Tm',
+      '(FLIPPED_SECRET_TARGET) Tj',
+      'ET',
+      'q',
+      '0 0 10 10 re W n',
+    ].join('\n');
+    const customStream = doc.context.flateStream(Buffer.from(rawStream, 'latin1'));
+    page.node.set(PDFName.of('Contents'), doc.context.register(customStream));
+    const flippedPdf = Buffer.from(await doc.save());
+
+    // FLIPPED_SECRET_TARGET sits at user-space (x=50, y=692) -> top-down y = 792 - 692 = 100
+    const redacted = await redactPdf(flippedPdf, {
+      regions: [{ page: 1, x: 45, y: 680, width: 180, height: 30 }],
+      mode: 'stream',
+    });
+    verifyQpdfCheck(workDir, 'redact-yflip.pdf', redacted);
+    const extracted = extractTextWithPdftotext(workDir, 'redact-yflip.pdf', redacted);
+    const qdfText = decompressPdfWithQpdf(workDir, 'redact-yflip.pdf', redacted);
+    expect(extracted).not.toContain('FLIPPED_SECRET_TARGET');
+    expect(qdfText).not.toContain('FLIPPED_SECRET_TARGET');
+
+    const checkPrefix = path.join(workDir, 'verify-yflip');
+    execFileSync('pdftoppm', ['-r', '72', '-f', '1', '-l', '1', '-png', '-singlefile', path.join(workDir, 'redact-yflip.pdf'), checkPrefix], { stdio: 'pipe' });
+    const rendered = await sharp(`${checkPrefix}.png`).raw().toBuffer({ resolveWithObject: true });
+    // Expected redaction rect center: PDF (x=100, y=695) -> top-down (x=100, y=97) must be black
+    const expectedIdx = (97 * rendered.info.width + 100) * rendered.info.channels;
+    expect(rendered.data[expectedIdx]).toBeLessThan(20);
+    expect(rendered.data[expectedIdx + 1]).toBeLessThan(20);
+    expect(rendered.data[expectedIdx + 2]).toBeLessThan(20);
+    // Inverted mirror position (x=100, y=695) must remain white
+    const mirroredIdx = (695 * rendered.info.width + 100) * rendered.info.channels;
+    expect(rendered.data[mirroredIdx]).toBeGreaterThan(240);
+    expect(rendered.data[mirroredIdx + 1]).toBeGreaterThan(240);
+    expect(rendered.data[mirroredIdx + 2]).toBeGreaterThan(240);
+  });
+
+  it('escalates Form XObjects with missing /BBox conservatively and strips /AF, /OCProperties, and /PageLabels', async () => {
+    const srcDoc = await PDFDocument.create();
+    const srcFont = await srcDoc.embedFont(StandardFonts.Helvetica);
+    const srcPage = srcDoc.addPage([200, 60]);
+    srcPage.drawText('BBOXLESS_FORM_SECRET', { x: 10, y: 20, size: 12, font: srcFont });
+
+    const hostDoc = await PDFDocument.create();
+    const [embedded] = await hostDoc.embedPdf(srcDoc, [0]);
+    const page = hostDoc.addPage([612, 792]);
+    page.drawPage(embedded, { x: 100, y: 500 });
+    hostDoc.catalog.set(PDFName.of('AF'), hostDoc.context.obj([hostDoc.context.obj({ SecretAttr: PDFString.of('HIDDEN_AF') })]));
+    hostDoc.catalog.set(PDFName.of('OCProperties'), hostDoc.context.obj({ D: hostDoc.context.obj({}) }));
+    hostDoc.catalog.set(PDFName.of('PageLabels'), hostDoc.context.obj({ Nums: [0, hostDoc.context.obj({ P: PDFString.of('SecretLabel') })] }));
+    page.node.set(PDFName.of('AF'), hostDoc.context.obj([]));
+
+    // Save first so pdf-lib materializes the Form XObject stream before deleting /BBox
+    const materialized = await PDFDocument.load(await hostDoc.save());
+    const matPage = materialized.getPage(0);
+    const matXobjs = matPage.node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('XObject'), PDFDict);
+    for (const [, val] of matXobjs.entries()) {
+      const formStream = materialized.context.lookup(val);
+      if (formStream instanceof PDFRawStream) {
+        formStream.dict.delete(PDFName.of('BBox'));
+      }
+    }
+    const missingBboxPdf = Buffer.from(await materialized.save({ useObjectStreams: false }));
+
+    // Stream mode must fail closed on missing Form /BBox (never silently treat as [0,0,0,0])
+    await expect(
+      redactPdf(missingBboxPdf, {
+        regions: [{ page: 1, x: 400, y: 700, width: 40, height: 20 }],
+        mode: 'stream',
+      })
+    ).rejects.toThrow(PdfPostprocessError);
+
+    // Auto mode escalates cleanly and strips /AF, /OCProperties, /PageLabels
+    const autoOut = await redactPdf(missingBboxPdf, {
+      regions: [{ page: 1, x: 95, y: 495, width: 210, height: 70 }],
+      mode: 'auto',
+      dpi: 150,
+    });
+    verifyQpdfCheck(workDir, 'redact-bbox-meta.pdf', autoOut);
+    const reloaded = await PDFDocument.load(autoOut);
+    expect(reloaded.catalog.has(PDFName.of('AF'))).toBe(false);
+    expect(reloaded.catalog.has(PDFName.of('OCProperties'))).toBe(false);
+    expect(reloaded.catalog.has(PDFName.of('PageLabels'))).toBe(false);
+    expect(reloaded.getPage(0).node.has(PDFName.of('AF'))).toBe(false);
+  });
+
+  it('fails closed in auto mode instead of rasterizing a page for an uncovered pattern leak', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('RegionBoxTarget', { x: 50, y: 700, size: 12, font });
+    // AcroForm field with a zero-area widget on page 1: produces no redaction rect, so pattern leak has no covering rect.
+    const orphanWidget = doc.context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      Rect: [0, 0, 0, 0],
+      P: page.ref,
+    });
+    const orphanRef = doc.context.register(orphanWidget);
+    const parentField = doc.context.obj({
+      FT: 'Tx',
+      T: PDFString.of('uncoveredField'),
+      V: PDFString.of('UNCOVERED-LEAK-TOKEN'),
+      Kids: [orphanRef],
+    });
+    const parentRef = doc.context.register(parentField);
+    orphanWidget.set(PDFName.of('Parent'), parentRef);
+    doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [parentRef] }));
+    const uncoveredPdf = Buffer.from(await doc.save());
+
+    await expect(
+      redactPdf(uncoveredPdf, {
+        regions: [{ page: 1, x: 45, y: 690, width: 140, height: 25 }],
+        patterns: ['UNCOVERED-LEAK-TOKEN'],
+        mode: 'auto',
+      })
+    ).rejects.toThrow(PdfPostprocessError);
   });
 });

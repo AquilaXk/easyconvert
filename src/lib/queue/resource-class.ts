@@ -191,7 +191,12 @@ export function resolveNodeResourceClass(node: any): ResourceClass {
     case 'export.sftp':
     case 'export.webdav':
     case 'export.internal':
+    case 'pdf.sign':
       return 'light';
+    case 'pdf.redact': {
+      const redactDpi = node.options?.redact?.dpi ?? node.options?.dpi;
+      return typeof redactDpi === 'number' && redactDpi >= 300 ? 'memory' : 'cpu';
+    }
     case 'ocr':
     case 'capture.website':
       return 'memory';

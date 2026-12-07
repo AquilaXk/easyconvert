@@ -48,7 +48,18 @@ function sealSignCredentials(holder: OptionsRecord, jobId: string): OptionsRecor
 }
 
 function openSignCredentials(holder: OptionsRecord, jobId: string): OptionsRecord {
-  if (!(SEALED_SIGN_KEY in holder) || holder[SEALED_SIGN_KEY] === undefined) return holder;
+  const hasUnsealedPlaintext = SIGN_SECRET_KEYS.some(
+    (key) => key in holder && holder[key] !== undefined && holder[key] !== ''
+  );
+  if (!(SEALED_SIGN_KEY in holder) || holder[SEALED_SIGN_KEY] === undefined) {
+    if (hasUnsealedPlaintext) {
+      throw new SecretSealError(
+        'UNSEALED_SECRET',
+        '[JobSecretSeal] Refusing sign options whose credentials are not sealed.'
+      );
+    }
+    return holder;
+  }
   const sealed = holder[SEALED_SIGN_KEY];
   if (typeof sealed !== 'string') {
     throw new SecretSealError('MALFORMED_BLOB', '[JobSecretSeal] Sealed sign credentials are malformed.');

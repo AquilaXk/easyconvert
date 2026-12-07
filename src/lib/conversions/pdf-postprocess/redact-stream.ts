@@ -10,6 +10,7 @@ import {
   PDFName,
   PDFNumber,
   PDFRawStream,
+  PDFRef,
   type PDFDocument,
 } from 'pdf-lib';
 import { InflateBudget, inflatePdfFlate } from '../bounded-inflate';
@@ -19,7 +20,7 @@ import type { ParsedPdfColor } from './color';
 import type { PdfRedactionRect } from './redact-patterns';
 
 const MAX_TOKENS_PER_STREAM = 1_500_000;
-const MAX_GRAPHICS_STACK_DEPTH = 64;
+const MAX_GRAPHICS_STACK_DEPTH = 256;
 const MAX_INHERITED_PARENT_HOPS = 64;
 const MAX_CID_WIDTH_STEPS = 65_536;
 const DEFAULT_ASCENT = 0.9;
@@ -61,7 +62,7 @@ interface PdfFontInfo {
 
 type XObjectInfo =
   | { kind: 'image' }
-  | { kind: 'form'; bbox: [number, number, number, number]; matrix: Matrix2D };
+  | { kind: 'form'; bbox: [number, number, number, number] | null; matrix: Matrix2D };
 
 type StreamToken =
   | { kind: 'number'; numValue: number; start: number; end: number }
@@ -509,12 +510,13 @@ function buildFontInfo(pdfDoc: PDFDocument, fontDict: PDFDict, budget: InflateBu
   return buildSimpleFontInfo(pdfDoc, fontDict, subtype === 'Type3');
 }
 
-function readNumArray(pdfDoc: PDFDocument, arr: PDFArray | undefined, len: number, defaults: number[]): number[] {
-  const result = [...defaults];
-  if (!arr || arr.size() < len) return result;
+function readStrictNumArray(pdfDoc: PDFDocument, arr: PDFArray | undefined, len: number): number[] | null {
+  if (!arr || arr.size() < len) return null;
+  const result: number[] = [];
   for (let i = 0; i < len; i++) {
     const val = getNumber(pdfDoc, arr.get(i));
-    if (val !== undefined) result[i] = val;
+    if (val === undefined || !Number.isFinite(val)) return null;
+    result.push(val);
   }
   return result;
 }
@@ -546,9 +548,18 @@ function buildResourceTables(
       if (subtype === 'Image') {
         xobjects.set(name, { kind: 'image' });
       } else if (subtype === 'Form') {
-        const bbox = readNumArray(pdfDoc, pdfDoc.context.lookupMaybe(stream.dict.get(PDFName.of('BBox')), PDFArray), 4, [0, 0, 0, 0]) as [number, number, number, number];
-        const matrix = readNumArray(pdfDoc, pdfDoc.context.lookupMaybe(stream.dict.get(PDFName.of('Matrix')), PDFArray), 6, [1, 0, 0, 1, 0, 0]) as Matrix2D;
-        xobjects.set(name, { kind: 'form', bbox, matrix });
+        const bboxArr = pdfDoc.context.lookupMaybe(stream.dict.get(PDFName.of('BBox')), PDFArray);
+        const bbox = readStrictNumArray(pdfDoc, bboxArr, 4) as [number, number, number, number] | null;
+        const rawMatrix = stream.dict.get(PDFName.of('Matrix'));
+        let matrix: Matrix2D | null = [1, 0, 0, 1, 0, 0];
+        if (rawMatrix !== undefined) {
+          matrix = readStrictNumArray(pdfDoc, pdfDoc.context.lookupMaybe(rawMatrix, PDFArray), 6) as Matrix2D | null;
+        }
+        xobjects.set(name, {
+          kind: 'form',
+          bbox: bbox && matrix ? bbox : null,
+          matrix: matrix ?? [1, 0, 0, 1, 0, 0],
+        });
       }
     }
   }
@@ -728,17 +739,32 @@ function drawRedactionBoxesStream(
   return ops.join('\n');
 }
 
+function shallowCloneDict(pdfDoc: PDFDocument, src: PDFDict): PDFDict {
+  const cloned = pdfDoc.context.obj({});
+  for (const [key, val] of src.entries()) {
+    cloned.set(key, val);
+  }
+  return cloned;
+}
+
 function ensureOverlayFont(pdfDoc: PDFDocument, pageNode: PDFDict): string {
-  let resources = pdfDoc.context.lookupMaybe(pageNode.get(PDFName.of('Resources')), PDFDict);
-  if (!resources) {
-    resources = pdfDoc.context.obj({});
+  const rawRes = pageNode.get(PDFName.of('Resources'));
+  const directRes = pdfDoc.context.lookupMaybe(rawRes, PDFDict);
+  let resources: PDFDict;
+  if (directRes) {
+    // Shallow-clone if indirect so sibling pages sharing a /Resources object remain untouched.
+    resources = rawRes instanceof PDFRef ? shallowCloneDict(pdfDoc, directRes) : directRes;
+    if (resources !== directRes) pageNode.set(PDFName.of('Resources'), resources);
+  } else {
+    const inherited = collectInheritedResources(pdfDoc, pageNode);
+    resources = inherited ? shallowCloneDict(pdfDoc, inherited) : pdfDoc.context.obj({});
     pageNode.set(PDFName.of('Resources'), resources);
   }
-  let fontDict = pdfDoc.context.lookupMaybe(resources.get(PDFName.of('Font')), PDFDict);
-  if (!fontDict) {
-    fontDict = pdfDoc.context.obj({});
-    resources.set(PDFName.of('Font'), fontDict);
-  }
+
+  const existingFont = pdfDoc.context.lookupMaybe(resources.get(PDFName.of('Font')), PDFDict);
+  const fontDict = existingFont ? shallowCloneDict(pdfDoc, existingFont) : pdfDoc.context.obj({});
+  resources.set(PDFName.of('Font'), fontDict);
+
   let keyName = '_ECRedactF';
   let idx = 1;
   while (fontDict.has(PDFName.of(keyName))) keyName = `_ECRedactF${idx++}`;
@@ -843,6 +869,9 @@ function checkXObjectDo(
     }
     return null;
   }
+  if (xobj.bbox === null) {
+    return `Form XObject "${xobjName}" is missing a valid /BBox or /Matrix.`;
+  }
   const box = transformedBounds(xobj.bbox[0], xobj.bbox[1], xobj.bbox[2], xobj.bbox[3], multiplyMatrix(xobj.matrix, ctm));
   return rectIntersectsAny(box, pageRects) ? 'A form XObject intersects a redaction region.' : null;
 }
@@ -910,6 +939,79 @@ function skipDictTokens(tokens: readonly StreamToken[], idx: number): number {
   return cur;
 }
 
+interface RewriteState {
+  content: string;
+  out: string[];
+  emittedEnd: number;
+  openQDepth: number;
+  inTextObject: boolean;
+}
+
+function handleRewriteOperator(params: {
+  tok: Extract<StreamToken, { kind: 'operator' }>;
+  operands: readonly StreamOperand[];
+  operandStart: number;
+  cur: StreamCursor;
+  fonts: ReadonlyMap<string, PdfFontInfo>;
+  xobjects: ReadonlyMap<string, XObjectInfo>;
+  pageRects: readonly PdfRedactionRect[];
+  rw: RewriteState;
+}): string | null {
+  const { tok, operands, operandStart, cur, fonts, xobjects, pageRects, rw } = params;
+  if (tok.op === 'Do') {
+    return checkXObjectDo(operands, xobjects, cur.state.ctm, pageRects);
+  }
+  if (tok.op === 'Tj' || tok.op === "'" || tok.op === '"' || tok.op === 'TJ') {
+    const { replaced, escalateReason } = applyTextShowOp(tok.op, operands, cur, fonts, pageRects);
+    if (escalateReason) return escalateReason;
+    if (replaced !== undefined) {
+      rw.out.push(rw.content.slice(rw.emittedEnd, operandStart), replaced);
+      rw.emittedEnd = tok.end;
+    }
+    return null;
+  }
+  if (tok.op === 'q') {
+    rw.openQDepth++;
+    if (rw.openQDepth > MAX_GRAPHICS_STACK_DEPTH) {
+      return 'Page graphics state stack depth exceeds stream-redaction budget.';
+    }
+    applyGraphicsOrMatrixOp(tok.op, operands, cur);
+    return null;
+  }
+  if (tok.op === 'Q') {
+    if (rw.openQDepth === 0) {
+      rw.out.push(rw.content.slice(rw.emittedEnd, tok.start), ' ');
+      rw.emittedEnd = tok.end;
+    } else {
+      rw.openQDepth--;
+      applyGraphicsOrMatrixOp(tok.op, operands, cur);
+    }
+    return null;
+  }
+  if (tok.op === 'BT') rw.inTextObject = true;
+  else if (tok.op === 'ET') rw.inTextObject = false;
+  applyGraphicsOrMatrixOp(tok.op, operands, cur);
+  return null;
+}
+
+function pushLiteralOperandToken(
+  tok: StreamToken,
+  tokens: readonly StreamToken[],
+  idx: number,
+  operands: StreamOperand[]
+): { handled: boolean; nextIdx: number } {
+  if (tok.kind === 'number') { operands.push(tok.numValue); return { handled: true, nextIdx: idx + 1 }; }
+  if (tok.kind === 'name') { operands.push(tok.name); return { handled: true, nextIdx: idx + 1 }; }
+  if (tok.kind === 'string' || tok.kind === 'hex') { operands.push({ kind: 'str', bytes: tok.bytes }); return { handled: true, nextIdx: idx + 1 }; }
+  if (tok.kind === 'arrayStart') return { handled: true, nextIdx: consumeArrayOperand(tokens, idx, operands) };
+  if (tok.kind === 'dictStart') return { handled: true, nextIdx: skipDictTokens(tokens, idx) };
+  if (tok.kind === 'operator' && (tok.op === 'true' || tok.op === 'false' || tok.op === 'null')) {
+    operands.push(tok.op);
+    return { handled: true, nextIdx: idx + 1 };
+  }
+  return { handled: false, nextIdx: idx + 1 };
+}
+
 /**
  * Rewrites a single page's content stream(s), physically deleting text glyphs intersecting `pageRects`
  * and drawing solid redaction rectangles. Returns `{ outcome: 'escalate' }` when an image XObject,
@@ -941,21 +1043,18 @@ export function redactPageContentStream(params: {
     tlm: [1, 0, 0, 1, 0, 0],
   };
 
-  const out: string[] = [];
-  let emittedEnd = 0;
-  let idx = 0;
+  const rw: RewriteState = { content, out: ['q\n'], emittedEnd: 0, openQDepth: 0, inTextObject: false };
   const operands: StreamOperand[] = [];
   let operandStart = 0;
+  let idx = 0;
 
   while (idx < tokens.length) {
     const tok = tokens[idx];
     if (operands.length === 0) operandStart = tok.start;
 
-    if (tok.kind === 'number') { operands.push(tok.numValue); idx++; continue; }
-    if (tok.kind === 'name') { operands.push(tok.name); idx++; continue; }
-    if (tok.kind === 'string' || tok.kind === 'hex') { operands.push({ kind: 'str', bytes: tok.bytes }); idx++; continue; }
-    if (tok.kind === 'arrayStart') { idx = consumeArrayOperand(tokens, idx, operands); continue; }
-    if (tok.kind === 'dictStart') { idx = skipDictTokens(tokens, idx); continue; }
+    const lit = pushLiteralOperandToken(tok, tokens, idx, operands);
+    if (lit.handled) { idx = lit.nextIdx; continue; }
+
     if (tok.kind === 'inlineImage') {
       if (rectIntersectsAny(transformedBounds(0, 0, 1, 1, cur.state.ctm), pageRects)) {
         return { outcome: 'escalate', reason: 'An inline image intersects a redaction region.' };
@@ -966,32 +1065,14 @@ export function redactPageContentStream(params: {
     }
     if (tok.kind !== 'operator') { idx++; continue; }
 
-    if (tok.op === 'true' || tok.op === 'false' || tok.op === 'null') {
-      operands.push(tok.op);
-      idx++;
-      continue;
-    }
-
-    if (tok.op === 'Do') {
-      const reason = checkXObjectDo(operands, xobjects, cur.state.ctm, pageRects);
-      if (reason) return { outcome: 'escalate', reason };
-    } else if (tok.op === 'Tj' || tok.op === "'" || tok.op === '"' || tok.op === 'TJ') {
-      const { replaced, escalateReason } = applyTextShowOp(tok.op, operands, cur, fonts, pageRects);
-      if (escalateReason) return { outcome: 'escalate', reason: escalateReason };
-      if (replaced !== undefined) {
-        out.push(content.slice(emittedEnd, operandStart), replaced);
-        emittedEnd = tok.end;
-      }
-    } else {
-      applyGraphicsOrMatrixOp(tok.op, operands, cur);
-    }
-
+    const escalate = handleRewriteOperator({ tok, operands, operandStart, cur, fonts, xobjects, pageRects, rw });
+    if (escalate) return { outcome: 'escalate', reason: escalate };
     operands.length = 0;
     idx++;
   }
 
-  out.push(content.slice(emittedEnd));
+  rw.out.push(content.slice(rw.emittedEnd), rw.inTextObject ? '\nET\n' : '\n', 'Q\n'.repeat(1 + rw.openQDepth));
   const overlayFontKey = overlayText && overlayText.length > 0 ? ensureOverlayFont(pdfDoc, pageNode) : '_ECRedactF';
-  out.push(drawRedactionBoxesStream(pageRects, fillColor, overlayText, overlayFontKey));
-  return { outcome: 'redacted', streamBytes: Buffer.from(out.join(''), 'latin1') };
+  rw.out.push(drawRedactionBoxesStream(pageRects, fillColor, overlayText, overlayFontKey));
+  return { outcome: 'redacted', streamBytes: Buffer.from(rw.out.join(''), 'latin1') };
 }

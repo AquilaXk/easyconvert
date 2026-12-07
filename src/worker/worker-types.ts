@@ -50,6 +50,8 @@ export interface WorkerEngineOptions extends ConversionOptions {
    * Set by the worker for a plain text file it hands to the suite as it is (`TEXT_IMPORT_FILTER`); the request schema has no such field.
    */
   officeImportFilter?: string;
+  /** Sealed signing credential blob set exclusively by queue sealing (`sealPasswordOption`). Server-only. */
+  sealedSignCredentials?: string;
 }
 
 export interface WorkerConversionResult extends ConversionResult {

@@ -376,6 +376,9 @@ describe('pdf.sign engine and credential security', () => {
     expect(() =>
       openPasswordOption({ ...flatSealed, privateKeyPem: 'injected' }, 'job-sign-2')
     ).toThrow(SecretSealError);
+    expect(() => openPasswordOption({ p12Base64: 'YWJj' }, 'job-sign-unsealed')).toThrow(SecretSealError);
+    expect(() => openPasswordOption({ sign: { privateKeyPem: 'key-data' } }, 'job-sign-unsealed')).toThrow(SecretSealError);
+    expect(() => openPasswordOption({ sign: { passphrase: 'secret' } }, 'job-sign-unsealed')).toThrow(SecretSealError);
 
     expect(isSecretKey('p12Base64')).toBe(true);
     expect(isSecretKey('pfxBase64')).toBe(true);

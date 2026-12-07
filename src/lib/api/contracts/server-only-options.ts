@@ -24,4 +24,5 @@ export const SERVER_ONLY_OPTION_KEYS = [
   'keepEmbeddedExcelObjects',
   'allowFlatOdfEmbeddedObjects',
   'disableNativeEngine',
+  'sealedSignCredentials',
 ] as const satisfies readonly (keyof WorkerEngineOptions | keyof WorkerVfsPayload)[];
