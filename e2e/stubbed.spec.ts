@@ -17,15 +17,15 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await expect(page.locator('#main-content')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
-    const footerLangButton = page.locator('footer nav button[aria-expanded]').first();
+    const footerLangButton = page.locator('footer button[aria-expanded]').first();
     await footerLangButton.click();
-    const toKorean = page.locator('footer nav a[href="/ko"][lang="ko"]').first();
+    const toKorean = page.locator('footer a[href="/ko"][lang="ko"]').first();
     await toKorean.click();
     await expect(page).toHaveURL(/\/ko$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
 
     await footerLangButton.click();
-    const toEnglish = page.locator('footer nav a[href="/"][lang="en"]').first();
+    const toEnglish = page.locator('footer a[href="/"][lang="en"]').first();
     await toEnglish.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
