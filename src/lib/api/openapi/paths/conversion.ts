@@ -122,7 +122,7 @@ export const conversionPaths = {
       operationId: 'convertFileV1',
       security: requireScope('convert:write'),
       parameters: [IDEMPOTENCY_KEY_PARAMETER, PREFER_RESPOND_ASYNC_PARAMETER, RAW_RESULT_PARAMETER],
-      requestBody: multipartBody({ ...CONVERT_FORM_PROPERTIES, ...CONVERT_WEBHOOK_FORM_PROPERTIES }, ['file', 'targetFormat']),
+      requestBody: multipartBody({ ...CONVERT_FORM_PROPERTIES, ...CONVERT_WEBHOOK_FORM_PROPERTIES }, ['file']),
       responses: {
         '200': {
           description: 'Successful conversion returning file metadata or raw binary stream.',
@@ -234,9 +234,17 @@ export const conversionPaths = {
                 },
                 targetFormat: {
                   type: 'string',
-                  description: 'Target format extension. With `tasks` or `graph`, the graph or final task determines the output format.',
+                  description: 'Target format extension. With `tasks`, `graph`, or `presetId`, the graph, preset, or final task determines the output format.',
+                },
+                presetId: {
+                  type: 'string',
+                  description: 'Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates a saved tasks template.',
                 },
                 sourceFormat: { type: 'string', description: 'Source format extension.' },
+                export: {
+                  type: 'string',
+                  description: 'JSON-serialized optional export destination specification when instantiating a tasks preset.',
+                },
                 storageKey: {
                   type: 'string',
                   description: 'Key of an object from the multipart upload API (`uploads/...`), or an output owned by the caller (`conversions/{userId}/...`, `results/{jobId}/...`). Any other key returns 404.',

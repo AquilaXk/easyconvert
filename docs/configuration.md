@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-EasyConvert reads 196 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+EasyConvert reads 198 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -282,6 +282,8 @@ Generate a secret with `openssl rand -hex 32`.
 | `CHECK_REDIS` | `true` or `false` | `true` | no | worker |
 | `WORKER_QUEUES` | text | none | no | worker |
 | `LIBREOFFICE_POOL_READINESS_TIMEOUT_MS` | integer, 5000 to 40000 | `30000` | no | worker |
+| `WATCHED_SOURCES_POLL_ENABLED` | `true` or `false` | `true` | no | worker |
+| `WATCHED_SOURCES_POLL_TICK_MS` | integer, 1000 to 86400000 | `60000` | no | worker |
 | `JOB_STUCK_RECYCLE_MS` | integer, 1 to 2147483647 | `30000` | no | worker |
 
 - `WORKER_CONCURRENCY`: Jobs a worker runs at once.
@@ -294,6 +296,8 @@ Generate a secret with `openssl rand -hex 32`.
 - `CHECK_REDIS`: Set to `false` to skip the Redis connection check of the container health check.
 - `WORKER_QUEUES`: Comma-separated queues this worker takes jobs from (`default`, `light`, `cpu`, `memory`, `gpu`). All queues when unset.
 - `LIBREOFFICE_POOL_READINESS_TIMEOUT_MS`: Milliseconds the LibreOffice pool waits for a worker process to become ready (5000 to 40000).
+- `WATCHED_SOURCES_POLL_ENABLED`: Set to `false` to disable background polling of customer watched sources on workers. Defaults to `true` when Redis is configured.
+- `WATCHED_SOURCES_POLL_TICK_MS`: Milliseconds between worker background polls for due watched sources (1000 to 86400000).
 - `JOB_STUCK_RECYCLE_MS`: Milliseconds a conversion that ignored its abort at the job deadline may stay unfinished before the worker drains and exits to be restarted (a processor that does not look at its signal cannot be stopped otherwise). The aborted conversion keeps its concurrency slot until it finishes.
 
 ### Limits

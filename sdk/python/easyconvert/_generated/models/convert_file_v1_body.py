@@ -19,7 +19,10 @@ class ConvertFileV1Body:
     """
     Attributes:
         file (File): Source input file binary (up to 1 GiB for anonymous callers and accounts).
-        target_format (str): Target format extension or identifier (e.g., "pdf", "step", "webp").
+        target_format (str | Unset): Target format extension or identifier (e.g., "pdf", "step", "webp"). Required
+            unless `presetId` supplies it.
+        preset_id (str | Unset): Optional saved preset identifier (`prs_...`) for default targetFormat and conversion
+            options.
         source_format (str | Unset): Explicit source format override. If omitted, inferred from filename.
         options (str | Unset): JSON-serialized conversion options (e.g. quality, resolution, delimiter). Document
             options: `layout` (PDF to TXT: keep the physical layout), `imageDpi` and `jpegQuality` (Office to PDF: opt-in
@@ -33,7 +36,8 @@ class ConvertFileV1Body:
     """
 
     file: File
-    target_format: str
+    target_format: str | Unset = UNSET
+    preset_id: str | Unset = UNSET
     source_format: str | Unset = UNSET
     options: str | Unset = UNSET
     webhook_url: str | Unset = UNSET
@@ -44,6 +48,8 @@ class ConvertFileV1Body:
         file = self.file.to_tuple()
 
         target_format = self.target_format
+
+        preset_id = self.preset_id
 
         source_format = self.source_format
 
@@ -58,9 +64,12 @@ class ConvertFileV1Body:
         field_dict.update(
             {
                 "file": file,
-                "targetFormat": target_format,
             }
         )
+        if target_format is not UNSET:
+            field_dict["targetFormat"] = target_format
+        if preset_id is not UNSET:
+            field_dict["presetId"] = preset_id
         if source_format is not UNSET:
             field_dict["sourceFormat"] = source_format
         if options is not UNSET:
@@ -77,9 +86,15 @@ class ConvertFileV1Body:
 
         files.append(("file", self.file.to_tuple()))
 
-        files.append(
-            ("targetFormat", (None, str(self.target_format).encode(), "text/plain"))
-        )
+        if not isinstance(self.target_format, Unset):
+            files.append(
+                ("targetFormat", (None, str(self.target_format).encode(), "text/plain"))
+            )
+
+        if not isinstance(self.preset_id, Unset):
+            files.append(
+                ("presetId", (None, str(self.preset_id).encode(), "text/plain"))
+            )
 
         if not isinstance(self.source_format, Unset):
             files.append(
@@ -112,7 +127,9 @@ class ConvertFileV1Body:
         d = dict(src_dict)
         file = File(payload=BytesIO(d.pop("file")))
 
-        target_format = d.pop("targetFormat")
+        target_format = d.pop("targetFormat", UNSET)
+
+        preset_id = d.pop("presetId", UNSET)
 
         source_format = d.pop("sourceFormat", UNSET)
 
@@ -125,6 +142,7 @@ class ConvertFileV1Body:
         convert_file_v1_body = cls(
             file=file,
             target_format=target_format,
+            preset_id=preset_id,
             source_format=source_format,
             options=options,
             webhook_url=webhook_url,

@@ -3,6 +3,7 @@ import { getAppOrigin } from '../../auth/oauth';
 import { components } from './components';
 import { webhookEvents } from './events';
 import { PLAN_FILE_LIMITS_PLACEHOLDER, planFileLimitsText } from './shared';
+import { automationPaths } from './paths/automation';
 import { billingPaths } from './paths/billing';
 import { conversionPaths } from './paths/conversion';
 import { internalPaths } from './paths/internal';
@@ -53,6 +54,7 @@ export function buildOpenApiDocument() {
     security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }],
     paths: mergePaths(
       conversionPaths,
+      automationPaths,
       uploadPaths,
       storagePaths,
       keyPaths,

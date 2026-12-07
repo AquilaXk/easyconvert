@@ -1082,11 +1082,25 @@ export const JobCreateRequestSchema = {
     },
     targetFormat: {
       type: 'string',
-      description: 'Target format extension. With `tasks`, the final task determines the output format.',
+      description: 'Target format extension. With `tasks` or `presetId`, the graph, preset, or final task determines the output format.',
+    },
+    presetId: {
+      type: 'string',
+      description: 'Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates a saved tasks template.',
     },
     sourceFormat: {
       type: 'string',
       description: 'Source format extension override.',
+    },
+    input: {
+      type: 'object',
+      additionalProperties: true,
+      description: 'Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.',
+    },
+    export: {
+      type: 'object',
+      additionalProperties: true,
+      description: 'Optional destination export specification (`operation`/`type`, `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset.',
     },
     storageKey: {
       type: 'string',

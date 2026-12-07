@@ -114,10 +114,13 @@ from .create_direct_upload_v1_response_200_parts_item import (
 )
 from .create_job_v1_files_body import CreateJobV1FilesBody
 from .create_job_v1_json_body import CreateJobV1JsonBody
+from .create_job_v1_json_body_export import CreateJobV1JsonBodyExport
+from .create_job_v1_json_body_input import CreateJobV1JsonBodyInput
 from .create_job_v1_json_body_tasks_type_1 import CreateJobV1JsonBodyTasksType1
 from .create_job_v1_response_202 import CreateJobV1Response202
 from .create_job_v1_response_202_nodes import CreateJobV1Response202Nodes
 from .create_job_v1_response_202_tasks import CreateJobV1Response202Tasks
+from .create_preset_v1_response_201 import CreatePresetV1Response201
 from .create_storage_credential_v1_body import CreateStorageCredentialV1Body
 from .create_storage_credential_v1_body_credentials import (
     CreateStorageCredentialV1BodyCredentials,
@@ -137,6 +140,7 @@ from .create_storage_credential_v1_response_409 import (
 from .create_storage_credential_v1_response_409_code import (
     CreateStorageCredentialV1Response409Code,
 )
+from .create_watched_source_v1_response_201 import CreateWatchedSourceV1Response201
 from .demosaic_method import DemosaicMethod
 from .digest_algorithm_of_sign import DigestAlgorithmOfSign
 from .dither_of_audio import DitherOfAudio
@@ -157,6 +161,7 @@ from .formats_response_capture_website import FormatsResponseCaptureWebsite
 from .formats_response_categories_item import FormatsResponseCategoriesItem
 from .formats_response_formats_item import FormatsResponseFormatsItem
 from .get_formats_engine import GetFormatsEngine
+from .get_preset_v1_response_200 import GetPresetV1Response200
 from .get_quota_usage_response_200 import GetQuotaUsageResponse200
 from .get_quota_usage_response_200_charges_item import (
     GetQuotaUsageResponse200ChargesItem,
@@ -164,6 +169,7 @@ from .get_quota_usage_response_200_charges_item import (
 from .get_quota_usage_response_200_charges_item_kind import (
     GetQuotaUsageResponse200ChargesItemKind,
 )
+from .get_watched_source_v1_response_200 import GetWatchedSourceV1Response200
 from .get_webhook_dlq_entry_response_200 import GetWebhookDlqEntryResponse200
 from .graph_node_report import GraphNodeReport
 from .graph_node_report_status import GraphNodeReportStatus
@@ -172,6 +178,8 @@ from .image_type_of_watermark import ImageTypeOfWatermark
 from .inspect_archive_v1_files_body import InspectArchiveV1FilesBody
 from .inspect_archive_v1_json_body import InspectArchiveV1JsonBody
 from .job_create_request import JobCreateRequest
+from .job_create_request_export import JobCreateRequestExport
+from .job_create_request_input import JobCreateRequestInput
 from .job_create_request_tasks_type_1 import JobCreateRequestTasksType1
 from .job_details import JobDetails
 from .job_details_dropped_streams_item import JobDetailsDroppedStreamsItem
@@ -236,12 +244,14 @@ from .layer_of_watermark import LayerOfWatermark
 from .libre_office_filter import LibreOfficeFilter
 from .line_ending import LineEnding
 from .list_jobs_v1_response_200 import ListJobsV1Response200
+from .list_presets_v1_response_200 import ListPresetsV1Response200
 from .list_storage_credentials_v1_response_200 import (
     ListStorageCredentialsV1Response200,
 )
 from .list_storage_credentials_v1_response_200_credentials_item import (
     ListStorageCredentialsV1Response200CredentialsItem,
 )
+from .list_watched_sources_v1_response_200 import ListWatchedSourcesV1Response200
 from .list_webhook_dlq_response_200 import ListWebhookDlqResponse200
 from .margin import Margin
 from .metadata_report import MetadataReport
@@ -313,9 +323,18 @@ from .pdfa_validation_problem_profile import PdfaValidationProblemProfile
 from .pipeline_task import PipelineTask
 from .pipeline_task_operation import PipelineTaskOperation
 from .position_of_watermark import PositionOfWatermark
+from .preset import Preset
+from .preset_create_request import PresetCreateRequest
+from .preset_create_request_kind import PresetCreateRequestKind
+from .preset_create_request_tasks import PresetCreateRequestTasks
+from .preset_kind import PresetKind
 from .preset_of_loudness_of_audio import PresetOfLoudnessOfAudio
 from .preset_of_redact import PresetOfRedact
 from .preset_of_vectorize import PresetOfVectorize
+from .preset_tasks import PresetTasks
+from .preset_update_request import PresetUpdateRequest
+from .preset_update_request_kind import PresetUpdateRequestKind
+from .preset_update_request_tasks import PresetUpdateRequestTasks
 from .print_of_permissions_of_protect import PrintOfPermissionsOfProtect
 from .problem_details import ProblemDetails
 from .problem_details_invalid_params_item import ProblemDetailsInvalidParamsItem
@@ -346,12 +365,21 @@ from .type_of_watermark import TypeOfWatermark
 from .update_api_key_body import UpdateApiKeyBody
 from .update_api_key_body_scopes_item import UpdateApiKeyBodyScopesItem
 from .update_api_key_response_200 import UpdateApiKeyResponse200
+from .update_preset_v1_response_200 import UpdatePresetV1Response200
+from .update_watched_source_v1_response_200 import UpdateWatchedSourceV1Response200
 from .upload_direct_part_v1_response_200 import UploadDirectPartV1Response200
 from .video_codec import VideoCodec
 from .video_codec_of_packaging import VideoCodecOfPackaging
 from .video_fps import VideoFps
 from .video_resolution import VideoResolution
 from .wait_until_of_capture import WaitUntilOfCapture
+from .watched_destination_config import WatchedDestinationConfig
+from .watched_source import WatchedSource
+from .watched_source_action import WatchedSourceAction
+from .watched_source_config import WatchedSourceConfig
+from .watched_source_create_request import WatchedSourceCreateRequest
+from .watched_source_poll_result import WatchedSourcePollResult
+from .watched_source_update_request import WatchedSourceUpdateRequest
 from .webhook_dlq_entry import WebhookDlqEntry
 from .webhook_dlq_entry_payload import WebhookDlqEntryPayload
 from .webhook_dlq_entry_status import WebhookDlqEntryStatus
@@ -444,10 +472,13 @@ __all__ = (
     "CreateDirectUploadV1Response200PartsItem",
     "CreateJobV1FilesBody",
     "CreateJobV1JsonBody",
+    "CreateJobV1JsonBodyExport",
+    "CreateJobV1JsonBodyInput",
     "CreateJobV1JsonBodyTasksType1",
     "CreateJobV1Response202",
     "CreateJobV1Response202Nodes",
     "CreateJobV1Response202Tasks",
+    "CreatePresetV1Response201",
     "CreateStorageCredentialV1Body",
     "CreateStorageCredentialV1BodyCredentials",
     "CreateStorageCredentialV1BodyCredentialsType",
@@ -455,6 +486,7 @@ __all__ = (
     "CreateStorageCredentialV1Response201",
     "CreateStorageCredentialV1Response409",
     "CreateStorageCredentialV1Response409Code",
+    "CreateWatchedSourceV1Response201",
     "DemosaicMethod",
     "DigestAlgorithmOfSign",
     "DitherOfAudio",
@@ -475,9 +507,11 @@ __all__ = (
     "FormatsResponseCategoriesItem",
     "FormatsResponseFormatsItem",
     "GetFormatsEngine",
+    "GetPresetV1Response200",
     "GetQuotaUsageResponse200",
     "GetQuotaUsageResponse200ChargesItem",
     "GetQuotaUsageResponse200ChargesItemKind",
+    "GetWatchedSourceV1Response200",
     "GetWebhookDlqEntryResponse200",
     "GraphNodeReport",
     "GraphNodeReportStatus",
@@ -486,6 +520,8 @@ __all__ = (
     "InspectArchiveV1FilesBody",
     "InspectArchiveV1JsonBody",
     "JobCreateRequest",
+    "JobCreateRequestExport",
+    "JobCreateRequestInput",
     "JobCreateRequestTasksType1",
     "JobDetails",
     "JobDetailsDroppedStreamsItem",
@@ -532,8 +568,10 @@ __all__ = (
     "LibreOfficeFilter",
     "LineEnding",
     "ListJobsV1Response200",
+    "ListPresetsV1Response200",
     "ListStorageCredentialsV1Response200",
     "ListStorageCredentialsV1Response200CredentialsItem",
+    "ListWatchedSourcesV1Response200",
     "ListWebhookDlqResponse200",
     "Margin",
     "MetadataReport",
@@ -603,9 +641,18 @@ __all__ = (
     "PipelineTask",
     "PipelineTaskOperation",
     "PositionOfWatermark",
+    "Preset",
+    "PresetCreateRequest",
+    "PresetCreateRequestKind",
+    "PresetCreateRequestTasks",
+    "PresetKind",
     "PresetOfLoudnessOfAudio",
     "PresetOfRedact",
     "PresetOfVectorize",
+    "PresetTasks",
+    "PresetUpdateRequest",
+    "PresetUpdateRequestKind",
+    "PresetUpdateRequestTasks",
     "PrintOfPermissionsOfProtect",
     "ProblemDetails",
     "ProblemDetailsInvalidParamsItem",
@@ -636,12 +683,21 @@ __all__ = (
     "UpdateApiKeyBody",
     "UpdateApiKeyBodyScopesItem",
     "UpdateApiKeyResponse200",
+    "UpdatePresetV1Response200",
+    "UpdateWatchedSourceV1Response200",
     "UploadDirectPartV1Response200",
     "VideoCodec",
     "VideoCodecOfPackaging",
     "VideoFps",
     "VideoResolution",
     "WaitUntilOfCapture",
+    "WatchedDestinationConfig",
+    "WatchedSource",
+    "WatchedSourceAction",
+    "WatchedSourceConfig",
+    "WatchedSourceCreateRequest",
+    "WatchedSourcePollResult",
+    "WatchedSourceUpdateRequest",
     "WebhookDlqEntry",
     "WebhookDlqEntryPayload",
     "WebhookDlqEntryStatus",

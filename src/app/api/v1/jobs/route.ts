@@ -17,6 +17,12 @@ import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { baseCredits } from '@/lib/billing/credits';
 import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { stripEngineControls } from '@/lib/conversions/job-time';
+import {
+  PresetStoreUnavailableError,
+  resolveJobPreset,
+  type JobPresetExportSpec,
+  type JobPresetInputSpec,
+} from '@/lib/presets';
 import { JobDeadlineError } from '@/lib/queue/job-deadline';
 import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
 import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
@@ -425,6 +431,50 @@ function withMultipartRelease(handler: (req: NextRequest) => Promise<Response>) 
   };
 }
 
+function parseMultipartExport(raw: string, instanceUri: string): { exportSpec: JobPresetExportSpec } | { response: NextResponse } {
+  const parsed = parseBoundedJsonField(raw);
+  if (!parsed.ok) {
+    return {
+      response:
+        parsed.kind === 'invalid_json'
+          ? createProblemDetailsResponse(400, 'Invalid JSON string provided in "export" parameter.', instanceUri)
+          : boundedJsonFieldProblem('export', parsed.kind, instanceUri),
+    };
+  }
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return { response: createProblemDetailsResponse(400, 'The "export" field must be a JSON object.', instanceUri) };
+  }
+  return { exportSpec: parsed.value as JobPresetExportSpec };
+}
+
+function mergeJsonPresetInput(
+  validBody: Record<string, any>,
+  current: {
+    originalFilename: string;
+    sourceFormatParam: string | undefined;
+    storageKey: string | undefined;
+    uploadId: string | undefined;
+    inputBufferBase64: string | undefined;
+    fileSize: number;
+  }
+) {
+  const nested =
+    validBody.input && typeof validBody.input === 'object' && !Array.isArray(validBody.input)
+      ? (validBody.input as JobPresetInputSpec)
+      : undefined;
+  if (!nested) return current;
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return {
+    originalFilename: current.originalFilename || sanitizeInboundFilename(str(nested.filename)),
+    sourceFormatParam: current.sourceFormatParam || str(nested.sourceFormat) || undefined,
+    storageKey: current.storageKey || str(nested.storageKey) || undefined,
+    uploadId: current.uploadId || str(nested.uploadId) || undefined,
+    inputBufferBase64:
+      current.inputBufferBase64 || (typeof nested.inputBufferBase64 === 'string' ? nested.inputBufferBase64 : undefined),
+    fileSize: current.fileSize || Number(nested.fileSize) || 0,
+  };
+}
+
 function unhandledJobErrorResponse(
   error: unknown,
   instanceUri: string,
@@ -503,6 +553,8 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
     let fileSize = 0;
     let webhookUrl: string | undefined;
     let webhookSecret: string | undefined;
+    let presetId: string | undefined;
+    let exportSpec: JobPresetExportSpec | undefined;
     let uploadedBuffer: Buffer | null = null;
     let fileMeta: { name: string; type: string; size: number } | null = null;
 
@@ -519,6 +571,14 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       uploadId = ((formData.get('uploadId') as string) || '').trim() || undefined;
       webhookUrl = ((formData.get('webhookUrl') as string) || '').trim() || undefined;
       webhookSecret = ((formData.get('webhookSecret') as string) || '').trim() || undefined;
+      presetId = ((formData.get('presetId') as string) || '').trim() || undefined;
+
+      const exportRaw = formData.get('export') as string | null;
+      if (exportRaw) {
+        const parsedExport = parseMultipartExport(exportRaw, instanceUri);
+        if ('response' in parsedExport) return reply(parsedExport.response);
+        exportSpec = parsedExport.exportSpec;
+      }
 
       const optionsRaw = formData.get('options') as string | null;
       if (optionsRaw) {
@@ -600,6 +660,26 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       fileSize = Number(validBody.fileSize) || 0;
       webhookUrl = (validBody.webhookUrl || '').trim() || undefined;
       webhookSecret = (validBody.webhookSecret || '').trim() || undefined;
+      presetId = (validBody.presetId || '').trim() || undefined;
+      exportSpec =
+        validBody.export && typeof validBody.export === 'object' && !Array.isArray(validBody.export)
+          ? (validBody.export as JobPresetExportSpec)
+          : undefined;
+      ({
+        originalFilename,
+        sourceFormatParam,
+        storageKey,
+        uploadId,
+        inputBufferBase64,
+        fileSize,
+      } = mergeJsonPresetInput(validBody, {
+        originalFilename,
+        sourceFormatParam,
+        storageKey,
+        uploadId,
+        inputBufferBase64,
+        fileSize,
+      }));
 
       if (inputBufferBase64) {
         const approxBytes = Math.floor((inputBufferBase64.length * 3) / 4);
@@ -620,10 +700,6 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
     if (resolvedWebhook.error) return await fail(400, resolvedWebhook.error);
     const { webhookUrl: effectiveWebhookUrl, webhookSecret: effectiveWebhookSecret, webhookKeyId } = resolvedWebhook;
 
-    // Normalize page / pages option and validate the page range syntax
-    const pageRangeError = normalizePageRanges(options, tasks ?? namedTaskList(namedTasks));
-    if (pageRangeError !== undefined) return await fail(422, pageRangeError, 'Unprocessable Entity');
-
     // Resolve uploadId if provided
     if (uploadId && !storageKey) {
       const resolved = await completedUploadSession(uploadId, auth.user.id);
@@ -636,6 +712,36 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
         fileSize = resolved.session.uploadLength;
       }
     }
+
+    if (presetId) {
+      const presetResolved = await resolveJobPreset({
+        presetId,
+        userId: auth.user.id,
+        targetFormat,
+        sourceFormat: sourceFormatParam,
+        options,
+        tasks,
+        namedTasks,
+        graph,
+        storageKey,
+        uploadId,
+        hasInlinePayload: Boolean(uploadedBuffer || inputBufferBase64),
+        exportSpec,
+      });
+      if (!presetResolved.ok) {
+        return await fail(presetResolved.status, presetResolved.detail, presetResolved.title);
+      }
+      targetFormat = presetResolved.targetFormat;
+      sourceFormatParam = presetResolved.sourceFormat;
+      options = presetResolved.options;
+      tasks = presetResolved.tasks;
+      namedTasks = presetResolved.namedTasks;
+      graph = presetResolved.graph;
+    }
+
+    // Normalize page / pages option and validate the page range syntax
+    const pageRangeError = normalizePageRanges(options, tasks ?? namedTaskList(namedTasks));
+    if (pageRangeError !== undefined) return await fail(422, pageRangeError, 'Unprocessable Entity');
 
     if (namedTasks) {
       const named = await namedTasksGraph(namedTasks, { duplicates: duplicateTaskNames, graphGiven: graph !== undefined, user: auth.user, instanceUri });
@@ -833,6 +939,9 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
     return reply(await withReservedUnit(unit.reservationId, (reserved) => queueReserved(submission, reserved)));
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
+    if (error instanceof PresetStoreUnavailableError) {
+      return fail(503, error.message, 'Service Unavailable');
+    }
     if (error instanceof SecretSealError && error.code === 'PLAINTEXT_TOO_LARGE') {
       return fail(400, 'A URL, header, or signing credential is too large to store securely.');
     }

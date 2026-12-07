@@ -7,6 +7,13 @@ import { userByStateKeys } from '../queue/user-job-list';
 import { storageProvider } from '../storage';
 import { userConversionPrefix, userUploadPrefix } from '../storage/key-namespace';
 import { getRetentionLedger } from '../storage/retention-ledger';
+import { presetItemKey, presetUserIndexKey } from '../presets/preset-store';
+import {
+  watchedSourceItemKey,
+  watchedSourceSeenKey,
+  watchedSourceSeenOrderKey,
+  watchedUserIndexKey,
+} from '../watched-sources/watched-source-store';
 
 const DELETE_BATCH = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -19,6 +26,8 @@ type RedisClientLike = NonNullable<ReturnType<typeof redisKeyStore.getRedisClien
 
 export interface TaggedKeyContext {
   apiKeyIds?: readonly string[];
+  presetIds?: readonly string[];
+  watchedSourceIds?: readonly string[];
   uploadSessionIds?: readonly string[];
   tusSessionIds?: readonly string[];
   periodEnd?: number;
@@ -201,6 +210,30 @@ export async function accountTaggedKeys(userId: string, context: TaggedKeyContex
     for (const toolJobId of await maybeClient.smembers(userToolJobsIndexKey)) {
       candidates.add(`${prefix}tool_job:${toolJobId}`);
     }
+  }
+  const presetIndexKey = presetUserIndexKey(userId);
+  candidates.add(presetIndexKey);
+  const presetIdSet = new Set(context.presetIds ?? []);
+  if (typeof maybeClient.smembers === 'function') {
+    for (const presetId of await maybeClient.smembers(presetIndexKey)) {
+      presetIdSet.add(presetId);
+    }
+  }
+  for (const presetId of presetIdSet) {
+    candidates.add(presetItemKey(userId, presetId));
+  }
+  const watchIndexKey = watchedUserIndexKey(userId);
+  candidates.add(watchIndexKey);
+  const watchIdSet = new Set(context.watchedSourceIds ?? []);
+  if (typeof maybeClient.smembers === 'function') {
+    for (const watchId of await maybeClient.smembers(watchIndexKey)) {
+      watchIdSet.add(watchId);
+    }
+  }
+  for (const watchId of watchIdSet) {
+    candidates.add(watchedSourceItemKey(userId, watchId));
+    candidates.add(watchedSourceSeenKey(userId, watchId));
+    candidates.add(watchedSourceSeenOrderKey(userId, watchId));
   }
   addQueueIndexCandidates(candidates, prefix, userId);
 

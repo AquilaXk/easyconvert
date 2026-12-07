@@ -20,9 +20,13 @@ class CreateJobV1FilesBody:
     Attributes:
         file (File | Unset): Source input file binary, up to 32 MiB in the request. A larger file is uploaded through
             `/api/v1/uploads` and named by `storageKey`.
-        target_format (str | Unset): Target format extension. With `tasks` or `graph`, the graph or final task
-            determines the output format.
+        target_format (str | Unset): Target format extension. With `tasks`, `graph`, or `presetId`, the graph, preset,
+            or final task determines the output format.
+        preset_id (str | Unset): Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates
+            a saved tasks template.
         source_format (str | Unset): Source format extension.
+        export (str | Unset): JSON-serialized optional export destination specification when instantiating a tasks
+            preset.
         storage_key (str | Unset): Key of an object from the multipart upload API (`uploads/...`), or an output owned by
             the caller (`conversions/{userId}/...`, `results/{jobId}/...`). Any other key returns 404.
         upload_id (str | Unset): Identifier of a completed resumable upload session from `/api/v1/uploads`.
@@ -40,7 +44,9 @@ class CreateJobV1FilesBody:
 
     file: File | Unset = UNSET
     target_format: str | Unset = UNSET
+    preset_id: str | Unset = UNSET
     source_format: str | Unset = UNSET
+    export: str | Unset = UNSET
     storage_key: str | Unset = UNSET
     upload_id: str | Unset = UNSET
     options: str | Unset = UNSET
@@ -57,7 +63,11 @@ class CreateJobV1FilesBody:
 
         target_format = self.target_format
 
+        preset_id = self.preset_id
+
         source_format = self.source_format
+
+        export = self.export
 
         storage_key = self.storage_key
 
@@ -80,8 +90,12 @@ class CreateJobV1FilesBody:
             field_dict["file"] = file
         if target_format is not UNSET:
             field_dict["targetFormat"] = target_format
+        if preset_id is not UNSET:
+            field_dict["presetId"] = preset_id
         if source_format is not UNSET:
             field_dict["sourceFormat"] = source_format
+        if export is not UNSET:
+            field_dict["export"] = export
         if storage_key is not UNSET:
             field_dict["storageKey"] = storage_key
         if upload_id is not UNSET:
@@ -110,10 +124,18 @@ class CreateJobV1FilesBody:
                 ("targetFormat", (None, str(self.target_format).encode(), "text/plain"))
             )
 
+        if not isinstance(self.preset_id, Unset):
+            files.append(
+                ("presetId", (None, str(self.preset_id).encode(), "text/plain"))
+            )
+
         if not isinstance(self.source_format, Unset):
             files.append(
                 ("sourceFormat", (None, str(self.source_format).encode(), "text/plain"))
             )
+
+        if not isinstance(self.export, Unset):
+            files.append(("export", (None, str(self.export).encode(), "text/plain")))
 
         if not isinstance(self.storage_key, Unset):
             files.append(
@@ -164,7 +186,11 @@ class CreateJobV1FilesBody:
 
         target_format = d.pop("targetFormat", UNSET)
 
+        preset_id = d.pop("presetId", UNSET)
+
         source_format = d.pop("sourceFormat", UNSET)
+
+        export = d.pop("export", UNSET)
 
         storage_key = d.pop("storageKey", UNSET)
 
@@ -183,7 +209,9 @@ class CreateJobV1FilesBody:
         create_job_v1_files_body = cls(
             file=file,
             target_format=target_format,
+            preset_id=preset_id,
             source_format=source_format,
+            export=export,
             storage_key=storage_key,
             upload_id=upload_id,
             options=options,
