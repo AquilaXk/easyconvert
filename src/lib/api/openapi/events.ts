@@ -100,7 +100,11 @@ const graphResultSchema = (status: string) => ({
     graphId: { type: 'string' },
     status: { type: 'string', const: status },
     error: { type: 'string' },
-    nodes: { type: 'object', additionalProperties: true, description: 'Per-node state keyed by node ID.' },
+    nodes: {
+      type: 'object',
+      description: 'Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine.',
+      additionalProperties: { $ref: '#/components/schemas/GraphNodeReport' },
+    },
     tasks: {
       type: 'object',
       description: 'A job submitted as named tasks: the report of each task by name, as `GET /api/v1/jobs/{id}` answers it.',

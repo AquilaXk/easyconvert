@@ -20,11 +20,21 @@ export interface GraphNodeState {
   op: GraphNode['op'];
   status: NodeExecutionStatus;
   outputs: string[];
+  /** Id of the engine that ran the node's conversions when all ran on one engine (as `GET /api/formats` lists it). */
+  engine?: string;
+  /** Installed version of that engine; absent when the program reports none or conversions used multiple versions. */
+  engineVersion?: string;
   error?: string;
   /** The refusal code of the failure that ended the node (`refusalCodeOf`), when it names one; set with `error`. */
   errorCode?: string;
   startedAt?: number;
   finishedAt?: number;
+}
+
+/** Engine identity recorded on a completed node when every conversion of the node ran on one engine. */
+export interface NodeCompletionEngine {
+  engine?: string;
+  engineVersion?: string;
 }
 
 export interface GraphMetadata {
@@ -110,7 +120,8 @@ export interface IGraphScheduler {
     graphId: string,
     nodeId: NodeId,
     outputs: string[],
-    actualUnits?: number
+    actualUnits?: number,
+    engineInfo?: NodeCompletionEngine
   ): Promise<NodeCompletionResult>;
   /** `errorCode` is the refusal code of the failure, when it names one; the node and its job report it. */
   onNodeFailed(graphId: string, nodeId: NodeId, error: string, errorCode?: string): Promise<NodeFailureResult>;

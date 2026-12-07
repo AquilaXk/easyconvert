@@ -112,6 +112,7 @@ from .create_job_v1_files_body import CreateJobV1FilesBody
 from .create_job_v1_json_body import CreateJobV1JsonBody
 from .create_job_v1_json_body_tasks_type_1 import CreateJobV1JsonBodyTasksType1
 from .create_job_v1_response_202 import CreateJobV1Response202
+from .create_job_v1_response_202_nodes import CreateJobV1Response202Nodes
 from .create_job_v1_response_202_tasks import CreateJobV1Response202Tasks
 from .create_storage_credential_v1_body import CreateStorageCredentialV1Body
 from .create_storage_credential_v1_body_credentials import (
@@ -159,6 +160,8 @@ from .get_quota_usage_response_200_charges_item_kind import (
     GetQuotaUsageResponse200ChargesItemKind,
 )
 from .get_webhook_dlq_entry_response_200 import GetWebhookDlqEntryResponse200
+from .graph_node_report import GraphNodeReport
+from .graph_node_report_status import GraphNodeReportStatus
 from .hierarchical_of_vectorize import HierarchicalOfVectorize
 from .image_type_of_watermark import ImageTypeOfWatermark
 from .inspect_archive_v1_files_body import InspectArchiveV1FilesBody
@@ -169,6 +172,7 @@ from .job_details import JobDetails
 from .job_details_dropped_streams_item import JobDetailsDroppedStreamsItem
 from .job_details_dropped_streams_item_kind import JobDetailsDroppedStreamsItemKind
 from .job_details_dropped_streams_item_reason import JobDetailsDroppedStreamsItemReason
+from .job_details_nodes import JobDetailsNodes
 from .job_details_result import JobDetailsResult
 from .job_details_result_dropped_streams_item import JobDetailsResultDroppedStreamsItem
 from .job_details_result_dropped_streams_item_kind import (
@@ -202,6 +206,7 @@ from .job_resource_dropped_streams_item_kind import JobResourceDroppedStreamsIte
 from .job_resource_dropped_streams_item_reason import (
     JobResourceDroppedStreamsItemReason,
 )
+from .job_resource_nodes import JobResourceNodes
 from .job_resource_result import JobResourceResult
 from .job_resource_result_dropped_streams_item import (
     JobResourceResultDroppedStreamsItem,
@@ -421,6 +426,7 @@ __all__ = (
     "CreateJobV1JsonBody",
     "CreateJobV1JsonBodyTasksType1",
     "CreateJobV1Response202",
+    "CreateJobV1Response202Nodes",
     "CreateJobV1Response202Tasks",
     "CreateStorageCredentialV1Body",
     "CreateStorageCredentialV1BodyCredentials",
@@ -452,6 +458,8 @@ __all__ = (
     "GetQuotaUsageResponse200ChargesItem",
     "GetQuotaUsageResponse200ChargesItemKind",
     "GetWebhookDlqEntryResponse200",
+    "GraphNodeReport",
+    "GraphNodeReportStatus",
     "HierarchicalOfVectorize",
     "ImageTypeOfWatermark",
     "InspectArchiveV1FilesBody",
@@ -462,6 +470,7 @@ __all__ = (
     "JobDetailsDroppedStreamsItem",
     "JobDetailsDroppedStreamsItemKind",
     "JobDetailsDroppedStreamsItemReason",
+    "JobDetailsNodes",
     "JobDetailsResult",
     "JobDetailsResultDroppedStreamsItem",
     "JobDetailsResultDroppedStreamsItemKind",
@@ -483,6 +492,7 @@ __all__ = (
     "JobResourceDroppedStreamsItem",
     "JobResourceDroppedStreamsItemKind",
     "JobResourceDroppedStreamsItemReason",
+    "JobResourceNodes",
     "JobResourceResult",
     "JobResourceResultDroppedStreamsItem",
     "JobResourceResultDroppedStreamsItemKind",

@@ -89,6 +89,7 @@ export const NODE_COMPLETED_LUA_SCRIPT = `
 -- KEYS[1]: graphKey    KEYS[2]: depsKey    KEYS[3]: childrenKey
 -- KEYS[4]: nodesKey    KEYS[5]: outputsKey KEYS[6]: outboxKey
 -- ARGV[1]: nodeId  ARGV[2]: outputs JSON array  ARGV[3]: finishedAt ms  ARGV[4]: units
+-- ARGV[5]: engine id ('' for none)  ARGV[6]: engine version ('' for none)
 -- Returns { applied(0|1), graphStatus, readyNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON }
 ${COMPLETE_WHEN_ALL_TERMINAL}
 local graphStatus = redis.call('HGET', KEYS[1], 'status')
@@ -108,6 +109,12 @@ end
 nodeState.status = 'completed'
 nodeState.finishedAt = tonumber(ARGV[3])
 nodeState.outputs = cjson.decode(ARGV[2])
+if ARGV[5] and ARGV[5] ~= '' then
+  nodeState.engine = ARGV[5]
+  if ARGV[6] and ARGV[6] ~= '' then
+    nodeState.engineVersion = ARGV[6]
+  end
+end
 redis.call('HSET', KEYS[4], ARGV[1], cjson.encode(nodeState))
 redis.call('HSET', KEYS[5], ARGV[1], ARGV[2])
 redis.call('HINCRBY', KEYS[1], 'completedNodes', 1)

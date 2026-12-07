@@ -29,6 +29,9 @@ class TaskReport:
             `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task
             is `cancelled`.
         input_ (list[str] | Unset): The names of the tasks it reads.
+        engine (str | Unset): Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example
+            `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter).
+        engine_version (str | Unset): Version of that engine as installed. Absent when the program reports none.
         started_at (float | Unset): When a worker took the task, in epoch milliseconds.
         finished_at (float | Unset): When the task ended, in epoch milliseconds.
         result (TaskReportResult | Unset): The files an `export/url` task without a `url` kept for download, or the
@@ -40,6 +43,8 @@ class TaskReport:
     operation: TaskReportOperation
     status: TaskReportStatus
     input_: list[str] | Unset = UNSET
+    engine: str | Unset = UNSET
+    engine_version: str | Unset = UNSET
     started_at: float | Unset = UNSET
     finished_at: float | Unset = UNSET
     result: TaskReportResult | Unset = UNSET
@@ -54,6 +59,10 @@ class TaskReport:
         input_: list[str] | Unset = UNSET
         if not isinstance(self.input_, Unset):
             input_ = self.input_
+
+        engine = self.engine
+
+        engine_version = self.engine_version
 
         started_at = self.started_at
 
@@ -77,6 +86,10 @@ class TaskReport:
         )
         if input_ is not UNSET:
             field_dict["input"] = input_
+        if engine is not UNSET:
+            field_dict["engine"] = engine
+        if engine_version is not UNSET:
+            field_dict["engineVersion"] = engine_version
         if started_at is not UNSET:
             field_dict["startedAt"] = started_at
         if finished_at is not UNSET:
@@ -100,6 +113,10 @@ class TaskReport:
 
         input_ = cast(list[str], d.pop("input", UNSET))
 
+        engine = d.pop("engine", UNSET)
+
+        engine_version = d.pop("engineVersion", UNSET)
+
         started_at = d.pop("startedAt", UNSET)
 
         finished_at = d.pop("finishedAt", UNSET)
@@ -122,6 +139,8 @@ class TaskReport:
             operation=operation,
             status=status,
             input_=input_,
+            engine=engine,
+            engine_version=engine_version,
             started_at=started_at,
             finished_at=finished_at,
             result=result,

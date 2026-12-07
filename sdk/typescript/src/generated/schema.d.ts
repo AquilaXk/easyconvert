@@ -98,7 +98,7 @@ export interface paths {
         };
         /**
          * Get Job Status and Details
-         * @description Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job submitted as named tasks reports each task under its name in `tasks`: its `status`, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+         * @description Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`: its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
          */
         get: operations["getJobStatusV1"];
         put?: never;
@@ -1234,6 +1234,10 @@ export interface components {
             status: "waiting" | "active" | "completed" | "failed" | "cancelled";
             /** @description The names of the tasks it reads. */
             input?: string[];
+            /** @description Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter). */
+            engine?: string;
+            /** @description Version of that engine as installed. Absent when the program reports none. */
+            engineVersion?: string;
             /** @description When a worker took the task, in epoch milliseconds. */
             startedAt?: number;
             /** @description When the task ended, in epoch milliseconds. */
@@ -1260,6 +1264,21 @@ export interface components {
                 /** @description For `dependency_failed`: the name of the failed task that this one reads, directly or through other tasks. */
                 task?: string;
             };
+        };
+        GraphNodeReport: {
+            /**
+             * @description Current execution state of the graph node.
+             * @enum {string}
+             */
+            status: "pending" | "waiting" | "active" | "completed" | "failed" | "cancelled" | "skipped";
+            /** @description Storage keys produced by the node. */
+            outputs: string[];
+            /** @description Masked failure reason when the node failed. */
+            error?: string;
+            /** @description Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter). */
+            engine?: string;
+            /** @description Version of that engine as installed. Absent when the program reports none. */
+            engineVersion?: string;
         };
         JobGraph: {
             /**
@@ -1504,6 +1523,10 @@ export interface components {
             };
             /** @description For a job submitted as named tasks that failed: the name of the task that failed it. */
             failedTask?: string;
+            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+            nodes?: {
+                [key: string]: components["schemas"]["GraphNodeReport"];
+            };
             /** @description Execution logs. */
             logs?: string[];
         };
@@ -1635,6 +1658,10 @@ export interface components {
             };
             /** @description For a job submitted as named tasks that failed: the name of the task that failed it. */
             failedTask?: string;
+            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+            nodes?: {
+                [key: string]: components["schemas"]["GraphNodeReport"];
+            };
             /** @description Execution logs. */
             logs?: string[];
         };
@@ -3003,6 +3030,10 @@ export interface operations {
                         /** @description A job submitted as named tasks: the report of each task by name (all `waiting` or `active` when the job is accepted). */
                         tasks?: {
                             [key: string]: components["schemas"]["TaskReport"];
+                        };
+                        /** @description Initial per-node state of a job graph keyed by node ID. */
+                        nodes?: {
+                            [key: string]: components["schemas"]["GraphNodeReport"];
                         };
                     };
                 };
@@ -4963,9 +4994,9 @@ export interface operations {
                         /** @constant */
                         status: "completed";
                         error?: string;
-                        /** @description Per-node state keyed by node ID. */
+                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
                         nodes: {
-                            [key: string]: unknown;
+                            [key: string]: components["schemas"]["GraphNodeReport"];
                         };
                         /** @description A job submitted as named tasks: the report of each task by name, as `GET /api/v1/jobs/{id}` answers it. */
                         tasks?: {
@@ -5041,9 +5072,9 @@ export interface operations {
                         /** @constant */
                         status: "failed";
                         error?: string;
-                        /** @description Per-node state keyed by node ID. */
+                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
                         nodes: {
-                            [key: string]: unknown;
+                            [key: string]: components["schemas"]["GraphNodeReport"];
                         };
                         /** @description A job submitted as named tasks: the report of each task by name, as `GET /api/v1/jobs/{id}` answers it. */
                         tasks?: {

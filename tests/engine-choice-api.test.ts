@@ -3,14 +3,18 @@ import { NextRequest } from 'next/server';
 import JSZip from 'jszip';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
 import { GET as getV1JobRoute } from '../src/app/api/v1/jobs/[id]/route';
-import { POST as createJob } from '../src/app/api/v1/jobs/route';
+import { GET as listV1Jobs, POST as createJob } from '../src/app/api/v1/jobs/route';
 import { GET as getFormats } from '../src/app/api/formats/route';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { userStore } from '../src/lib/auth/user-store';
 import { graphScheduler } from '../src/lib/queue/graph';
 import { Worker } from '../src/lib/queue/bullmq-engine';
 import { allConversionQueues, attachJobLifecycleListeners, conversionQueue, processConversionJob } from '../src/lib/queue/conversion-queue';
+import { processNodeJob } from '../src/lib/queue/node-processor';
+import type { ConversionEnginePort } from '../src/lib/queue/engine-port';
+import { s3Storage } from '../src/lib/storage/s3-storage';
 import { getLiveWorkerEngines, publishLiveWorkerEngines, resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
 import { installedEngineVersion } from '../src/worker/engine-registry';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
@@ -221,14 +225,110 @@ describe('a node of a graph with an engine', () => {
     },
   });
 
-  it('runs the engine it names and the job record of the node reports it', async () => {
+  it('runs the engine it names and reports it on both the node job record and the GET /api/v1/jobs/{id} graph view', async () => {
     const results = runWorker();
     const res = await submit({ filename: 'scores.csv', inputBufferBase64: Buffer.from(CSV).toString('base64'), graph: graph('easyconvert') });
     expect(res.status).toBe(HTTP_ACCEPTED);
     const { jobId } = await res.json();
     await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId))?.status).toBe('completed'), { timeout: WAIT_MS, interval: 100 });
+    const version = await installedEngineVersion('easyconvert');
     const node = results.find((r) => r.engine !== undefined);
-    expect(node).toMatchObject({ engine: 'easyconvert', engineVersion: await installedEngineVersion('easyconvert') });
+    expect(node).toMatchObject({ engine: 'easyconvert', engineVersion: version });
+    const view = await jobView(jobId);
+    expect(view.nodes.convert).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(view.nodes.source).not.toHaveProperty('engine');
+    expect(view.nodes.source).not.toHaveProperty('engineVersion');
+    expect(view.nodes.keep).not.toHaveProperty('engine');
+    expect(view.nodes.keep).not.toHaveProperty('engineVersion');
+  }, WAIT_MS + 10_000);
+
+  it('reports per-node engine and version on named-task graphs in job view, job list, and graph.completed webhook', async () => {
+    runWorker();
+    const dispatch = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'wh_graph_engine' } as never);
+    const key = `uploads/named-engine-${Date.now()}-${Math.random().toString(36).slice(2)}/scores.csv`;
+    await s3Storage.saveObject(key, Buffer.from(CSV), 'text/csv', 'scores.csv', 60 * 60 * 1000);
+    const res = await submit({
+      tasks: {
+        up: { operation: 'import/upload', storage_key: key },
+        'to-json': { operation: 'convert', input: 'up', output_format: 'json', options: { engine: 'easyconvert' } },
+        out: { operation: 'export/url', input: 'to-json' },
+      },
+      webhookUrl: 'https://93.184.215.14/hook',
+      webhookSecret: 'whsec_graph_engine_view',
+    });
+    expect(res.status).toBe(HTTP_ACCEPTED);
+    const { jobId } = await res.json();
+    await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId))?.status).toBe('completed'), { timeout: WAIT_MS, interval: 100 });
+
+    const version = await installedEngineVersion('easyconvert');
+    const view = await jobView(jobId);
+    expect(view.nodes['to-json']).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(view.tasks['to-json']).toMatchObject({ operation: 'convert', status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(view.tasks.up).not.toHaveProperty('engine');
+    expect(view.tasks.out).not.toHaveProperty('engine');
+
+    const listRes = await listV1Jobs(new NextRequest(`${BASE_URL}/api/v1/jobs?limit=20`, { headers: { Authorization: `Bearer ${secretKey}` } }));
+    expect(listRes.status).toBe(HTTP_OK);
+    const listed = ((await listRes.json()).jobs as Array<{ jobId: string; tasks?: Record<string, Record<string, unknown>> }>).find(
+      (item) => item.jobId === jobId
+    );
+    expect(listed?.tasks?.['to-json']).toMatchObject({ engine: 'easyconvert', engineVersion: version });
+
+    const hookCall = dispatch.mock.calls.find(([, event]) => event === 'graph.completed');
+    expect(hookCall).toBeDefined();
+    const hookPayload = hookCall?.[2] as {
+      nodes: Record<string, Record<string, unknown>>;
+      tasks: Record<string, Record<string, unknown>>;
+    };
+    expect(hookPayload.nodes['to-json']).toMatchObject({ engine: 'easyconvert', engineVersion: version });
+    expect(hookPayload.tasks['to-json']).toMatchObject({ engine: 'easyconvert', engineVersion: version });
+  }, WAIT_MS + 10_000);
+
+  it('omits engine and engineVersion on a multi-input convert node when inputs ran on different engines', async () => {
+    let callCount = 0;
+    const mixedEngine: ConversionEnginePort = {
+      name: 'mixed-stub',
+      async convert(_input, _source, target, _options, filename) {
+        callCount += 1;
+        const buffer = Buffer.from(JSON.stringify({ file: filename, call: callCount }));
+        return {
+          buffer,
+          size: buffer.length,
+          mimeType: 'application/json',
+          filename: `${filename.replace(/\.[^.]+$/, '')}.${target}`,
+          engine: callCount === 1 ? 'libreoffice' : 'easyconvert',
+          engineVersion: callCount === 1 ? '26.8.3.1' : '0.1.0',
+        };
+      },
+    };
+    worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, (job) => processNodeJob(job, mixedEngine), { concurrency: 2 });
+    attachJobLifecycleListeners(worker);
+
+    const zip = new JSZip();
+    zip.file('first.csv', CSV);
+    zip.file('second.csv', CSV);
+    const archiveBuf = await zip.generateAsync({ type: 'nodebuffer' });
+
+    const res = await submit({
+      filename: 'two.zip',
+      inputBufferBase64: archiveBuf.toString('base64'),
+      graph: {
+        nodes: {
+          source: { op: 'import.upload', storageKey: 'inline' },
+          unpack: { op: 'archive.extract', input: 'source' },
+          convert: { op: 'convert', input: 'unpack', targetFormat: 'json' },
+          keep: { op: 'export.internal', input: 'convert' },
+        },
+      },
+    });
+    expect(res.status).toBe(HTTP_ACCEPTED);
+    const { jobId } = await res.json();
+    await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId))?.status).toBe('completed'), { timeout: WAIT_MS, interval: 100 });
+
+    const view = await jobView(jobId);
+    expect(view.nodes.convert.status).toBe('completed');
+    expect(view.nodes.convert).not.toHaveProperty('engine');
+    expect(view.nodes.convert).not.toHaveProperty('engineVersion');
   }, WAIT_MS + 10_000);
 
   it('refuses an engine id nobody knows when the graph is submitted', async () => {
@@ -506,6 +606,12 @@ describe('the OpenAPI document', () => {
     expect(spec.components.schemas.ConversionResponse.properties.engine).toBeDefined();
     expect(spec.components.schemas.ConversionResponse.properties.engineVersion).toBeDefined();
     expect(spec.components.schemas.JobResource.properties.result.properties.engine).toBeDefined();
+    expect(spec.components.schemas.GraphNodeReport.properties.engine).toBeDefined();
+    expect(spec.components.schemas.GraphNodeReport.properties.engineVersion).toBeDefined();
+    expect(spec.components.schemas.JobResource.properties.nodes.additionalProperties.$ref).toBe('https://easyconvert.local/schemas/graph-node-report.json');
+    expect(spec.components.schemas.TaskReport.properties.engine).toBeDefined();
+    expect(spec.components.schemas.TaskReport.properties.engineVersion).toBeDefined();
+    expect(spec.webhooks['graph.completed'].post.requestBody.content['application/json'].schema.properties.data.properties.nodes.additionalProperties.$ref).toBe('#/components/schemas/GraphNodeReport');
     const problem = JSON.stringify(spec.paths['/api/v1/convert'].post.responses['422']);
     expect(problem).toContain('engine_not_offered');
     expect(problem).toContain('engine_version_unavailable');

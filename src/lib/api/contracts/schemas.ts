@@ -38,7 +38,7 @@ export {
   PdfWatermarkOptionsSchema,
 };
 
-export { NamedTaskSchema, NamedTaskMapSchema, TaskReportSchema } from './named-task-schemas';
+export { NamedTaskSchema, NamedTaskMapSchema, TaskReportSchema, GraphNodeReportSchema } from './named-task-schemas';
 
 export const MAX_THUMBNAIL_TIMESTAMPS = 16;
 
@@ -1326,6 +1326,11 @@ export const JobResourceSchema = {
     failedTask: {
       type: 'string',
       description: 'For a job submitted as named tasks that failed: the name of the task that failed it.',
+    },
+    nodes: {
+      type: 'object',
+      description: 'Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine.',
+      additionalProperties: { $ref: 'https://easyconvert.local/schemas/graph-node-report.json' },
     },
     logs: {
       type: 'array',

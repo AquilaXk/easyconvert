@@ -593,6 +593,7 @@ Security
 542. [Move nightly office benchmark shards (`document`, `data`, `cad`) onto LibreOffice 26.8 and cache their 26.8 reference measurements for CI parity runs](#542-move-nightly-office-benchmark-shards-document-data-cad-onto-libreoffice-268-and-cache-their-268-reference-measurements-for-ci-parity-runs)
 543. [Expose per-version `default` and `latest` flags in `GET /api/formats` and probe engine versions asynchronously at worker startup](#543-expose-per-version-default-and-latest-flags-in-get-apiformats-and-probe-engine-versions-asynchronously-at-worker-startup)
 544. [Budget 1.5 s per-file Vitest overhead and break equal-load ties by item count in CI test shard planning](#544-budget-15-s-per-file-vitest-overhead-and-break-equal-load-ties-by-item-count-in-ci-test-shard-planning)
+545. [Report per-node engine and version in the job graph API view, named task reports, and graph webhooks](#545-report-per-node-engine-and-version-in-the-job-graph-api-view-named-task-reports-and-graph-webhooks)
 
 ---
 
@@ -16213,3 +16214,33 @@ Security
   - **Adding `1.5` s overhead inside `planShards` by default**: Breaks `planConformanceParts`. Conformance keys run inside one Vitest file with negligible per-key startup cost.
 - **Verified by**: `tests/ci-test-shards.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `node scripts/ci-test-shards.mjs --summary 6`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `npm run guard:anti-cheat`, `npx tsc --noEmit`, and `npm run lint`.
 - **Revisit when**: Vitest JSON reports expose per-file `transform`/`setup`/`import` durations directly. At that point, `--update` can record real per-file worker time instead of adding a uniform constant.
+
+## 545. Report per-node engine and version in the job graph API view, named task reports, and graph webhooks
+
+- **Status**: Implemented, decided 2026-12-07 (QA request: complete the per-node graph view reporting deferred from entries 267 and 543). Refines entries 267 and 543.
+- **Decision**:
+  1. **Persist per-node `engine` and `engineVersion` in graph scheduler state (`src/lib/queue/graph/scheduler-types.ts`, `in-memory-scheduler.ts`, `redis-scheduler.ts`, `lua-scripts.ts`, `redis-state-parsers.ts`, `node-executor.ts`)**: Add optional `engine` and `engineVersion` fields to `GraphNodeState` and optional `engineInfo?: NodeCompletionEngine` to `IGraphScheduler.onNodeCompleted`. Pass uniform per-node engine metadata from `nodeResultExtras` into `onNodeCompleted` only when every conversion of the node ran on one engine and version. Persist `ARGV[5]` (`engine`) and `ARGV[6]` (`engineVersion`) in `NODE_COMPLETED_LUA_SCRIPT` only when `engine` is non-empty. Validate both fields fail-closed in `parseNodeState` (non-empty strings only, and reject `engineVersion` without `engine`) while keeping older records without those fields readable.
+  2. **Expose per-node engine metadata on `/api/v1` graph surfaces (`src/app/api/v1/jobs/[id]/route.ts`, `src/lib/jobs/named-task-report.ts`, `src/lib/queue/graph/graph-end.ts`)**: Emit `engine` and `engineVersion` on each completed node in `GET /api/v1/jobs/{id}` (`nodes[nodeId]`) through `engineTraceFields`, on `TaskReport` in `namedTaskReports` (returned by `GET /api/v1/jobs/{id}`, `GET /api/v1/jobs`, and `graph.completed`/`graph.failed` webhooks), and on `nodes` in graph webhooks. Omit both fields for non-conversion nodes, unfinished nodes, and multi-file nodes whose conversions ran on different engines. Keep web application routes (`/api/convert`, `/api/queue/jobs`) free of engine fields per entries 241 and 267.
+  3. **Synchronize JSON Schema, OpenAPI 3.1, and generated SDKs (`src/lib/api/contracts/schemas.ts`, `named-task-schemas.ts`, `validate.ts`, `src/lib/api/openapi/components.ts`, `events.ts`, `paths/conversion.ts`, `sdk/`)**: Define `GraphNodeReportSchema` (`GraphNodeReport` component) with `status`, `outputs`, optional `error`, `engine`, and `engineVersion`. Reference it from `JobResource.nodes`, `POST /api/v1/jobs` 202 `nodes`, and `graph.completed`/`graph.failed` webhooks. Add `engine` and `engineVersion` to `TaskReportSchema` and regenerate both TypeScript and Python SDKs (`npm run sdk:generate`).
+- **Why**:
+  - Entry 267 recorded per-node `engine` and `engineVersion` only on the internal node job return value, leaving `GET /api/v1/jobs/{id}` `nodes` and `tasks` without engine metadata ("the graph view carries a result for each node, so a node's engine can be read there").
+  - Entry 543 misread the condensed `TODO.md` phrase "graph view" as a frontend web UI page. No graph viewer UI exists in `src/components/`, and entries 241 and 267 keep engine names out of the web application's own routes. Exposing the fields on `/api/v1` graph responses, named-task reports, webhooks, OpenAPI, and SDKs completes the actual entry 267 requirement without inventing unsolicited UI.
+  - Three-tier open-source evaluation:
+    1. Tier 1 (permissive package or source copy): Evaluated three permissive workflow/DAG repositories in the table below. `argoproj/argo-workflows` models per-node `NodeStatus` in Go/CRD JSON Schema; `taskforcesh/bullmq` reads child job return values across extra Redis round trips (`getChildrenValues`/`getFlow`); `temporalio/api` defines Protobuf workflow metadata. None provides an embeddable Node/Redis Lua node-state serializer for EasyConvert's scheduler.
+    2. Tier 2 (existing dependencies): Reuse existing `nodeResultExtras`, `engineTraceFields`, `NODE_COMPLETED_LUA_SCRIPT`, `namedTaskReports`, and `scripts/generate-sdk.ts`.
+    3. Tier 3 (targeted extension): Extend `GraphNodeState`, both schedulers, `parseNodeState`, the v1 job view, `TaskReport`, and OpenAPI/SDK schemas with zero new dependencies.
+
+  | Candidate repository | Stars | License | Commit | Decision |
+  | --- | ---: | --- | --- | --- |
+  | `argoproj/argo-workflows` | 17,143 | Apache-2.0 | `cc0332b89255` | Rejected for code copy (Go/Kubernetes CRD); followed per-node status/metadata shape |
+  | `taskforcesh/bullmq` | 9,658 | MIT | `8439161d11a7` | Rejected for code copy; avoids per-node extra queue reads by storing metadata directly in graph node state |
+  | `temporalio/api` | 136 | MIT | `769d7d6e1ec6` | Rejected (Protobuf/gRPC workflow definitions, not Redis JSON graph state) |
+
+- **Trade-offs**:
+  - A multi-file `convert` node whose inputs used different engines or versions omits `engine` and `engineVersion`, matching entry 267's uniform-engine rule rather than reporting a partial or list value.
+  - Node completion metadata stores only `engine` and `engineVersion` (not `engineUsed` or `fallbackReason`) to keep Redis node state compact and aligned with `nodeResultExtras`.
+- **Alternatives rejected**:
+  - **Fetching every internal BullMQ node job inside `GET /api/v1/jobs/{id}`**: Adds N extra Redis reads per graph poll and loses engine metadata if internal node jobs expire earlier than the graph summary.
+  - **Inventing a frontend graph viewer UI page**: Contradicts entries 241 and 267 (web routes drop engine fields) and violates the no-unsolicited-UI rule.
+- **Verified by**: `tests/engine-choice-api.test.ts`, `tests/graph-scheduler.test.ts`, `tests/graph-scheduler-corrupt-state.test.ts`, `tests/job-graph-redis-e2e.test.ts` (against live Redis), `tests/named-task-jobs.test.ts`, `tests/graph-executor-vfs-and-stat.test.ts`, `tests/graph-optimize-fail-closed.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openapi-convert-contract.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/web-routes-engine-details.test.ts`, `npm run sdk:check`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
+- **Revisit when**: A multi-file `convert` node needs per-output engine attribution, or an explicit product requirement adds a dedicated API developer dashboard graph inspector with QA visual approval.

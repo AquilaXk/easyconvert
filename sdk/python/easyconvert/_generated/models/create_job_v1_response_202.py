@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.create_job_v1_response_202_nodes import CreateJobV1Response202Nodes
     from ..models.create_job_v1_response_202_tasks import CreateJobV1Response202Tasks
 
 
@@ -32,6 +33,7 @@ class CreateJobV1Response202:
         original_filename (str | Unset):
         tasks (CreateJobV1Response202Tasks | Unset): A job submitted as named tasks: the report of each task by name
             (all `waiting` or `active` when the job is accepted).
+        nodes (CreateJobV1Response202Nodes | Unset): Initial per-node state of a job graph keyed by node ID.
     """
 
     success: bool | Unset = UNSET
@@ -44,6 +46,7 @@ class CreateJobV1Response202:
     target_format: str | Unset = UNSET
     original_filename: str | Unset = UNSET
     tasks: CreateJobV1Response202Tasks | Unset = UNSET
+    nodes: CreateJobV1Response202Nodes | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +72,10 @@ class CreateJobV1Response202:
         if not isinstance(self.tasks, Unset):
             tasks = self.tasks.to_dict()
 
+        nodes: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.nodes, Unset):
+            nodes = self.nodes.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -92,11 +99,16 @@ class CreateJobV1Response202:
             field_dict["originalFilename"] = original_filename
         if tasks is not UNSET:
             field_dict["tasks"] = tasks
+        if nodes is not UNSET:
+            field_dict["nodes"] = nodes
 
         return field_dict
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.create_job_v1_response_202_nodes import (
+            CreateJobV1Response202Nodes,
+        )
         from ..models.create_job_v1_response_202_tasks import (
             CreateJobV1Response202Tasks,
         )
@@ -127,6 +139,13 @@ class CreateJobV1Response202:
         else:
             tasks = CreateJobV1Response202Tasks.from_dict(_tasks)
 
+        _nodes = d.pop("nodes", UNSET)
+        nodes: CreateJobV1Response202Nodes | Unset
+        if isinstance(_nodes, Unset):
+            nodes = UNSET
+        else:
+            nodes = CreateJobV1Response202Nodes.from_dict(_nodes)
+
         create_job_v1_response_202 = cls(
             success=success,
             job_id=job_id,
@@ -138,6 +157,7 @@ class CreateJobV1Response202:
             target_format=target_format,
             original_filename=original_filename,
             tasks=tasks,
+            nodes=nodes,
         )
 
         create_job_v1_response_202.additional_properties = d

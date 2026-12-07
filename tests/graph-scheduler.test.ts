@@ -517,4 +517,37 @@ describe('InMemoryGraphScheduler masks the reason of a failed node', () => {
     expect(state?.nodes.b.error).toBe('spawn *** ENOENT');
     expect(state?.failedReason).toBe('spawn *** ENOENT');
   });
+
+  it('persists per-node engine and version on completion, ignores orphan version, and preserves values on duplicate completion', async () => {
+    const scheduler = new InMemoryGraphScheduler();
+    const graphId = `engine_meta_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    await scheduler.initGraph(graphId, sealGraph(graphId, {
+      failurePolicy: 'fail_fast',
+      nodes: {
+        a: { op: 'import.upload', storageKey: 'in.bin' },
+        b: { op: 'convert', input: 'a', targetFormat: 'pdf' },
+        c: { op: 'convert', input: 'a', targetFormat: 'png' },
+        d: { op: 'convert', input: 'a', targetFormat: 'jpg' },
+      },
+    }));
+
+    await scheduler.onNodeCompleted(graphId, 'a', ['in.bin'], 0, { engineVersion: 'orphan-without-engine' });
+    await scheduler.onNodeStarted(graphId, 'b');
+    await scheduler.onNodeCompleted(graphId, 'b', ['out/b.pdf'], 2, { engine: 'libreoffice', engineVersion: '26.8.3.1' });
+    // Duplicate completion must not overwrite recorded engine metadata.
+    await scheduler.onNodeCompleted(graphId, 'b', ['out/b2.pdf'], 2, { engine: 'easyconvert', engineVersion: '0.1.0' });
+    await scheduler.onNodeStarted(graphId, 'c');
+    await scheduler.onNodeCompleted(graphId, 'c', ['out/c.png'], 1, { engine: 'libraw' });
+    await scheduler.onNodeStarted(graphId, 'd');
+    await scheduler.onNodeCompleted(graphId, 'd', ['out/d.jpg'], 1);
+
+    const state = await scheduler.getGraphState(graphId);
+    expect(state?.nodes.a).not.toHaveProperty('engine');
+    expect(state?.nodes.a).not.toHaveProperty('engineVersion');
+    expect(state?.nodes.b).toMatchObject({ status: 'completed', engine: 'libreoffice', engineVersion: '26.8.3.1' });
+    expect(state?.nodes.c).toMatchObject({ status: 'completed', engine: 'libraw' });
+    expect(state?.nodes.c).not.toHaveProperty('engineVersion');
+    expect(state?.nodes.d).not.toHaveProperty('engine');
+    expect(state?.nodes.d).not.toHaveProperty('engineVersion');
+  });
 });

@@ -7,6 +7,7 @@ import type {
   GraphNodeState,
   GraphStatus,
   IGraphScheduler,
+  NodeCompletionEngine,
   NodeCompletionResult,
   NodeExecutionStatus,
   NodeFailureResult,
@@ -134,7 +135,8 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     graphId: string,
     nodeId: NodeId,
     outputs: string[],
-    actualUnits: number = 1
+    actualUnits: number = 1,
+    engineInfo?: NodeCompletionEngine
   ): Promise<NodeCompletionResult> {
     const data = this.graphs.get(graphId);
     if (!data || data.state.status !== 'running') {
@@ -158,6 +160,10 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeState.status = 'completed';
     nodeState.finishedAt = Date.now();
     nodeState.outputs = [...outputs];
+    if (engineInfo?.engine) {
+      nodeState.engine = engineInfo.engine;
+      if (engineInfo.engineVersion) nodeState.engineVersion = engineInfo.engineVersion;
+    }
     data.state.completedNodes++;
     data.accumulatedUnits += actualUnits;
 

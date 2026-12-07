@@ -21,6 +21,10 @@ export interface TaskReport {
   status: TaskStatus;
   /** The names of the tasks it reads. */
   input?: string[];
+  /** Id of the engine that ran the task's conversions when all ran on one engine (as `GET /api/formats` lists it). */
+  engine?: string;
+  /** Installed version of that engine; absent when the program reports none. */
+  engineVersion?: string;
   startedAt?: number;
   finishedAt?: number;
   /** The files an export task keeps for download (`downloadUrl`), or wrote to the customer's store (`destination`). */
@@ -92,6 +96,10 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
     const inputs = inputNames(graphNode);
     const report: TaskReport = { operation: publicOperationName(graphNode.op), status: STATUS_OF_NODE[node.status] };
     if (inputs.length > 0) report.input = inputs;
+    if (node.engine) {
+      report.engine = node.engine;
+      if (node.engineVersion) report.engineVersion = node.engineVersion;
+    }
     if (node.startedAt !== undefined) report.startedAt = node.startedAt;
     if (node.finishedAt !== undefined) report.finishedAt = node.finishedAt;
     if (node.status === 'completed' && graphNode.op === 'export.internal') report.result = keptFiles(state, node);

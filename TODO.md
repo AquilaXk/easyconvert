@@ -33,7 +33,7 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Decide whether to remove `python3-dev` from the Lima VM `default` (installed 2026-12-04 by the Sketch reader work to try a package build that turned out unrelated; removal may pull other packages with it).
 
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
-- Engine choice, second step (entries 267 and 543): install a second engine version when a pair needs it, and show per-node engine and version in the graph view.
+- Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
 - Presets and watched sources.
 - Additional UI locales beyond `en` and `ko`, and dedicated PDF sign and content-redaction engines.
 - Evaluation-size sample sets: 30+ video, 30+ RAW from 10 makers, 40+ audio, 60+ PDF stress files.

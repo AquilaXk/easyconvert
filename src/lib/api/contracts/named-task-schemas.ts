@@ -1,4 +1,5 @@
 import { NAMED_TASK_OPERATIONS } from '@/lib/jobs/named-tasks';
+import { EngineTraceProperties } from './result-properties';
 
 const TASK_NAME_RULE = 'A name starts with a lowercase letter and holds lowercase letters, digits, `-` and `_`, up to 64 characters.';
 
@@ -111,6 +112,8 @@ export const TaskReportSchema = {
         '`waiting` until the tasks it reads have completed, then `active`, then `completed` or `failed`. A task that did not run because a task it reads failed is `failed` too, with the code `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task is `cancelled`.',
     },
     input: { type: 'array', items: { type: 'string' }, description: 'The names of the tasks it reads.' },
+    engine: EngineTraceProperties.engine,
+    engineVersion: EngineTraceProperties.engineVersion,
     startedAt: { type: 'number', description: 'When a worker took the task, in epoch milliseconds.' },
     finishedAt: { type: 'number', description: 'When the task ended, in epoch milliseconds.' },
     result: {
@@ -147,5 +150,30 @@ export const TaskReportSchema = {
         task: { type: 'string', description: 'For `dependency_failed`: the name of the failed task that this one reads, directly or through other tasks.' },
       },
     },
+  },
+} as const;
+
+/** Per-node status object returned under `nodes` on job graphs and graph webhooks. */
+export const GraphNodeReportSchema = {
+  $id: 'https://easyconvert.local/schemas/graph-node-report.json',
+  type: 'object',
+  required: ['status', 'outputs'],
+  properties: {
+    status: {
+      type: 'string',
+      enum: ['pending', 'waiting', 'active', 'completed', 'failed', 'cancelled', 'skipped'],
+      description: 'Current execution state of the graph node.',
+    },
+    outputs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Storage keys produced by the node.',
+    },
+    error: {
+      type: 'string',
+      description: 'Masked failure reason when the node failed.',
+    },
+    engine: EngineTraceProperties.engine,
+    engineVersion: EngineTraceProperties.engineVersion,
   },
 } as const;

@@ -210,6 +210,30 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
       expect(await redis.lrange(keys.outbox, 0, -1)).toEqual([]);
     });
 
+    it('persists per-node engine and engineVersion in Redis via NODE_COMPLETED_LUA_SCRIPT and ignores orphan versions', async () => {
+      const scheduler = isolatedScheduler(redis);
+      const graphId = uniqueId('node-engine');
+      await scheduler.initGraph(graphId, sealGraph(graphId, chain), { ownerUserId: 'u_engine_redis', namedTasks: true });
+
+      await scheduler.onNodeStarted(graphId, 'a');
+      await scheduler.onNodeCompleted(graphId, 'a', ['uploads/x/in.csv'], 0, { engineVersion: 'orphan' });
+      await scheduler.onNodeStarted(graphId, 'b');
+      await scheduler.onNodeCompleted(graphId, 'b', ['intermediate/b.json'], 1, { engine: 'easyconvert', engineVersion: '0.1.0' });
+      await scheduler.onNodeStarted(graphId, 'c');
+      await scheduler.onNodeCompleted(graphId, 'c', ['results/b.json'], 0);
+
+      const state = await scheduler.getGraphState(graphId);
+      expect(state?.status).toBe('completed');
+      expect(state?.nodes.a).not.toHaveProperty('engine');
+      expect(state?.nodes.a).not.toHaveProperty('engineVersion');
+      expect(state?.nodes.b).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: '0.1.0' });
+      expect(state?.nodes.c).not.toHaveProperty('engine');
+
+      const summaries = await scheduler.listGraphSummariesOfUser('u_engine_redis', 10);
+      const summary = summaries.find((g) => g.graphId === graphId);
+      expect(summary?.nodes.b).toMatchObject({ engine: 'easyconvert', engineVersion: '0.1.0' });
+    });
+
     it('ignores a failure reported for a node that already completed', async () => {
       const scheduler = isolatedScheduler(redis);
       const graphId = uniqueId('late-fail');

@@ -8,6 +8,7 @@ import {
   type GraphMetadata,
   type GraphStatus,
   type IGraphScheduler,
+  type NodeCompletionEngine,
   type NodeCompletionResult,
   type NodeFailureResult,
   type SealedJobGraph,
@@ -285,9 +286,12 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     graphId: string,
     nodeId: NodeId,
     outputs: string[],
-    actualUnits: number = 1
+    actualUnits: number = 1,
+    engineInfo?: NodeCompletionEngine
   ): Promise<NodeCompletionResult> {
     const k = this.graphKeys(graphId);
+    const engine = engineInfo?.engine || '';
+    const engineVersion = engine && engineInfo?.engineVersion ? engineInfo.engineVersion : '';
     const raw = (await evalQueueLua(
       this.redisClient,
       NODE_COMPLETED_LUA_SCRIPT,
@@ -301,7 +305,9 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       nodeId,
       JSON.stringify(outputs),
       String(Date.now()),
-      String(actualUnits)
+      String(actualUnits),
+      engine,
+      engineVersion
     )) as [number, string, string, string, string?, string?];
 
     const graphCompleted = Number(raw[0]) === 1 && raw[1] === 'completed';

@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.job_details_dropped_streams_item import JobDetailsDroppedStreamsItem
+    from ..models.job_details_nodes import JobDetailsNodes
     from ..models.job_details_result import JobDetailsResult
     from ..models.job_details_retention import JobDetailsRetention
     from ..models.job_details_tasks_type_1 import JobDetailsTasksType1
@@ -64,6 +65,8 @@ class JobDetails:
         tasks (JobDetailsTasksType1 | list[PipelineTask] | Unset): The submitted pipeline stages (an array), or for a
             job submitted as named tasks an object that reports each task under its name.
         failed_task (str | Unset): For a job submitted as named tasks that failed: the name of the task that failed it.
+        nodes (JobDetailsNodes | Unset): Per-node execution state of a job graph keyed by node ID, including `engine`
+            and `engineVersion` when every conversion of the node ran on one engine.
         logs (list[str] | Unset): Execution logs.
     """
 
@@ -92,6 +95,7 @@ class JobDetails:
     result: JobDetailsResult | Unset = UNSET
     tasks: JobDetailsTasksType1 | list[PipelineTask] | Unset = UNSET
     failed_task: str | Unset = UNSET
+    nodes: JobDetailsNodes | Unset = UNSET
     logs: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -169,6 +173,10 @@ class JobDetails:
 
         failed_task = self.failed_task
 
+        nodes: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.nodes, Unset):
+            nodes = self.nodes.to_dict()
+
         logs: list[str] | Unset = UNSET
         if not isinstance(self.logs, Unset):
             logs = self.logs
@@ -226,6 +234,8 @@ class JobDetails:
             field_dict["tasks"] = tasks
         if failed_task is not UNSET:
             field_dict["failedTask"] = failed_task
+        if nodes is not UNSET:
+            field_dict["nodes"] = nodes
         if logs is not UNSET:
             field_dict["logs"] = logs
 
@@ -236,6 +246,7 @@ class JobDetails:
         from ..models.job_details_dropped_streams_item import (
             JobDetailsDroppedStreamsItem,
         )
+        from ..models.job_details_nodes import JobDetailsNodes
         from ..models.job_details_result import JobDetailsResult
         from ..models.job_details_retention import JobDetailsRetention
         from ..models.job_details_tasks_type_1 import JobDetailsTasksType1
@@ -340,6 +351,13 @@ class JobDetails:
 
         failed_task = d.pop("failedTask", UNSET)
 
+        _nodes = d.pop("nodes", UNSET)
+        nodes: JobDetailsNodes | Unset
+        if isinstance(_nodes, Unset):
+            nodes = UNSET
+        else:
+            nodes = JobDetailsNodes.from_dict(_nodes)
+
         logs = cast(list[str], d.pop("logs", UNSET))
 
         job_details = cls(
@@ -368,6 +386,7 @@ class JobDetails:
             result=result,
             tasks=tasks,
             failed_task=failed_task,
+            nodes=nodes,
             logs=logs,
         )
 

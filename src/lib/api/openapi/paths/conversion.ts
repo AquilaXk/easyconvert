@@ -293,6 +293,11 @@ export const conversionPaths = {
                     description: 'A job submitted as named tasks: the report of each task by name (all `waiting` or `active` when the job is accepted).',
                     additionalProperties: { $ref: '#/components/schemas/TaskReport' },
                   },
+                  nodes: {
+                    type: 'object',
+                    description: 'Initial per-node state of a job graph keyed by node ID.',
+                    additionalProperties: { $ref: '#/components/schemas/GraphNodeReport' },
+                  },
                 },
               },
             },
@@ -362,7 +367,7 @@ export const conversionPaths = {
   '/api/v1/jobs/{id}': {
     get: {
       summary: 'Get Job Status and Details',
-      description: 'Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job submitted as named tasks reports each task under its name in `tasks`: its `status`, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.',
+      description: 'Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`: its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.',
       operationId: 'getJobStatusV1',
       security: requireScope('convert:read'),
       parameters: [

@@ -188,6 +188,20 @@ describe('parseNodeState', () => {
     });
   });
 
+  it('reads a node document with optional engine and engineVersion', () => {
+    expect(
+      parseNodeState(GRAPH_ID, 'src', nodeJson({ status: 'completed', outputs: ['out.pdf'], engine: 'libreoffice', engineVersion: '26.8.3.1' }))
+    ).toMatchObject({
+      id: 'src',
+      status: 'completed',
+      engine: 'libreoffice',
+      engineVersion: '26.8.3.1',
+    });
+    const withoutVersion = parseNodeState(GRAPH_ID, 'src', nodeJson({ status: 'completed', outputs: ['out.png'], engine: 'libraw' }));
+    expect(withoutVersion.engine).toBe('libraw');
+    expect(withoutVersion).not.toHaveProperty('engineVersion');
+  });
+
   it('reads the empty object that cjson stores for an empty output list as an empty list', () => {
     expect(parseNodeState(GRAPH_ID, 'src', '{"id":"src","op":"import.upload","status":"waiting","outputs":{}}').outputs).toEqual([]);
   });
@@ -204,6 +218,11 @@ describe('parseNodeState', () => {
     ['outputs that are missing', nodeJson({ outputs: undefined })],
     ['outputs that are a string', nodeJson({ outputs: 'uploads/u1/a.csv' })],
     ['outputs with a non-string key', nodeJson({ outputs: [7] })],
+    ['a non-string engine', nodeJson({ status: 'completed', engine: 42 })],
+    ['an empty engine', nodeJson({ status: 'completed', engine: '' })],
+    ['a non-string engineVersion', nodeJson({ status: 'completed', engine: 'libreoffice', engineVersion: 26 })],
+    ['an empty engineVersion', nodeJson({ status: 'completed', engine: 'libreoffice', engineVersion: '' })],
+    ['an engineVersion without engine', nodeJson({ status: 'completed', engineVersion: '26.8.3.1' })],
     ['a non-string error', nodeJson({ status: 'failed', error: 42 })],
     ['a non-numeric startedAt', nodeJson({ startedAt: 'now' })],
     ['a negative finishedAt', nodeJson({ finishedAt: -1 })],

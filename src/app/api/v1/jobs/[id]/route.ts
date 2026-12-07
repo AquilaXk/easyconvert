@@ -103,7 +103,12 @@ async function readJobAuthorized(jobId: string, userId: string, instanceUri: str
     ? Object.fromEntries(
         Object.entries(graphState.nodes).map(([nid, ns]) => [
           nid,
-          { status: ns.status, outputs: ns.outputs || [], error: maskedText(ns.error) },
+          {
+            status: ns.status,
+            outputs: ns.outputs || [],
+            error: maskedText(ns.error),
+            ...engineTraceFields({ engine: ns.engine, engineVersion: ns.engine ? ns.engineVersion : undefined }),
+          },
         ])
       )
     : undefined;

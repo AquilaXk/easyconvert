@@ -1555,7 +1555,7 @@
     "rule": "complexity",
     "function": "processGraphNodeJob",
     "count": 1,
-    "maxValue": 68
+    "maxValue": 67
   },
   {
     "file": "src/lib/queue/graph/node-executor.ts",

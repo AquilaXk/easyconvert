@@ -8,6 +8,7 @@ import {
   PipelineTaskSchema,
   NamedTaskSchema,
   TaskReportSchema,
+  GraphNodeReportSchema,
   JobGraphSchema,
   JobCreateRequestSchema,
   ProblemDetailsSchema,
@@ -71,6 +72,7 @@ ajv.addSchema(ConversionOptionsSchema);
 ajv.addSchema(PipelineTaskSchema);
 ajv.addSchema(NamedTaskSchema);
 ajv.addSchema(TaskReportSchema);
+ajv.addSchema(GraphNodeReportSchema);
 ajv.addSchema(JobGraphSchema);
 ajv.addSchema(JobCreateRequestSchema);
 ajv.addSchema(ProblemDetailsSchema);

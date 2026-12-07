@@ -573,10 +573,41 @@ function nodeResultExtras(
   optimizations: NonNullable<ConversionJobResult['optimizations']>
 ): Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations'> {
   const first = conversions[0];
-  const uniform = first?.engine !== undefined && conversions.every((c) => c.engine === first.engine && c.engineVersion === first.engineVersion);
+  const uniform =
+    typeof first?.engine === 'string' &&
+    first.engine.length > 0 &&
+    conversions.every((c) => c.engine === first.engine && c.engineVersion === first.engineVersion);
   return {
-    ...(uniform ? { engine: first.engine, ...(first.engineVersion === undefined ? {} : { engineVersion: first.engineVersion }) } : {}),
+    ...(uniform ? { engine: first.engine, ...(first.engineVersion ? { engineVersion: first.engineVersion } : {}) } : {}),
     ...(optimizations.length > 0 ? { optimizations } : {}),
+  };
+}
+
+async function finishNodeCompletion(params: {
+  graphId: string;
+  nodeId: string;
+  jobId: string;
+  outputs: string[];
+  primaryKey: string;
+  primaryOutput: { mimeType: string; size: number };
+  durationMs: number;
+  actualUnits: number;
+  extras: Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations'>;
+}): Promise<ConversionJobResult> {
+  const engineArgs = params.extras.engine
+    ? [{ engine: params.extras.engine, ...(params.extras.engineVersion ? { engineVersion: params.extras.engineVersion } : {}) }]
+    : [];
+  await graphScheduler.onNodeCompleted(params.graphId, params.nodeId, params.outputs, params.actualUnits, ...engineArgs);
+  return {
+    jobId: params.jobId,
+    status: 'completed',
+    resultKey: params.primaryKey,
+    downloadUrl: params.primaryKey ? `/api/storage/file/${encodeURIComponent(params.primaryKey)}` : '',
+    filename: path.basename(params.primaryKey),
+    mimeType: params.primaryOutput.mimeType,
+    size: params.primaryOutput.size,
+    durationMs: params.durationMs,
+    ...params.extras,
   };
 }
 
@@ -1072,19 +1103,18 @@ export async function processGraphNodeJob(
     // cancel or takeover), so the node is never recorded as completed.
     attemptSignal.throwIfAborted();
     const outputs = [...new Set(outputKeys)];
-    await graphScheduler.onNodeCompleted(graphId, nodeId, outputs, await nodeCharge(node, inputArtifacts, { outputs: outputs.length, optimizations }, durationMs, effectiveStorage, fileDurations));
-
-    return {
+    const actualUnits = await nodeCharge(node, inputArtifacts, { outputs: outputs.length, optimizations }, durationMs, effectiveStorage, fileDurations);
+    return finishNodeCompletion({
+      graphId,
+      nodeId,
       jobId: job.id,
-      status: 'completed',
-      resultKey: primaryKey,
-      downloadUrl: primaryKey ? `/api/storage/file/${encodeURIComponent(primaryKey)}` : '',
-      filename: path.basename(primaryKey),
-      mimeType: primaryOutput.mimeType,
-      size: primaryOutput.size,
+      outputs,
+      primaryKey,
+      primaryOutput,
       durationMs,
-      ...nodeResultExtras(effectiveEngine.conversions, optimizations),
-    };
+      actualUnits,
+      extras: nodeResultExtras(effectiveEngine.conversions, optimizations),
+    });
   } catch (err: any) {
     // A retry may still succeed, and a cancelled attempt is not a failure: only the last failed attempt fails the node
     // (and, under fail_fast, the graph). A failure that cannot be retried is the last one.

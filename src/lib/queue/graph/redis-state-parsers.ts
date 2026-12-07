@@ -342,6 +342,15 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
   } else {
     throw corrupt(graphId, `node "${nodeId}" field "outputs" is not a list of keys`);
   }
+  if (parsed.engine !== undefined && (typeof parsed.engine !== 'string' || parsed.engine === '')) {
+    throw corrupt(graphId, `node "${nodeId}" field "engine" is not a non-empty string`);
+  }
+  if (parsed.engineVersion !== undefined && (typeof parsed.engineVersion !== 'string' || parsed.engineVersion === '')) {
+    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" is not a non-empty string`);
+  }
+  if (parsed.engineVersion !== undefined && parsed.engine === undefined) {
+    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" requires "engine"`);
+  }
   if (parsed.error !== undefined && typeof parsed.error !== 'string') {
     throw corrupt(graphId, `node "${nodeId}" field "error" is not a string`);
   }
@@ -354,6 +363,8 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
     op: parsed.op as GraphNodeState['op'],
     status: parsed.status as NodeExecutionStatus,
     outputs,
+    ...(parsed.engine !== undefined ? { engine: parsed.engine } : {}),
+    ...(parsed.engineVersion !== undefined ? { engineVersion: parsed.engineVersion } : {}),
     error: parsed.error,
     ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
     startedAt: optionalTimestamp(graphId, nodeId, parsed.startedAt, 'startedAt'),
