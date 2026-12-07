@@ -19,6 +19,8 @@ describe('what a graph node charges once it ended', () => {
     'pdf.delete-pages',
     'pdf.reorder-pages',
     'pdf.rotate-pages',
+    'pdf.sign',
+    'pdf.redact',
   ];
 
   it.each(PER_INPUT_OPERATIONS)('charges a %s node, which makes one output of each input, one unit for each output', (op) => {

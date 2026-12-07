@@ -8,6 +8,7 @@ import type {
 export type * from './media-options';
 export type * from './capture-options';
 import type { WebsiteCaptureOptions } from './capture-options';
+import type { PdfProtectOptions, PdfRedactOptions, PdfSignOptions } from './pdf-postprocess-types';
 
 export type FormatCategory =
   | 'image'
@@ -280,6 +281,8 @@ export interface ConversionOptions {
   jpegQuality?: number;
   watermark?: PdfWatermarkOptions;
   protect?: PdfProtectOptions;
+  sign?: PdfSignOptions;
+  redact?: PdfRedactOptions;
   /** `capture.website` node: how the page is loaded and drawn. */
   capture?: WebsiteCaptureOptions;
   /** `metadata.write` node: the fields to write, by their ExifTool names; a field set to null is removed. */
@@ -1367,22 +1370,7 @@ export interface PdfWatermarkOptions {
   scale?: number; // scale factor
 }
 
-export type PdfPrintPermission = 'none' | 'low' | 'full';
-export type PdfModifyPermission = 'none' | 'assembly' | 'annotate' | 'form' | 'all';
-
-export interface PdfProtectPermissions {
-  print?: PdfPrintPermission;
-  modify?: PdfModifyPermission;
-  extract?: boolean;
-  annotate?: boolean;
-}
-
-export interface PdfProtectOptions {
-  userPassword?: string;
-  ownerPassword?: string;
-  keyLength?: 128 | 256;
-  permissions?: PdfProtectPermissions;
-}
+export type { PdfPrintPermission, PdfModifyPermission, PdfProtectPermissions, PdfProtectOptions, PdfSignSubFilter, PdfSignDigestAlgorithm, PdfSignVisibleOptions, PdfSignOptions, PdfRedactRegion, PdfRedactPreset, PdfRedactMode, PdfRedactOptions } from './pdf-postprocess-types';
 
 /**
  * How `pdf.split-pages` cuts a document; the parts come back as one ZIP. At most one of `ranges` and `everyNPages` is

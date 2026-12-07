@@ -1065,6 +1065,80 @@ export interface components {
                     annotate?: boolean;
                 };
             };
+            /** @description PDF detached cryptographic signing options (`pdf.sign` node). */
+            sign?: {
+                /** @description Base64-encoded PKCS#12 (.p12/.pfx) archive (max 256 KiB decoded), mutually exclusive with PEM credentials. */
+                p12Base64?: string;
+                /** @description PEM-encoded leaf certificate or certificate chain (max 128 KiB, 16 certs), paired with `privateKeyPem`. */
+                certificatePem?: string;
+                /** @description PEM-encoded private key (max 64 KiB), paired with `certificatePem`. */
+                privateKeyPem?: string;
+                /** @description Optional passphrase for the PKCS#12 archive or encrypted PEM private key. */
+                passphrase?: string;
+                subFilter?: components["schemas"]["SubFilterOfSign"];
+                digestAlgorithm?: components["schemas"]["DigestAlgorithmOfSign"];
+                /** @description Signing reason metadata string. */
+                reason?: string;
+                /** @description Signing location metadata string. */
+                location?: string;
+                /** @description Signer contact info metadata string. */
+                contactInfo?: string;
+                /** @description Signer display name metadata string. */
+                name?: string;
+                /** @description Optional visible signature widget placement and stamp text; omit for an invisible signature. */
+                visible?: {
+                    /** @description 1-based target page number (default 1). */
+                    page?: number;
+                    /** @description Left coordinate in PDF user-space points. */
+                    x?: number;
+                    /** @description Bottom coordinate in PDF user-space points. */
+                    y?: number;
+                    /** @description Widget width in points (> 0). */
+                    width?: number;
+                    /** @description Widget height in points (> 0). */
+                    height?: number;
+                    /** @description Visible signature stamp label text. */
+                    text?: string;
+                    /** @description Stamp font size in points (4-72). */
+                    fontSize?: number;
+                    /** @description Stamp border color (#rgb, #rrggbb, or rgb(r,g,b)). */
+                    borderColor?: string;
+                    /** @description Stamp fill color (#rgb, #rrggbb, or rgb(r,g,b)). */
+                    backgroundColor?: string;
+                };
+            };
+            /** @description PDF permanent content-redaction options (`pdf.redact` node). */
+            redact?: {
+                /** @description Explicit rectangular PDF user-space regions to permanently redact. */
+                regions?: {
+                    /** @description 1-based page number. */
+                    page: number;
+                    /** @description Left coordinate in PDF points. */
+                    x: number;
+                    /** @description Bottom coordinate in PDF points. */
+                    y: number;
+                    /** @description Region width in PDF points (> 0). */
+                    width: number;
+                    /** @description Region height in PDF points (> 0). */
+                    height: number;
+                }[];
+                /** @description Literal text strings to locate and permanently remove. */
+                patterns?: string[];
+                /** @description Case-sensitive literal `patterns` matching (default false). */
+                caseSensitive?: boolean;
+                preset?: components["schemas"]["PresetOfRedact"];
+                /** @description Optional 1-based page range filter applied to `patterns` and `preset` (for example "1-3,5"). */
+                pages?: string;
+                /** @description Opaque redaction fill color (#rgb, #rrggbb, or rgb(r,g,b); default #000000). */
+                color?: string;
+                /** @description Optional single-line overlay text painted inside redacted boxes. */
+                overlayText?: string;
+                mode?: components["schemas"]["ModeOfRedact"];
+                /** @description Strip document metadata, outlines, XMP, and structure tree (default true). */
+                stripMetadata?: boolean;
+                /** @description Rasterization DPI when rasterizing pages (150-300, default 200). */
+                dpi?: number;
+            };
             /** @description How a `capture-website` task loads and draws its page (the page is the `url` of the task). The browser reaches the network only through a gate that refuses every address that is not a public web address, for the page and for each redirect, frame, image, script and request it makes; a hop to a private, loopback or link-local address ends the task with a 422 (`capture_target_blocked`). */
             capture?: {
                 /** @description The browser window of a PNG or JPEG capture. */
@@ -1176,7 +1250,7 @@ export interface components {
              * @description `import/url` and `import/upload` bring a file in; `convert`, `ocr` (produces searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from images), `optimize`, `thumbnail`, `media.package`, `watermark` (PDF-only watermark task; non-PDF inputs answer 422), `merge`, `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into a JPEG, a PNG or a PDF), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion), `archive/create`, `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav}` bring files in from the customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav}` write files there and list where each went in the task result; they take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
              * @enum {string}
              */
-            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "merge" | "metadata" | "export/url";
+            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
             /** @description The name of the task whose output this task reads, or a list of names. Every task but an import needs one. A `merge` needs at least 2 distinct names. */
             input?: string | string[];
             /** @description Format extension the task produces. Required by `convert`, `merge` and `archive/create`; `thumbnail` also takes it (`jpg` or `png`). */
@@ -1226,7 +1300,7 @@ export interface components {
              * @description The operation the task was sent with.
              * @enum {string}
              */
-            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "merge" | "metadata" | "export/url";
+            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
             /**
              * @description `waiting` until the tasks it reads have completed, then `active`, then `completed` or `failed`. A task that did not run because a task it reads failed is `failed` too, with the code `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task is `cancelled`.
              * @enum {string}
@@ -1293,7 +1367,7 @@ export interface components {
                      * @description Operation type for this graph node. `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input, a JPEG, a PNG or a PDF, and keeps the rest of the file as it is. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.
                      * @enum {string}
                      */
-                    op: "import.upload" | "import.url" | "import.s3" | "import.gcs" | "import.azure-blob" | "import.sftp" | "import.webdav" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "merge" | "metadata" | "metadata.write" | "capture.website" | "archive.create" | "archive.extract" | "export.url" | "export.s3" | "export.gcs" | "export.azure-blob" | "export.sftp" | "export.webdav" | "export.internal";
+                    op: "import.upload" | "import.url" | "import.s3" | "import.gcs" | "import.azure-blob" | "import.sftp" | "import.webdav" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "metadata.write" | "capture.website" | "archive.create" | "archive.extract" | "export.url" | "export.s3" | "export.gcs" | "export.azure-blob" | "export.sftp" | "export.webdav" | "export.internal";
                     /** @description Single upstream NodeId or array of upstream NodeIds. A merge node needs at least 2 distinct inputs. */
                     input?: string | string[];
                     /** @description Storage key for import.upload node. */
@@ -1357,7 +1431,7 @@ export interface components {
                     maxObjects?: number;
                     /** @description Target format extension for convert or archive.create. */
                     targetFormat?: string;
-                    /** @description Transformation options for convert, ocr, optimize, archive.create and the PDF nodes: `watermark` (pdf.watermark), `protect` (pdf.protect), `password` and `confirmEditRights` (pdf.unlock and every PDF edit), `split` (pdf.split-pages), `pages` (pdf.extract-pages, pdf.delete-pages), `reorder` (pdf.reorder-pages), `rotate` (pdf.rotate-pages), `optimize` (optimize on a PDF), `thumbnail` (thumbnail), `metadata` (metadata.write) and `capture` (capture.website). */
+                    /** @description Transformation options for convert, ocr, optimize, archive.create and the PDF nodes: `watermark` (pdf.watermark), `protect` (pdf.protect), `sign` (pdf.sign), `redact` (pdf.redact), `password` and `confirmEditRights` (pdf.unlock and every PDF edit), `split` (pdf.split-pages), `pages` (pdf.extract-pages, pdf.delete-pages), `reorder` (pdf.reorder-pages), `rotate` (pdf.rotate-pages), `optimize` (optimize on a PDF), `thumbnail` (thumbnail), `metadata` (metadata.write) and `capture` (capture.website). */
                     options?: components["schemas"]["ConversionOptions"];
                     /** @description Glob patterns for archive.extract entries. */
                     entries?: string[];
@@ -2038,6 +2112,96 @@ export interface components {
                 annotate?: boolean;
             };
         };
+        /** @description Cryptographic PKCS#7 / PAdES-BES detached digital signature options for `pdf.sign` nodes. Provide either `p12Base64` or both `certificatePem` and `privateKeyPem`. */
+        PdfSignOptions: {
+            /** @description Base64-encoded PKCS#12 (.p12/.pfx) archive (max 256 KiB decoded), mutually exclusive with PEM credentials. */
+            p12Base64?: string;
+            /** @description PEM-encoded leaf certificate or certificate chain (max 128 KiB, 16 certs), paired with `privateKeyPem`. */
+            certificatePem?: string;
+            /** @description PEM-encoded private key (max 64 KiB), paired with `certificatePem`. */
+            privateKeyPem?: string;
+            /** @description Optional passphrase for the PKCS#12 archive or encrypted PEM private key. */
+            passphrase?: string;
+            /**
+             * @description Signature sub-filter profile (default `adbe.pkcs7.detached`).
+             * @enum {string}
+             */
+            subFilter?: "adbe.pkcs7.detached" | "ETSI.CAdES.detached";
+            /**
+             * @description CMS hash digest algorithm (default `sha256`).
+             * @enum {string}
+             */
+            digestAlgorithm?: "sha256" | "sha384" | "sha512";
+            /** @description Signing reason metadata string. */
+            reason?: string;
+            /** @description Signing location metadata string. */
+            location?: string;
+            /** @description Signer contact info metadata string. */
+            contactInfo?: string;
+            /** @description Signer display name metadata string. */
+            name?: string;
+            /** @description Optional visible signature widget placement and stamp text; omit for an invisible signature. */
+            visible?: {
+                /** @description 1-based target page number (default 1). */
+                page?: number;
+                /** @description Left coordinate in PDF user-space points. */
+                x?: number;
+                /** @description Bottom coordinate in PDF user-space points. */
+                y?: number;
+                /** @description Widget width in points (> 0). */
+                width?: number;
+                /** @description Widget height in points (> 0). */
+                height?: number;
+                /** @description Visible signature stamp label text. */
+                text?: string;
+                /** @description Stamp font size in points (4-72). */
+                fontSize?: number;
+                /** @description Stamp border color (#rgb, #rrggbb, or rgb(r,g,b)). */
+                borderColor?: string;
+                /** @description Stamp fill color (#rgb, #rrggbb, or rgb(r,g,b)). */
+                backgroundColor?: string;
+            };
+        };
+        /** @description Permanent PDF content-redaction options for `pdf.redact` nodes. Provide at least one of `regions`, `patterns`, or `preset`. */
+        PdfRedactOptions: {
+            /** @description Explicit rectangular PDF user-space regions to permanently redact. */
+            regions?: {
+                /** @description 1-based page number. */
+                page: number;
+                /** @description Left coordinate in PDF points. */
+                x: number;
+                /** @description Bottom coordinate in PDF points. */
+                y: number;
+                /** @description Region width in PDF points (> 0). */
+                width: number;
+                /** @description Region height in PDF points (> 0). */
+                height: number;
+            }[];
+            /** @description Literal text strings to locate and permanently remove. */
+            patterns?: string[];
+            /** @description Case-sensitive literal `patterns` matching (default false). */
+            caseSensitive?: boolean;
+            /**
+             * @description Built-in bounded sensitive data detectors (`pii` or `strict`).
+             * @enum {string}
+             */
+            preset?: "pii" | "strict";
+            /** @description Optional 1-based page range filter applied to `patterns` and `preset` (for example "1-3,5"). */
+            pages?: string;
+            /** @description Opaque redaction fill color (#rgb, #rrggbb, or rgb(r,g,b); default #000000). */
+            color?: string;
+            /** @description Optional single-line overlay text painted inside redacted boxes. */
+            overlayText?: string;
+            /**
+             * @description Redaction execution mode (`auto` default, lossless `stream` excision, or `rasterize`).
+             * @enum {string}
+             */
+            mode?: "auto" | "stream" | "rasterize";
+            /** @description Strip document metadata, outlines, XMP, and structure tree (default true). */
+            stripMetadata?: boolean;
+            /** @description Rasterization DPI when rasterizing pages (150-300, default 200). */
+            dpi?: number;
+        };
         PdfAOptions: {
             /**
              * @description PDF/A conformance level. Defaults to pdfa-2b.
@@ -2358,6 +2522,26 @@ export interface components {
          * @enum {string}
          */
         ModifyOfPermissionsOfProtect: "none" | "assembly" | "annotate" | "form" | "all";
+        /**
+         * @description Signature sub-filter profile (default `adbe.pkcs7.detached`).
+         * @enum {string}
+         */
+        SubFilterOfSign: "adbe.pkcs7.detached" | "ETSI.CAdES.detached";
+        /**
+         * @description CMS hash digest algorithm (default `sha256`).
+         * @enum {string}
+         */
+        DigestAlgorithmOfSign: "sha256" | "sha384" | "sha512";
+        /**
+         * @description Built-in bounded sensitive data detectors (`pii` or `strict`).
+         * @enum {string}
+         */
+        PresetOfRedact: "pii" | "strict";
+        /**
+         * @description Redaction execution mode (`auto` default, lossless `stream` excision, or `rasterize`).
+         * @enum {string}
+         */
+        ModeOfRedact: "auto" | "stream" | "rasterize";
         /**
          * @description `load` (default) draws when the page has loaded; `idle` also waits until the page has made no request for half a second.
          * @enum {string}

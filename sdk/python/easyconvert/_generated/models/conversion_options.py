@@ -50,8 +50,10 @@ if TYPE_CHECKING:
     from ..models.conversion_options_packaging import ConversionOptionsPackaging
     from ..models.conversion_options_pdfa import ConversionOptionsPdfa
     from ..models.conversion_options_protect import ConversionOptionsProtect
+    from ..models.conversion_options_redact import ConversionOptionsRedact
     from ..models.conversion_options_reorder import ConversionOptionsReorder
     from ..models.conversion_options_rotate import ConversionOptionsRotate
+    from ..models.conversion_options_sign import ConversionOptionsSign
     from ..models.conversion_options_split import ConversionOptionsSplit
     from ..models.conversion_options_subtitles import ConversionOptionsSubtitles
     from ..models.conversion_options_thumbnail import ConversionOptionsThumbnail
@@ -253,6 +255,8 @@ class ConversionOptions:
         watermark (ConversionOptionsWatermark | Unset): PDF text or image watermarking options. Applies only to PDF
             outputs and PDF watermark graph tasks (non-PDF inputs answer 422).
         protect (ConversionOptionsProtect | Unset): PDF AES-256 encryption and permission restriction options.
+        sign (ConversionOptionsSign | Unset): PDF detached cryptographic signing options (`pdf.sign` node).
+        redact (ConversionOptionsRedact | Unset): PDF permanent content-redaction options (`pdf.redact` node).
         capture (ConversionOptionsCapture | Unset): How a `capture-website` task loads and draws its page (the page is
             the `url` of the task). The browser reaches the network only through a gate that refuses every address that is
             not a public web address, for the page and for each redirect, frame, image, script and request it makes; a hop
@@ -375,6 +379,8 @@ class ConversionOptions:
     jpeg_quality: int | Unset = UNSET
     watermark: ConversionOptionsWatermark | Unset = UNSET
     protect: ConversionOptionsProtect | Unset = UNSET
+    sign: ConversionOptionsSign | Unset = UNSET
+    redact: ConversionOptionsRedact | Unset = UNSET
     capture: ConversionOptionsCapture | Unset = UNSET
     metadata: ConversionOptionsMetadata | Unset = UNSET
     pdfa: ConversionOptionsPdfa | Unset = UNSET
@@ -697,6 +703,14 @@ class ConversionOptions:
         if not isinstance(self.protect, Unset):
             protect = self.protect.to_dict()
 
+        sign: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sign, Unset):
+            sign = self.sign.to_dict()
+
+        redact: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.redact, Unset):
+            redact = self.redact.to_dict()
+
         capture: dict[str, Any] | Unset = UNSET
         if not isinstance(self.capture, Unset):
             capture = self.capture.to_dict()
@@ -934,6 +948,10 @@ class ConversionOptions:
             field_dict["watermark"] = watermark
         if protect is not UNSET:
             field_dict["protect"] = protect
+        if sign is not UNSET:
+            field_dict["sign"] = sign
+        if redact is not UNSET:
+            field_dict["redact"] = redact
         if capture is not UNSET:
             field_dict["capture"] = capture
         if metadata is not UNSET:
@@ -963,8 +981,10 @@ class ConversionOptions:
         from ..models.conversion_options_packaging import ConversionOptionsPackaging
         from ..models.conversion_options_pdfa import ConversionOptionsPdfa
         from ..models.conversion_options_protect import ConversionOptionsProtect
+        from ..models.conversion_options_redact import ConversionOptionsRedact
         from ..models.conversion_options_reorder import ConversionOptionsReorder
         from ..models.conversion_options_rotate import ConversionOptionsRotate
+        from ..models.conversion_options_sign import ConversionOptionsSign
         from ..models.conversion_options_split import ConversionOptionsSplit
         from ..models.conversion_options_subtitles import ConversionOptionsSubtitles
         from ..models.conversion_options_thumbnail import ConversionOptionsThumbnail
@@ -1426,6 +1446,20 @@ class ConversionOptions:
         else:
             protect = ConversionOptionsProtect.from_dict(_protect)
 
+        _sign = d.pop("sign", UNSET)
+        sign: ConversionOptionsSign | Unset
+        if isinstance(_sign, Unset):
+            sign = UNSET
+        else:
+            sign = ConversionOptionsSign.from_dict(_sign)
+
+        _redact = d.pop("redact", UNSET)
+        redact: ConversionOptionsRedact | Unset
+        if isinstance(_redact, Unset):
+            redact = UNSET
+        else:
+            redact = ConversionOptionsRedact.from_dict(_redact)
+
         _capture = d.pop("capture", UNSET)
         capture: ConversionOptionsCapture | Unset
         if isinstance(_capture, Unset):
@@ -1579,6 +1613,8 @@ class ConversionOptions:
             jpeg_quality=jpeg_quality,
             watermark=watermark,
             protect=protect,
+            sign=sign,
+            redact=redact,
             capture=capture,
             metadata=metadata,
             pdfa=pdfa,

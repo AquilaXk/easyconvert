@@ -36,3 +36,32 @@ export function resolveBinaryPath(
   }
   return null;
 }
+
+const PDF_ACCESS_ENVELOPE_KEYS = new Set([
+  'password',
+  'passwords',
+  'confirmEditRights',
+  'sealedPassword',
+  'sealedPasswords',
+  'sealedProtectPasswords',
+  'sealedSignCredentials',
+]);
+
+/**
+ * Extracts either the nested sub-object `rawOptions[nestedKey]` or flat options from `rawOptions`
+ * after stripping PDF decryption and secret-sealing envelope keys.
+ */
+export function pickPdfOpOptions(rawOptions: unknown, nestedKey: 'sign' | 'redact'): unknown {
+  if (typeof rawOptions !== 'object' || rawOptions === null || Array.isArray(rawOptions)) {
+    return {};
+  }
+  const obj = rawOptions as Record<string, unknown>;
+  if (nestedKey in obj && obj[nestedKey] !== undefined) {
+    return obj[nestedKey];
+  }
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (!PDF_ACCESS_ENVELOPE_KEYS.has(key)) copy[key] = value;
+  }
+  return copy;
+}

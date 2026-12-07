@@ -41,6 +41,9 @@ import {
   deletePdfPages,
   reorderPdfPages,
   rotatePdfPages,
+  signPdf,
+  redactPdf,
+  pickPdfOpOptions,
 } from '../../conversions';
 import type { PdfAccess } from '../../conversions/pdf-access';
 import {
@@ -432,6 +435,44 @@ async function runMetadataWriteNode(context: NodeContext, node: { options?: Conv
   return keys;
 }
 
+async function runPdfSignNode(
+  context: NodeContext,
+  node: { options?: ConversionOptions },
+  job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>
+): Promise<string[]> {
+  assertHasInputs(context, 'pdf.sign');
+  const signOpts = pickPdfOpOptions(node.options, 'sign') as NonNullable<ConversionOptions['sign']>;
+  const processedKeys = await processIntermediatePdfArtifacts(
+    context.graphId,
+    context.nodeId,
+    context.inputArtifacts,
+    context.storage,
+    context.attemptSignal,
+    (buf) => signPdf(buf, signOpts, pdfAccessOf(node.options, context.attemptSignal), { signal: context.attemptSignal })
+  );
+  await job.log(`Node "${context.nodeId}" signed ${context.inputArtifacts.length} artifact(s)`);
+  return processedKeys;
+}
+
+async function runPdfRedactNode(
+  context: NodeContext,
+  node: { options?: ConversionOptions },
+  job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>
+): Promise<string[]> {
+  assertHasInputs(context, 'pdf.redact');
+  const redactOpts = pickPdfOpOptions(node.options, 'redact') as NonNullable<ConversionOptions['redact']>;
+  const processedKeys = await processIntermediatePdfArtifacts(
+    context.graphId,
+    context.nodeId,
+    context.inputArtifacts,
+    context.storage,
+    context.attemptSignal,
+    (buf) => redactPdf(buf, redactOpts, pdfAccessOf(node.options, context.attemptSignal), { signal: context.attemptSignal })
+  );
+  await job.log(`Node "${context.nodeId}" redacted ${context.inputArtifacts.length} artifact(s)`);
+  return processedKeys;
+}
+
 type NodeRunner = (context: NodeContext, node: GraphNode, job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>) => Promise<string[]>;
 
 /** The nodes that run in a function of their own: each takes the context of the node, the node and its job, and answers the keys of the files it made. */
@@ -440,6 +481,8 @@ const NODE_RUNNERS: Readonly<Record<string, NodeRunner>> = {
   metadata: runMetadataNode as NodeRunner,
   'metadata.write': runMetadataWriteNode as NodeRunner,
   'capture.website': runCaptureNode as NodeRunner,
+  'pdf.sign': runPdfSignNode as NodeRunner,
+  'pdf.redact': runPdfRedactNode as NodeRunner,
 };
 
 /** Like processIntermediatePdfArtifacts for a node that names its own output file. */

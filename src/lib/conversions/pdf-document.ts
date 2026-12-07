@@ -16,7 +16,7 @@ import { DrawLedger, MAX_PDF_DRAWS, MAX_PDF_DRAWS_PER_PAGE, type PageDraws, inli
 import type { CompositeFontDictionary, SimpleFontDictionary } from './pdf-font-dictionaries';
 import { MAX_PDF_OBJSTM_ENTRY_BYTES, type ObjectStreamContents, leadingInteger, memberSpans, readObjectStreamHeader } from './pdf-object-stream';
 import { type PageTreeSource, PageFault, recoversByScanning } from './pdf-page-recovery';
-import { type XrefEntry, XrefFormatError, headerOffset, lastStartXref, objectHeaderAt, readXrefStreamRows, readXrefTable } from './pdf-xref';
+import { type PdfUpdateBase, type XrefEntry, XrefFormatError, headerOffset, lastStartXref, objectHeaderAt, readXrefStreamRows, readXrefTable, xrefKindAt } from './pdf-xref';
 
 /**
  * Read-only structural view of a PDF (ISO 32000-1 sections 7.3 to 7.5) for the text extractor: an
@@ -118,14 +118,7 @@ interface PdfObjectEntry {
   stream?: StreamSpan;
 }
 
-/** What an incremental update of the file (section 7.5.6) refers back to. */
-export interface PdfUpdateBase {
-  root: { num: number; gen: number };
-  /** The first object number no definition of the file uses. */
-  nextObjectNumber: number;
-  /** Byte offset of the file's last cross-reference section, as its last `startxref` gives it. */
-  previousXref: number;
-}
+export type { PdfUpdateBase } from './pdf-xref';
 
 /** Called with the text of a content stream and the index of the page that draws it (null for a file without page structure). */
 export type ContentVisitor = (content: string, pageIndex: number | null) => void;
@@ -236,6 +229,7 @@ export class PdfDocument {
   /** Whether the index may differ from the objects pdf.js reads (no cross-reference followed, or a section rejected) and a number has several definitions. */
   private uncertain = false;
   private rootRef: PdfRef | null = null;
+  private topTrailerSize = 0;
   private pageList: PageNode[] | null | undefined;
   private objectCount = 0;
   private contentStreamCount = 0;
@@ -652,6 +646,10 @@ export class PdfDocument {
       const previous = dict.entries.get('Prev');
       if (typeof previous === 'number' && Number.isInteger(previous)) queue.push(previous);
       else if (isRef(previous)) queue.push(previous.num);
+    }
+    if (top !== null) {
+      const sizeVal = this.resolve(top.entries.get('Size'));
+      if (typeof sizeVal === 'number' && Number.isInteger(sizeVal) && sizeVal > 0 && sizeVal <= MAX_PDF_OBJECTS * 2) this.topTrailerSize = sizeVal;
     }
     return top;
   }
@@ -1479,7 +1477,9 @@ export class PdfDocument {
     if (!root || !startxref || this.encrypted) return null;
     let highest = 0;
     for (const num of this.index.keys()) highest = Math.max(highest, num);
-    return { root: { num: root.num, gen: root.gen }, nextObjectNumber: highest + 1, previousXref: Number(startxref[1]) };
+    const previousXref = Number(startxref[1]);
+    const hOffset = headerOffset(this.text);
+    return { root: { num: root.num, gen: root.gen }, nextObjectNumber: Math.max(highest + 1, this.topTrailerSize), previousXref, xrefKind: xrefKindAt(this.text, hOffset + previousXref), headerOffset: hOffset };
   }
 
   /** Reads every stream in file order for a file with no page structure, each pass on its own budget. */

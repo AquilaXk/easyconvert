@@ -50,6 +50,8 @@ from .conversion_options_packaging_ladder_item import (
 from .conversion_options_pdfa import ConversionOptionsPdfa
 from .conversion_options_protect import ConversionOptionsProtect
 from .conversion_options_protect_permissions import ConversionOptionsProtectPermissions
+from .conversion_options_redact import ConversionOptionsRedact
+from .conversion_options_redact_regions_item import ConversionOptionsRedactRegionsItem
 from .conversion_options_reorder import ConversionOptionsReorder
 from .conversion_options_rotate import ConversionOptionsRotate
 from .conversion_options_rotate_rotations_item import (
@@ -58,6 +60,8 @@ from .conversion_options_rotate_rotations_item import (
 from .conversion_options_rotate_rotations_item_rotation import (
     ConversionOptionsRotateRotationsItemRotation,
 )
+from .conversion_options_sign import ConversionOptionsSign
+from .conversion_options_sign_visible import ConversionOptionsSignVisible
 from .conversion_options_split import ConversionOptionsSplit
 from .conversion_options_subtitles import ConversionOptionsSubtitles
 from .conversion_options_thumbnail import ConversionOptionsThumbnail
@@ -134,6 +138,7 @@ from .create_storage_credential_v1_response_409_code import (
     CreateStorageCredentialV1Response409Code,
 )
 from .demosaic_method import DemosaicMethod
+from .digest_algorithm_of_sign import DigestAlgorithmOfSign
 from .dither_of_audio import DitherOfAudio
 from .downmix_of_audio import DownmixOfAudio
 from .engine import Engine
@@ -250,6 +255,7 @@ from .metadata_report_pdf import MetadataReportPDF
 from .metadata_report_schema_version import MetadataReportSchemaVersion
 from .metadata_report_streams_item import MetadataReportStreamsItem
 from .metadata_report_xmp import MetadataReportXMP
+from .mode_of_redact import ModeOfRedact
 from .mode_of_subtitles import ModeOfSubtitles
 from .mode_of_vectorize import ModeOfVectorize
 from .modify_of_permissions_of_protect import ModifyOfPermissionsOfProtect
@@ -280,6 +286,10 @@ from .pdf_protect_options_key_length import PdfProtectOptionsKeyLength
 from .pdf_protect_options_permissions import PdfProtectOptionsPermissions
 from .pdf_protect_options_permissions_modify import PdfProtectOptionsPermissionsModify
 from .pdf_protect_options_permissions_print import PdfProtectOptionsPermissionsPrint
+from .pdf_redact_options import PdfRedactOptions
+from .pdf_redact_options_mode import PdfRedactOptionsMode
+from .pdf_redact_options_preset import PdfRedactOptionsPreset
+from .pdf_redact_options_regions_item import PdfRedactOptionsRegionsItem
 from .pdf_reorder_options import PdfReorderOptions
 from .pdf_rotate_options import PdfRotateOptions
 from .pdf_rotate_options_rotation import PdfRotateOptionsRotation
@@ -287,6 +297,10 @@ from .pdf_rotate_options_rotations_item import PdfRotateOptionsRotationsItem
 from .pdf_rotate_options_rotations_item_rotation import (
     PdfRotateOptionsRotationsItemRotation,
 )
+from .pdf_sign_options import PdfSignOptions
+from .pdf_sign_options_digest_algorithm import PdfSignOptionsDigestAlgorithm
+from .pdf_sign_options_sub_filter import PdfSignOptionsSubFilter
+from .pdf_sign_options_visible import PdfSignOptionsVisible
 from .pdf_split_options import PdfSplitOptions
 from .pdf_standard import PdfStandard
 from .pdf_watermark_options import PdfWatermarkOptions
@@ -300,6 +314,7 @@ from .pipeline_task import PipelineTask
 from .pipeline_task_operation import PipelineTaskOperation
 from .position_of_watermark import PositionOfWatermark
 from .preset_of_loudness_of_audio import PresetOfLoudnessOfAudio
+from .preset_of_redact import PresetOfRedact
 from .preset_of_vectorize import PresetOfVectorize
 from .print_of_permissions_of_protect import PrintOfPermissionsOfProtect
 from .problem_details import ProblemDetails
@@ -317,6 +332,7 @@ from .rotate_of_video import RotateOfVideo
 from .rotation_of_rotate import RotationOfRotate
 from .segment_type_of_packaging import SegmentTypeOfPackaging
 from .sheet_mode import SheetMode
+from .sub_filter_of_sign import SubFilterOfSign
 from .target_color_space import TargetColorSpace
 from .task_report import TaskReport
 from .task_report_error import TaskReportError
@@ -382,10 +398,14 @@ __all__ = (
     "ConversionOptionsPdfa",
     "ConversionOptionsProtect",
     "ConversionOptionsProtectPermissions",
+    "ConversionOptionsRedact",
+    "ConversionOptionsRedactRegionsItem",
     "ConversionOptionsReorder",
     "ConversionOptionsRotate",
     "ConversionOptionsRotateRotationsItem",
     "ConversionOptionsRotateRotationsItemRotation",
+    "ConversionOptionsSign",
+    "ConversionOptionsSignVisible",
     "ConversionOptionsSplit",
     "ConversionOptionsSubtitles",
     "ConversionOptionsThumbnail",
@@ -436,6 +456,7 @@ __all__ = (
     "CreateStorageCredentialV1Response409",
     "CreateStorageCredentialV1Response409Code",
     "DemosaicMethod",
+    "DigestAlgorithmOfSign",
     "DitherOfAudio",
     "DownmixOfAudio",
     "Engine",
@@ -526,6 +547,7 @@ __all__ = (
     "MetadataReportSchemaVersion",
     "MetadataReportStreamsItem",
     "MetadataReportXMP",
+    "ModeOfRedact",
     "ModeOfSubtitles",
     "ModeOfVectorize",
     "ModifyOfPermissionsOfProtect",
@@ -556,11 +578,19 @@ __all__ = (
     "PdfProtectOptionsPermissions",
     "PdfProtectOptionsPermissionsModify",
     "PdfProtectOptionsPermissionsPrint",
+    "PdfRedactOptions",
+    "PdfRedactOptionsMode",
+    "PdfRedactOptionsPreset",
+    "PdfRedactOptionsRegionsItem",
     "PdfReorderOptions",
     "PdfRotateOptions",
     "PdfRotateOptionsRotation",
     "PdfRotateOptionsRotationsItem",
     "PdfRotateOptionsRotationsItemRotation",
+    "PdfSignOptions",
+    "PdfSignOptionsDigestAlgorithm",
+    "PdfSignOptionsSubFilter",
+    "PdfSignOptionsVisible",
     "PdfSplitOptions",
     "PdfStandard",
     "PdfWatermarkOptions",
@@ -574,6 +604,7 @@ __all__ = (
     "PipelineTaskOperation",
     "PositionOfWatermark",
     "PresetOfLoudnessOfAudio",
+    "PresetOfRedact",
     "PresetOfVectorize",
     "PrintOfPermissionsOfProtect",
     "ProblemDetails",
@@ -591,6 +622,7 @@ __all__ = (
     "RotationOfRotate",
     "SegmentTypeOfPackaging",
     "SheetMode",
+    "SubFilterOfSign",
     "TargetColorSpace",
     "TaskReport",
     "TaskReportError",

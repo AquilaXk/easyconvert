@@ -242,6 +242,20 @@ export interface PdfRotatePagesNode {
   options?: ConversionOptions;
 }
 
+/** Cryptographically signs PDFs (`options.sign`, or flat signing fields). */
+export interface PdfSignNode {
+  op: 'pdf.sign';
+  input: NodeId | NodeId[];
+  options?: ConversionOptions;
+}
+
+/** Permanently redacts sensitive content from PDFs (`options.redact`, or flat redaction fields). */
+export interface PdfRedactNode {
+  op: 'pdf.redact';
+  input: NodeId | NodeId[];
+  options?: ConversionOptions;
+}
+
 export interface ThumbnailNode {
   op: 'thumbnail';
   input: NodeId;
@@ -308,6 +322,8 @@ export type GraphNode =
   | PdfDeletePagesNode
   | PdfReorderPagesNode
   | PdfRotatePagesNode
+  | PdfSignNode
+  | PdfRedactNode
   | ArchiveCreateNode
   | ArchiveExtractNode
   | ExportUrlNode

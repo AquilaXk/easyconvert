@@ -88,6 +88,12 @@ export const SECRET_KEY_NAMES: ReadonlySet<string> = new Set([
   'webhooksecret',
   // Request headers carry credentials, so a headers map is masked whole.
   'headers',
+  // Signing private keys, PKCS#12 containers, and their sealed queue envelopes.
+  'p12base64',
+  'pfxbase64',
+  'privatekeypem',
+  'signingkey',
+  'sealedsigncredentials',
   // The sealed blob of a job secret is not readable, but it is also not for clients.
   'sealed',
 ]);

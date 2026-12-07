@@ -1,4 +1,4 @@
-import { SecretSealError, sealJobSecret, unsealJobSecret } from '../security/job-secret-seal';
+import { MAX_SIGN_SEALED_PLAINTEXT_BYTES, SecretSealError, sealJobSecret, unsealJobSecret } from '../security/job-secret-seal';
 import { sealWebhookSecret } from '../security/sealed-webhook-secret';
 import { ConversionFailedError, type ConversionJobData, type QueuedCaptureJobPayload } from '../types';
 
@@ -17,7 +17,9 @@ import { ConversionFailedError, type ConversionJobData, type QueuedCaptureJobPay
 const SEALED_PASSWORD_KEY = 'sealedPassword';
 const SEALED_PASSWORDS_KEY = 'sealedPasswords';
 const SEALED_PROTECT_KEY = 'sealedProtectPasswords';
+const SEALED_SIGN_KEY = 'sealedSignCredentials';
 export const PROTECT_PASSWORD_KEYS = ['userPassword', 'ownerPassword'] as const;
+export const SIGN_SECRET_KEYS = ['p12Base64', 'privateKeyPem', 'passphrase'] as const;
 
 type OptionsRecord = Record<string, unknown>;
 
@@ -27,6 +29,48 @@ function isRecord(value: unknown): value is OptionsRecord {
 
 function hasSecretPassword(value: unknown): boolean {
   return typeof value === 'string' && value.length > 0;
+}
+
+function sealSignCredentials(holder: OptionsRecord, jobId: string): OptionsRecord {
+  if (!SIGN_SECRET_KEYS.some((key) => hasSecretPassword(holder[key]))) return holder;
+  const secrets: OptionsRecord = {};
+  const rest: OptionsRecord = { ...holder };
+  for (const key of SIGN_SECRET_KEYS) {
+    if (key in rest) secrets[key] = rest[key];
+    delete rest[key];
+  }
+  return {
+    ...rest,
+    [SEALED_SIGN_KEY]: sealJobSecret(JSON.stringify(secrets), jobId, {
+      maxPlaintextBytes: MAX_SIGN_SEALED_PLAINTEXT_BYTES,
+    }),
+  };
+}
+
+function openSignCredentials(holder: OptionsRecord, jobId: string): OptionsRecord {
+  if (!(SEALED_SIGN_KEY in holder) || holder[SEALED_SIGN_KEY] === undefined) return holder;
+  const sealed = holder[SEALED_SIGN_KEY];
+  if (typeof sealed !== 'string') {
+    throw new SecretSealError('MALFORMED_BLOB', '[JobSecretSeal] Sealed sign credentials are malformed.');
+  }
+  if (SIGN_SECRET_KEYS.some((key) => key in holder && holder[key] !== undefined)) {
+    throw new SecretSealError(
+      'UNSEALED_SECRET',
+      '[JobSecretSeal] Refusing sign options carrying both sealed and plaintext credentials.'
+    );
+  }
+  const parsed: unknown = JSON.parse(
+    unsealJobSecret(sealed, jobId, { maxPlaintextBytes: MAX_SIGN_SEALED_PLAINTEXT_BYTES })
+  );
+  if (!isRecord(parsed) || SIGN_SECRET_KEYS.some((key) => key in parsed && typeof parsed[key] !== 'string')) {
+    throw new SecretSealError('MALFORMED_BLOB', '[JobSecretSeal] Sealed sign credentials are malformed.');
+  }
+  const secrets: OptionsRecord = {};
+  for (const key of SIGN_SECRET_KEYS) {
+    if (key in parsed) secrets[key] = parsed[key];
+  }
+  const { [SEALED_SIGN_KEY]: _sealed, ...rest } = holder;
+  return { ...rest, ...secrets };
 }
 
 /** `holder` with its protect passwords (`userPassword`, `ownerPassword`) moved into one sealed blob under `sealedKey`. */
@@ -76,6 +120,11 @@ export function sealPasswordOption<T>(options: T, jobId: string): T {
     };
   }
   sealed = sealProtectPasswords(sealed, SEALED_PROTECT_KEY, jobId);
+  if (isRecord(sealed.sign)) {
+    const sign = sealSignCredentials(sealed.sign, jobId);
+    if (sign !== sealed.sign) sealed = { ...sealed, sign };
+  }
+  sealed = sealSignCredentials(sealed, jobId);
   return sealed as T;
 }
 
@@ -103,7 +152,12 @@ export function openPasswordOption<T>(options: T, jobId: string): T {
     const { [SEALED_PASSWORD_KEY]: sealedUnlock, ...unlockRest } = opened.unlock;
     opened = { ...opened, unlock: { ...unlockRest, password: unsealJobSecret(sealedUnlock as string, jobId) } };
   }
-  return openProtectPasswords(opened, SEALED_PROTECT_KEY, jobId) as T;
+  opened = openProtectPasswords(opened, SEALED_PROTECT_KEY, jobId);
+  if (isRecord(opened.sign)) {
+    const openedSign = openSignCredentials(opened.sign, jobId);
+    if (openedSign !== opened.sign) opened = { ...opened, sign: openedSign };
+  }
+  return openSignCredentials(opened, jobId) as T;
 }
 
 function parsePasswordList(json: string): Array<string | null> {
@@ -125,7 +179,7 @@ export function sealJobDataSecrets(data: ConversionJobData, jobId: string): Conv
     return sealJobDataSecretsUnchecked(data, jobId);
   } catch (error) {
     if (error instanceof SecretSealError && error.code === 'PLAINTEXT_TOO_LARGE') {
-      throw new ConversionFailedError('The passwords of this request are too long to be queued.');
+      throw new ConversionFailedError('The passwords or signing credentials of this request are too long to be queued.');
     }
     throw error;
   }

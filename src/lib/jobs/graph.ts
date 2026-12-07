@@ -3,6 +3,7 @@ import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { assertAllowedLibreOfficeFilter } from '@/lib/conversions/pdf-export-options';
 import { validatePdfProtectOptions } from '@/lib/conversions/pdf-postprocess/protect';
+import { pickPdfOpOptions, validatePdfRedactOptions, validatePdfSignOptions } from '@/lib/conversions/pdf-postprocess';
 import type { UserTier } from '@/lib/auth/types';
 import type { ConversionOptions, PipelineTask } from '@/lib/types';
 import type { FailurePolicy } from '@/lib/queue/graph/types';
@@ -776,6 +777,8 @@ const PDF_INPUT_REQUIRED_OPS: ReadonlySet<GraphOperation> = new Set<GraphOperati
   'pdf.delete-pages',
   'pdf.reorder-pages',
   'pdf.rotate-pages',
+  'pdf.sign',
+  'pdf.redact',
 ]);
 
 function checkPdfRequiredInputs(
@@ -853,6 +856,8 @@ function checkPassThroughNode(
   errors: GraphValidationErrorDetail[]
 ): void {
   if (op === 'metadata.write') checkMetadataWriteNode(nodeId, node, deps, inferredFormats, errors);
+  else if (op === 'pdf.sign') checkPdfSignNode(nodeId, node, deps, inferredFormats, errors);
+  else if (op === 'pdf.redact') checkPdfRedactNode(nodeId, node, deps, inferredFormats, errors);
   else checkPdfRequiredInputs(nodeId, op, deps, inferredFormats, errors);
 }
 
@@ -894,6 +899,44 @@ function checkPdfProtectNode(
     errors.push({
       path: `nodes.${nodeId}.options`,
       message: err instanceof Error ? err.message : 'Invalid pdf.protect options.',
+      code: 'INVALID_NODE_OPTIONS',
+    });
+  }
+}
+
+function checkPdfSignNode(
+  nodeId: string,
+  node: { options?: Record<string, unknown> },
+  deps: readonly string[],
+  inferredFormats: Record<string, string>,
+  errors: GraphValidationErrorDetail[]
+): void {
+  checkPdfRequiredInputs(nodeId, 'pdf.sign', deps, inferredFormats, errors);
+  try {
+    validatePdfSignOptions(pickPdfOpOptions(node.options, 'sign'));
+  } catch (err) {
+    errors.push({
+      path: `nodes.${nodeId}.options`,
+      message: err instanceof Error ? err.message : 'Invalid pdf.sign options.',
+      code: 'INVALID_NODE_OPTIONS',
+    });
+  }
+}
+
+function checkPdfRedactNode(
+  nodeId: string,
+  node: { options?: Record<string, unknown> },
+  deps: readonly string[],
+  inferredFormats: Record<string, string>,
+  errors: GraphValidationErrorDetail[]
+): void {
+  checkPdfRequiredInputs(nodeId, 'pdf.redact', deps, inferredFormats, errors);
+  try {
+    validatePdfRedactOptions(pickPdfOpOptions(node.options, 'redact'));
+  } catch (err) {
+    errors.push({
+      path: `nodes.${nodeId}.options`,
+      message: err instanceof Error ? err.message : 'Invalid pdf.redact options.',
       code: 'INVALID_NODE_OPTIONS',
     });
   }

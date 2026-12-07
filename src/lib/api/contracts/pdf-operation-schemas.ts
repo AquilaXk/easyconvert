@@ -153,3 +153,123 @@ export const PdfAOptionsSchema = {
     recalculate: { type: 'boolean', description: 'Trigger recalculation during conversion.' },
   },
 } as const;
+
+export const MAX_SIGN_P12_BASE64_LENGTH = 360_000;
+export const MAX_SIGN_CERT_PEM_LENGTH = 131_072;
+export const MAX_SIGN_PRIVATE_KEY_PEM_LENGTH = 65_536;
+export const MAX_SIGN_TEXT_LENGTH = 256;
+export const MAX_REDACT_OVERLAY_TEXT_LENGTH = 64;
+export const MAX_REDACT_PATTERNS = 100;
+export const MAX_REDACT_REGIONS = 500;
+
+export const PdfSignOptionsSchema = {
+  $id: 'https://easyconvert.local/schemas/pdf-sign-options.json',
+  type: 'object',
+  additionalProperties: false,
+  description:
+    'Cryptographic PKCS#7 / PAdES-BES detached digital signature options for `pdf.sign` nodes. Provide either `p12Base64` or both `certificatePem` and `privateKeyPem`.',
+  properties: {
+    p12Base64: {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_SIGN_P12_BASE64_LENGTH,
+      description: 'Base64-encoded PKCS#12 (.p12/.pfx) archive (max 256 KiB decoded), mutually exclusive with PEM credentials.',
+    },
+    certificatePem: {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_SIGN_CERT_PEM_LENGTH,
+      description: 'PEM-encoded leaf certificate or certificate chain (max 128 KiB, 16 certs), paired with `privateKeyPem`.',
+    },
+    privateKeyPem: {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_SIGN_PRIVATE_KEY_PEM_LENGTH,
+      description: 'PEM-encoded private key (max 64 KiB), paired with `certificatePem`.',
+    },
+    passphrase: {
+      type: 'string',
+      maxLength: MAX_PASSWORD_LENGTH,
+      description: 'Optional passphrase for the PKCS#12 archive or encrypted PEM private key.',
+    },
+    subFilter: {
+      type: 'string',
+      enum: ['adbe.pkcs7.detached', 'ETSI.CAdES.detached'],
+      description: 'Signature sub-filter profile (default `adbe.pkcs7.detached`).',
+    },
+    digestAlgorithm: {
+      type: 'string',
+      enum: ['sha256', 'sha384', 'sha512'],
+      description: 'CMS hash digest algorithm (default `sha256`).',
+    },
+    reason: { type: 'string', maxLength: MAX_SIGN_TEXT_LENGTH, description: 'Signing reason metadata string.' },
+    location: { type: 'string', maxLength: MAX_SIGN_TEXT_LENGTH, description: 'Signing location metadata string.' },
+    contactInfo: { type: 'string', maxLength: MAX_SIGN_TEXT_LENGTH, description: 'Signer contact info metadata string.' },
+    name: { type: 'string', maxLength: MAX_SIGN_TEXT_LENGTH, description: 'Signer display name metadata string.' },
+    visible: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'Optional visible signature widget placement and stamp text; omit for an invisible signature.',
+      properties: {
+        page: { type: 'integer', minimum: 1, maximum: 100_000, description: '1-based target page number (default 1).' },
+        x: { type: 'number', minimum: 0, maximum: 100_000, description: 'Left coordinate in PDF user-space points.' },
+        y: { type: 'number', minimum: 0, maximum: 100_000, description: 'Bottom coordinate in PDF user-space points.' },
+        width: { type: 'number', exclusiveMinimum: 0, maximum: 100_000, description: 'Widget width in points (> 0).' },
+        height: { type: 'number', exclusiveMinimum: 0, maximum: 100_000, description: 'Widget height in points (> 0).' },
+        text: { type: 'string', maxLength: MAX_SIGN_TEXT_LENGTH, description: 'Visible signature stamp label text.' },
+        fontSize: { type: 'number', minimum: 4, maximum: 72, description: 'Stamp font size in points (4-72).' },
+        borderColor: { type: 'string', maxLength: 32, description: 'Stamp border color (#rgb, #rrggbb, or rgb(r,g,b)).' },
+        backgroundColor: { type: 'string', maxLength: 32, description: 'Stamp fill color (#rgb, #rrggbb, or rgb(r,g,b)).' },
+      },
+    },
+  },
+} as const;
+
+export const PdfRedactOptionsSchema = {
+  $id: 'https://easyconvert.local/schemas/pdf-redact-options.json',
+  type: 'object',
+  additionalProperties: false,
+  description:
+    'Permanent PDF content-redaction options for `pdf.redact` nodes. Provide at least one of `regions`, `patterns`, or `preset`.',
+  properties: {
+    regions: {
+      type: 'array',
+      maxItems: MAX_REDACT_REGIONS,
+      description: 'Explicit rectangular PDF user-space regions to permanently redact.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['page', 'x', 'y', 'width', 'height'],
+        properties: {
+          page: { type: 'integer', minimum: 1, maximum: 100_000, description: '1-based page number.' },
+          x: { type: 'number', minimum: 0, maximum: 100_000, description: 'Left coordinate in PDF points.' },
+          y: { type: 'number', minimum: 0, maximum: 100_000, description: 'Bottom coordinate in PDF points.' },
+          width: { type: 'number', exclusiveMinimum: 0, maximum: 100_000, description: 'Region width in PDF points (> 0).' },
+          height: { type: 'number', exclusiveMinimum: 0, maximum: 100_000, description: 'Region height in PDF points (> 0).' },
+        },
+      },
+    },
+    patterns: {
+      type: 'array',
+      maxItems: MAX_REDACT_PATTERNS,
+      items: { type: 'string', minLength: 1, maxLength: MAX_SIGN_TEXT_LENGTH },
+      description: 'Literal text strings to locate and permanently remove.',
+    },
+    caseSensitive: { type: 'boolean', description: 'Case-sensitive literal `patterns` matching (default false).' },
+    preset: {
+      type: 'string',
+      enum: ['pii', 'strict'],
+      description: 'Built-in bounded sensitive data detectors (`pii` or `strict`).',
+    },
+    pages: pageSpecSchema('Optional 1-based page range filter applied to `patterns` and `preset` (for example "1-3,5").'),
+    color: { type: 'string', maxLength: 32, description: 'Opaque redaction fill color (#rgb, #rrggbb, or rgb(r,g,b); default #000000).' },
+    overlayText: { type: 'string', maxLength: MAX_REDACT_OVERLAY_TEXT_LENGTH, description: 'Optional single-line overlay text painted inside redacted boxes.' },
+    mode: {
+      type: 'string',
+      enum: ['auto', 'stream', 'rasterize'],
+      description: 'Redaction execution mode (`auto` default, lossless `stream` excision, or `rasterize`).',
+    },
+    stripMetadata: { type: 'boolean', description: 'Strip document metadata, outlines, XMP, and structure tree (default true).' },
+    dpi: { type: 'integer', minimum: 150, maximum: 300, description: 'Rasterization DPI when rasterizing pages (150-300, default 200).' },
+  },
+} as const;

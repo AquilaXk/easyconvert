@@ -2,13 +2,14 @@ import { redactForOutput } from '../../security/redact';
 import { inspectCustomHeaders } from '../../security/http-headers';
 import {
   MAX_SEALED_PLAINTEXT_BYTES,
+  MAX_SIGN_SEALED_PLAINTEXT_BYTES,
   SecretSealError,
   sealJobSecret,
   unsealJobSecret,
 } from '../../security/job-secret-seal';
 import { ConversionFailedError } from '../../types';
 import { STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
-import { sealPasswordOption } from '../option-secrets';
+import { SIGN_SECRET_KEYS, sealPasswordOption } from '../option-secrets';
 import type { GraphNode } from './types';
 
 /** Operations whose `url` and `headers` are bearer secrets (of customer storage, or the token in the address of a page to capture). */
@@ -163,8 +164,11 @@ export function findSealedSecretProblems(node: unknown): SealedSecretProblem[] {
   if (typeof node !== 'object' || node === null) {
     return [];
   }
-  const fields = node as { op?: unknown; operation?: unknown; url?: unknown; headers?: unknown; credentials?: unknown };
+  const fields = node as { op?: unknown; operation?: unknown; url?: unknown; headers?: unknown; credentials?: unknown; options?: unknown };
   const operation = typeof fields.op === 'string' ? fields.op : fields.operation;
+  if (typeof operation === 'string' && operation.replace('/', '.') === 'pdf.sign') {
+    return signCredentialProblems(fields.options);
+  }
   if (typeof operation === 'string' && hasInlineCredentialsOperation(operation.replace('/', '.'))) {
     return credentialsProblems(fields.credentials);
   }
@@ -201,6 +205,35 @@ function credentialsProblems(credentials: unknown): SealedSecretProblem[] {
     return [{ path: 'credentials', reason: `credentials are larger than ${MAX_SEALED_PLAINTEXT_BYTES} bytes` }];
   }
   return [];
+}
+
+function signCredentialProblems(options: unknown): SealedSecretProblem[] {
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) return [];
+  const holders: Array<{ path: string; obj: Record<string, unknown> }> = [
+    { path: 'options', obj: options as Record<string, unknown> },
+  ];
+  const nested = (options as Record<string, unknown>).sign;
+  if (typeof nested === 'object' && nested !== null && !Array.isArray(nested)) {
+    holders.push({ path: 'options.sign', obj: nested as Record<string, unknown> });
+  }
+  const problems: SealedSecretProblem[] = [];
+  for (const { path: holderPath, obj } of holders) {
+    const secrets: Record<string, unknown> = {};
+    let hasAny = false;
+    for (const key of SIGN_SECRET_KEYS) {
+      if (key in obj && obj[key] !== undefined) {
+        secrets[key] = obj[key];
+        hasAny = true;
+      }
+    }
+    if (hasAny && Buffer.byteLength(JSON.stringify(secrets), 'utf8') > MAX_SIGN_SEALED_PLAINTEXT_BYTES) {
+      problems.push({
+        path: holderPath,
+        reason: `signing credentials are larger than ${MAX_SIGN_SEALED_PLAINTEXT_BYTES} bytes`,
+      });
+    }
+  }
+  return problems;
 }
 
 function headerProblems(headers: unknown): SealedSecretProblem[] {

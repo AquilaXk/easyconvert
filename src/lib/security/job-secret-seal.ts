@@ -40,9 +40,15 @@ const DEV_SEALING_SECRET = 'easyconvert-dev-job-secret-sealing-key';
 
 /** Largest plaintext one blob seals; a signed URL plus headers is far smaller. */
 export const MAX_SEALED_PLAINTEXT_BYTES = 64 * 1024;
-/** Longest blob `unsealJobSecret` decodes. */
-export const MAX_SEALED_BLOB_LENGTH =
-  Math.ceil(MAX_SEALED_PLAINTEXT_BYTES / BASE64_BYTES_PER_GROUP) * BASE64_CHARS_PER_GROUP + SEALED_BLOB_OVERHEAD_LENGTH;
+/** Largest plaintext a signing credential blob seals (up to 256 KiB decoded PKCS#12 base64 + keys/passphrase JSON). */
+export const MAX_SIGN_SEALED_PLAINTEXT_BYTES = 512 * 1024;
+
+function maxBlobLengthFor(maxPlaintextBytes: number): number {
+  return Math.ceil(maxPlaintextBytes / BASE64_BYTES_PER_GROUP) * BASE64_CHARS_PER_GROUP + SEALED_BLOB_OVERHEAD_LENGTH;
+}
+
+/** Longest blob `unsealJobSecret` decodes under the default plaintext ceiling. */
+export const MAX_SEALED_BLOB_LENGTH = maxBlobLengthFor(MAX_SEALED_PLAINTEXT_BYTES);
 
 /** The sealing key is missing or malformed. Thrown at startup and on every seal attempt in production. */
 export class SealingKeyConfigError extends Error {
@@ -154,16 +160,17 @@ function requireJobId(jobId: string): Buffer {
 }
 
 /** Seals `plaintext` for the job `jobId`. The blob opens only under the same job id and key. */
-export function sealJobSecret(plaintext: string, jobId: string): string {
+export function sealJobSecret(plaintext: string, jobId: string, options?: { maxPlaintextBytes?: number }): string {
   const aad = requireJobId(jobId);
   const data = Buffer.from(plaintext, 'utf8');
   if (data.length === 0) {
     throw new SecretSealError('EMPTY_PLAINTEXT', '[JobSecretSeal] Nothing to seal.');
   }
-  if (data.length > MAX_SEALED_PLAINTEXT_BYTES) {
+  const limit = options?.maxPlaintextBytes ?? MAX_SEALED_PLAINTEXT_BYTES;
+  if (data.length > limit) {
     throw new SecretSealError(
       'PLAINTEXT_TOO_LARGE',
-      `[JobSecretSeal] Secret is larger than the ${MAX_SEALED_PLAINTEXT_BYTES}-byte limit.`
+      `[JobSecretSeal] Secret is larger than the ${limit}-byte limit.`
     );
   }
   const { kid, key } = sealingKeys().current;
@@ -196,9 +203,10 @@ function decodeBase64Part(part: string): Buffer {
  * Opens a blob sealed for `jobId`. Any failure (wrong job, tampering, unknown key, malformed input)
  * throws a SecretSealError; the input is never returned as if it were the plaintext.
  */
-export function unsealJobSecret(sealed: string, jobId: string): string {
+export function unsealJobSecret(sealed: string, jobId: string, options?: { maxPlaintextBytes?: number }): string {
   const aad = requireJobId(jobId);
-  if (typeof sealed !== 'string' || sealed.length > MAX_SEALED_BLOB_LENGTH) {
+  const maxPlaintext = options?.maxPlaintextBytes ?? MAX_SEALED_PLAINTEXT_BYTES;
+  if (typeof sealed !== 'string' || sealed.length > maxBlobLengthFor(maxPlaintext)) {
     throw malformedBlob();
   }
   const parts = sealed.split(':');
@@ -226,7 +234,11 @@ export function unsealJobSecret(sealed: string, jobId: string): string {
     const decipher = crypto.createDecipheriv('aes-256-gcm', sealingKey.key, nonce, { authTagLength: TAG_BYTES });
     decipher.setAAD(aad);
     decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    if (plain.length > maxPlaintext) {
+      throw malformedBlob();
+    }
+    return plain.toString('utf8');
   } catch {
     throw new SecretSealError('AUTHENTICATION_FAILED', '[JobSecretSeal] Sealed secret failed authentication (wrong job or tampered data).');
   }

@@ -594,6 +594,7 @@ Security
 543. [Expose per-version `default` and `latest` flags in `GET /api/formats` and probe engine versions asynchronously at worker startup](#543-expose-per-version-default-and-latest-flags-in-get-apiformats-and-probe-engine-versions-asynchronously-at-worker-startup)
 544. [Budget 1.5 s per-file Vitest overhead and break equal-load ties by item count in CI test shard planning](#544-budget-15-s-per-file-vitest-overhead-and-break-equal-load-ties-by-item-count-in-ci-test-shard-planning)
 545. [Report per-node engine and version in the job graph API view, named task reports, and graph webhooks](#545-report-per-node-engine-and-version-in-the-job-graph-api-view-named-task-reports-and-graph-webhooks)
+546. [Add cryptographic PDF signing via sandboxed OpenSSL and permanent PDF content redaction with stream excision and raster fallback](#546-add-cryptographic-pdf-signing-via-sandboxed-openssl-and-permanent-pdf-content-redaction-with-stream-excision-and-raster-fallback)
 
 ---
 
@@ -16244,3 +16245,36 @@ Security
   - **Inventing a frontend graph viewer UI page**: Contradicts entries 241 and 267 (web routes drop engine fields) and violates the no-unsolicited-UI rule.
 - **Verified by**: `tests/engine-choice-api.test.ts`, `tests/graph-scheduler.test.ts`, `tests/graph-scheduler-corrupt-state.test.ts`, `tests/job-graph-redis-e2e.test.ts` (against live Redis), `tests/named-task-jobs.test.ts`, `tests/graph-executor-vfs-and-stat.test.ts`, `tests/graph-optimize-fail-closed.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openapi-convert-contract.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/web-routes-engine-details.test.ts`, `npm run sdk:check`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
 - **Revisit when**: A multi-file `convert` node needs per-output engine attribution, or an explicit product requirement adds a dedicated API developer dashboard graph inspector with QA visual approval.
+
+---
+
+## 546. Add cryptographic PDF signing via sandboxed OpenSSL and permanent PDF content redaction with stream excision and raster fallback
+
+- **Status**: Implemented, decided 2026-12-07 (QA request: complete TODO item for dedicated PDF signing and permanent content-redaction engines).
+- **Decision**:
+  1. **Cryptographic PDF signing (`src/lib/conversions/pdf-postprocess/sign.ts`, `pdf-document.ts`, `pdf-incremental-update.ts`, `Dockerfile.worker`)**: Implement `pdf.sign` with PKCS#12 (`p12Base64`) or PEM (`certificatePem` and `privateKeyPem`) credentials, `adbe.pkcs7.detached` or `ETSI.CAdES.detached` (PAdES-BES `-cades`) profiles, SHA-256/384/512 digests, optional visible stamp widgets, and ISO 32000-1 section 7.5.6 incremental updates. Extend `withIncrementalUpdate` to emit `/Type /XRef` streams (`W [1 6 2]`) when the base PDF uses cross-reference streams, so sequential co-signing keeps prior signatures valid on both classic and object-stream PDFs. Run `openssl` strictly through `launchSandboxedBinary` (`15 s` timeout, `256 MB` RAM limit, `networkIsolated: true`) with credentials written only as `0o600` files inside a worker sandbox directory cleaned in `finally`. Guarantee `openssl` in the worker container image (`Dockerfile.worker`) and avoid macOS LibreSSL shadowing by ordering Homebrew OpenSSL candidates before `/usr/bin/openssl`.
+  2. **Permanent PDF content redaction (`src/lib/conversions/pdf-postprocess/redact.ts`, `redact-stream.ts`, `redact-patterns.ts`)**: Implement `pdf.redact` with explicit coordinate `regions`, bounded literal `patterns`, and deterministic `pii`/`strict` detectors (email, phone, Luhn credit card, US SSN, calendar-validated Korean RRN, mod-97 IBAN, IPv4, credential/query URLs). Parse page content streams cleanly under `InflateBudget`, split `Tj`/`TJ` runs at glyph precision while keeping adjacent unredacted words selectable, delete intersecting annotations and AcroForm field links, strip document metadata/outlines/XMP/structure trees by default, and rewrite final output bytes through sandboxed `qpdf`. Escalate intersecting raster images, Form XObjects, or Type3 glyphs to Poppler `pdftoppm` plus `sharp` pixel-overwrite rasterization in `auto` mode (fail closed in `stream` mode). Re-extract text from every affected page after the `qpdf` rewrite and fail closed (`PdfPostprocessError`) if any sensitive string or non-overlay region text remains.
+  3. **Queue secret sealing, log redaction, OpenAPI 3.1, and SDKs (`job-secret-seal.ts`, `option-secrets.ts`, `sealed-nodes.ts`, `redact.ts`, `jobs/`, `queue/`, `sdk/`)**: Extend `sealJobSecret`/`unsealJobSecret` with `maxPlaintextBytes` (`MAX_SIGN_SEALED_PLAINTEXT_BYTES = 512 KiB`) to seal `p12Base64`, `privateKeyPem`, and `passphrase` into `sealedSignCredentials` bound to `jobId`, add signing credential keys to `SECRET_KEY_NAMES`, register `pdf.sign` and `pdf.redact` in `GRAPH_OPERATIONS`, `PdfOperationSchemas`, `ConversionOptionsSchema`, OpenAPI components, and regenerate TypeScript and Python SDKs.
+- **Why**:
+  - Drawing opaque boxes over intact content leaves underlying text strings, XObjects, annotations, and metadata extractable with `pdftotext` or `qpdf --qdf`. Only physical stream-level glyph removal or page rasterization followed by structural `qpdf` garbage collection and post-redaction re-extraction guarantees permanent removal.
+  - `@signpdf/signer-p12` relies on `node-forge`, which lacks OpenSSL 3+ PBES2 AES-256-CBC PKCS#12 support and carries JS ASN.1 CVE surface; sandboxed OpenSSL 3/4 natively handles modern PKCS#12, PKCS#8, ECDSA, and `-cades` PAdES-BES signatures verified independently by Poppler `pdfsig`.
+  - Three-tier open-source evaluation:
+    1. Tier 1 (permissive package or source copy): Inspected four open-source signing and redaction projects in the table below. None matched Node 24 TypeScript runtime, strict sandbox execution, and OpenSSL 3/4 PKCS#12 + `qpdf` constraints cleanly.
+    2. Tier 2 (existing dependencies): Reused `pdf-lib`, `@pdf-lib/standard-fonts`, `pdfjs-dist` (`runPdfTextJob`), `sharp`, `PdfDocument`, `InflateBudget`, `qpdf-run.ts`, `openPdfForEditing`, `launchSandboxedBinary`, and worker `openssl`/`pdftoppm`/`qpdf`.
+    3. Tier 3 (targeted implementation): Built dedicated `sign.ts` and `redact*.ts` modules following `node-signpdf` ByteRange/placeholder layout, `pyHanko` PAdES-BES `ETSI.CAdES.detached` semantics, and `open-redact-pdf` / `apache/pdfbox` content-stream redaction patterns.
+
+  | Candidate repository | Stars | License | Commit | Decision |
+  | --- | ---: | --- | --- | --- |
+  | `vbuch/node-signpdf` | 945 | MIT | `93ad62545a75` | Rejected as runtime dep (`node-forge` lacks modern PBES2 AES-256 PKCS#12); followed ByteRange/placeholder layout |
+  | `MatthiasValvekens/pyHanko` | 817 | MIT | `5140382c3cf9` | Rejected for code copy (Python runtime); followed `ETSI.CAdES.detached` PAdES-BES structure |
+  | `fabifont/open-redact-pdf` | 9 | Apache-2.0 | `1fbffb2c96b5` | Rejected for code copy (Rust+WASM); followed stream text-operator excision and clean rewrite |
+  | `apache/pdfbox` | 3,146 | Apache-2.0 | `c7ca04f021c3` | Rejected for code copy (Java); followed text-operator redaction and metadata sanitization model |
+
+- **Trade-offs**:
+  - In `auto` redaction mode, pages where an image XObject or Form XObject overlaps a redaction box rasterize the affected page cleanly rather than partially clipping vector/image masks inside arbitrary nested forms, trading selectable text on that escalated page for fail-closed non-leakage.
+  - Signature slots reserve 16,384 DER bytes (`32,768` hex chars), failing closed on abnormally huge custom certificate chains (`> 16` certs blocked upfront).
+- **Alternatives rejected**:
+  - **Overlay-only rectangle drawing in `pdf-lib`**: Leaves underlying PDF text streams searchable and recoverable via `pdftotext` and stream decompression.
+  - **Rewriting the entire PDF via `pdfDoc.save()` when signing**: Invalidates prior co-signers' cryptographic `ByteRange` digests instead of appending ISO 32000-1 incremental updates.
+- **Verified by**: `tests/pdf-sign.test.ts` (using real OpenSSL certs/PK12, `pdfsig -nocert`, `qpdf --check`, `pdftotext`), `tests/pdf-redact.test.ts` (using `pdftotext`, `qpdf --qdf`, `pdfinfo`, `qpdf --check`), `tests/pdf-password-not-persisted.test.ts`, `tests/job-secret-seal.test.ts`, `tests/graph-node-charge.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `npm run sdk:check`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
+- **Revisit when**: Form XObject sub-stream recursion is requested to keep vector text selectable on pages with overlapping full-page background Form XObjects, or hardware HSM/PKCS#11 remote signing is added.

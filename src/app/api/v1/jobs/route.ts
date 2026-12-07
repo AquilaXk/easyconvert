@@ -834,7 +834,7 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
     if (error instanceof SecretSealError && error.code === 'PLAINTEXT_TOO_LARGE') {
-      return fail(400, 'A URL or header is too large to store securely.');
+      return fail(400, 'A URL, header, or signing credential is too large to store securely.');
     }
     if (error instanceof SealingKeyConfigError) {
       // The detail names server configuration, so it stays in the server log.
@@ -914,6 +914,8 @@ const PDF_GRAPH_NODE_OPS = new Set([
   'pdf.delete-pages',
   'pdf.reorder-pages',
   'pdf.rotate-pages',
+  'pdf.sign',
+  'pdf.redact',
 ]);
 
 function resolveGraphFallbackFormat(

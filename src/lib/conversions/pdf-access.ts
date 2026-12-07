@@ -46,7 +46,9 @@ export type PdfEditOperation =
   | 'reorder'
   | 'rotate'
   | 'compress'
-  | 'metadata';
+  | 'metadata'
+  | 'sign'
+  | 'redact';
 
 /** Plain-language names of the rights qpdf reports, used in the message that tells the caller what is forbidden. */
 const RIGHT_LABELS: Readonly<Record<string, string>> = {
@@ -73,6 +75,8 @@ const OPERATION_VERBS: Readonly<Record<PdfEditOperation, string>> = {
   rotate: 'rotation',
   compress: 'compression',
   metadata: 'metadata change',
+  sign: 'signing',
+  redact: 'redaction',
 };
 
 export interface PdfAccess {
@@ -98,7 +102,10 @@ function neededRights(operation: PdfEditOperation, capabilities: Readonly<Record
       return [['modifyassembly', 'modifyother']];
     case 'compress':
     case 'metadata':
+    case 'redact':
       return [['modifyother']];
+    case 'sign':
+      return [['modifyother'], ['modifyforms']];
     case 'unlock':
     case 'protect':
       return Object.keys(capabilities).filter((key) => key !== 'modify').map((key) => [key]);

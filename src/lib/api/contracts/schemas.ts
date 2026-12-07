@@ -14,29 +14,13 @@ import {
 } from './result-properties';
 import { MANIFEST_EXTENSION_BY_FORMAT_SCHEMA, MASTER_PLAYLIST_NAME_SCHEMA, PACKAGING_FORMATS } from '@/lib/conversions/media-packaging';
 import { SERVER_ONLY_KEYWORD, SERVER_ONLY_OPTION_KEYS } from './server-only-options';
-import {
-  MAX_PASSWORD_LENGTH,
-  MAX_PASSWORD_LIST_ITEMS,
-  PdfAOptionsSchema,
-  PdfOptimizeOptionsSchema,
-  PdfProtectOptionsSchema,
-  PdfReorderOptionsSchema,
-  PdfRotateOptionsSchema,
-  PdfSplitOptionsSchema,
-  PdfWatermarkOptionsSchema,
-} from './pdf-operation-schemas';
+import { MAX_PASSWORD_LENGTH, MAX_PASSWORD_LIST_ITEMS, PdfAOptionsSchema, PdfOptimizeOptionsSchema, PdfProtectOptionsSchema, PdfRedactOptionsSchema, PdfReorderOptionsSchema, PdfRotateOptionsSchema, PdfSignOptionsSchema, PdfSplitOptionsSchema, PdfWatermarkOptionsSchema } from './pdf-operation-schemas';
 import { pageSpecSchema } from './page-spec-schema';
 import { CaptureOptionsSchema, MetadataWriteOptionsSchema } from './task-option-schemas';
 import { VECTORIZE_OPTIONS_SCHEMA } from '@/lib/conversions/raster-vectorize-options';
 import { AUTOCAD_VERSIONS } from '@/lib/conversions/cad-release-options';
 
-export {
-  MAX_PASSWORD_LENGTH,
-  MAX_PASSWORD_LIST_ITEMS,
-  PdfAOptionsSchema,
-  PdfProtectOptionsSchema,
-  PdfWatermarkOptionsSchema,
-};
+export { MAX_PASSWORD_LENGTH, MAX_PASSWORD_LIST_ITEMS, PdfAOptionsSchema, PdfProtectOptionsSchema, PdfRedactOptionsSchema, PdfSignOptionsSchema, PdfWatermarkOptionsSchema };
 
 export { NamedTaskSchema, NamedTaskMapSchema, TaskReportSchema, GraphNodeReportSchema } from './named-task-schemas';
 
@@ -873,6 +857,8 @@ export const ConversionOptionsSchema = {
       description: 'PDF AES-256 encryption and permission restriction options.',
       properties: PdfProtectOptionsSchema.properties,
     },
+    sign: { type: 'object', additionalProperties: false, description: 'PDF detached cryptographic signing options (`pdf.sign` node).', properties: PdfSignOptionsSchema.properties },
+    redact: { type: 'object', additionalProperties: false, description: 'PDF permanent content-redaction options (`pdf.redact` node).', properties: PdfRedactOptionsSchema.properties },
     capture: CaptureOptionsSchema,
     metadata: MetadataWriteOptionsSchema,
     pdfa: {
@@ -1063,7 +1049,7 @@ export const JobGraphSchema = {
           options: {
             $ref: 'https://easyconvert.local/schemas/conversion-options.json',
             description:
-              'Transformation options for convert, ocr, optimize, archive.create and the PDF nodes: `watermark` (pdf.watermark), `protect` (pdf.protect), `password` and `confirmEditRights` (pdf.unlock and every PDF edit), `split` (pdf.split-pages), `pages` (pdf.extract-pages, pdf.delete-pages), `reorder` (pdf.reorder-pages), `rotate` (pdf.rotate-pages), `optimize` (optimize on a PDF), `thumbnail` (thumbnail), `metadata` (metadata.write) and `capture` (capture.website).',
+              'Transformation options for convert, ocr, optimize, archive.create and the PDF nodes: `watermark` (pdf.watermark), `protect` (pdf.protect), `sign` (pdf.sign), `redact` (pdf.redact), `password` and `confirmEditRights` (pdf.unlock and every PDF edit), `split` (pdf.split-pages), `pages` (pdf.extract-pages, pdf.delete-pages), `reorder` (pdf.reorder-pages), `rotate` (pdf.rotate-pages), `optimize` (optimize on a PDF), `thumbnail` (thumbnail), `metadata` (metadata.write) and `capture` (capture.website).',
           },
           entries: {
             type: 'array',

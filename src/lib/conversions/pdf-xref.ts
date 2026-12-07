@@ -16,6 +16,17 @@
 
 import { PdfStructureError } from './pdf-values';
 
+/** What an incremental update of the file (ISO 32000-1 section 7.5.6) refers back to. */
+export interface PdfUpdateBase {
+  root: { num: number; gen: number };
+  /** The first object number no definition of the file uses. */
+  nextObjectNumber: number;
+  /** Byte offset of the file's last cross-reference section, as its last `startxref` gives it. */
+  previousXref: number;
+  xrefKind?: 'table' | 'stream';
+  headerOffset?: number;
+}
+
 export type XrefEntry =
   /** A free object: pdf.js treats the number as absent. */
   | { kind: 'free'; offset: number; gen: number }
@@ -61,6 +72,15 @@ function isWhiteCode(code: number): boolean {
 export function headerOffset(text: string): number {
   const at = text.slice(0, HEADER_SEARCH_BYTES + HEADER.length).indexOf(HEADER);
   return at < 0 ? 0 : at;
+}
+
+/** Whether the cross-reference section at byte offset `at` is a classic `xref` table or an `/Type /XRef` stream. */
+export function xrefKindAt(text: string, at: number): 'table' | 'stream' {
+  let pos = at;
+  while (pos < text.length && isWhiteCode(text.charCodeAt(pos))) pos++;
+  if (!text.startsWith('xref', pos)) return 'stream';
+  const nextCode = text.charCodeAt(pos + 4);
+  return Number.isNaN(nextCode) || isSpecial(nextCode) ? 'table' : 'stream';
 }
 
 /**

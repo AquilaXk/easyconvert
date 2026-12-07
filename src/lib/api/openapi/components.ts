@@ -16,6 +16,8 @@ import {
   ArchiveInspectResponseSchema,
   PdfWatermarkOptionsSchema,
   PdfProtectOptionsSchema,
+  PdfSignOptionsSchema,
+  PdfRedactOptionsSchema,
   PdfAOptionsSchema,
   PdfSplitOptionsSchema,
   PdfRotateOptionsSchema,
@@ -329,6 +331,14 @@ export const components = {
     },
     PdfProtectOptions: {
       ...PdfProtectOptionsSchema,
+      $id: undefined,
+    },
+    PdfSignOptions: {
+      ...PdfSignOptionsSchema,
+      $id: undefined,
+    },
+    PdfRedactOptions: {
+      ...PdfRedactOptionsSchema,
       $id: undefined,
     },
     PdfAOptions: {
