@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-EasyConvert reads 198 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+EasyConvert reads 201 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -312,6 +312,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `EASYCONVERT_OCR_PAGE_BUDGET_MS` | integer, 1 to 2147483647 | `10000` | no | web, worker |
 | `EASYCONVERT_OCR_PAGE_CONCURRENCY` | integer, 1 to 2147483647 | `4` | no | web, worker |
 | `EASYCONVERT_OCR_ONNX_THREADS` | integer, 1 to 2147483647 | floor(CPUs / helper count), capped at 6 | no | web, worker |
+| `EASYCONVERT_OCR_LAYOUT_ONNX_THREADS` | integer, 1 to 2147483647 | floor(CPUs / helper count), capped at 6 | no | web, worker |
 | `EASYCONVERT_PDF_PAGE_CONCURRENCY` | integer, 1 to 2147483647 | min(available CPUs, 8) | no | web, worker |
 | `JOB_DEADLINE_BASE_MS_FREE` | integer, 1 to 3600000 | `60000` | no | web, worker |
 | `JOB_DEADLINE_BASE_MS_PAID` | integer, 1 to 3600000 | `120000` | no | web, worker |
@@ -341,6 +342,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `EASYCONVERT_OCR_PAGE_BUDGET_MS`: Milliseconds of work the text recognition (OCR) of one page of a scanned PDF may cost. A document may take three page budgets plus one for each page it reads, so a long scan is never cut at a fixed time, and never more than 90 percent of the job's own deadline when it has one; a single page that takes eighteen page budgets (180 s at the default) is refused too. A document or page over its limit is refused with HTTP 413.
 - `EASYCONVERT_OCR_PAGE_CONCURRENCY`: Most pages of one scanned PDF that text recognition (OCR) prepares and recognizes at once, capped at the built-in per-document ceiling of 4 and the OCR worker pool size.
 - `EASYCONVERT_OCR_ONNX_THREADS`: Upper bound on intra-op compute threads leased by each ONNX OCR helper process, capped at the built-in helper thread ceiling (6). Concurrent corpus pools set it so multiple job servers do not oversubscribe the host CPUs.
+- `EASYCONVERT_OCR_LAYOUT_ONNX_THREADS`: Upper bound on intra-op compute threads leased by each ONNX layout helper process (`EASYCONVERT_OCR_LAYOUT_ONNX=auto`), capped at the built-in helper thread ceiling (6).
 - `EASYCONVERT_PDF_PAGE_CONCURRENCY`: Upper bound on concurrent Poppler page-render processes per conversion request, capped at the built-in page render ceiling (8). Multi-worker corpus pools set it to floor(CPUs / workers) so sibling job servers do not oversubscribe CPU and RAM.
 - `JOB_DEADLINE_BASE_MS_FREE`: Wall-clock milliseconds every conversion job of the free tier starts with, before the allowance for its media seconds and input size. A document does not use it: it gets the maximum of the tier. Must not exceed JOB_DEADLINE_MAX_MS_FREE.
 - `JOB_DEADLINE_BASE_MS_PAID`: Wall-clock milliseconds every conversion job of the paid tier starts with, before the allowance for its media seconds and input size. A document does not use it: it gets the maximum of the tier. Must not exceed JOB_DEADLINE_MAX_MS_PAID.
@@ -369,6 +371,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `QPDF_RUNNER` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
 | `EASYCONVERT_OCR_ONNX` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
 | `EASYCONVERT_OCR_ONNX_ENGLISH` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
+| `EASYCONVERT_OCR_LAYOUT_ONNX` | one of `auto`, `off` (any case) | `off` | no | web, worker |
 | `FFMPEG_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `FFPROBE_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `FLUIDSYNTH_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
@@ -418,6 +421,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `TESSERACT_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `TESSDATA_PREFIX` | file or directory path | none | no | web, worker |
 | `EASYCONVERT_OCR_ONNX_DIR` | file or directory path | none | no | web, worker |
+| `EASYCONVERT_OCR_LAYOUT_ONNX_DIR` | file or directory path | none | no | web, worker |
 | `VERAPDF_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `QPDF_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `FC_LIST_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
@@ -426,6 +430,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `QPDF_RUNNER`: Whether the qpdf jobs of the PDF operations run in a child of `qpdf-runner` (native/qpdf-runner) that has libqpdf loaded already, each in a user and network namespace of its own, instead of starting the `qpdf` program. `auto` (the default) uses the runner when it is installed and starts, and starts the program otherwise (and for any job the runner declines or cannot isolate). `off` always starts the program.
 - `EASYCONVERT_OCR_ONNX`: Whether Korean pages (`kor`, `kor+eng`) are read by the ONNX OCR engine (PP-OCRv5 models in a sandboxed helper process, `src/lib/conversions/ocr-onnx-helper.ts`). `auto` (the default) uses it when the models, the `onnxruntime-node` package and the helper program are present, and reads Korean with Tesseract otherwise (the result carries `engineFallback`). `off` always reads Korean with Tesseract, and also switches off `EASYCONVERT_OCR_ONNX_ENGLISH`.
 - `EASYCONVERT_OCR_ONNX_ENGLISH`: Whether an English page that Tesseract still reads below a score of 0.75 after both of its preparations is read again by the ONNX OCR engine with the English recognizer (policy decision 302), which needs the files `rec-eng.onnx` and `dict-eng.txt` of the model directory beside those of Korean. `auto` (the default) reads such a page again when the engine is usable and keeps the Tesseract reading when it is not; `off` leaves English to Tesseract. The second readings of a document are limited to 5% of the time it has run (plus 3 s), and the time a second reading takes does not count against the time limit of its page.
+- `EASYCONVERT_OCR_LAYOUT_ONNX`: Whether the opt-in learned document layout tier (`docling-layout-heron-onnx`, RT-DETR v2 in a sandboxed helper process, `src/lib/conversions/ocr-layout-onnx-helper.ts`, policy decision 548) runs alongside OCR to supply semantic layout regions to DLA fusion. `off` (the default) uses the built-in XY-Cut layout analyzer only; `auto` runs the layout helper when the pinned model files, `onnxruntime-node`, and `ocr-layout-onnx-child.js` are installed, and falls back cleanly to XY-Cut otherwise.
 - `FFMPEG_PATH`: Path of the ffmpeg executable; searched in the standard locations when unset.
 - `FFPROBE_PATH`: Path of the ffprobe executable.
 - `FLUIDSYNTH_PATH`: Path of the FluidSynth `fluidsynth` executable that renders MIDI files to WAV; searched in the standard locations when unset.
@@ -475,6 +480,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `TESSERACT_PATH`: Path of the `tesseract` executable.
 - `TESSDATA_PREFIX`: Directory of the Tesseract language data.
 - `EASYCONVERT_OCR_ONNX_DIR`: Directory of the ONNX OCR models (`det.onnx`; `rec.onnx` and `dict.txt` for Korean, `rec-eng.onnx` and `dict-eng.txt` for English); `/opt/ocr-onnx` (the worker image) when unset. Installed by `scripts/install-onnx-ocr-models.sh`.
+- `EASYCONVERT_OCR_LAYOUT_ONNX_DIR`: Directory of the optional ONNX layout model (`model.onnx`, `config.json`, `preprocessor_config.json` from `docling-project/docling-layout-heron-onnx`); `/opt/ocr-layout-onnx` when unset. Installed on demand by `scripts/install-onnx-layout-model.sh`.
 - `VERAPDF_PATH`: Path of the `verapdf` executable that validates PDF/A output.
 - `QPDF_PATH`: Path of the `qpdf` executable that encrypts PDF output.
 - `FC_LIST_PATH`: Path of the fontconfig `fc-list` executable.

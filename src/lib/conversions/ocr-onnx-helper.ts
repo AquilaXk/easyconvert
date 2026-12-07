@@ -185,7 +185,7 @@ function modelsPresent(dir: string, recognizer: OnnxRecognizer): boolean {
   return modelFiles(recognizer).every((name) => fs.existsSync(path.join(dir, name)));
 }
 
-function runtimePresent(): boolean {
+export function onnxRuntimePresent(): boolean {
   try {
     createRequire(path.join(process.cwd(), 'package.json')).resolve('onnxruntime-node');
     return true;
@@ -313,14 +313,14 @@ export function onnxHelperReadScope(
   return { readDirs: dedupePaths([effectiveModel, ...candidates]), env: baseEnv };
 }
 
-let childEntry: ChildEntry | null | undefined;
+const childEntries = new Map<string, ChildEntry | null>();
 
-/** How to start a helper: the bundled file next to this module or under `dist/`, otherwise the source through tsx; null when neither exists. */
-export function resolveChildEntry(): ChildEntry | null {
-  if (childEntry !== undefined) return childEntry;
+/** How to start an ONNX helper child (`childFile`): the bundled file next to this module or under `dist/`, otherwise the source through tsx; null when neither exists. */
+export function resolveOnnxChildEntry(childFile: string = CHILD_FILE): ChildEntry | null {
+  if (childEntries.has(childFile)) return childEntries.get(childFile) ?? null;
   const heap = `--max-old-space-size=${CHILD_HEAP_MB}`;
-  const compiled = [path.join(__dirname, `${CHILD_FILE}.js`), path.join(process.cwd(), 'dist', `${CHILD_FILE}.js`)].find((candidate) => fs.existsSync(candidate));
-  const source = [path.join(__dirname, `${CHILD_FILE}.ts`), path.join(process.cwd(), 'src', 'lib', 'conversions', `${CHILD_FILE}.ts`)].find((candidate) =>
+  const compiled = [path.join(__dirname, `${childFile}.js`), path.join(process.cwd(), 'dist', `${childFile}.js`)].find((candidate) => fs.existsSync(candidate));
+  const source = [path.join(__dirname, `${childFile}.ts`), path.join(process.cwd(), 'src', 'lib', 'conversions', `${childFile}.ts`)].find((candidate) =>
     fs.existsSync(candidate)
   );
   let tsxApi: string | null = null;
@@ -329,6 +329,7 @@ export function resolveChildEntry(): ChildEntry | null {
   } catch {
     tsxApi = null;
   }
+  let resolved: ChildEntry | null = null;
   if (compiled && !(tsxApi && olderThanSource(compiled, source))) {
     const realCompiled = safeRealpath(compiled);
     const runtime = resolveWorkspaceRuntimePaths([path.dirname(realCompiled)]);
@@ -337,7 +338,7 @@ export function resolveChildEntry(): ChildEntry | null {
       ...(runtime.nodeModules ? [runtime.nodeModules] : []),
       ...(runtime.packageJson ? [runtime.packageJson] : []),
     ]);
-    childEntry = {
+    resolved = {
       binary: process.execPath,
       args: [heap, compiled],
       readDirs,
@@ -355,23 +356,27 @@ export function resolveChildEntry(): ChildEntry | null {
       ...(!runtime.nodeModules || !isInsideDirectory(realTsxApi, runtime.nodeModules) ? [realTsxApi] : []),
       ...(runtime.packageJson ? [runtime.packageJson] : []),
     ]);
-    childEntry = {
+    resolved = {
       binary: process.execPath,
       args: [heap, '-e', `require(${JSON.stringify(tsxApi)}).register(); require(${JSON.stringify(source)});`],
       readDirs,
       env: runtime.nodeModules ? { NODE_PATH: runtime.nodeModules } : {},
     };
-  } else {
-    childEntry = null;
   }
-  return childEntry;
+  childEntries.set(childFile, resolved);
+  return resolved;
+}
+
+/** How to start the ONNX OCR helper: the bundled file next to this module or under `dist/`, otherwise the source through tsx; null when neither exists. */
+export function resolveChildEntry(): ChildEntry | null {
+  return resolveOnnxChildEntry(CHILD_FILE);
 }
 
 /** Why the engine cannot be used here, or null when a helper can be started. Cheap: files and a module lookup. */
 export function onnxOcrUnavailableReason(modelDir: string = onnxOcrModelDirectory(), recognizer: OnnxRecognizer = 'kor'): { reason: OnnxOcrUnavailableReason; message: string } | null {
   if (onnxOcrSwitchedOff()) return { reason: 'switched-off', message: `The ONNX OCR engine is switched off (${ONNX_OCR_SWITCH_ENV}=off).` };
   if (!modelsPresent(modelDir, recognizer)) return { reason: 'models-missing', message: `The ONNX OCR models (${modelFiles(recognizer).join(', ')}) are not in '${modelDir}'.` };
-  if (!runtimePresent()) return { reason: 'runtime-missing', message: "The ONNX OCR engine needs the 'onnxruntime-node' package, which is not installed." };
+  if (!onnxRuntimePresent()) return { reason: 'runtime-missing', message: "The ONNX OCR engine needs the 'onnxruntime-node' package, which is not installed." };
   if (!resolveChildEntry()) return { reason: 'helper-missing', message: `The ONNX OCR helper (${CHILD_FILE}.js) is not built; run "npm run build:ocr-onnx-child".` };
   return null;
 }

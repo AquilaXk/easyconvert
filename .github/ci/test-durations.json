@@ -843,6 +843,7 @@
   "tests/ocr-markup-reader.test.ts": 8.9,
   "tests/ocr-markup-real-world.test.ts": 0.3,
   "tests/ocr-offline.test.ts": 0,
+  "tests/ocr-layout-onnx.test.ts": 2.5,
   "tests/ocr-onnx-helper.test.ts": 1.8,
   "tests/ocr-onnx-real.test.ts": 31.7,
   "tests/ocr-onnx-route.test.ts": 8.4,

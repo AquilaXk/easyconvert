@@ -1,18 +1,5 @@
-import {
-  PDFDocument,
-  PDFFont,
-  PDFPage,
-  StandardFonts,
-  PDFNumber,
-  PDFHexString,
-  PDFName,
-  PDFArray,
-  PDFDict,
-  PDFString,
-  type PDFRef,
-  concatTransformationMatrix,
-  drawObject,
-  popGraphicsState,
+import type { DlaLayoutRegion } from './dla-engine';
+import { PDFDocument, PDFFont, PDFPage, StandardFonts, PDFNumber, PDFHexString, PDFName, PDFArray, PDFDict, PDFString, type PDFRef, concatTransformationMatrix, drawObject, popGraphicsState,
   pushGraphicsState,
 } from 'pdf-lib';
 import { ConversionOptions } from '../types';
@@ -153,6 +140,8 @@ export interface OcrResult {
   orientation?: OcrOrientation;
   /** Resolution of the scan, from its header or assumed (`assumed` true); the searchable PDF is sized with it. */
   imageDpi?: ImageDpi;
+  /** Optional semantic regions detected by the opt-in ONNX layout tier (`EASYCONVERT_OCR_LAYOUT_ONNX=auto`). */
+  layoutRegions?: DlaLayoutRegion[];
   /** Where the text comes from; absent means recognized. */
   source?: OcrTextSource;
   /** Directory the recognition's language data was read from; for diagnostics, never sent to a client. */

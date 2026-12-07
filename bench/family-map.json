@@ -207,7 +207,7 @@
     },
     {
       "families": ["ocr"],
-      "match": "^scripts/install-onnx-ocr-models\\.sh$"
+      "match": "^scripts/install-onnx-(ocr-models|layout-model)\\.sh$"
     },
     {
       "families": ["pdf-ops"],

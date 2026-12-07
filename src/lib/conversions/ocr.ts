@@ -28,6 +28,7 @@ import {
   OcrEngineFallback,
 } from './ocr-pdf-combiner';
 import { createLosslessSandwichPdfFromPdf } from './ocr-pdf-sandwich';
+import { shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
 import { hasUncoveredRuledTableInk } from './ocr-ruled-table';
 import { openPdfPageRenderer } from './pdf-page-render';
 import { OcrWorkBudget, type OcrRescueGate } from './ocr-work-budget';
@@ -131,6 +132,7 @@ function countWords(text: string | null | undefined): number {
 /** Terminates pooled OCR workers and the ONNX helpers; call on process shutdown. */
 export function shutdownOcrWorkerPool(): Promise<void> {
   shutdownOnnxOcrHelpers();
+  shutdownOnnxLayoutHelpers();
   return shutdownSharedOcrWorkerPool();
 }
 
@@ -153,7 +155,9 @@ export async function performOcr(
   signal?: AbortSignal
 ): Promise<OcrResult> {
   const recognized = await recognizePage(imageBuffer, language, { steps, detectOrientation, parallelBands, signal });
-  return calibrateOcrResult(recognized.result, recognized.enginePath);
+  const calibrated = calibrateOcrResult(recognized.result, recognized.enginePath);
+  const layoutRegions = await tryDetectPageLayoutWithOnnx(imageBuffer, { signal });
+  return layoutRegions && layoutRegions.length > 0 ? { ...calibrated, layoutRegions } : calibrated;
 }
 
 /**
@@ -244,8 +248,18 @@ export async function recognizeRenderedPdfPages(
         }
         const result = calibrateOcrResult(recognizedPage.result, recognizedPage.enginePath);
         signal.throwIfAborted();
+        const layoutRegions = await tryDetectPageLayoutWithOnnx(rendered.image, { signal });
+        signal.throwIfAborted();
         const engineMarkup = options.engineMarkup ? await readEngineMarkup(rendered.image, options.language, options.engineMarkup, signal) : undefined;
-        return { pageNumber: rendered.pageNumber, result: { ...result, pageRender: rendered.page, ...(engineMarkup ? { engineMarkup } : {}) } };
+        return {
+          pageNumber: rendered.pageNumber,
+          result: {
+            ...result,
+            pageRender: rendered.page,
+            ...(layoutRegions && layoutRegions.length > 0 ? { layoutRegions } : {}),
+            ...(engineMarkup ? { engineMarkup } : {}),
+          },
+        };
       });
     const recognized = canSwitchDocument
       ? [

@@ -36,6 +36,5 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
 - Additional UI locales beyond `en` and `ko`.
 - Evaluation-size sample sets: 30+ video, 30+ RAW from 10 makers, 40+ audio, 60+ PDF stress files.
-- Learned OCR layout tier: pick a permissively licensed layout model and record its model and data provenance.
 - Rare samples: DWG before R13, WP Greek accented letters, Word Wingdings check boxes.
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
