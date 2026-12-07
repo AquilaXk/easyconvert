@@ -3,6 +3,7 @@ import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
 import { cancelSingleGraphJob, cancelSingleQueueJob } from '@/lib/queue/cancel-work';
 import { graphScheduler, type GraphExecutionState } from '@/lib/queue/graph';
+import { normalizeNodeCompletionEngine } from '@/lib/queue/graph/scheduler-types';
 import { graphProgress } from '@/lib/queue/graph/graph-progress';
 import { graphJobResult } from '@/lib/queue/graph/graph-result';
 import { namedJobFields } from '@/lib/jobs/named-task-report';
@@ -101,15 +102,18 @@ async function readJobAuthorized(jobId: string, userId: string, instanceUri: str
 
   const nodesResponse = graphState
     ? Object.fromEntries(
-        Object.entries(graphState.nodes).map(([nid, ns]) => [
-          nid,
-          {
-            status: ns.status,
-            outputs: ns.outputs || [],
-            error: maskedText(ns.error),
-            ...engineTraceFields({ engine: ns.engine, engineVersion: ns.engine ? ns.engineVersion : undefined }),
-          },
-        ])
+        Object.entries(graphState.nodes).map(([nid, ns]) => {
+          const normalizedEngine = normalizeNodeCompletionEngine(ns);
+          return [
+            nid,
+            {
+              status: ns.status,
+              outputs: ns.outputs || [],
+              error: maskedText(ns.error),
+              ...(normalizedEngine ? engineTraceFields(normalizedEngine) : {}),
+            },
+          ];
+        })
       )
     : undefined;
 

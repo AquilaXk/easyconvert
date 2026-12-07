@@ -342,10 +342,10 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
   } else {
     throw corrupt(graphId, `node "${nodeId}" field "outputs" is not a list of keys`);
   }
-  if (parsed.engine !== undefined && (typeof parsed.engine !== 'string' || parsed.engine === '')) {
+  if (parsed.engine !== undefined && (typeof parsed.engine !== 'string' || parsed.engine.trim() === '')) {
     throw corrupt(graphId, `node "${nodeId}" field "engine" is not a non-empty string`);
   }
-  if (parsed.engineVersion !== undefined && (typeof parsed.engineVersion !== 'string' || parsed.engineVersion === '')) {
+  if (parsed.engineVersion !== undefined && (typeof parsed.engineVersion !== 'string' || parsed.engineVersion.trim() === '')) {
     throw corrupt(graphId, `node "${nodeId}" field "engineVersion" is not a non-empty string`);
   }
   if (parsed.engineVersion !== undefined && parsed.engine === undefined) {

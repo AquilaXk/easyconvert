@@ -20,9 +20,9 @@ export interface GraphNodeState {
   op: GraphNode['op'];
   status: NodeExecutionStatus;
   outputs: string[];
-  /** Id of the engine that ran the node's conversions when all ran on one engine (as `GET /api/formats` lists it). */
+  /** Id of the engine that ran the node's conversions when all ran on one engine and version (as `GET /api/formats` lists it). */
   engine?: string;
-  /** Installed version of that engine; absent when the program reports none or conversions used multiple versions. */
+  /** Installed version of that engine; absent when the program reports none. */
   engineVersion?: string;
   error?: string;
   /** The refusal code of the failure that ended the node (`refusalCodeOf`), when it names one; set with `error`. */
@@ -31,10 +31,21 @@ export interface GraphNodeState {
   finishedAt?: number;
 }
 
-/** Engine identity recorded on a completed node when every conversion of the node ran on one engine. */
+/** Engine identity recorded on a completed node when every conversion of the node ran on one engine and version. */
 export interface NodeCompletionEngine {
   engine?: string;
   engineVersion?: string;
+}
+
+/** Normalizes optional per-node engine metadata, dropping empty/whitespace-only values and orphan versions without an engine. */
+export function normalizeNodeCompletionEngine(
+  info: NodeCompletionEngine | undefined
+): { engine: string; engineVersion?: string } | undefined {
+  if (typeof info?.engine !== 'string') return undefined;
+  const engine = info.engine.trim();
+  if (engine.length === 0) return undefined;
+  const engineVersion = typeof info.engineVersion === 'string' ? info.engineVersion.trim() : '';
+  return engineVersion.length > 0 ? { engine, engineVersion } : { engine };
 }
 
 export interface GraphMetadata {

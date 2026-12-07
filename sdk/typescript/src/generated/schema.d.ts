@@ -1403,10 +1403,10 @@ export interface components {
             /** @description Unique job identifier. */
             jobId?: string;
             /**
-             * @description Current lifecycle state of the job.
+             * @description Current lifecycle state of the job (`running` while a job graph is executing).
              * @enum {string}
              */
-            status?: "waiting" | "active" | "completed" | "failed" | "delayed" | "cancelled";
+            status?: "waiting" | "active" | "running" | "completed" | "failed" | "delayed" | "cancelled";
             /** @description Percentage completion (0-100). */
             progress?: number;
             /** @description Source format identifier. */
@@ -1538,10 +1538,10 @@ export interface components {
             /** @description Unique job identifier. */
             jobId?: string;
             /**
-             * @description Current lifecycle state of the job.
+             * @description Current lifecycle state of the job (`running` while a job graph is executing).
              * @enum {string}
              */
-            status?: "waiting" | "active" | "completed" | "failed" | "delayed" | "cancelled";
+            status?: "waiting" | "active" | "running" | "completed" | "failed" | "delayed" | "cancelled";
             /** @description Percentage completion (0-100). */
             progress?: number;
             /** @description Source format identifier. */

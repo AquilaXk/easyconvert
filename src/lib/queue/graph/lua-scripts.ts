@@ -109,10 +109,12 @@ end
 nodeState.status = 'completed'
 nodeState.finishedAt = tonumber(ARGV[3])
 nodeState.outputs = cjson.decode(ARGV[2])
-if ARGV[5] and ARGV[5] ~= '' then
-  nodeState.engine = ARGV[5]
-  if ARGV[6] and ARGV[6] ~= '' then
-    nodeState.engineVersion = ARGV[6]
+local engine = ARGV[5] and string.match(ARGV[5], '^%s*(.-)%s*$') or ''
+if engine ~= '' then
+  nodeState.engine = engine
+  local engineVersion = ARGV[6] and string.match(ARGV[6], '^%s*(.-)%s*$') or ''
+  if engineVersion ~= '' then
+    nodeState.engineVersion = engineVersion
   end
 end
 redis.call('HSET', KEYS[4], ARGV[1], cjson.encode(nodeState))

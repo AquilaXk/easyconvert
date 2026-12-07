@@ -1,5 +1,10 @@
 import path from 'node:path';
-import type { GraphExecutionState, GraphNodeState, NodeExecutionStatus } from '@/lib/queue/graph/scheduler-types';
+import {
+  normalizeNodeCompletionEngine,
+  type GraphExecutionState,
+  type GraphNodeState,
+  type NodeExecutionStatus,
+} from '@/lib/queue/graph/scheduler-types';
 import { maskServerText } from '@/lib/security/server-paths';
 import { STORAGE_EXPORT_OPERATIONS } from './graph-operations';
 import { exportDestination, exportedFileNames } from './storage-export-names';
@@ -96,9 +101,10 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
     const inputs = inputNames(graphNode);
     const report: TaskReport = { operation: publicOperationName(graphNode.op), status: STATUS_OF_NODE[node.status] };
     if (inputs.length > 0) report.input = inputs;
-    if (node.engine) {
-      report.engine = node.engine;
-      if (node.engineVersion) report.engineVersion = node.engineVersion;
+    const engine = normalizeNodeCompletionEngine(node);
+    if (engine) {
+      report.engine = engine.engine;
+      if (engine.engineVersion) report.engineVersion = engine.engineVersion;
     }
     if (node.startedAt !== undefined) report.startedAt = node.startedAt;
     if (node.finishedAt !== undefined) report.finishedAt = node.finishedAt;

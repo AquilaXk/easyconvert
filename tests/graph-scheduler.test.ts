@@ -537,9 +537,9 @@ describe('InMemoryGraphScheduler masks the reason of a failed node', () => {
     // Duplicate completion must not overwrite recorded engine metadata.
     await scheduler.onNodeCompleted(graphId, 'b', ['out/b2.pdf'], 2, { engine: 'easyconvert', engineVersion: '0.1.0' });
     await scheduler.onNodeStarted(graphId, 'c');
-    await scheduler.onNodeCompleted(graphId, 'c', ['out/c.png'], 1, { engine: 'libraw' });
+    await scheduler.onNodeCompleted(graphId, 'c', ['out/c.png'], 1, { engine: ' libraw ', engineVersion: '   ' });
     await scheduler.onNodeStarted(graphId, 'd');
-    await scheduler.onNodeCompleted(graphId, 'd', ['out/d.jpg'], 1);
+    await scheduler.onNodeCompleted(graphId, 'd', ['out/d.jpg'], 1, { engine: '   ', engineVersion: '1.0' });
 
     const state = await scheduler.getGraphState(graphId);
     expect(state?.nodes.a).not.toHaveProperty('engine');

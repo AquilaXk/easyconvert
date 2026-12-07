@@ -28,7 +28,8 @@ class JobResource:
     Attributes:
         success (bool | Unset): Job execution success indicator.
         job_id (str | Unset): Unique job identifier.
-        status (JobResourceStatus | Unset): Current lifecycle state of the job.
+        status (JobResourceStatus | Unset): Current lifecycle state of the job (`running` while a job graph is
+            executing).
         progress (float | Unset): Percentage completion (0-100).
         source_format (str | Unset): Source format identifier.
         target_format (str | Unset): Target format identifier.

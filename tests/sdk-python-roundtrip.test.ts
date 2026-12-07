@@ -278,4 +278,97 @@ print(json.dumps({
       rate_err: [429, 'Slow down'],
     });
   }, 60_000);
+
+  it('polls a running graph job to completion and deserializes per-node engine/version and webhook node metadata', async () => {
+    const graphScript = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import httpx2
+from easyconvert import EasyConvertClient
+from easyconvert._generated.models.graph_node_report import GraphNodeReport
+
+polls = 0
+def handler(req: httpx2.Request) -> httpx2.Response:
+    global polls
+    if req.method == "GET" and req.url.path == "/api/v1/jobs/graph_1":
+        polls += 1
+        if polls == 1:
+            return httpx2.Response(200, json={
+                "success": True,
+                "jobId": "graph_1",
+                "status": "running",
+                "progress": 33,
+                "nodes": {
+                    "up": {"status": "completed", "outputs": ["uploads/u/a.csv"]},
+                    "to-json": {"status": "active", "outputs": []},
+                },
+            })
+        return httpx2.Response(200, json={
+            "success": True,
+            "jobId": "graph_1",
+            "status": "completed",
+            "progress": 100,
+            "nodes": {
+                "up": {"status": "completed", "outputs": ["uploads/u/a.csv"]},
+                "to-json": {
+                    "status": "completed",
+                    "outputs": ["intermediate/graph_1/to-json/0/a.json"],
+                    "engine": "easyconvert",
+                    "engineVersion": "0.1.0",
+                },
+            },
+            "tasks": {
+                "up": {"operation": "import/upload", "status": "completed"},
+                "to-json": {
+                    "operation": "convert",
+                    "status": "completed",
+                    "input": ["up"],
+                    "engine": "easyconvert",
+                    "engineVersion": "0.1.0",
+                },
+            },
+        })
+    return httpx2.Response(404)
+
+client = EasyConvertClient(api_key="ec_live_test", base_url="https://convert.aquilaxk.site")
+client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquilaxk.site", transport=httpx2.MockTransport(handler)))
+
+done = client.wait_for_job("graph_1", interval=0.01, timeout=2.0)
+node = done.nodes["to-json"]
+task = done.tasks["to-json"]
+wh_node = GraphNodeReport.from_dict({
+    "id": "to-json",
+    "op": "convert",
+    "status": "completed",
+    "outputs": ["k"],
+    "engine": "libreoffice",
+    "engineVersion": "26.8.3.1",
+    "startedAt": 100,
+    "finishedAt": 200,
+})
+print(json.dumps({
+    "polls": polls,
+    "status": done.status.value,
+    "node_engine": node.engine,
+    "node_version": node.engine_version,
+    "task_engine": task.engine,
+    "task_version": task.engine_version,
+    "wh_engine": wh_node.engine,
+    "wh_version": wh_node.engine_version,
+    "wh_extra_keys": sorted(wh_node.additional_keys),
+}))
+`;
+    const { stdout } = await promisify(execFile)(python!, ['-I', '-B', '-c', graphScript, SDK_PYTHON_DIR]);
+    expect(JSON.parse(stdout)).toEqual({
+      polls: 2,
+      status: 'completed',
+      node_engine: 'easyconvert',
+      node_version: '0.1.0',
+      task_engine: 'easyconvert',
+      task_version: '0.1.0',
+      wh_engine: 'libreoffice',
+      wh_version: '26.8.3.1',
+      wh_extra_keys: ['finishedAt', 'id', 'op', 'startedAt'],
+    });
+  }, 60_000);
 });

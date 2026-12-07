@@ -11,6 +11,7 @@ import type { IStorageBackend, StoredObject } from '../../storage/types';
 import type { ConversionEnginePort, EngineResult, VfsPayload } from '../engine-port';
 import { dispatchEngine } from '../dispatch-engine';
 import { graphScheduler } from './scheduler';
+import { normalizeNodeCompletionEngine } from './scheduler-types';
 import { isFinalFailure } from '../job-failure';
 import { assertSafeCustomHeaders } from '../../security/http-headers';
 import { assertPublicOutboundUrl, safeFetch } from '../../security/safe-fetch';
@@ -572,13 +573,15 @@ function nodeResultExtras(
   conversions: readonly EngineResult[],
   optimizations: NonNullable<ConversionJobResult['optimizations']>
 ): Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations'> {
-  const first = conversions[0];
+  const first = normalizeNodeCompletionEngine(conversions[0]);
   const uniform =
-    typeof first?.engine === 'string' &&
-    first.engine.length > 0 &&
-    conversions.every((c) => c.engine === first.engine && c.engineVersion === first.engineVersion);
+    first !== undefined &&
+    conversions.every((c) => {
+      const normalized = normalizeNodeCompletionEngine(c);
+      return normalized?.engine === first.engine && normalized?.engineVersion === first.engineVersion;
+    });
   return {
-    ...(uniform ? { engine: first.engine, ...(first.engineVersion ? { engineVersion: first.engineVersion } : {}) } : {}),
+    ...(uniform ? first : {}),
     ...(optimizations.length > 0 ? { optimizations } : {}),
   };
 }

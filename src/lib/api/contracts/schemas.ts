@@ -1223,8 +1223,8 @@ export const JobResourceSchema = {
     },
     status: {
       type: 'string',
-      enum: ['waiting', 'active', 'completed', 'failed', 'delayed', 'cancelled'],
-      description: 'Current lifecycle state of the job.',
+      enum: ['waiting', 'active', 'running', 'completed', 'failed', 'delayed', 'cancelled'],
+      description: 'Current lifecycle state of the job (`running` while a job graph is executing).',
     },
     progress: {
       type: 'number',

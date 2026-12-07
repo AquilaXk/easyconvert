@@ -1,17 +1,18 @@
 import type { NodeId } from './types';
 import { getNodeInputs } from './validate-graph';
-import type {
-  GraphExecutionState,
-  GraphMetadata,
-  GraphNodeJobMetadata,
-  GraphNodeState,
-  GraphStatus,
-  IGraphScheduler,
-  NodeCompletionEngine,
-  NodeCompletionResult,
-  NodeExecutionStatus,
-  NodeFailureResult,
-  SealedJobGraph,
+import {
+  normalizeNodeCompletionEngine,
+  type GraphExecutionState,
+  type GraphMetadata,
+  type GraphNodeJobMetadata,
+  type GraphNodeState,
+  type GraphStatus,
+  type IGraphScheduler,
+  type NodeCompletionEngine,
+  type NodeCompletionResult,
+  type NodeExecutionStatus,
+  type NodeFailureResult,
+  type SealedJobGraph,
 } from './scheduler-types';
 import { assertSealedFor, cancelGraphNodeJobOrLog, enqueueGraphNodeJob, graphNodeJobId, graphNodeJobMetadata, queueReadyNodesOrCancel, type StartingGraphScheduler } from './node-jobs';
 import { leaseToHandedOffWork, type Recovery } from '../../api-keys/hand-off';
@@ -160,9 +161,10 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeState.status = 'completed';
     nodeState.finishedAt = Date.now();
     nodeState.outputs = [...outputs];
-    if (engineInfo?.engine) {
-      nodeState.engine = engineInfo.engine;
-      if (engineInfo.engineVersion) nodeState.engineVersion = engineInfo.engineVersion;
+    const normalizedEngine = normalizeNodeCompletionEngine(engineInfo);
+    if (normalizedEngine) {
+      nodeState.engine = normalizedEngine.engine;
+      if (normalizedEngine.engineVersion) nodeState.engineVersion = normalizedEngine.engineVersion;
     }
     data.state.completedNodes++;
     data.accumulatedUnits += actualUnits;

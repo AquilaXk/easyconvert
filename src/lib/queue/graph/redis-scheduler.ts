@@ -4,6 +4,7 @@ import type { GraphNode, NodeId } from './types';
 import { getNodeInputs } from './validate-graph';
 import {
   MAX_INDEXED_GRAPHS_PER_USER,
+  normalizeNodeCompletionEngine,
   type GraphExecutionState,
   type GraphMetadata,
   type GraphStatus,
@@ -290,8 +291,9 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     engineInfo?: NodeCompletionEngine
   ): Promise<NodeCompletionResult> {
     const k = this.graphKeys(graphId);
-    const engine = engineInfo?.engine || '';
-    const engineVersion = engine && engineInfo?.engineVersion ? engineInfo.engineVersion : '';
+    const normalizedEngine = normalizeNodeCompletionEngine(engineInfo);
+    const engine = normalizedEngine?.engine ?? '';
+    const engineVersion = normalizedEngine?.engineVersion ?? '';
     const raw = (await evalQueueLua(
       this.redisClient,
       NODE_COMPLETED_LUA_SCRIPT,

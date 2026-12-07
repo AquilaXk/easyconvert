@@ -8,6 +8,7 @@ class JobDetailsStatus(StrEnum):
     COMPLETED = "completed"
     DELAYED = "delayed"
     FAILED = "failed"
+    RUNNING = "running"
     WAITING = "waiting"
 
     def __str__(self) -> str:

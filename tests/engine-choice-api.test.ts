@@ -331,6 +331,110 @@ describe('a node of a graph with an engine', () => {
     expect(view.nodes.convert).not.toHaveProperty('engineVersion');
   }, WAIT_MS + 10_000);
 
+  it('keeps engine when multi-input conversions use the same engine with empty vs absent version, and omits both when versions differ', async () => {
+    let callCount = 0;
+    const scenario = { mode: 'empty-vs-undef' as 'empty-vs-undef' | 'mixed-versions' };
+    const stubEngine: ConversionEnginePort = {
+      name: 'version-edge-stub',
+      async convert(_input, _source, target, _options, filename) {
+        callCount += 1;
+        const buffer = Buffer.from(JSON.stringify({ file: filename, call: callCount }));
+        if (scenario.mode === 'empty-vs-undef') {
+          return {
+            buffer,
+            size: buffer.length,
+            mimeType: 'application/json',
+            filename: `${filename.replace(/\.[^.]+$/, '')}.${target}`,
+            engine: 'libraw',
+            engineVersion: callCount === 1 ? '' : undefined,
+          };
+        }
+        return {
+          buffer,
+          size: buffer.length,
+          mimeType: 'application/json',
+          filename: `${filename.replace(/\.[^.]+$/, '')}.${target}`,
+          engine: 'libreoffice',
+          engineVersion: callCount === 1 ? '26.8.3.1' : '25.2.3.2',
+        };
+      },
+    };
+    worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, (job) => processNodeJob(job, stubEngine), { concurrency: 2 });
+    attachJobLifecycleListeners(worker);
+
+    const makeZip = async () => {
+      const zip = new JSZip();
+      zip.file('first.csv', CSV);
+      zip.file('second.csv', CSV);
+      return (await zip.generateAsync({ type: 'nodebuffer' })).toString('base64');
+    };
+    const twoFileGraph = {
+      nodes: {
+        source: { op: 'import.upload', storageKey: 'inline' },
+        unpack: { op: 'archive.extract', input: 'source' },
+        convert: { op: 'convert', input: 'unpack', targetFormat: 'json' },
+        keep: { op: 'export.internal', input: 'convert' },
+      },
+    };
+
+    const res1 = await submit({ filename: 'two.zip', inputBufferBase64: await makeZip(), graph: twoFileGraph });
+    expect(res1.status).toBe(HTTP_ACCEPTED);
+    const { jobId: jobId1 } = await res1.json();
+    await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId1))?.status).toBe('completed'), { timeout: WAIT_MS, interval: 100 });
+    const view1 = await jobView(jobId1);
+    expect(view1.nodes.convert).toMatchObject({ status: 'completed', engine: 'libraw' });
+    expect(view1.nodes.convert).not.toHaveProperty('engineVersion');
+
+    scenario.mode = 'mixed-versions';
+    callCount = 0;
+    const res2 = await submit({ filename: 'two.zip', inputBufferBase64: await makeZip(), graph: twoFileGraph });
+    expect(res2.status).toBe(HTTP_ACCEPTED);
+    const { jobId: jobId2 } = await res2.json();
+    await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId2))?.status).toBe('completed'), { timeout: WAIT_MS, interval: 100 });
+    const view2 = await jobView(jobId2);
+    expect(view2.nodes.convert.status).toBe('completed');
+    expect(view2.nodes.convert).not.toHaveProperty('engine');
+    expect(view2.nodes.convert).not.toHaveProperty('engineVersion');
+  }, WAIT_MS + 10_000);
+
+  it('carries completed node engine metadata alongside downstream failure in graph.failed webhook and job view', async () => {
+    runWorker();
+    const dispatch = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'wh_graph_failed' } as never);
+    const key = `uploads/failed-engine-${Date.now()}-${Math.random().toString(36).slice(2)}/scores.csv`;
+    await s3Storage.saveObject(key, Buffer.from(CSV), 'text/csv', 'scores.csv', 60 * 60 * 1000);
+    const res = await submit({
+      tasks: {
+        up: { operation: 'import/upload', storage_key: key },
+        'step-ok': { operation: 'convert', input: 'up', output_format: 'json', options: { engine: 'easyconvert' } },
+        'step-fail': { operation: 'convert', input: 'step-ok', output_format: 'csv', options: { engine: 'libreoffice' } },
+        out: { operation: 'export/url', input: 'step-fail' },
+      },
+      webhookUrl: 'https://93.184.215.14/hook',
+      webhookSecret: 'whsec_graph_failed_engine',
+    });
+    expect(res.status).toBe(HTTP_ACCEPTED);
+    const { jobId } = await res.json();
+    await vi.waitFor(async () => expect((await graphScheduler.getGraphState(jobId))?.status).toBe('failed'), { timeout: WAIT_MS, interval: 100 });
+
+    const version = await installedEngineVersion('easyconvert');
+    const view = await jobView(jobId);
+    expect(view.nodes['step-ok']).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(view.nodes['step-fail'].status).toBe('failed');
+    expect(view.nodes['step-fail']).not.toHaveProperty('engine');
+    expect(view.tasks['step-ok']).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(view.tasks['step-fail'].status).toBe('failed');
+
+    const hookCall = dispatch.mock.calls.find(([, event]) => event === 'graph.failed');
+    expect(hookCall).toBeDefined();
+    const hookPayload = hookCall?.[2] as {
+      nodes: Record<string, Record<string, unknown>>;
+      tasks: Record<string, Record<string, unknown>>;
+    };
+    expect(hookPayload.nodes['step-ok']).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+    expect(hookPayload.nodes['step-fail']).not.toHaveProperty('engine');
+    expect(hookPayload.tasks['step-ok']).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: version });
+  }, WAIT_MS + 10_000);
+
   it('refuses an engine id nobody knows when the graph is submitted', async () => {
     const res = await submit({ filename: 'scores.csv', inputBufferBase64: Buffer.from(CSV).toString('base64'), graph: graph('word') });
     expect(res.status).toBe(HTTP_UNPROCESSABLE);

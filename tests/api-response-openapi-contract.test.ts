@@ -14,12 +14,28 @@ import { DELETE as deleteV1JobById, GET as getV1JobById } from '../src/app/api/v
 import { GET as getV1Credentials } from '../src/app/api/v1/storage/credentials/route';
 import { POST as postV1WebhookRotate } from '../src/app/api/v1/webhooks/secrets/rotate/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { userStore } from '../src/lib/auth/user-store';
 import { SERVER_ONLY_KEYWORD } from '../src/lib/api/contracts/server-only-options';
+import { graphScheduler } from '../src/lib/queue/graph';
+import { Worker } from '../src/lib/queue/bullmq-engine';
+import { allConversionQueues, attachJobLifecycleListeners, processConversionJob } from '../src/lib/queue/conversion-queue';
+import { s3Storage } from '../src/lib/storage/s3-storage';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 
 interface OpenApiDocument {
   openapi: string;
   components?: { schemas?: Record<string, Record<string, unknown>> };
+  webhooks?: Record<
+    string,
+    {
+      post?: {
+        requestBody?: {
+          content?: Record<string, { schema?: Record<string, unknown> }>;
+        };
+      };
+    }
+  >;
   paths: Record<
     string,
     Record<
@@ -498,4 +514,87 @@ describe('Live API response contract validation against OpenAPI 3.1 schemas', ()
     );
     expect(cancelVerdict.valid, cancelVerdict.errors.join('; ')).toBe(true);
   });
+
+  it('validates live graph job submission, running and completed GET /api/v1/jobs/{id}, list, and webhook payloads against OpenAPI 3.1', async () => {
+    const dispatch = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'wh_contract_graph' } as never);
+    const key = `uploads/contract-graph-${Date.now()}-${Math.random().toString(36).slice(2)}/scores.csv`;
+    await s3Storage.saveObject(key, Buffer.from('k,v\n1,2\n'), 'text/csv', 'scores.csv', 60 * 60 * 1000);
+
+    const createRes = await postV1Jobs(
+      new NextRequest('http://127.0.0.1/api/v1/jobs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          tasks: {
+            up: { operation: 'import/upload', storage_key: key },
+            'to-json': { operation: 'convert', input: 'up', output_format: 'json', options: { engine: 'easyconvert' } },
+            out: { operation: 'export/url', input: 'to-json' },
+          },
+          webhookUrl: 'https://93.184.215.14/hook',
+          webhookSecret: 'whsec_openapi_contract_graph',
+        }),
+      })
+    );
+    expect(createRes.status).toBe(202);
+    const createdBody = (await createRes.json()) as { jobId: string; status: string };
+    const createVerdict = validateAgainstOpenApiResponse(validator, spec, '/api/v1/jobs', 'post', 202, 'application/json', createdBody);
+    expect(createVerdict.valid, createVerdict.errors.join('; ')).toBe(true);
+
+    // Poll while running: GET /api/v1/jobs/{id} returns status "running" and initial nodes.
+    const runningRes = await getV1JobById(
+      new NextRequest(`http://127.0.0.1/api/v1/jobs/${createdBody.jobId}`, {
+        headers: { authorization: `Bearer ${apiKey}` },
+      }),
+      { params: Promise.resolve({ id: createdBody.jobId }) }
+    );
+    expect(runningRes.status).toBe(200);
+    const runningBody = (await runningRes.json()) as { status: string };
+    expect(runningBody.status).toBe('running');
+    const runningVerdict = validateAgainstOpenApiResponse(validator, spec, '/api/v1/jobs/{id}', 'get', 200, 'application/json', runningBody);
+    expect(runningVerdict.valid, runningVerdict.errors.join('; ')).toBe(true);
+
+    const worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, processConversionJob, { concurrency: 2 });
+    attachJobLifecycleListeners(worker);
+    try {
+      await vi.waitFor(async () => expect((await graphScheduler.getGraphState(createdBody.jobId))?.status).toBe('completed'), {
+        timeout: 20_000,
+        interval: 100,
+      });
+    } finally {
+      await worker.close();
+    }
+
+    const completedRes = await getV1JobById(
+      new NextRequest(`http://127.0.0.1/api/v1/jobs/${createdBody.jobId}`, {
+        headers: { authorization: `Bearer ${apiKey}` },
+      }),
+      { params: Promise.resolve({ id: createdBody.jobId }) }
+    );
+    expect(completedRes.status).toBe(200);
+    const completedBody = (await completedRes.json()) as {
+      status: string;
+      nodes: Record<string, { engine?: string; engineVersion?: string }>;
+      tasks: Record<string, { engine?: string; engineVersion?: string }>;
+    };
+    expect(completedBody.status).toBe('completed');
+    expect(completedBody.nodes['to-json'].engine).toBe('easyconvert');
+    expect(completedBody.tasks['to-json'].engine).toBe('easyconvert');
+    const completedVerdict = validateAgainstOpenApiResponse(validator, spec, '/api/v1/jobs/{id}', 'get', 200, 'application/json', completedBody);
+    expect(completedVerdict.valid, completedVerdict.errors.join('; ')).toBe(true);
+
+    const listRes = await getV1Jobs(
+      new NextRequest('http://127.0.0.1/api/v1/jobs?limit=20', { headers: { authorization: `Bearer ${apiKey}` } })
+    );
+    expect(listRes.status).toBe(200);
+    const listVerdict = validateAgainstOpenApiResponse(validator, spec, '/api/v1/jobs', 'get', 200, 'application/json', await listRes.json());
+    expect(listVerdict.valid, listVerdict.errors.join('; ')).toBe(true);
+
+    const hookCall = dispatch.mock.calls.find(([, event]) => event === 'graph.completed');
+    expect(hookCall).toBeDefined();
+    const webhookSchema = spec.webhooks?.['graph.completed']?.post?.requestBody?.content?.['application/json']?.schema;
+    expect(webhookSchema).toBeDefined();
+    const validateWebhook = validator.compile(qualifyInternalRefs(webhookSchema) as Record<string, unknown>);
+    const envelope = { id: 'evt_graph_1', event: 'graph.completed', timestamp: Math.floor(Date.now() / 1000), data: hookCall?.[2] };
+    expect(validateWebhook(envelope), JSON.stringify(validateWebhook.errors)).toBe(true);
+  }, 30_000);
 });

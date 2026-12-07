@@ -117,6 +117,13 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
     const state = await waitForTerminal(graphId);
     expect(state.status).toBe('completed');
     expect(executionsOf(graphId)).toEqual({ in: 1, b: 1, c: 1, d: 1, out: 1 });
+    // Real worker execution persists uniform per-node engine metadata through finishNodeCompletion -> Redis Lua.
+    expect(state.nodes.b.engine).toBe('easyconvert');
+    expect(typeof state.nodes.b.engineVersion).toBe('string');
+    expect(state.nodes.b.engineVersion?.length).toBeGreaterThan(0);
+    expect(state.nodes.c.engine).toBe('easyconvert');
+    expect(state.nodes.in).not.toHaveProperty('engine');
+    expect(state.nodes.out).not.toHaveProperty('engine');
     // The fan-in node starts only after both of its inputs finished.
     expect(state.nodes.d.startedAt).toBeGreaterThanOrEqual(state.nodes.b.finishedAt!);
     expect(state.nodes.d.startedAt).toBeGreaterThanOrEqual(state.nodes.c.finishedAt!);
@@ -210,28 +217,33 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
       expect(await redis.lrange(keys.outbox, 0, -1)).toEqual([]);
     });
 
-    it('persists per-node engine and engineVersion in Redis via NODE_COMPLETED_LUA_SCRIPT and ignores orphan versions', async () => {
+    it('persists per-node engine and engineVersion in Redis via NODE_COMPLETED_LUA_SCRIPT, ignores orphan/blank values, and preserves metadata on duplicate completion', async () => {
       const scheduler = isolatedScheduler(redis);
       const graphId = uniqueId('node-engine');
       await scheduler.initGraph(graphId, sealGraph(graphId, chain), { ownerUserId: 'u_engine_redis', namedTasks: true });
 
       await scheduler.onNodeStarted(graphId, 'a');
-      await scheduler.onNodeCompleted(graphId, 'a', ['uploads/x/in.csv'], 0, { engineVersion: 'orphan' });
+      await scheduler.onNodeCompleted(graphId, 'a', ['uploads/x/in.csv'], 0, { engine: '   ', engineVersion: 'orphan' });
       await scheduler.onNodeStarted(graphId, 'b');
       await scheduler.onNodeCompleted(graphId, 'b', ['intermediate/b.json'], 1, { engine: 'easyconvert', engineVersion: '0.1.0' });
+      // Duplicate completion must not overwrite persisted engine metadata in Redis.
+      await scheduler.onNodeCompleted(graphId, 'b', ['intermediate/b2.json'], 1, { engine: 'libreoffice', engineVersion: '26.8.3.1' });
       await scheduler.onNodeStarted(graphId, 'c');
-      await scheduler.onNodeCompleted(graphId, 'c', ['results/b.json'], 0);
+      await scheduler.onNodeCompleted(graphId, 'c', ['results/b.json'], 0, { engine: ' libraw ', engineVersion: '   ' });
 
       const state = await scheduler.getGraphState(graphId);
       expect(state?.status).toBe('completed');
       expect(state?.nodes.a).not.toHaveProperty('engine');
       expect(state?.nodes.a).not.toHaveProperty('engineVersion');
       expect(state?.nodes.b).toMatchObject({ status: 'completed', engine: 'easyconvert', engineVersion: '0.1.0' });
-      expect(state?.nodes.c).not.toHaveProperty('engine');
+      expect(state?.nodes.c).toMatchObject({ status: 'completed', engine: 'libraw' });
+      expect(state?.nodes.c).not.toHaveProperty('engineVersion');
 
       const summaries = await scheduler.listGraphSummariesOfUser('u_engine_redis', 10);
       const summary = summaries.find((g) => g.graphId === graphId);
       expect(summary?.nodes.b).toMatchObject({ engine: 'easyconvert', engineVersion: '0.1.0' });
+      expect(summary?.nodes.c).toMatchObject({ engine: 'libraw' });
+      expect(summary?.nodes.c).not.toHaveProperty('engineVersion');
     });
 
     it('ignores a failure reported for a node that already completed', async () => {
