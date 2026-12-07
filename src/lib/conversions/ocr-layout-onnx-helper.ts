@@ -234,6 +234,10 @@ class OnnxLayoutHelper {
     return sanitizeHelperLine(this.stderr.toString('utf8'));
   }
 
+  get isReady(): boolean {
+    return this.ready;
+  }
+
   private setStreamRef(keepAlive: boolean): void {
     if (keepAlive) this.process.ref();
     else this.process.unref();
@@ -247,6 +251,7 @@ class OnnxLayoutHelper {
   whenReady(signal?: AbortSignal): Promise<boolean> {
     if (this.ready) return Promise.resolve(true);
     if (this.ended) return Promise.resolve(false);
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('The operation was aborted'));
     return new Promise<boolean>((resolve, reject) => {
       const onAbort = (): void => reject(signal?.reason ?? new Error('The operation was aborted'));
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -280,7 +285,7 @@ class OnnxLayoutHelper {
         const waiters = this.bootWaiters;
         this.bootWaiters = [];
         for (const wake of waiters) wake(true);
-        this.armIdle();
+        if (!this.busy) this.armIdle();
       } else if (this.waiting && header.id === this.waiting.id) {
         const waiting = this.waiting;
         this.waiting = null;
@@ -422,25 +427,7 @@ export class OnnxLayoutPool {
     return this.options.modelDir ?? onnxLayoutModelDirectory();
   }
 
-  private async acquire(signal?: AbortSignal): Promise<OnnxLayoutHelper> {
-    const maxPages = this.options.maxPagesPerHelper ?? ONNX_LAYOUT_HELPER_MAX_PAGES;
-    for (const helper of this.helpers) {
-      if (!helper.busy && !helper.ended && helper.pages >= maxPages) helper.stop();
-    }
-    for (const helper of this.helpers) {
-      if (helper.busy || helper.ended) continue;
-      helper.busy = true;
-      return helper;
-    }
-    if (Date.now() < this.retryAfter) {
-      throw new OnnxLayoutUnavailableError('helper-not-starting', 'The ONNX layout helper failed to start recently; backing off.');
-    }
-    const entry = this.options.entry ?? resolveLayoutChildEntry();
-    if (!entry) throw new OnnxLayoutUnavailableError('helper-missing', `The ONNX layout helper (${CHILD_FILE}.js) is not built.`);
-    const helper = new OnnxLayoutHelper(entry, this.modelDir(), this.plan.threads);
-    helper.busy = true;
-    this.helpers.add(helper);
-    helper.onEnd = () => this.helpers.delete(helper);
+  private async waitForReadyHelper(helper: OnnxLayoutHelper, signal?: AbortSignal): Promise<OnnxLayoutHelper> {
     let ready: boolean;
     try {
       ready = await helper.whenReady(signal);
@@ -457,6 +444,28 @@ export class OnnxLayoutPool {
       );
     }
     return helper;
+  }
+
+  private async acquire(signal?: AbortSignal): Promise<OnnxLayoutHelper> {
+    const maxPages = this.options.maxPagesPerHelper ?? ONNX_LAYOUT_HELPER_MAX_PAGES;
+    for (const helper of this.helpers) {
+      if (!helper.busy && !helper.ended && helper.pages >= maxPages) helper.stop();
+    }
+    for (const helper of this.helpers) {
+      if (helper.busy || helper.ended) continue;
+      helper.busy = true;
+      return helper.isReady ? helper : this.waitForReadyHelper(helper, signal);
+    }
+    if (Date.now() < this.retryAfter) {
+      throw new OnnxLayoutUnavailableError('helper-not-starting', 'The ONNX layout helper failed to start recently; backing off.');
+    }
+    const entry = this.options.entry ?? resolveLayoutChildEntry();
+    if (!entry) throw new OnnxLayoutUnavailableError('helper-missing', `The ONNX layout helper (${CHILD_FILE}.js) is not built.`);
+    const helper = new OnnxLayoutHelper(entry, this.modelDir(), this.plan.threads);
+    helper.busy = true;
+    this.helpers.add(helper);
+    helper.onEnd = () => this.helpers.delete(helper);
+    return this.waitForReadyHelper(helper, signal);
   }
 
   async detect(

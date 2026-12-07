@@ -486,6 +486,9 @@ export function analyzeDocumentLayout(
 
 const MAX_FUSION_REGIONS = 512;
 const MIN_BOX_REGION_OVERLAP = 0.3;
+const DUPLICATE_FIGURE_IOU = 0.8;
+const MAX_BLOCK_PROJECTION_EXTENT = 100_000;
+const MAX_BLOCK_XY_DEPTH = 10;
 
 function intersectionArea(a: DlaBoundingBox, b: DlaBoundingBox): number {
   const x1 = Math.max(a.x, b.x);
@@ -494,6 +497,13 @@ function intersectionArea(a: DlaBoundingBox, b: DlaBoundingBox): number {
   const y2 = Math.min(a.y + a.height, b.y + b.height);
   if (x2 <= x1 || y2 <= y1) return 0;
   return (x2 - x1) * (y2 - y1);
+}
+
+function boundingBoxIoU(a: DlaBoundingBox, b: DlaBoundingBox): number {
+  const inter = intersectionArea(a, b);
+  if (inter <= 0) return 0;
+  const union = a.width * a.height + b.width * b.height - inter;
+  return union > 0 ? inter / union : 0;
 }
 
 function clampRegionBox(region: DlaLayoutRegion, pageWidth: number, pageHeight: number): DlaLayoutRegion | null {
@@ -523,9 +533,10 @@ function pickRegionForBox(box: DlaBoundingBox, regions: readonly DlaLayoutRegion
     const regionArea = region.bbox.width * region.bbox.height;
     const betterOverlap = overlap > bestOverlap + 0.05;
     const tiedOverlap = Math.abs(overlap - bestOverlap) <= 0.05;
-    const tighterRegion = tiedOverlap && regionArea < bestArea;
-    const higherScore = tiedOverlap && regionArea === bestArea && region.score > bestScore;
-    if (bestIdx === -1 || betterOverlap || tighterRegion || higherScore) {
+    const significantlyTighter = tiedOverlap && regionArea < bestArea * 0.8;
+    const similarArea = tiedOverlap && regionArea >= bestArea * 0.8 && regionArea <= bestArea * 1.25;
+    const higherScore = similarArea && region.score > bestScore;
+    if (bestIdx === -1 || betterOverlap || significantlyTighter || higherScore) {
       bestIdx = i;
       bestOverlap = overlap;
       bestArea = regionArea;
@@ -543,28 +554,138 @@ function sortBoxesReadingOrder(items: readonly DlaBoundingBox[]): DlaBoundingBox
   });
 }
 
-function assignBodyColumns(bodyBlocks: readonly DlaBlock[], minColumnGap: number): number {
-  if (bodyBlocks.length <= 1) {
-    for (const block of bodyBlocks) block.columnIndex = 0;
-    return 1;
+function findAxisValleys(
+  blocks: readonly DlaBlock[],
+  axis: 'x' | 'y',
+  minGap: number
+): { origin: number; extent: number; valleys: Array<{ start: number; end: number; mid: number }> } | null {
+  const span = computeEnclosingBox(blocks.map((b) => b.bbox));
+  const origin = axis === 'x' ? span.x : span.y;
+  const extent = Math.ceil(axis === 'x' ? span.width : span.height);
+  if (extent <= 0 || extent > MAX_BLOCK_PROJECTION_EXTENT) return null;
+
+  const proj = new Array<number>(extent).fill(0);
+  for (const block of blocks) {
+    const pos = axis === 'x' ? block.bbox.x : block.bbox.y;
+    const size = axis === 'x' ? block.bbox.width : block.bbox.height;
+    const start = Math.max(0, Math.floor(pos - origin));
+    const end = Math.min(extent, Math.ceil(pos + size - origin));
+    for (let i = start; i < end; i++) proj[i]++;
   }
-  const span = computeEnclosingBox(bodyBlocks.map((b) => b.bbox));
-  const w = Math.max(1, Math.ceil(span.width));
-  const xProj = new Array<number>(w).fill(0);
-  for (const block of bodyBlocks) {
-    const startX = Math.max(0, Math.floor(block.bbox.x - span.x));
-    const endX = Math.min(w, Math.ceil(block.bbox.x + block.bbox.width - span.x));
-    for (let x = startX; x < endX; x++) xProj[x]++;
+  const valleys = findValleys(proj, minGap);
+  return valleys.length > 0 ? { origin, extent, valleys } : null;
+}
+
+function splitBlocksByAxis(blocks: readonly DlaBlock[], axis: 'x' | 'y', minGap: number): DlaBlock[][] | null {
+  const found = findAxisValleys(blocks, axis, minGap);
+  if (!found) return null;
+  const cuts = found.valleys.map((v) => found.origin + v.mid);
+  const groups: DlaBlock[][] = Array.from({ length: cuts.length + 1 }, () => []);
+  for (const block of blocks) {
+    const center = axis === 'x' ? block.bbox.x + block.bbox.width / 2 : block.bbox.y + block.bbox.height / 2;
+    let bucket = 0;
+    while (bucket < cuts.length && center >= cuts[bucket]) bucket++;
+    groups[bucket].push(block);
   }
-  // Valleys strictly inside [span.x, span.x + span.width] separate real columns without counting page margins.
-  const cuts = findValleys(xProj, minColumnGap).map((v) => span.x + v.mid);
-  for (const block of bodyBlocks) {
-    const centerX = block.bbox.x + block.bbox.width / 2;
-    let col = 0;
-    while (col < cuts.length && centerX >= cuts[col]) col++;
-    block.columnIndex = col;
+  const nonEmpty = groups.filter((g) => g.length > 0);
+  return nonEmpty.length > 1 ? nonEmpty : null;
+}
+
+function chooseBestBinaryYSplit(
+  blocks: readonly DlaBlock[],
+  minColumnGap: number,
+  minRowGap: number
+): [DlaBlock[], DlaBlock[]] | null {
+  const found = findAxisValleys(blocks, 'y', Math.max(1, Math.min(minRowGap, 4)));
+  if (!found) return null;
+
+  const xSpan = computeEnclosingBox(blocks.map((b) => b.bbox)).width;
+  let bestSplit: [DlaBlock[], DlaBlock[]] | null = null;
+  let bestScore = -1;
+
+  for (const valley of found.valleys) {
+    const cutY = found.origin + valley.mid;
+    const above = blocks.filter((b) => b.bbox.y + b.bbox.height / 2 < cutY);
+    const below = blocks.filter((b) => b.bbox.y + b.bbox.height / 2 >= cutY);
+    if (above.length === 0 || below.length === 0) continue;
+
+    const aboveSplitsX = above.length > 1 && splitBlocksByAxis(above, 'x', minColumnGap) !== null;
+    const belowSplitsX = below.length > 1 && splitBlocksByAxis(below, 'x', minColumnGap) !== null;
+    const multiColBlocks = (aboveSplitsX ? above.length : 0) + (belowSplitsX ? below.length : 0);
+    const isolatesWideBanner =
+      above.every((b) => b.bbox.width > xSpan * 0.5) || below.every((b) => b.bbox.width > xSpan * 0.5);
+    const gapWidth = valley.end - valley.start;
+    // Prefer splits that immediately unlock the largest intact multi-column band; otherwise peel off full-width banners first.
+    const score = multiColBlocks * 1_000_000 + (isolatesWideBanner ? 100_000 : 0) + gapWidth;
+    if (score > bestScore) {
+      bestScore = score;
+      bestSplit = [above, below];
+    }
   }
-  return cuts.length + 1;
+  return bestSplit;
+}
+
+/**
+ * Orders segmented body blocks using recursive block-level XY-Cut: attempts vertical column cuts
+ * first, and when a full-width banner (such as a title or wide table) bridges the gutter, picks the
+ * binary horizontal split that preserves the largest intact multi-column band below or above it.
+ */
+function orderBodyBlocks(
+  blocks: readonly DlaBlock[],
+  minColumnGap: number,
+  minRowGap: number,
+  depth: number = 0
+): { ordered: DlaBlock[]; maxColumns: number } {
+  if (blocks.length <= 1 || depth > MAX_BLOCK_XY_DEPTH) {
+    const ordered = [...blocks].sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+    for (const block of ordered) block.columnIndex = 0;
+    return { ordered, maxColumns: 1 };
+  }
+
+  const xGroups = splitBlocksByAxis(blocks, 'x', minColumnGap);
+  if (xGroups) {
+    let maxColumns = xGroups.length;
+    const ordered: DlaBlock[] = [];
+    for (let col = 0; col < xGroups.length; col++) {
+      const sub = orderBodyBlocks(xGroups[col], minColumnGap, minRowGap, depth + 1);
+      if (sub.maxColumns === 1) {
+        for (const block of sub.ordered) block.columnIndex = col;
+      }
+      maxColumns = Math.max(maxColumns, sub.maxColumns);
+      ordered.push(...sub.ordered);
+    }
+    return { ordered, maxColumns };
+  }
+
+  const ySplit = chooseBestBinaryYSplit(blocks, minColumnGap, minRowGap);
+  if (ySplit) {
+    const top = orderBodyBlocks(ySplit[0], minColumnGap, minRowGap, depth + 1);
+    const bottom = orderBodyBlocks(ySplit[1], minColumnGap, minRowGap, depth + 1);
+    return {
+      ordered: [...top.ordered, ...bottom.ordered],
+      maxColumns: Math.max(top.maxColumns, bottom.maxColumns),
+    };
+  }
+
+  const ordered = [...blocks].sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+  for (const block of ordered) block.columnIndex = 0;
+  return { ordered, maxColumns: 1 };
+}
+
+function isDuplicateEmptyFigure(
+  idx: number,
+  regions: readonly DlaLayoutRegion[],
+  buckets: readonly DlaBoundingBox[][]
+): boolean {
+  const candidate = regions[idx];
+  if (candidate.blockType !== 'figure' || buckets[idx].length > 0) return false;
+  for (let j = 0; j < regions.length; j++) {
+    if (j === idx || buckets[j].length === 0) continue;
+    if (regions[j].score >= candidate.score && boundingBoxIoU(candidate.bbox, regions[j].bbox) >= DUPLICATE_FIGURE_IOU) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function buildRegionBlock(
@@ -634,6 +755,7 @@ export function analyzeDocumentLayoutWithRegions(
   const fused: DlaBlock[] = [];
   let blockCounter = 1;
   for (let i = 0; i < validRegions.length; i++) {
+    if (isDuplicateEmptyFigure(i, validRegions, buckets)) continue;
     const block = buildRegionBlock(validRegions[i], buckets[i], blockCounter, medianFontSize);
     if (block) {
       fused.push(block);
@@ -651,11 +773,13 @@ export function analyzeDocumentLayoutWithRegions(
   const headers = fused.filter((b) => b.type === 'header').sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
   const footers = fused.filter((b) => b.type === 'footer').sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
   const body = fused.filter((b) => b.type !== 'header' && b.type !== 'footer');
-  const columnCount = assignBodyColumns(body, options.minColumnGap ?? 20);
+  const { ordered: orderedBody, maxColumns: columnCount } = orderBodyBlocks(
+    body,
+    options.minColumnGap ?? 20,
+    options.minParagraphGap ?? 10
+  );
 
-  body.sort((a, b) => a.columnIndex - b.columnIndex || a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
-
-  const ordered = [...headers, ...body, ...footers];
+  const ordered = [...headers, ...orderedBody, ...footers];
   ordered.forEach((block, idx) => {
     block.readingOrder = idx + 1;
   });

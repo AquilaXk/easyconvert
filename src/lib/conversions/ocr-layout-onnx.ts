@@ -12,7 +12,8 @@ import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit
  *
  * Inference matches Docling's ONNX Runtime object-detection engine
  * (`docling/models/inference_engines/object_detection/onnxruntime_engine.py`, MIT, lines 163-195):
- * preprocess RGB pixels using `preprocessor_config.json`, feed `images` (`float32[1, 3, H, W]`) and
+ * preprocess RGB pixels using `preprocessor_config.json`, feed `images` (`uint8[1, 3, H, W]` for
+ * `docling-layout-heron-onnx`, or `float32[1, 3, H, W]` when declared by `session.inputMetadata`) and
  * `orig_target_sizes` (`int64[1, 2]` = `[width, height]`), and decode `[labels, boxes, scores]` with
  * score thresholding, bounding-box clamping, class-aware NMS, and a hard per-page detection cap.
  */
@@ -29,6 +30,7 @@ export const ONNX_LAYOUT_MAX_INPUT_SIZE = 2048;
 export const ONNX_LAYOUT_DEFAULT_SCORE_THRESHOLD = 0.3;
 export const ONNX_LAYOUT_DEFAULT_IOU_THRESHOLD = 0.5;
 export const ONNX_LAYOUT_MAX_DETECTIONS = 512;
+export const ONNX_LAYOUT_MAX_QUERIES = 10_000;
 export const ONNX_LAYOUT_MAX_CONFIG_BYTES = 256 * 1024;
 export const ONNX_LAYOUT_MAX_LABELS = 128;
 
@@ -169,8 +171,14 @@ export interface OrtLayoutTensor {
   readonly dims: readonly number[];
 }
 
+export interface OrtLayoutInputMetadata {
+  readonly name?: string;
+  readonly type?: string;
+}
+
 export interface OrtLayoutSession {
   readonly inputNames: readonly string[];
+  readonly inputMetadata?: readonly OrtLayoutInputMetadata[];
   readonly outputNames?: readonly string[];
   run(feeds: Record<string, OrtLayoutTensor>): Promise<Record<string, OrtLayoutTensor>>;
   release?(): Promise<void>;
@@ -179,8 +187,8 @@ export interface OrtLayoutSession {
 export interface OnnxLayoutRuntime {
   InferenceSession: { create(file: string, options: Record<string, unknown>): Promise<OrtLayoutSession> };
   Tensor: new (
-    type: 'float32' | 'int64',
-    data: Float32Array | BigInt64Array,
+    type: 'uint8' | 'float32' | 'int64',
+    data: Uint8Array | Float32Array | BigInt64Array,
     dims: number[]
   ) => OrtLayoutTensor;
 }
@@ -296,6 +304,26 @@ export function loadOnnxLayoutConfig(modelDir: string): OnnxLayoutModelConfig {
 }
 
 /**
+ * Converts interleaved uint8 RGB bytes into planar NCHW `Uint8Array` (`[1, 3, height, width]`)
+ * for ONNX models such as `docling-layout-heron-onnx` that accept `uint8` `images` directly.
+ */
+export function buildLayoutImageUint8Tensor(rgb: Uint8Array, width: number, height: number): Uint8Array {
+  const pixelCount = width * height;
+  if (rgb.length !== 3 * pixelCount) {
+    throw new ConversionFailedError('The layout RGB buffer size does not match the input dimensions.');
+  }
+  const out = new Uint8Array(3 * pixelCount);
+  const gBase = pixelCount;
+  const bBase = pixelCount * 2;
+  for (let i = 0, p = 0; i < pixelCount; i++, p += 3) {
+    out[i] = rgb[p];
+    out[gBase + i] = rgb[p + 1];
+    out[bBase + i] = rgb[p + 2];
+  }
+  return out;
+}
+
+/**
  * Converts interleaved uint8 RGB bytes into NCHW `Float32Array` (`[1, 3, height, width]`), honoring
  * `doRescale` and `doNormalize` from `preprocessor_config.json`.
  */
@@ -330,7 +358,7 @@ export async function prepareOnnxLayoutInput(
   options: OnnxLayoutPrepareOptions = {}
 ): Promise<OnnxLayoutPageInput> {
   try {
-    await assertEncodedImageWithinLimit(imageBuffer);
+    const meta = await assertEncodedImageWithinLimit(imageBuffer);
     let targetW = options.inputWidth ?? ONNX_LAYOUT_DEFAULT_INPUT_SIZE;
     let targetH = options.inputHeight ?? ONNX_LAYOUT_DEFAULT_INPUT_SIZE;
     if (options.inputWidth === undefined && options.inputHeight === undefined && options.modelDir) {
@@ -338,16 +366,25 @@ export async function prepareOnnxLayoutInput(
       targetW = pre.width;
       targetH = pre.height;
     }
+    const exifSwaps = meta.orientation !== undefined && meta.orientation >= 5 && meta.orientation <= 8;
+    const orientedW = exifSwaps ? meta.height! : meta.width!;
+    const orientedH = exifSwaps ? meta.width! : meta.height!;
+    const turnSwaps = options.quarterTurn === 90 || options.quarterTurn === 270;
+    const pageWidth = turnSwaps ? orientedH : orientedW;
+    const pageHeight = turnSwaps ? orientedW : orientedH;
+
     let pipeline = openLimitedSharp(imageBuffer).autoOrient();
     if (options.quarterTurn) pipeline = pipeline.rotate(options.quarterTurn);
-    const meta = await pipeline.clone().flatten({ background: '#ffffff' }).toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const resized = await openLimitedSharp(meta.data, { raw: { width: meta.info.width, height: meta.info.height, channels: 3 } })
+    const resized = await pipeline
+      .flatten({ background: '#ffffff' })
+      .toColourspace('srgb')
+      .removeAlpha()
       .resize(targetW, targetH, { fit: 'fill', kernel: 'linear' })
       .raw()
       .toBuffer();
     return {
-      width: meta.info.width,
-      height: meta.info.height,
+      width: pageWidth,
+      height: pageHeight,
       inputWidth: targetW,
       inputHeight: targetH,
       rgb: new Uint8Array(resized.buffer, resized.byteOffset, resized.length),
@@ -407,10 +444,18 @@ export function postprocessLayoutDetections(
   raw: RawLayoutDetections,
   options: LayoutPostprocessOptions
 ): LearnedLayoutRegion[] {
+  if (!Number.isFinite(options.width) || !Number.isFinite(options.height) || options.width <= 0 || options.height <= 0) {
+    return [];
+  }
   const scoreThreshold = options.scoreThreshold ?? ONNX_LAYOUT_DEFAULT_SCORE_THRESHOLD;
   const iouThreshold = options.iouThreshold ?? ONNX_LAYOUT_DEFAULT_IOU_THRESHOLD;
   const maxDetections = Math.min(ONNX_LAYOUT_MAX_DETECTIONS, Math.max(1, options.maxDetections ?? ONNX_LAYOUT_MAX_DETECTIONS));
-  const count = Math.min(raw.labels.length, raw.scores.length, Math.floor(raw.boxes.length / 4));
+  const count = Math.min(
+    ONNX_LAYOUT_MAX_QUERIES,
+    raw.labels.length,
+    raw.scores.length,
+    Math.floor(raw.boxes.length / 4)
+  );
   const candidates: LearnedLayoutRegion[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -446,8 +491,18 @@ function decodeLogitsAndBoxes(
   width: number,
   height: number
 ): RawLayoutDetections {
-  const numQueries = logits.dims.length >= 2 ? logits.dims[logits.dims.length - 2] : 0;
-  const numClasses = logits.dims.length >= 1 ? logits.dims[logits.dims.length - 1] : 0;
+  const rawQueries = logits.dims.length >= 2 ? logits.dims[logits.dims.length - 2] : 0;
+  const rawClasses = logits.dims.length >= 1 ? logits.dims[logits.dims.length - 1] : 0;
+  if (rawQueries <= 0 || rawClasses <= 0 || rawClasses > ONNX_LAYOUT_MAX_LABELS) {
+    throw new ConversionFailedError('The ONNX layout model returned invalid logits dimensions.');
+  }
+  const numQueries = Math.min(
+    ONNX_LAYOUT_MAX_QUERIES,
+    rawQueries,
+    Math.floor(logits.data.length / rawClasses),
+    Math.floor(predBoxes.data.length / 4)
+  );
+  const numClasses = rawClasses;
   const labels: number[] = [];
   const scores: number[] = [];
   const boxes: number[] = [];
@@ -581,6 +636,16 @@ function resolveImageInputName(inputNames: readonly string[]): string | undefine
   return inputNames[0];
 }
 
+function resolveImageInputType(session: OrtLayoutSession, imageInputName: string): 'uint8' | 'float32' {
+  const metaList = session.inputMetadata;
+  if (Array.isArray(metaList) && metaList.length > 0) {
+    const idx = session.inputNames.indexOf(imageInputName);
+    const entry = metaList.find((item) => item?.name === imageInputName) ?? (idx >= 0 ? metaList[idx] : undefined);
+    if (entry?.type === 'uint8') return 'uint8';
+  }
+  return 'float32';
+}
+
 /** Runs ONNX layout detection on a host-decoded, resized RGB page input. */
 export async function detectLayoutOnnxInput(
   input: OnnxLayoutPageInput,
@@ -598,14 +663,27 @@ export async function detectLayoutOnnxInput(
     );
   }
 
-  const tensorData = buildLayoutImageTensor(input.rgb, input.inputWidth, input.inputHeight, config.preprocessor);
   const imageInputName = resolveImageInputName(session.inputNames);
   if (!imageInputName) {
     throw new ConversionFailedError('The ONNX layout model declares no input tensors.');
   }
 
+  const imageDtype = resolveImageInputType(session, imageInputName);
+  const imageTensor =
+    imageDtype === 'uint8'
+      ? new runtime.Tensor(
+          'uint8',
+          buildLayoutImageUint8Tensor(input.rgb, input.inputWidth, input.inputHeight),
+          [1, 3, input.inputHeight, input.inputWidth]
+        )
+      : new runtime.Tensor(
+          'float32',
+          buildLayoutImageTensor(input.rgb, input.inputWidth, input.inputHeight, config.preprocessor),
+          [1, 3, input.inputHeight, input.inputWidth]
+        );
+
   const feeds: Record<string, OrtLayoutTensor> = {
-    [imageInputName]: new runtime.Tensor('float32', tensorData, [1, 3, input.inputHeight, input.inputWidth]),
+    [imageInputName]: imageTensor,
   };
   if (session.inputNames.includes('orig_target_sizes')) {
     feeds.orig_target_sizes = new runtime.Tensor(

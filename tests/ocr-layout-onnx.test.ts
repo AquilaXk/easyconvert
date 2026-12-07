@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { analyzeDocumentLayout, analyzeDocumentLayoutWithRegions, type DlaBoundingBox } from '../src/lib/conversions/dla-engine';
 import {
   buildLayoutImageTensor,
+  buildLayoutImageUint8Tensor,
   detectLayoutOnnxInput,
   HERON_LAYOUT_LABELS,
   loadOnnxLayoutConfig,
@@ -117,8 +118,9 @@ function onnxAttrInt(name: string, value: number): Buffer {
 }
 
 /**
- * Builds a valid ONNX protobuf model with the exact `docling-layout-heron-onnx` I/O signature:
- * - Inputs: `images: float32[1, 3, inputSize, inputSize]`, `orig_target_sizes: int64[1, 2]` (`[W, H]`).
+ * Builds a valid ONNX protobuf model matching the real `docling-layout-heron-onnx` I/O signature:
+ * - Inputs: `images: uint8[1, 3, inputSize, inputSize]` (default, matching real `docling-layout-heron-onnx` `model.onnx`)
+ *   or `float32[1, 3, inputSize, inputSize]`, plus `orig_target_sizes: int64[1, 2]` (`[W, H]`).
  * - Outputs: `labels: int64[1, N]`, `boxes: float32[1, N, 4]` (scaled by `[W, H, W, H]`),
  *   `scores: float32[1, N]` (shifted by `imageMean * scoreGain` so input pixel changes affect output scores).
  */
@@ -128,11 +130,16 @@ function buildHeronSignatureOnnxModel(spec: {
   normBoxes: readonly number[];
   baseScores: readonly number[];
   scoreGain?: number;
+  imageDtype?: 'uint8' | 'float32';
 }): Buffer {
   const n = spec.labels.length;
   const gain = spec.scoreGain ?? 0;
+  const isUint8 = (spec.imageDtype ?? 'uint8') === 'uint8';
+  const imageCast = isUint8 ? [onnxNode('Cast', ['images'], ['images_f'], [onnxAttrInt('to', 1)])] : [];
+  const imageInputForMean = isUint8 ? 'images_f' : 'images';
   const graph = Buffer.concat([
-    onnxNode('ReduceMean', ['images'], ['img_mean'], [onnxAttrInt('keepdims', 0)]),
+    ...imageCast,
+    onnxNode('ReduceMean', [imageInputForMean], ['img_mean'], [onnxAttrInt('keepdims', 0)]),
     onnxNode('Mul', ['img_mean', 'c_gain'], ['score_delta']),
     onnxNode('Cast', ['orig_target_sizes'], ['sizes_f'], [onnxAttrInt('to', 1)]),
     onnxNode('Concat', ['sizes_f', 'sizes_f'], ['sizes_4'], [onnxAttrInt('axis', 1)]),
@@ -146,7 +153,7 @@ function buildHeronSignatureOnnxModel(spec: {
     pbBytes(5, onnxTensor('c_scores', 1, [1, n], float32Raw(spec.baseScores))),
     pbBytes(5, onnxTensor('c_gain', 1, [1], float32Raw([gain]))),
     pbBytes(5, onnxTensor('c_axis1', 7, [1], int64Raw([1]))),
-    pbBytes(11, onnxValueInfo('images', 1, [1, 3, spec.inputSize, spec.inputSize])),
+    pbBytes(11, onnxValueInfo('images', isUint8 ? 2 : 1, [1, 3, spec.inputSize, spec.inputSize])),
     pbBytes(11, onnxValueInfo('orig_target_sizes', 7, [1, 2])),
     pbBytes(12, onnxValueInfo('labels', 7, [1, n])),
     pbBytes(12, onnxValueInfo('boxes', 1, [1, n, 4])),
@@ -232,8 +239,11 @@ describe('learned OCR layout config, preprocessing, and label mapping', () => {
     expect(() => loadOnnxLayoutConfig(zeroStdDir)).toThrow(/image_std/);
   });
 
-  it('builds NCHW tensors honoring do_rescale=false (Heron ONNX) vs do_rescale=true + do_normalize=true', () => {
+  it('builds NCHW uint8 and float32 tensors honoring do_rescale and do_normalize', () => {
     const rgb = new Uint8Array([100, 150, 200, 50, 100, 150]); // 2x1 pixels
+    const uint8Tensor = buildLayoutImageUint8Tensor(rgb, 2, 1);
+    expect([...uint8Tensor]).toEqual([100, 50, 150, 100, 200, 150]);
+
     const rawTensor = buildLayoutImageTensor(rgb, 2, 1, {
       width: 2,
       height: 1,
@@ -297,51 +307,55 @@ describe('learned OCR layout config, preprocessing, and label mapping', () => {
 });
 
 describe('real onnxruntime-node inference and sandboxed helper execution', () => {
-  it('runs real onnxruntime-node CPU inference on a Heron-signature ONNX model and reflects pixel changes', async () => {
-    const modelBuffer = buildHeronSignatureOnnxModel({
-      inputSize: 64,
-      labels: [5, 10, 8, 9, 4], // page_header, title, table, text, page_footer
-      normBoxes: [
-        0.05, 0.01, 0.95, 0.06,
-        0.1, 0.08, 0.9, 0.16,
-        0.1, 0.25, 0.9, 0.55,
-        0.1, 0.6, 0.9, 0.85,
-        0.05, 0.92, 0.95, 0.98,
-      ],
-      baseScores: [0.5, 0.6, 0.55, 0.45, 0.52],
-      scoreGain: 0.001, // bright image (200) adds +0.20; dark image (10) adds +0.01
-    });
-    const modelDir = createModelDir({
-      modelBuffer,
-      config: HERON_CONFIG_JSON,
-      preprocessor: HERON_PREPROCESSOR_JSON,
-    });
+  it.each(['uint8', 'float32'] as const)(
+    'runs real onnxruntime-node CPU inference on a %s Heron-signature ONNX model and reflects pixel changes',
+    async (imageDtype) => {
+      const modelBuffer = buildHeronSignatureOnnxModel({
+        inputSize: 64,
+        imageDtype,
+        labels: [5, 10, 8, 9, 4], // page_header, title, table, text, page_footer
+        normBoxes: [
+          0.05, 0.01, 0.95, 0.06,
+          0.1, 0.08, 0.9, 0.16,
+          0.1, 0.25, 0.9, 0.55,
+          0.1, 0.6, 0.9, 0.85,
+          0.05, 0.92, 0.95, 0.98,
+        ],
+        baseScores: [0.5, 0.6, 0.55, 0.45, 0.52],
+        scoreGain: 0.001, // bright image (200) adds +0.20; dark image (10) adds +0.01
+      });
+      const modelDir = createModelDir({
+        modelBuffer,
+        config: HERON_CONFIG_JSON,
+        preprocessor: HERON_PREPROCESSOR_JSON,
+      });
 
-    const brightPng = await createSolidPng(1000, 1400, { r: 200, g: 200, b: 200 });
-    const darkPng = await createSolidPng(1000, 1400, { r: 10, g: 10, b: 10 });
+      const brightPng = await createSolidPng(1000, 1400, { r: 200, g: 200, b: 200 });
+      const darkPng = await createSolidPng(1000, 1400, { r: 10, g: 10, b: 10 });
 
-    const brightInput = await prepareOnnxLayoutInput(brightPng, { modelDir });
-    const darkInput = await prepareOnnxLayoutInput(darkPng, { modelDir });
-    expect(brightInput.width).toBe(1000);
-    expect(brightInput.height).toBe(1400);
-    expect(brightInput.inputWidth).toBe(64);
-    expect(brightInput.inputHeight).toBe(64);
+      const brightInput = await prepareOnnxLayoutInput(brightPng, { modelDir });
+      const darkInput = await prepareOnnxLayoutInput(darkPng, { modelDir });
+      expect(brightInput.width).toBe(1000);
+      expect(brightInput.height).toBe(1400);
+      expect(brightInput.inputWidth).toBe(64);
+      expect(brightInput.inputHeight).toBe(64);
 
-    const brightResult = await detectLayoutOnnxInput(brightInput, { modelDir, threads: 1, scoreThreshold: 0.3 });
-    const darkResult = await detectLayoutOnnxInput(darkInput, { modelDir, threads: 1, scoreThreshold: 0.3 });
+      const brightResult = await detectLayoutOnnxInput(brightInput, { modelDir, threads: 1, scoreThreshold: 0.3 });
+      const darkResult = await detectLayoutOnnxInput(darkInput, { modelDir, threads: 1, scoreThreshold: 0.3 });
 
-    expect(brightResult.regions).toHaveLength(5);
-    const brightTitle = brightResult.regions.find((r) => r.label === 'title')!;
-    const darkTitle = darkResult.regions.find((r) => r.label === 'title')!;
-    expect(brightTitle.blockType).toBe('heading');
-    expect(brightTitle.bbox.x).toBeCloseTo(100, 1);
-    expect(brightTitle.bbox.y).toBeCloseTo(112, 1);
-    expect(brightTitle.bbox.width).toBeCloseTo(800, 1);
-    expect(brightTitle.bbox.height).toBeCloseTo(112, 1);
-    // Score actually came from real ONNX graph execution over the input pixels:
-    expect(brightTitle.score).toBeCloseTo(0.8, 3);
-    expect(darkTitle.score).toBeCloseTo(0.61, 3);
-  });
+      expect(brightResult.regions).toHaveLength(5);
+      const brightTitle = brightResult.regions.find((r) => r.label === 'title')!;
+      const darkTitle = darkResult.regions.find((r) => r.label === 'title')!;
+      expect(brightTitle.blockType).toBe('heading');
+      expect(brightTitle.bbox.x).toBeCloseTo(100, 1);
+      expect(brightTitle.bbox.y).toBeCloseTo(112, 1);
+      expect(brightTitle.bbox.width).toBeCloseTo(800, 1);
+      expect(brightTitle.bbox.height).toBeCloseTo(112, 1);
+      // Score actually came from real ONNX graph execution over the input pixels:
+      expect(brightTitle.score).toBeCloseTo(0.8, 3);
+      expect(darkTitle.score).toBeCloseTo(0.61, 3);
+    }
+  );
 
   it('stays switched off by default and runs real inference inside the sandboxed child helper when opted in', async () => {
     expect(onnxLayoutEnabled()).toBe(false);
@@ -388,6 +402,12 @@ describe('real onnxruntime-node inference and sandboxed helper execution', () =>
     // Second page reuses the warm helper, third page triggers recycle after maxPagesPerHelper=2.
     const second = await tryDetectPageLayoutWithOnnx(samplePng, { modelDir }, pool);
     expect(second).toHaveLength(3);
+
+    // Already-aborted signal rejects immediately rather than waiting on helper boot.
+    const aborted = new AbortController();
+    aborted.abort(new Error('cancelled'));
+    await expect(tryDetectPageLayoutWithOnnx(samplePng, { modelDir, signal: aborted.signal }, pool)).rejects.toThrow('cancelled');
+
     pool.shutdown();
     expect(pool.size).toBe(0);
   }, 30_000);
@@ -454,6 +474,55 @@ describe('DLA fusion with learned layout regions and provenance pins', () => {
 
     // Empty learned region list falls back identically to analyzeDocumentLayout.
     expect(analyzeDocumentLayoutWithRegions(boxes, 800, 1000, [])).toEqual(analyzeDocumentLayout(boxes, 800, 1000));
+  });
+
+  it('preserves two-column reading order below a full-width title and suppresses duplicate empty figures', () => {
+    const boxes: DlaBoundingBox[] = [
+      { x: 80, y: 38, width: 290, height: 16, text: 'Journal Header', confidence: 0.95 },
+      { x: 120, y: 104, width: 780, height: 32, text: 'Full-Width Paper Title', confidence: 0.97 },
+      { x: 340, y: 156, width: 320, height: 16, text: 'Alice Smith and Bob Jones', confidence: 0.94 },
+      { x: 80, y: 222, width: 150, height: 18, text: '1. Introduction', confidence: 0.96 },
+      { x: 80, y: 270, width: 390, height: 90, text: 'Left column paragraph one.', confidence: 0.93 },
+      { x: 80, y: 410, width: 370, height: 90, text: 'Left column paragraph two.', confidence: 0.92 },
+      { x: 540, y: 222, width: 240, height: 22, text: '2. Results', confidence: 0.96 },
+      { x: 540, y: 508, width: 320, height: 16, text: 'Figure 1: Curve.', confidence: 0.95 },
+      { x: 540, y: 585, width: 370, height: 150, text: 'Method | mAP', confidence: 0.94 },
+      { x: 80, y: 800, width: 840, height: 80, text: 'Full-width summary table.', confidence: 0.91 },
+      { x: 480, y: 1338, width: 42, height: 15, text: 'Page 1', confidence: 0.98 },
+    ];
+    const regions: LearnedLayoutRegion[] = [
+      { label: 'page_header', blockType: 'header', score: 0.94, bbox: { x: 79, y: 38, width: 295, height: 16 } },
+      { label: 'section_header', blockType: 'heading', score: 0.95, bbox: { x: 119, y: 103, width: 795, height: 34 } },
+      { label: 'text', blockType: 'paragraph', score: 0.89, bbox: { x: 339, y: 156, width: 326, height: 16 } },
+      { label: 'section_header', blockType: 'heading', score: 0.96, bbox: { x: 81, y: 222, width: 152, height: 18 } },
+      { label: 'text', blockType: 'paragraph', score: 0.99, bbox: { x: 79, y: 266, width: 395, height: 102 } },
+      { label: 'text', blockType: 'paragraph', score: 0.99, bbox: { x: 79, y: 406, width: 371, height: 102 } },
+      { label: 'section_header', blockType: 'heading', score: 0.96, bbox: { x: 539, y: 222, width: 245, height: 23 } },
+      { label: 'picture', blockType: 'figure', score: 0.99, bbox: { x: 539, y: 268, width: 381, height: 223 } },
+      { label: 'caption', blockType: 'caption', score: 0.96, bbox: { x: 539, y: 507, width: 322, height: 16 } },
+      { label: 'table', blockType: 'table', score: 0.99, bbox: { x: 538, y: 578, width: 383, height: 163 } },
+      // Lower-confidence duplicate picture overlapping the exact same table box should not emit a phantom figure:
+      { label: 'picture', blockType: 'figure', score: 0.34, bbox: { x: 540, y: 580, width: 380, height: 160 } },
+      { label: 'table', blockType: 'table', score: 0.95, bbox: { x: 78, y: 795, width: 844, height: 90 } },
+      { label: 'page_footer', blockType: 'footer', score: 0.95, bbox: { x: 479, y: 1338, width: 42, height: 15 } },
+    ];
+
+    const fused = analyzeDocumentLayoutWithRegions(boxes, 1000, 1400, regions);
+    expect(fused.columnCount).toBe(2);
+    expect(fused.blocks.map((b) => ({ type: b.type, text: b.text }))).toEqual([
+      { type: 'header', text: 'Journal Header' },
+      { type: 'heading', text: 'Full-Width Paper Title' },
+      { type: 'paragraph', text: 'Alice Smith and Bob Jones' },
+      { type: 'heading', text: '1. Introduction' },
+      { type: 'paragraph', text: 'Left column paragraph one.' },
+      { type: 'paragraph', text: 'Left column paragraph two.' },
+      { type: 'heading', text: '2. Results' },
+      { type: 'figure', text: '' },
+      { type: 'caption', text: 'Figure 1: Curve.' },
+      { type: 'table', text: 'Method | mAP' },
+      { type: 'table', text: 'Full-width summary table.' },
+      { type: 'footer', text: 'Page 1' },
+    ]);
   });
 
   it('keeps installer script pins synchronized with ONNX_LAYOUT_MODEL_PROVENANCE', () => {
