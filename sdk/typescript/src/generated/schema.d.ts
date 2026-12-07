@@ -133,6 +133,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Presets
+         * @description Lists saved conversion presets owned by the authenticated account.
+         */
+        get: operations["listPresetsV1"];
+        put?: never;
+        /**
+         * Create Preset
+         * @description Saves a secret-free conversion or named-task pipeline preset for reuse with `/api/v1/convert`, `/api/v1/jobs`, or watched sources. Maximum 100 presets per account and 32 KiB JSON payload.
+         */
+        post: operations["createPresetV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preset
+         * @description Returns a single saved preset owned by the caller. Foreign presets return 404.
+         */
+        get: operations["getPresetV1"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Preset
+         * @description Deletes a saved preset owned by the caller.
+         */
+        delete: operations["deletePresetV1"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Preset
+         * @description Updates a saved preset while enforcing secret-free templates and size bounds.
+         */
+        patch: operations["updatePresetV1"];
+        trace?: never;
+    };
+    "/api/v1/watched-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watched Sources
+         * @description Lists watched storage sources configured by the authenticated account.
+         */
+        get: operations["listWatchedSourcesV1"];
+        put?: never;
+        /**
+         * Create Watched Source
+         * @description Registers a watched customer storage prefix/directory referencing existing vault credentials (`source.credentialId`, `destination.credentialId`) and enforces loop prevention and outbound webhook validation.
+         */
+        post: operations["createWatchedSourceV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/watched-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Watched Source
+         * @description Returns a single watched source owned by the caller.
+         */
+        get: operations["getWatchedSourceV1"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watched Source
+         * @description Deletes a watched source and its seen-object cursor state.
+         */
+        delete: operations["deleteWatchedSourceV1"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watched Source
+         * @description Updates a watched source configuration; setting `enabled: true` resets consecutive failure counters.
+         */
+        patch: operations["updateWatchedSourceV1"];
+        trace?: never;
+    };
+    "/api/v1/watched-sources/{id}/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll Watched Source Now
+         * @description Executes one bounded poll immediately for a watched source and submits conversion jobs up to the per-tick limit and account quota.
+         */
+        post: operations["pollWatchedSourceV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads": {
         parameters: {
             query?: never;
@@ -1443,10 +1567,20 @@ export interface components {
             filename?: string;
             /** @description Original filename alias. */
             originalFilename?: string;
-            /** @description Target format extension. With `tasks`, the final task determines the output format. */
+            /** @description Target format extension. With `tasks` or `presetId`, the graph, preset, or final task determines the output format. */
             targetFormat?: string;
+            /** @description Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates a saved tasks template. */
+            presetId?: string;
             /** @description Source format extension override. */
             sourceFormat?: string;
+            /** @description Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
+            input?: {
+                [key: string]: unknown;
+            };
+            /** @description Optional destination export specification (`operation`/`type`, `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset. */
+            export?: {
+                [key: string]: unknown;
+            };
             /** @description Key of an object from the multipart upload API or an output owned by the caller. */
             storageKey?: string;
             /** @description Upload identifier from completed direct multipart or TUS resumable upload session. */
@@ -2252,6 +2386,128 @@ export interface components {
              */
             profile?: "web" | "print" | "archive" | "max";
         };
+        Preset: {
+            /** @example prs_0123456789abcdef0123456789abcdef */
+            id: string;
+            userId: string;
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            kind: "convert" | "tasks";
+            sourceFormat?: string;
+            targetFormat?: string;
+            options?: components["schemas"]["ConversionOptions"];
+            tasks?: {
+                [key: string]: components["schemas"]["NamedTask"];
+            };
+            createdAt: number;
+            updatedAt: number;
+        };
+        PresetCreateRequest: {
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            kind: "convert" | "tasks";
+            sourceFormat?: string;
+            targetFormat?: string;
+            options?: components["schemas"]["ConversionOptions"];
+            tasks?: {
+                [key: string]: components["schemas"]["NamedTask"];
+            };
+        };
+        PresetUpdateRequest: {
+            name?: string;
+            description?: string | null;
+            /** @enum {string} */
+            kind?: "convert" | "tasks";
+            sourceFormat?: string | null;
+            targetFormat?: string | null;
+            options?: components["schemas"]["ConversionOptions"] | null;
+            tasks?: {
+                [key: string]: components["schemas"]["NamedTask"];
+            } | null;
+        };
+        WatchedSourceConfig: {
+            /** @example cred_0123456789abcdef0123456789abcdef */
+            credentialId: string;
+            prefix: string;
+            includeExtensions?: string[];
+            excludePrefix?: string;
+        };
+        WatchedDestinationConfig: {
+            /** @example cred_0123456789abcdef0123456789abcdef */
+            credentialId: string;
+            prefix: string;
+        };
+        /** @description Either `presetId` (reference to a saved convert/tasks preset) or `targetFormat` with optional `options`. */
+        WatchedSourceAction: {
+            presetId?: string;
+            targetFormat?: string;
+            options?: components["schemas"]["ConversionOptions"];
+        };
+        WatchedSource: {
+            /** @example ws_0123456789abcdef0123456789abcdef */
+            id: string;
+            userId: string;
+            name: string;
+            enabled: boolean;
+            seedExisting: boolean;
+            source: components["schemas"]["WatchedSourceConfig"];
+            action: components["schemas"]["WatchedSourceAction"];
+            destination: components["schemas"]["WatchedDestinationConfig"];
+            pollIntervalSeconds: number;
+            /** Format: uri */
+            webhookUrl?: string;
+            /** @description Whether a webhook signing secret is configured; the secret itself is never returned. */
+            hasWebhookSecret: boolean;
+            seeded: boolean;
+            lastPolledAt?: number;
+            lastTriggeredAt?: number;
+            lastError?: string;
+            consecutiveFailures: number;
+            createdAt: number;
+            updatedAt: number;
+        };
+        WatchedSourceCreateRequest: {
+            name: string;
+            /** @default true */
+            enabled?: boolean;
+            /** @default true */
+            seedExisting?: boolean;
+            source: components["schemas"]["WatchedSourceConfig"];
+            action: components["schemas"]["WatchedSourceAction"];
+            destination: components["schemas"]["WatchedDestinationConfig"];
+            /** @default 300 */
+            pollIntervalSeconds?: number;
+            /** Format: uri */
+            webhookUrl?: string;
+            /** @description HMAC-SHA256 signing secret. Required when webhookUrl is set and never returned in responses. */
+            webhookSecret?: string;
+        };
+        WatchedSourceUpdateRequest: {
+            name?: string;
+            enabled?: boolean;
+            seedExisting?: boolean;
+            source?: components["schemas"]["WatchedSourceConfig"];
+            action?: components["schemas"]["WatchedSourceAction"];
+            destination?: components["schemas"]["WatchedDestinationConfig"];
+            pollIntervalSeconds?: number;
+            /** Format: uri */
+            webhookUrl?: string | null;
+            /** @description Replacement HMAC-SHA256 signing secret. Send webhookUrl: null to remove both webhook URL and secret. */
+            webhookSecret?: string | null;
+        };
+        WatchedSourcePollResult: {
+            /** @constant */
+            success: true;
+            /** @constant */
+            polled: true;
+            seeded: boolean;
+            discovered: number;
+            triggeredJobIds: string[];
+            skipped: number;
+            lastError?: string;
+        };
         /**
          * @description Image resize fit strategy.
          * @enum {string}
@@ -2710,8 +2966,10 @@ export interface operations {
                      * @description Source input file binary (up to 1 GiB for anonymous callers and accounts).
                      */
                     file: string;
-                    /** @description Target format extension or identifier (e.g., "pdf", "step", "webp"). */
-                    targetFormat: string;
+                    /** @description Target format extension or identifier (e.g., "pdf", "step", "webp"). Required unless `presetId` supplies it. */
+                    targetFormat?: string;
+                    /** @description Optional saved preset identifier (`prs_...`) for default targetFormat and conversion options. */
+                    presetId?: string;
                     /** @description Explicit source format override. If omitted, inferred from filename. */
                     sourceFormat?: string;
                     /** @description JSON-serialized conversion options (e.g. quality, resolution, delimiter). Document options: `layout` (PDF to TXT: keep the physical layout), `imageDpi` and `jpegQuality` (Office to PDF: opt-in image compression), and `pdfa` or `pdfStandard` (PDF/A output, validated with veraPDF; a request that names no level is answered at pdfa-2b). */
@@ -3127,10 +3385,14 @@ export interface operations {
                      * @description Source input file binary, up to 32 MiB in the request. A larger file is uploaded through `/api/v1/uploads` and named by `storageKey`.
                      */
                     file?: string;
-                    /** @description Target format extension. With `tasks` or `graph`, the graph or final task determines the output format. */
+                    /** @description Target format extension. With `tasks`, `graph`, or `presetId`, the graph, preset, or final task determines the output format. */
                     targetFormat?: string;
+                    /** @description Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates a saved tasks template. */
+                    presetId?: string;
                     /** @description Source format extension. */
                     sourceFormat?: string;
+                    /** @description JSON-serialized optional export destination specification when instantiating a tasks preset. */
+                    export?: string;
                     /** @description Key of an object from the multipart upload API (`uploads/...`), or an output owned by the caller (`conversions/{userId}/...`, `results/{jobId}/...`). Any other key returns 404. */
                     storageKey?: string;
                     /** @description Identifier of a completed resumable upload session from `/api/v1/uploads`. */
@@ -3154,10 +3416,20 @@ export interface operations {
                     filename?: string;
                     /** @description Original filename alias. */
                     originalFilename?: string;
-                    /** @description Target format extension. With `tasks`, the final task determines the output format. */
+                    /** @description Target format extension. With `tasks` or `presetId`, the graph, preset, or final task determines the output format. */
                     targetFormat?: string;
+                    /** @description Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates a saved tasks template. */
+                    presetId?: string;
                     /** @description Source format extension override. */
                     sourceFormat?: string;
+                    /** @description Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
+                    input?: {
+                        [key: string]: unknown;
+                    };
+                    /** @description Optional destination export specification (`operation`/`type`, `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset. */
+                    export?: {
+                        [key: string]: unknown;
+                    };
                     /** @description Key of an object from the multipart upload API or an output owned by the caller. */
                     storageKey?: string;
                     /** @description Upload identifier from completed direct multipart or TUS resumable upload session. */
@@ -3475,6 +3747,765 @@ export interface operations {
             };
             /** @description A `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`). */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPresetsV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved presets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        total?: number;
+                        presets?: components["schemas"]["Preset"][];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPresetV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Preset created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        preset?: components["schemas"]["Preset"];
+                    };
+                };
+            };
+            /** @description Invalid preset payload, forbidden inline secret, or unsupported format pair. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset limit per account reached (100). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request payload exceeds limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPresetV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset identifier (`prs_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preset details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        preset?: components["schemas"]["Preset"];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deletePresetV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset identifier (`prs_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preset deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updatePresetV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset identifier (`prs_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated preset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        preset?: components["schemas"]["Preset"];
+                    };
+                };
+            };
+            /** @description Invalid preset payload or forbidden inline secret. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Preset store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listWatchedSourcesV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured watched sources. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        total?: number;
+                        watchedSources?: components["schemas"]["WatchedSource"][];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createWatchedSourceV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchedSourceCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Watched source created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        watchedSource?: components["schemas"]["WatchedSource"];
+                    };
+                };
+            };
+            /** @description Invalid watched source configuration, missing credential, infinite-loop overlap, or blocked webhookUrl. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Watched source limit per account reached (20). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request payload exceeds limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getWatchedSourceV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Watched source identifier (`ws_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watched source details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        watchedSource?: components["schemas"]["WatchedSource"];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Watched source not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteWatchedSourceV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Watched source identifier (`ws_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watched source deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Watched source not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateWatchedSourceV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Watched source identifier (`ws_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchedSourceUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated watched source. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        watchedSource?: components["schemas"]["WatchedSource"];
+                    };
+                };
+            };
+            /** @description Invalid watched source configuration or infinite-loop overlap. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Watched source not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    pollWatchedSourceV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Watched source identifier (`ws_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Poll completed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchedSourcePollResult"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Watched source not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Store temporarily unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

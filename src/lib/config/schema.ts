@@ -1117,6 +1117,20 @@ const SCHEMA_ENTRIES = [
     { min: 5000, max: 40_000, default: 30_000 },
     WORKER
   ),
+  boolSetting(
+    'WATCHED_SOURCES_POLL_ENABLED',
+    'worker',
+    'Set to `false` to disable background polling of customer watched sources on workers. Defaults to `true` when Redis is configured.',
+    true,
+    WORKER
+  ),
+  intSetting(
+    'WATCHED_SOURCES_POLL_TICK_MS',
+    'worker',
+    'Milliseconds between worker background polls for due watched sources (1000 to 86400000).',
+    { min: 1_000, max: 86_400_000, default: 60_000 },
+    WORKER
+  ),
 
   // ---- limits -----------------------------------------------------------------------------------------
   intLimit('MAX_IN_MEMORY_BYTES', 'Largest stored object, in bytes, that may be read into memory instead of streamed.', Number.MAX_SAFE_INTEGER, 512 * BYTES_PER_MIB),

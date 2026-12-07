@@ -3,7 +3,6 @@ import { MAX_OUTPUT_DIMENSION } from '@/lib/conversions/image-limits';
 import { ARCHIVE_COMPRESSION_LEVEL_MAX, ARCHIVE_COMPRESSION_LEVEL_MIN } from '@/lib/conversions/archive-compression-level';
 import { ALLOWED_LIBREOFFICE_FILTERS } from '@/lib/conversions/pdf-export-options';
 
-import { NamedTaskMapSchema, TaskReportSchema } from './named-task-schemas';
 import { PIPELINE_OPERATIONS } from './enums';
 import { OcrOptionProperties } from './ocr-option-schemas';
 import {
@@ -23,6 +22,21 @@ import { AUTOCAD_VERSIONS } from '@/lib/conversions/cad-release-options';
 export { MAX_PASSWORD_LENGTH, MAX_PASSWORD_LIST_ITEMS, PdfAOptionsSchema, PdfProtectOptionsSchema, PdfRedactOptionsSchema, PdfSignOptionsSchema, PdfWatermarkOptionsSchema };
 
 export { NamedTaskSchema, NamedTaskMapSchema, TaskReportSchema, GraphNodeReportSchema } from './named-task-schemas';
+export {
+  JobCreateRequestSchema,
+  PresetCreateRequestSchema,
+  PresetSchema,
+  PresetUpdateRequestSchema,
+  WatchedDestinationConfigSchema,
+  WatchedSourceActionSchema,
+  WatchedSourceConfigSchema,
+  WatchedSourceCreateRequestSchema,
+  WatchedSourcePollResultSchema,
+  WatchedSourceSchema,
+  WatchedSourceUpdateRequestSchema,
+  WebhookSecretRotateRequestSchema,
+  WebhookSecretRotateResponseSchema,
+} from './automation-schemas';
 
 export const MAX_THUMBNAIL_TIMESTAMPS = 16;
 
@@ -1068,76 +1082,6 @@ export const JobGraphSchema = {
   },
 } as const;
 
-export const JobCreateRequestSchema = {
-  $id: 'https://easyconvert.local/schemas/job-create-request.json',
-  type: 'object',
-  properties: {
-    filename: {
-      type: 'string',
-      description: 'Original filename.',
-    },
-    originalFilename: {
-      type: 'string',
-      description: 'Original filename alias.',
-    },
-    targetFormat: {
-      type: 'string',
-      description: 'Target format extension. With `tasks`, the final task determines the output format.',
-    },
-    sourceFormat: {
-      type: 'string',
-      description: 'Source format extension override.',
-    },
-    storageKey: {
-      type: 'string',
-      description: 'Key of an object from the multipart upload API or an output owned by the caller.',
-    },
-    uploadId: {
-      type: 'string',
-      description: 'Upload identifier from completed direct multipart or TUS resumable upload session.',
-    },
-    inputBufferBase64: {
-      type: 'string',
-      description: 'Base64-encoded source payload.',
-    },
-    fileSize: {
-      type: 'number',
-      minimum: 0,
-      description: 'File size in bytes.',
-    },
-    options: {
-      $ref: 'https://easyconvert.local/schemas/conversion-options.json',
-      description: 'Conversion configuration options.',
-    },
-    tasks: {
-      description: 'Either an array of sequential pipeline tasks, or an object of named tasks (a task graph) keyed by the names the caller chooses.',
-      oneOf: [
-        {
-          type: 'array',
-          description: 'Array of sequential pipeline tasks for multi-stage conversion execution.',
-          items: {
-            $ref: 'https://easyconvert.local/schemas/pipeline-task.json',
-          },
-        },
-        NamedTaskMapSchema,
-      ],
-    },
-    graph: {
-      $ref: 'https://easyconvert.local/schemas/job-graph.json',
-      description: 'Directed acyclic graph (DAG) specifying multi-stage fan-out and fan-in conversion workflow.',
-    },
-    webhookUrl: {
-      type: 'string',
-      format: 'uri',
-      description: 'Destination URL for job lifecycle webhooks.',
-    },
-    webhookSecret: {
-      type: 'string',
-      description: 'Secret used for HMAC-SHA256 signature verification.',
-    },
-  },
-} as const;
-
 export const ProblemDetailsSchema = {
   $id: 'https://easyconvert.local/schemas/problem-details.json',
   type: 'object',
@@ -1341,64 +1285,6 @@ export const IdempotencyKeyHeaderSchema = {
   maxLength: 255,
   pattern: String.raw`^[\x21-\x7E]{1,255}$`,
   description: 'Unique 1-255 character printable ASCII idempotency key for safe client retries.',
-} as const;
-
-export const WebhookSecretRotateRequestSchema = {
-  $id: 'https://easyconvert.local/schemas/webhook-secret-rotate-request.json',
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    endpointId: {
-      type: 'string',
-      maxLength: 255,
-      description: 'Webhook endpoint identifier to rotate. Either endpointId or apiKeyId is required.',
-    },
-    apiKeyId: {
-      type: 'string',
-      maxLength: 255,
-      description: 'API key identifier whose webhook secret to rotate. Either endpointId or apiKeyId is required.',
-    },
-    graceSeconds: {
-      type: 'integer',
-      minimum: 60,
-      maximum: 604800,
-      description:
-        'Grace period in seconds (60-604800, default 86400) during which both old and new signatures are valid.',
-    },
-  },
-} as const;
-
-export const WebhookSecretRotateResponseSchema = {
-  $id: 'https://easyconvert.local/schemas/webhook-secret-rotate-response.json',
-  type: 'object',
-  required: ['success', 'secret', 'expiresAt', 'graceSeconds'],
-  additionalProperties: false,
-  properties: {
-    success: {
-      type: 'boolean',
-      const: true,
-      description: 'Indicates the secret rotation completed successfully.',
-    },
-    secret: {
-      type: 'string',
-      pattern: '^whsec_[a-f0-9]{64}$',
-      description: 'Newly generated primary webhook secret. Store securely; returned only once.',
-    },
-    expiresAt: {
-      type: 'number',
-      description: 'Expiration timestamp (epoch ms) of the grace period for dual-signature acceptance.',
-    },
-    graceSeconds: {
-      type: 'integer',
-      minimum: 60,
-      maximum: 604800,
-      description: 'Active grace period in seconds.',
-    },
-    previousExpiresAt: {
-      type: 'number',
-      description: 'Expiration timestamp (epoch ms) of the previous secret.',
-    },
-  },
 } as const;
 
 export const OcrLanguageEntrySchema = {

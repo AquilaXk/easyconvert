@@ -11,6 +11,8 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.conversion_options import ConversionOptions
+    from ..models.job_create_request_export import JobCreateRequestExport
+    from ..models.job_create_request_input import JobCreateRequestInput
     from ..models.job_create_request_tasks_type_1 import JobCreateRequestTasksType1
     from ..models.job_graph import JobGraph
     from ..models.pipeline_task import PipelineTask
@@ -25,8 +27,15 @@ class JobCreateRequest:
     Attributes:
         filename (str | Unset): Original filename.
         original_filename (str | Unset): Original filename alias.
-        target_format (str | Unset): Target format extension. With `tasks`, the final task determines the output format.
+        target_format (str | Unset): Target format extension. With `tasks` or `presetId`, the graph, preset, or final
+            task determines the output format.
+        preset_id (str | Unset): Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates
+            a saved tasks template.
         source_format (str | Unset): Source format extension override.
+        input_ (JobCreateRequestInput | Unset): Optional input specification (`storageKey`, `uploadId`, `filename`,
+            `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.
+        export (JobCreateRequestExport | Unset): Optional destination export specification (`operation`/`type`,
+            `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset.
         storage_key (str | Unset): Key of an object from the multipart upload API or an output owned by the caller.
         upload_id (str | Unset): Upload identifier from completed direct multipart or TUS resumable upload session.
         input_buffer_base_64 (str | Unset): Base64-encoded source payload.
@@ -42,7 +51,10 @@ class JobCreateRequest:
     filename: str | Unset = UNSET
     original_filename: str | Unset = UNSET
     target_format: str | Unset = UNSET
+    preset_id: str | Unset = UNSET
     source_format: str | Unset = UNSET
+    input_: JobCreateRequestInput | Unset = UNSET
+    export: JobCreateRequestExport | Unset = UNSET
     storage_key: str | Unset = UNSET
     upload_id: str | Unset = UNSET
     input_buffer_base_64: str | Unset = UNSET
@@ -61,7 +73,17 @@ class JobCreateRequest:
 
         target_format = self.target_format
 
+        preset_id = self.preset_id
+
         source_format = self.source_format
+
+        input_: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_, Unset):
+            input_ = self.input_.to_dict()
+
+        export: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.export, Unset):
+            export = self.export.to_dict()
 
         storage_key = self.storage_key
 
@@ -104,8 +126,14 @@ class JobCreateRequest:
             field_dict["originalFilename"] = original_filename
         if target_format is not UNSET:
             field_dict["targetFormat"] = target_format
+        if preset_id is not UNSET:
+            field_dict["presetId"] = preset_id
         if source_format is not UNSET:
             field_dict["sourceFormat"] = source_format
+        if input_ is not UNSET:
+            field_dict["input"] = input_
+        if export is not UNSET:
+            field_dict["export"] = export
         if storage_key is not UNSET:
             field_dict["storageKey"] = storage_key
         if upload_id is not UNSET:
@@ -130,6 +158,8 @@ class JobCreateRequest:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.conversion_options import ConversionOptions
+        from ..models.job_create_request_export import JobCreateRequestExport
+        from ..models.job_create_request_input import JobCreateRequestInput
         from ..models.job_create_request_tasks_type_1 import JobCreateRequestTasksType1
         from ..models.job_graph import JobGraph
         from ..models.pipeline_task import PipelineTask
@@ -141,7 +171,23 @@ class JobCreateRequest:
 
         target_format = d.pop("targetFormat", UNSET)
 
+        preset_id = d.pop("presetId", UNSET)
+
         source_format = d.pop("sourceFormat", UNSET)
+
+        _input_ = d.pop("input", UNSET)
+        input_: JobCreateRequestInput | Unset
+        if isinstance(_input_, Unset):
+            input_ = UNSET
+        else:
+            input_ = JobCreateRequestInput.from_dict(_input_)
+
+        _export = d.pop("export", UNSET)
+        export: JobCreateRequestExport | Unset
+        if isinstance(_export, Unset):
+            export = UNSET
+        else:
+            export = JobCreateRequestExport.from_dict(_export)
 
         storage_key = d.pop("storageKey", UNSET)
 
@@ -199,7 +245,10 @@ class JobCreateRequest:
             filename=filename,
             original_filename=original_filename,
             target_format=target_format,
+            preset_id=preset_id,
             source_format=source_format,
+            input_=input_,
+            export=export,
             storage_key=storage_key,
             upload_id=upload_id,
             input_buffer_base_64=input_buffer_base_64,

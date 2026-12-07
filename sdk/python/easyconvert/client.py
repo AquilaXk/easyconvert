@@ -209,7 +209,7 @@ class EasyConvertClient:
     def convert(
         self,
         file: bytes | BinaryIO,
-        target_format: str,
+        target_format: str | None = None,
         filename: str = "input.bin",
         source_format: str | None = None,
         options: Mapping[str, Any] | None = None,
@@ -217,12 +217,14 @@ class EasyConvertClient:
         webhook_url: str | None = None,
         webhook_secret: str | None = None,
         idempotency_key: str | None = None,
+        preset_id: str | None = None,
     ) -> ConversionResponse | ConvertFileV1Response202:
         """Converts a file. The answer is the result, or the queued job when the file is over the synchronous limit or
         ``respond_async`` is set."""
         body = ConvertFileV1Body(
             file=_as_file(file, filename),
-            target_format=target_format,
+            target_format=target_format or UNSET,
+            preset_id=preset_id or UNSET,
             source_format=source_format or UNSET,
             options=json.dumps(options) if options else UNSET,
             webhook_url=webhook_url or UNSET,
@@ -247,11 +249,14 @@ class EasyConvertClient:
         webhook_secret: str | None = None,
         source_url: str | None = None,
         idempotency_key: str | None = None,
+        preset_id: str | None = None,
     ) -> CreateJobV1Response202:
         """Queues a conversion job for a file; follow it with ``wait_for_job``."""
         if file is None and source_url is not None:
             client = self.generated.get_httpx_client()
             payload: dict[str, Any] = {"sourceUrl": source_url, "targetFormat": target_format}
+            if preset_id:
+                payload["presetId"] = preset_id
             if source_format:
                 payload["sourceFormat"] = source_format
             if options:
@@ -269,7 +274,8 @@ class EasyConvertClient:
             raise ValueError("create_job requires either file or source_url")
         body = CreateJobV1FilesBody(
             file=_as_file(file, filename),
-            target_format=target_format,
+            target_format=target_format or UNSET,
+            preset_id=preset_id or UNSET,
             source_format=source_format or UNSET,
             options=json.dumps(options) if options else UNSET,
             webhook_url=webhook_url or UNSET,
@@ -608,6 +614,92 @@ class EasyConvertClient:
         res = client.delete(f"/api/v1/storage/credentials/{credential_id}")
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise EasyConvertApiError(res.status_code, _problem(res))
+
+    def create_preset(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Creates a reusable conversion or tasks preset."""
+        client = self.generated.get_httpx_client()
+        res = client.post("/api/v1/presets", json=dict(payload))
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def list_presets(self) -> dict[str, Any]:
+        """Lists presets owned by the caller."""
+        client = self.generated.get_httpx_client()
+        res = client.get("/api/v1/presets")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def get_preset(self, preset_id: str) -> dict[str, Any]:
+        """Fetches a preset by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.get(f"/api/v1/presets/{preset_id}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def update_preset(self, preset_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Updates a saved preset by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.patch(f"/api/v1/presets/{preset_id}", json=dict(payload))
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def delete_preset(self, preset_id: str) -> None:
+        """Deletes a preset by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.delete(f"/api/v1/presets/{preset_id}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+
+    def create_watched_source(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Creates a watched storage source."""
+        client = self.generated.get_httpx_client()
+        res = client.post("/api/v1/watched-sources", json=dict(payload))
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def list_watched_sources(self) -> dict[str, Any]:
+        """Lists watched storage sources owned by the caller."""
+        client = self.generated.get_httpx_client()
+        res = client.get("/api/v1/watched-sources")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def get_watched_source(self, watch_id: str) -> dict[str, Any]:
+        """Fetches a watched storage source by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.get(f"/api/v1/watched-sources/{watch_id}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def update_watched_source(self, watch_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Updates a watched storage source by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.patch(f"/api/v1/watched-sources/{watch_id}", json=dict(payload))
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def delete_watched_source(self, watch_id: str) -> None:
+        """Deletes a watched storage source by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.delete(f"/api/v1/watched-sources/{watch_id}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+
+    def poll_watched_source(self, watch_id: str) -> dict[str, Any]:
+        """Triggers one bounded immediate poll for a watched source."""
+        client = self.generated.get_httpx_client()
+        res = client.post(f"/api/v1/watched-sources/{watch_id}/poll")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise EasyConvertApiError(res.status_code, _problem(res))
+        return res.json()
 
     @staticmethod
     def verify_webhook_signature(

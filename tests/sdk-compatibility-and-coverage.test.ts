@@ -227,6 +227,17 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       ['createCredential(', 'def create_credential('],
       ['listCredentials(', 'def list_credentials('],
       ['deleteCredential(', 'def delete_credential('],
+      ['createPreset(', 'def create_preset('],
+      ['listPresets(', 'def list_presets('],
+      ['getPreset(', 'def get_preset('],
+      ['updatePreset(', 'def update_preset('],
+      ['deletePreset(', 'def delete_preset('],
+      ['createWatchedSource(', 'def create_watched_source('],
+      ['listWatchedSources(', 'def list_watched_sources('],
+      ['getWatchedSource(', 'def get_watched_source('],
+      ['updateWatchedSource(', 'def update_watched_source('],
+      ['deleteWatchedSource(', 'def delete_watched_source('],
+      ['pollWatchedSource(', 'def poll_watched_source('],
       ['verifyWebhookSignature(', 'def verify_webhook_signature('],
     ];
     for (const [tsMethod, pyMethod] of parityPairs) {

@@ -130,7 +130,8 @@ export interface UploadParams {
   file: Blob;
   /** The file name sent with the upload; a Blob has none of its own unless it is a File. */
   filename?: string;
-  targetFormat: string;
+  targetFormat?: string;
+  presetId?: string;
   sourceFormat?: string;
   options?: ConversionOptions;
   webhookUrl?: string;
@@ -658,6 +659,93 @@ export class EasyConvertClient {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new EasyConvertApiError(res.status, problem);
     }
+  }
+
+  /** Creates a reusable conversion or tasks preset. */
+  async createPreset(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.jsonRequest('POST', '/api/v1/presets', params);
+  }
+
+  /** Lists presets owned by the caller. */
+  async listPresets(): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', '/api/v1/presets');
+  }
+
+  /** Fetches a preset by identifier. */
+  async getPreset(id: string): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', `/api/v1/presets/${encodeURIComponent(id)}`);
+  }
+
+  /** Updates a saved preset by identifier. */
+  async updatePreset(id: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.jsonRequest('PATCH', `/api/v1/presets/${encodeURIComponent(id)}`, params);
+  }
+
+  /** Deletes a preset by identifier. */
+  async deletePreset(id: string): Promise<void> {
+    const res = await this.fetchImpl(new URL(`/api/v1/presets/${encodeURIComponent(id)}`, this.baseUrl), {
+      method: 'DELETE',
+      headers: { Authorization: this.authorization },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new EasyConvertApiError(res.status, problem);
+    }
+  }
+
+  /** Creates a watched storage source. */
+  async createWatchedSource(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.jsonRequest('POST', '/api/v1/watched-sources', params);
+  }
+
+  /** Lists watched storage sources owned by the caller. */
+  async listWatchedSources(): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', '/api/v1/watched-sources');
+  }
+
+  /** Fetches a watched storage source by identifier. */
+  async getWatchedSource(id: string): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', `/api/v1/watched-sources/${encodeURIComponent(id)}`);
+  }
+
+  /** Updates a watched storage source by identifier. */
+  async updateWatchedSource(id: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.jsonRequest('PATCH', `/api/v1/watched-sources/${encodeURIComponent(id)}`, params);
+  }
+
+  /** Deletes a watched storage source by identifier. */
+  async deleteWatchedSource(id: string): Promise<void> {
+    const res = await this.fetchImpl(new URL(`/api/v1/watched-sources/${encodeURIComponent(id)}`, this.baseUrl), {
+      method: 'DELETE',
+      headers: { Authorization: this.authorization },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new EasyConvertApiError(res.status, problem);
+    }
+  }
+
+  /** Triggers one bounded immediate poll for a watched source. */
+  async pollWatchedSource(id: string): Promise<Record<string, unknown>> {
+    return this.jsonRequest('POST', `/api/v1/watched-sources/${encodeURIComponent(id)}/poll`);
+  }
+
+  private async jsonRequest(method: string, path: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const headers: Record<string, string> = { Authorization: this.authorization };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await this.fetchImpl(new URL(path, this.baseUrl), {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new EasyConvertApiError(res.status, problem);
+    }
+    return (await res.json()) as Record<string, unknown>;
   }
 
   /**

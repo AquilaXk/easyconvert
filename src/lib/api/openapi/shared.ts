@@ -345,7 +345,8 @@ export const CONVERT_OPTIONS_DESCRIPTION =
 /** Form fields of a single-file conversion request. */
 export const CONVERT_FORM_PROPERTIES = {
   file: { type: 'string', format: 'binary', description: `Source input file binary (up to ${PLAN_FILE_LIMITS_PLACEHOLDER}).` },
-  targetFormat: { type: 'string', description: 'Target format extension or identifier (e.g., "pdf", "step", "webp").' },
+  targetFormat: { type: 'string', description: 'Target format extension or identifier (e.g., "pdf", "step", "webp"). Required unless `presetId` supplies it.' },
+  presetId: { type: 'string', description: 'Optional saved preset identifier (`prs_...`) for default targetFormat and conversion options.' },
   sourceFormat: { type: 'string', description: 'Explicit source format override. If omitted, inferred from filename.' },
   options: { type: 'string', description: CONVERT_OPTIONS_DESCRIPTION },
 };

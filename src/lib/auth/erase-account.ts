@@ -14,7 +14,9 @@ import { userConversionPrefix, userUploadPrefix } from '../storage/key-namespace
 import { tusEngine } from '../storage/tus-engine';
 import { credentialsVault } from '../storage/credentials-vault';
 import { getRetentionLedger } from '../storage/retention-ledger';
+import { presetStore } from '../presets/preset-store';
 import { abortLocalToolJobsOfUser, drainLocalToolJobsOfUser, eraseUserToolJobs } from '../tools/tool-job-store';
+import { watchedSourceStore } from '../watched-sources/watched-source-store';
 import {
   accountStoredKeys,
   accountTaggedKeys,
@@ -29,6 +31,8 @@ export interface AccountErasurePlan {
   email: string;
   apiKeyIds: string[];
   credentialIds: string[];
+  presetIds: string[];
+  watchedSourceIds: string[];
   graphIds: string[];
   jobs: { id: string; state: JobState }[];
   tusSessionIds: string[];
@@ -67,9 +71,11 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
   const account = await findAccount(idOrEmail);
   if (!account) return undefined;
   const userId = account.id;
-  const [keys, credentialIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
+  const [keys, credentialIds, presetIds, watchedSourceIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
     redisKeyStore.listApiKeys(userId),
     credentialsVault.listByUser(userId),
+    presetStore.listIdsByUser(userId),
+    watchedSourceStore.listIdsByUser(userId),
     graphScheduler.graphsOfUser(userId),
     conversionQueue.getJobsByUser(userId, undefined, MAX_ERASURE_JOBS_PER_RUN, 0),
     webhookDispatcher.getDlqPage(userId, { includeExpired: true, limit: 1 }),
@@ -82,6 +88,8 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
   const [taggedKeys, storedKeys] = await Promise.all([
     accountTaggedKeys(userId, {
       apiKeyIds,
+      presetIds,
+      watchedSourceIds,
       tusSessionIds,
       uploadSessionIds,
       periodEnd: subscription?.currentPeriodEnd,
@@ -93,6 +101,8 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
     email: account.email,
     apiKeyIds,
     credentialIds,
+    presetIds,
+    watchedSourceIds,
     graphIds,
     jobs: jobs.map((job) => ({ id: job.id, state: job.state })),
     tusSessionIds,
@@ -176,6 +186,8 @@ async function revokeStandingKeysAndSessions(plan: AccountErasurePlan): Promise<
   for (const credentialId of new Set([...plan.credentialIds, ...(await credentialsVault.listByUser(userId))])) {
     await credentialsVault.delete(credentialId, userId);
   }
+  await presetStore.deleteAllForUser(userId);
+  await watchedSourceStore.deleteAllForUser(userId);
   return keyIds;
 }
 
@@ -233,6 +245,8 @@ export async function eraseAccount(plan: AccountErasurePlan, options: AccountEra
       client,
       await accountTaggedKeys(userId, {
         apiKeyIds: [...keyIds],
+        presetIds: plan.presetIds,
+        watchedSourceIds: plan.watchedSourceIds,
         uploadSessionIds: plan.uploadSessionIds,
         tusSessionIds: plan.tusSessionIds,
         periodEnd: plan.subscription?.currentPeriodEnd,

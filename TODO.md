@@ -34,7 +34,6 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
-- Presets and watched sources.
 - Additional UI locales beyond `en` and `ko`.
 - Evaluation-size sample sets: 30+ video, 30+ RAW from 10 makers, 40+ audio, 60+ PDF stress files.
 - Learned OCR layout tier: pick a permissively licensed layout model and record its model and data provenance.
