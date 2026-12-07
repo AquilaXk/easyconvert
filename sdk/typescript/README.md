@@ -9,7 +9,7 @@ npm install easyconvert-sdk
 ```
 
 - `src/generated` is written by `npm run sdk:generate` (`openapi-typescript`, from `GET /api/v1/openapi.json`). It holds the generated OpenAPI paths, operations, and component schemas. `npm run sdk:check` fails when it is out of date.
-- `src/client.ts` is hand-written: upload a file, poll a job, download the result, and verify webhook signatures. `client.generated` is the authenticated `openapi-fetch` client for every other operation.
+- `src/client.ts` is hand-written: upload a file, poll a job, download the result, and verify webhook signatures. `client.api` is the authenticated `openapi-fetch` client for every other operation.
 
 ```ts
 import { EasyConvertClient } from 'easyconvert-sdk';
@@ -21,5 +21,8 @@ const job = await client.createJob({
   targetFormat: 'json',
 });
 const done = await client.waitForJob(job.jobId);
-const output = await client.download(done.result!.downloadUrl);
+if (!done.result?.downloadUrl) {
+  throw new Error(`Job did not produce a download URL (status: ${done.status ?? 'unknown'})`);
+}
+const output = await client.download(done.result.downloadUrl);
 ```

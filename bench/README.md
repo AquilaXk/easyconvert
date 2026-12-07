@@ -595,7 +595,8 @@ Actions, which GitHub emails to the owner.
 Speed depends on the machine, so the speed ratios in `bench/baseline.json` and `bench/parity-gaps.json`, and the
 per-part durations in `.github/ci/conformance-durations.json`, are recorded from a CI run and never from a laptop.
 
-**Speed ratios.** The nightly workflow's `bench-parity-speed` job measures every throughput row on the runner and keeps
+**Speed ratios.** The nightly workflow's `bench-parity-speed` job measures every non-office throughput row on the runner
+(office speed parity runs on LibreOffice 26.8 inside the worker image in `bench-parity-office-image`) and keeps
 the report as the `bench-speed-results` artifact for 30 days. The job summary also lists what a refresh would change. To
 refresh:
 

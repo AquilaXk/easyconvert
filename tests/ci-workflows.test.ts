@@ -322,9 +322,11 @@ describe('the nightly workflow', () => {
       `if node -e "process.exit(require('./package.json').scripts?.['${script}'] ? 0 : 1)"; then\n${body}\nelse\n  echo "skipped: ${skipped}"\nfi\n`;
     const bench = nightly.jobs.bench.steps.find((step) => step.name === 'Run the quality benchmark');
     const benchBody = [
-      '  npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner',
+      '  rc=0',
+      '  npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner || rc=$?',
       '  PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice \\',
-      '    npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image',
+      '    npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image || rc=$?',
+      '  exit "$rc"',
     ].join('\n');
     expect(bench?.run).toBe(guarded('bench:quality', benchBody, 'package.json has no bench:quality script'));
     expect(bench?.env?.ORACLE_STRICT_MODE).toBe('1');

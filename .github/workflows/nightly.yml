@@ -109,7 +109,7 @@ jobs:
       - name: Run security guard mutation tests
         run: npx --no-install tsx scripts/run-mutation-check.ts
 
-  # Output quality against reference encoders, gated on bench/baseline.json.
+  # Output quality against reference encoders, gated on bench/baseline.json (non-office) and bench/baseline-office-image.json (office on LibreOffice 26.8).
   bench:
     needs: sharp-libvips
     runs-on: ubuntu-24.04
@@ -149,9 +149,11 @@ jobs:
           OFFICE_FAMILIES: document,data,cad
         run: |
           if node -e "process.exit(require('./package.json').scripts?.['bench:quality'] ? 0 : 1)"; then
-            npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner
+            rc=0
+            npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner || rc=$?
             PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice \
-              npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image
+              npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image || rc=$?
+            exit "$rc"
           else
             echo "skipped: package.json has no bench:quality script"
           fi
@@ -167,7 +169,7 @@ jobs:
 
   # Reference parity on every family and every case: quality against the reference tools (the reference side is
   # measured here and cached for the pull request jobs) and speed by a confidence interval of the speed ratio. Also
-  # gated on bench/baseline.json. The quality and the speed half run in separate jobs, so each fits one runner and
+  # gated on bench/baseline.json (non-office) and bench/baseline-office-image.json (office). The quality and the speed half run in separate jobs, so each fits one runner and
   # the timing job has the machine to itself. The plain baseline run above stays as it was.
   #
   # The quality half is one shard per family group: all families in one job took 18 to 57 minutes and was cut at 60 on
@@ -293,7 +295,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The office rows against the suite the worker image ships. The shards above install the runner's LibreOffice (Ubuntu 24.04, 24.2); the image
+  # The office rows against the suite the worker image ships. The non-office shards above keep the runner's LibreOffice (Ubuntu 24.04, 24.2), while the office shard runs LibreOffice 26.8 on the runner; the image
   # carries 26.8 from trixie-backports (docs/policy-decisions.md, entry 383), and the Debian packages cannot be installed on an Ubuntu runner, so
   # this job runs the families that use the suite inside the image that production runs: the build deploy-oci.yml promoted to `main`, pulled as
   # is (the package is private, so the job logs in with the workflow token; the image is arm64 only, hence the arm runner; no image is built here). Both sides of every row meet that suite and its fonts, and the

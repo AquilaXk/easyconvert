@@ -109,7 +109,12 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       expect(pkg.exports?.['.'].import.types).toBe('./dist/index.d.mts');
       expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'README.md']));
       expect(fs.existsSync(path.join(sdkCopy, 'README.md'))).toBe(true);
-      expect(fs.readFileSync(path.join(sdkCopy, 'README.md'), 'utf8')).toContain('npm install easyconvert-sdk');
+      const tsReadme = fs.readFileSync(path.join(sdkCopy, 'README.md'), 'utf8');
+      expect(tsReadme).toContain('npm install easyconvert-sdk');
+      expect(tsReadme).toContain('client.api');
+      expect(tsReadme).not.toContain('client.generated');
+      const readmeTsMatch = /```ts\n([\s\S]*?)```/.exec(tsReadme);
+      expect(readmeTsMatch, 'sdk/typescript/README.md must include a ```ts usage snippet').not.toBeNull();
       for (const rel of [
         pkg.main,
         pkg.module,
@@ -159,7 +164,11 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       );
       expect(JSON.parse(esmOut)).toEqual({ defaultMatches: true, count: 1, id: 'pkg_job_1' });
 
-      // Real TypeScript NodeNext type checking for both ESM ("type": "module") and CJS consumers (prevents masquerading-as-CJS TS2351).
+      // Real TypeScript NodeNext type checking for both ESM ("type": "module") and CJS consumers (prevents masquerading-as-CJS TS2351),
+      // plus strict type-checking of the README usage snippet itself.
+      const readmeLines = readmeTsMatch![1].trim().split('\n');
+      const readmeImports = readmeLines.filter((line) => line.startsWith('import '));
+      const readmeBody = readmeLines.filter((line) => !line.startsWith('import ')).map((line) => `  ${line}`);
       const consumerEntry = [
         `import DefaultClient, { EasyConvertClient, type JobDetails } from 'easyconvert-sdk';`,
         `const a = new DefaultClient({ apiKey: 'ec_live_pkg_test' });`,
@@ -167,7 +176,9 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
         `const job: Promise<JobDetails> = a.getJob('pkg_job_1');`,
         `void job; void a.listJobs({ limit: 5 }); void b.cancelJob('pkg_job_1');`,
       ].join('\n');
+      const readmeEntry = [...readmeImports, 'async function runReadmeExample(): Promise<void> {', ...readmeBody, '  void output;', '}', 'void runReadmeExample;'].join('\n');
       fs.writeFileSync(path.join(scratch, 'consumer.ts'), consumerEntry, 'utf8');
+      fs.writeFileSync(path.join(scratch, 'readme-example.ts'), readmeEntry, 'utf8');
       fs.writeFileSync(
         path.join(scratch, 'tsconfig.json'),
         JSON.stringify({
@@ -180,7 +191,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
             noEmit: true,
             skipLibCheck: false,
           },
-          include: ['consumer.ts'],
+          include: ['consumer.ts', 'readme-example.ts'],
         }),
         'utf8'
       );
