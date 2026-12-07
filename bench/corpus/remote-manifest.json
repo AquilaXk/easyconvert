@@ -6891,6 +6891,1174 @@
       "meta": {},
       "bytes": 393354,
       "sha256": "2bab6d0d0641ac6651dcd4e37cdd601e3319bdf737daded88a2b3ee9991c7096"
+    },
+    {
+      "id": "aom-snowmountain-360p.y4m",
+      "family": "video",
+      "class": "highmotion-eval",
+      "set": "aom-ctc",
+      "description": "SnowMountain, 640x360 at 29.97 fps, 90 frames (high motion)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a4_360p/SnowMountain_640x360_2997.y4m",
+        "start": 0,
+        "end": 31104603
+      },
+      "licence": "NTIA-ITS-research",
+      "meta": {
+        "source": "a4_360p/SnowMountain_640x360_2997.y4m",
+        "width": 640,
+        "height": 360,
+        "frames": 90,
+        "fps": "30000:1001",
+        "chroma": "420jpeg"
+      },
+      "bytes": 31104604,
+      "sha256": "5f62e1d5eaa7d01b6f61838eeeefc1ee723c8104eca0259c9c7ac582aaa9bf95"
+    },
+    {
+      "id": "aom-controlledburn-720p.y4m",
+      "family": "video",
+      "class": "highmotion-eval",
+      "set": "aom-ctc",
+      "description": "ControlledBurn, 1280x720 at 30 fps, 36 frames (high motion)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a3_720p/ControlledBurn_1280x720p30_420.y4m",
+        "start": 0,
+        "end": 49766674
+      },
+      "licence": "NTIA-ITS-research",
+      "meta": {
+        "source": "a3_720p/ControlledBurn_1280x720p30_420.y4m",
+        "width": 1280,
+        "height": 720,
+        "frames": 36,
+        "fps": "30:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 49766675,
+      "sha256": "627f4e70e471d4bcd9bd33bdae69d5803d24b1e1e7f9ac1e84980b62ede13831"
+    },
+    {
+      "id": "aom-westwindeasy-720p.y4m",
+      "family": "video",
+      "class": "natural-eval",
+      "set": "aom-ctc",
+      "description": "WestWindEasy, 1280x720 at 30 fps, 36 frames (natural)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a3_720p/WestWindEasy_1280x720p30_420.y4m",
+        "start": 0,
+        "end": 49766674
+      },
+      "licence": "NTIA-ITS-research",
+      "meta": {
+        "source": "a3_720p/WestWindEasy_1280x720p30_420.y4m",
+        "width": 1280,
+        "height": 720,
+        "frames": 36,
+        "fps": "30:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 49766675,
+      "sha256": "8c690acf55df0a44d578a1a1e92f40556177491397cd7dcb884374393b9c845c"
+    },
+    {
+      "id": "aom-mountainbike-1080p.y4m",
+      "family": "video",
+      "class": "highmotion-eval",
+      "set": "aom-ctc",
+      "description": "MountainBike, 1920x1080 at 30 fps, 24 frames (high motion)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/MountainBike_1920x1080_30fps_8bit.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "a2_2k/MountainBike_1920x1080_30fps_8bit.y4m",
+        "author": "Neil Birkbeck",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "30:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "169262b81d85346b919b2a590cc551002b4456da78b1eb00f08ee96fce2f5a8d"
+    },
+    {
+      "id": "aom-pedestrianarea-1080p.y4m",
+      "family": "video",
+      "class": "natural-eval",
+      "set": "aom-ctc",
+      "description": "PedestrianArea, 1920x1080 at 25 fps, 24 frames (natural)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/PedestrianArea_1920x1080p25.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "TUM-no-restrictions",
+      "meta": {
+        "source": "a2_2k/PedestrianArea_1920x1080p25.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "25:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "215e7b275a77f327be4558a894820002248238944090c95700e3b220e8ac81ca"
+    },
+    {
+      "id": "aom-riverbed-1080p.y4m",
+      "family": "video",
+      "class": "highmotion-eval",
+      "set": "aom-ctc",
+      "description": "Riverbed, 1920x1080 at 25 fps, 24 frames (high motion water)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/Riverbed_1920x1080p25.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "TUM-no-restrictions",
+      "meta": {
+        "source": "a2_2k/Riverbed_1920x1080p25.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "25:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "4ac46b912e5736bb2ee6200c9dfc65af1406d5633c3f7aa729f0e79795152152"
+    },
+    {
+      "id": "aom-rushfieldcuts-1080p.y4m",
+      "family": "video",
+      "class": "highmotion-eval",
+      "set": "aom-ctc",
+      "description": "RushFieldCuts, 1920x1080 at 29.97 fps, 24 frames (scene cuts)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/RushFieldCuts_1920x1080_2997.y4m",
+        "start": 0,
+        "end": 74649809
+      },
+      "licence": "NTIA-ITS-research",
+      "meta": {
+        "source": "a2_2k/RushFieldCuts_1920x1080_2997.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "30000:1001",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649810,
+      "sha256": "13f8c2c89c064c4fa5c2a97cfba41f8e034c1ac37259f8883258a750d025b47c"
+    },
+    {
+      "id": "aom-treesandgrass-1080p.y4m",
+      "family": "video",
+      "class": "natural-eval",
+      "set": "aom-ctc",
+      "description": "TreesAndGrass, 1920x1080 at 30 fps, 24 frames (foliage texture)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/TreesAndGrass_1920_1080_30fps_8bit.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "a2_2k/TreesAndGrass_1920_1080_30fps_8bit.y4m",
+        "author": "Hangyu Kuang",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "30:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "b47e7866918d03938b2afa585a2bbcf2ad42e7b2fa764288bbcf1d01922aae3c"
+    },
+    {
+      "id": "aom-vertical-carnaby-1080p.y4m",
+      "family": "video",
+      "class": "natural-eval",
+      "set": "aom-ctc",
+      "description": "Vertical Carnaby, 1080x1920 at 59.94 fps, 24 frames (portrait)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/Vertical_Carnaby_1080x1920_5994.y4m",
+        "start": 0,
+        "end": 74649809
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "a2_2k/Vertical_Carnaby_1080x1920_5994.y4m",
+        "author": "James Leslie Skinner",
+        "width": 1080,
+        "height": 1920,
+        "frames": 24,
+        "fps": "60000:1001",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649810,
+      "sha256": "2f9c9be2b33acd18e58af8bde6e5e05158b28bc97a3ef1e5bb39b7f3387afa2e"
+    },
+    {
+      "id": "aom-walkinginstreet-1080p.y4m",
+      "family": "video",
+      "class": "natural-eval",
+      "set": "aom-ctc",
+      "description": "WalkingInStreet, 1920x1080 at 30 fps, 24 frames (street motion)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/a2_2k/WalkingInStreet_1920x1080_30fps.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "a2_2k/WalkingInStreet_1920x1080_30fps.y4m",
+        "author": "Victor Cherepanov",
+        "width": 1080,
+        "height": 1920,
+        "frames": 24,
+        "fps": "30:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "281b855b667c5a7f18b6d8b521215620e5caae78ed04b1064899996271ec919f"
+    },
+    {
+      "id": "aom-eurotruck2-1080p.y4m",
+      "family": "video",
+      "class": "screen-eval",
+      "set": "aom-ctc",
+      "description": "EuroTruckSimulator2, 1920x1080 at 60 fps, 24 frames (game capture)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/b1_syn/EuroTruckSimulator2_1920x1080p60.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "PD-game-capture",
+      "meta": {
+        "source": "b1_syn/EuroTruckSimulator2_1920x1080p60.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "60:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "b63276f8b33b9b8fc948d3d647282f5d907a640454011efa07a66c2aa95d8517"
+    },
+    {
+      "id": "aom-minecraft-1080p.y4m",
+      "family": "video",
+      "class": "screen-eval",
+      "set": "aom-ctc",
+      "description": "MINECRAFT, 1920x1080 at 60 fps, 24 frames (game capture)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/b1_syn/MINECRAFT_1080p_60_8bit.y4m",
+        "start": 0,
+        "end": 74649803
+      },
+      "licence": "PD-game-capture",
+      "meta": {
+        "source": "b1_syn/MINECRAFT_1080p_60_8bit.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "60:1",
+        "chroma": "420jpeg"
+      },
+      "bytes": 74649804,
+      "sha256": "5892f4bad79cfa95741b1909b09f17d1f6db092b894a38670adf88e6e8bbe46e"
+    },
+    {
+      "id": "aom-noise-ocean-1080p.y4m",
+      "family": "video",
+      "class": "grain-eval",
+      "set": "aom-ctc",
+      "description": "Noise_Ocean, 1920x1080 at 60 fps, 24 frames (noisy game footage)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/e_nonpristine/Noise_Ocean_1920x1080_60fps.y4m",
+        "start": 0,
+        "end": 74649805
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "e_nonpristine/Noise_Ocean_1920x1080_60fps.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "60:1",
+        "chroma": "420mpeg2"
+      },
+      "bytes": 74649806,
+      "sha256": "a651cceb6cc94a002f8aae7bc27b472646e4744b9e7f85a7efb34bc5c873e90a"
+    },
+    {
+      "id": "aom-noise-soccer-1080p.y4m",
+      "family": "video",
+      "class": "grain-eval",
+      "set": "aom-ctc",
+      "description": "Noise_Soccer, 1920x1080 at 50 fps, 24 frames (noisy sports footage)",
+      "origin": {
+        "kind": "range",
+        "url": "https://media.xiph.org/video/aomctc/test_set/e_nonpristine/Noise_Soccer_1920x1080_50fps.y4m",
+        "start": 0,
+        "end": 74649805
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {
+        "source": "e_nonpristine/Noise_Soccer_1920x1080_50fps.y4m",
+        "width": 1920,
+        "height": 1080,
+        "frames": 24,
+        "fps": "50:1",
+        "chroma": "420mpeg2"
+      },
+      "bytes": 74649806,
+      "sha256": "48a6fb1d67fcde4fef94c82e2246ef2b31cb5a7e288e192d7c608f62d12c83aa"
+    },
+    {
+      "id": "vctk-p232-006.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 006",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_006.wav",
+        "offset": 1397391,
+        "compressedSize": 390941,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 489980,
+      "sha256": "337d07d33650b223ec973413db1e455aa907dc21a94e49f0544f561e2bce600c"
+    },
+    {
+      "id": "vctk-p232-007.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 007",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_007.wav",
+        "offset": 1788424,
+        "compressedSize": 311076,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 379810,
+      "sha256": "74d3ecad4aacbb89cfc4d1bd6dde9bb2c12f6014aaced6e281ff961c421f48f7"
+    },
+    {
+      "id": "vctk-p257-004.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p257 (female), utterance 004",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p257_004.wav",
+        "offset": 76282349,
+        "compressedSize": 266149,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p257",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 348660,
+      "sha256": "d2bb1c605d416df5fafa2aea4d4fb83df78bd3f9a46260606f5e3d1b58042f2e"
+    },
+    {
+      "id": "vctk-p257-006.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p257 (female), utterance 006",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p257_006.wav",
+        "offset": 76548590,
+        "compressedSize": 323743,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p257",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 410396,
+      "sha256": "336051b3e1eb146169c48d23e56ef4abae990c22f223fe11a43cec896419024e"
+    },
+    {
+      "id": "vctk-p232-009.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 009",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_009.wav",
+        "offset": 2099592,
+        "compressedSize": 328541,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 399176,
+      "sha256": "a659b948b1f4f79dcd9f8282bcb9b05587fddfd577ed9a8ccbe582a915ab5c16"
+    },
+    {
+      "id": "vctk-p232-010.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 010",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_010.wav",
+        "offset": 2428225,
+        "compressedSize": 198054,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 265424,
+      "sha256": "3b0c7a3e675b557133a8919ddf9823496f8dab4108942bfa4cdca9e5e8b0bfcb"
+    },
+    {
+      "id": "vctk-p232-011.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 011",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_011.wav",
+        "offset": 2626371,
+        "compressedSize": 516778,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 627706,
+      "sha256": "b21765d847cc1ddf3ba05cf6fe5016d3d24f96ab3a6c7ce47e2feb79f7875617"
+    },
+    {
+      "id": "vctk-p232-012.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 012",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_012.wav",
+        "offset": 3143241,
+        "compressedSize": 337605,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 416266,
+      "sha256": "4af0f8d29bcf281cc731632ace842206ede9f1fa6a4afad21b2c741321eacac2"
+    },
+    {
+      "id": "vctk-p232-013.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 013",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_013.wav",
+        "offset": 3480938,
+        "compressedSize": 314863,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 378612,
+      "sha256": "d7a51b4fdfb02657cf9410dbd34b4ea165acbec48581a8a074e1d45fdd3b3334"
+    },
+    {
+      "id": "vctk-p232-014.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 014",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_014.wav",
+        "offset": 3795893,
+        "compressedSize": 363319,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 443264,
+      "sha256": "54c19a5eccdb614e646e58ff6df7561c5e43ae6aafcb06cd4839d66269eddc09"
+    },
+    {
+      "id": "vctk-p232-015.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p232 (male), utterance 015",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p232_015.wav",
+        "offset": 4159304,
+        "compressedSize": 426713,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p232",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 510758,
+      "sha256": "a77c7fc0b13f449ba1fecd7dafbde4b60e79aa51c6bc51732c97a3218289ffa6"
+    },
+    {
+      "id": "vctk-p257-008.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p257 (female), utterance 008",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p257_008.wav",
+        "offset": 77135572,
+        "compressedSize": 453510,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p257",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 536022,
+      "sha256": "e4d93c15e49a577b7db5c58cec7e02a18d18bdf6c4896fc250c3588849d64c20"
+    },
+    {
+      "id": "vctk-p257-009.wav",
+      "family": "audio",
+      "class": "speech-vctk-eval",
+      "set": "vctk-voicebank",
+      "description": "Clean read speech, English, speaker p257 (female), utterance 009",
+      "origin": {
+        "kind": "zip",
+        "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+        "entry": "clean_testset_wav/p257_009.wav",
+        "offset": 77589174,
+        "compressedSize": 270540,
+        "method": 8
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {
+        "speaker": "p257",
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitDepth": 16
+      },
+      "bytes": 331496,
+      "sha256": "d7157be0fdc8a3719ec53fadd592c8fdb2e3593b2642858722b7a06803a2cc54"
+    },
+    {
+      "id": "raw-kodak-dcs760c.dcr",
+      "family": "raw",
+      "class": "kodak",
+      "set": "pixls",
+      "description": "Kodak DCS760C, DCR (12-bit, 6 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Kodak/DCS760C/86L57188.DCR"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "dcr",
+        "targets": "jpg,png"
+      },
+      "bytes": 7547392,
+      "sha256": "d0e6bd0a3339daff884e73a08fed8e75b20fe05bba438fc185e3f0bd019d0da8"
+    },
+    {
+      "id": "raw-epson-rd1.erf",
+      "family": "raw",
+      "class": "epson",
+      "set": "pixls",
+      "description": "Epson R-D1, ERF (12-bit, 6 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/2680/nice/Epson%20-%20R-D1%20-%2012bit%20(3:2).ERF"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "erf",
+        "targets": "jpg,png"
+      },
+      "bytes": 9958994,
+      "sha256": "09d8e533d93116294a9f3e161ed868e929454c7b946e083b644bd6bb75bcb5e4"
+    },
+    {
+      "id": "raw-minolta-dimage5.mrw",
+      "family": "raw",
+      "class": "minolta",
+      "set": "pixls",
+      "description": "Minolta DiMAGE 5, MRW (3 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/7795/nice/Minolta%20-%20DiMAGE%205%20-%204:3.MRW"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "mrw",
+        "targets": "jpg,png"
+      },
+      "bytes": 6422144,
+      "sha256": "d60bfd80bcb1f7b9c88b14a5e46ea27885bbf92d990ab30b3939288678fea0d9"
+    },
+    {
+      "id": "raw-leaf-aptus22.mos",
+      "family": "raw",
+      "class": "leaf",
+      "set": "pixls",
+      "description": "Leaf Aptus 22, MOS (16-bit, 22 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/3196/nice/Leaf%20-%20Aptus%2022%20-%2016bit%20(4:3).mos"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "mos",
+        "targets": "jpg,png"
+      },
+      "bytes": 23423633,
+      "sha256": "8a1a101cb3940b0648af54a721d92e6fb8612dd29a0909036ea2753196a00ec2"
+    },
+    {
+      "id": "raw-hasselblad-h3d.3fr",
+      "family": "raw",
+      "class": "hasselblad",
+      "set": "pixls",
+      "description": "Hasselblad H3D, 3FR (16-bit, 39 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/2851/nice/Hasselblad%20-%20H3D%20-%2016bit%20(4:3).3FR"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "3fr",
+        "targets": "jpg,png"
+      },
+      "bytes": 53594112,
+      "sha256": "34fdb93cb215e4f419ae0f7252c57b881fa381003124b4f9c143d27741f211b3"
+    },
+    {
+      "id": "raw-sony-a7s.arw",
+      "family": "raw",
+      "class": "sony-eval",
+      "set": "pixls",
+      "description": "Sony ILCE-7S, ARW (14-bit compressed, 12 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/1582/nice/Sony%20-%20ILCE-7S%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "arw",
+        "targets": "jpg,png"
+      },
+      "bytes": 6160384,
+      "sha256": "a35ebb2fbec929daa5beb20d1ce5c15a8aac7b1a7a231455387f3df8a7442e07"
+    },
+    {
+      "id": "raw-canon-eos40d.cr2",
+      "family": "raw",
+      "class": "canon-eval",
+      "set": "pixls",
+      "description": "Canon EOS 40D, sRAW2 CR2",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Canon/EOS%2040D/_MG_0154.CR2"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "cr2",
+        "targets": "jpg,png"
+      },
+      "bytes": 5805950,
+      "sha256": "ba644e7dd2abe74eca260e67f0206ff113bf0f62e710f8130611e964d6be5bf1"
+    },
+    {
+      "id": "raw-canon-eos60d.dng",
+      "family": "raw",
+      "class": "dng-eval",
+      "set": "pixls",
+      "description": "Canon EOS 60D, 14-bit DNG",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/getfile.php/2671/nice/Canon%20-%20EOS%2060D%20-%2014bit%20(16:9).dng"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "dng",
+        "targets": "jpg,png"
+      },
+      "bytes": 471476,
+      "sha256": "5d826ccdde8f31569c4f147f97610e423107cba3cbb26edcb89df86055824d97"
+    },
+    {
+      "id": "raw-olympus-e10.orf",
+      "family": "raw",
+      "class": "olympus-eval",
+      "set": "pixls",
+      "description": "Olympus E-10, ORF (16-bit, 4 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Olympus/E-10/P7198607.ORF"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "orf",
+        "targets": "jpg,png"
+      },
+      "bytes": 7614592,
+      "sha256": "2bfdade72439017a60a47aad1e5bbcb1aca36f2be7a21e94a4257a678fb6f4da"
+    },
+    {
+      "id": "raw-pentax-k10d.pef",
+      "family": "raw",
+      "class": "pentax-eval",
+      "set": "pixls",
+      "description": "Pentax K10D, PEF (12-bit compressed, 10 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Pentax/K10D/_IGP7284.PEF"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "pef",
+        "targets": "jpg,png"
+      },
+      "bytes": 9561139,
+      "sha256": "e35ae4154a468be3154f5f462e884ba5941f010d3e8f23d347fbec14809f44d3"
+    },
+    {
+      "id": "raw-fujifilm-s5000.raf",
+      "family": "raw",
+      "class": "fuji-eval",
+      "set": "pixls",
+      "description": "Fujifilm FinePix S5000, RAF (3 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Fujifilm/FinePix%20S5000/2007_0912Image0022.RAF"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "raf",
+        "targets": "jpg,png"
+      },
+      "bytes": 6851240,
+      "sha256": "dabd5e74521a6980156be9fd4b88d0c37b0fe4d0e0e6f5c12db8cffff1b76297"
+    },
+    {
+      "id": "raw-nikon-d1x.nef",
+      "family": "raw",
+      "class": "nikon-eval",
+      "set": "pixls",
+      "description": "Nikon D1X, NEF (12-bit, 5 MP)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.pixls.us/data/Nikon/D1X/D1x_20040730_ub20_035.NEF"
+      },
+      "licence": "CC0-1.0",
+      "meta": {
+        "format": "nef",
+        "targets": "jpg,png"
+      },
+      "bytes": 3886374,
+      "sha256": "ff80b83537a909e6adabeb091a12e4d5c83993e011672705366e7de39601695b"
+    },
+    {
+      "id": "pdf-pdfjs-issue5896.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue5896.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue5896.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 11541,
+      "sha256": "dd657f1723cf357b21427acd4de0dd028dddca0983ea882e9c0b60a4c1ffc932"
+    },
+    {
+      "id": "pdf-pdfjs-issue918.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue918.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue918.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 52483,
+      "sha256": "e1d8246bd5ea9f8f1eab8a58ef7cba661d455d9048a1082ad6ab328d921125b7"
+    },
+    {
+      "id": "pdf-pdfjs-issue6127.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue6127.pdf (3 pages, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue6127.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 1446634,
+      "sha256": "75e1a2b98eb8fe6d65b6ac0e34ccfe3ad0a1d7bc0a08165301a14f5fb4caa73a"
+    },
+    {
+      "id": "pdf-pdfjs-issue19971.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue19971.pdf (6 pages, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue19971.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 1729186,
+      "sha256": "178c6207203151cf4036cd377d233e92a3cfb07e7787dd68bc2b2203d5ef3ce1"
+    },
+    {
+      "id": "pdf-pdfjs-issue5256.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue5256.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue5256.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 6136,
+      "sha256": "3d25886488b4834746ef352d1e0270675540051c022b3ac921df76cdc74b59ba"
+    },
+    {
+      "id": "pdf-pdfjs-issue13242.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue13242.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue13242.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 27635,
+      "sha256": "1c0f8198544f5485a5fe475de7eba66382ddeb017b53a5cdf47834a52e21b372"
+    },
+    {
+      "id": "pdf-pdfjs-issue5475.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue5475.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue5475.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 166026,
+      "sha256": "c50d4b50fa976b9001774f30d7d1f23a50169c9fd7e50dacc7022d7a0ea6a0ef"
+    },
+    {
+      "id": "pdf-pdfjs-issue14130.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue14130.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue14130.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 79706,
+      "sha256": "0ca0a6e1cd50de1b930b764ca7b276fba87f78c06689b6d88cf8b8055392b782"
+    },
+    {
+      "id": "pdf-pdfjs-french_diacritics.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-french_diacritics.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/french_diacritics.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 10500,
+      "sha256": "eb6af7155988924ca0ba75cd95d21a93ea730b77b111dacb5d6599fa00867194"
+    },
+    {
+      "id": "pdf-pdfjs-issue9655_reduced.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue9655_reduced.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue9655_reduced.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 31518,
+      "sha256": "96c15c74d31a21e8690c6333b9b4eba8b99fa35d3b5e8c7331138f5c109c2c52"
+    },
+    {
+      "id": "pdf-pdfjs-issue17333.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-issue17333.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/issue17333.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 5249,
+      "sha256": "3144759cc34b7aad7ea6a11090e20a81d850921349eaf018d482f787cdc0f9ae"
+    },
+    {
+      "id": "pdf-pdfjs-page_with_number.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-page_with_number.pdf (17 pages, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/page_with_number.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 35537,
+      "sha256": "6793b754a8af3088f09fcce92c83fc7f230393cb9197a3dd3968b11740e769ba"
+    },
+    {
+      "id": "pdf-pdfjs-rotated_freetexts.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfjs-corpus",
+      "description": "PDF stress sample pdf-pdfjs-rotated_freetexts.pdf (1 page, from pdfjs-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/mozilla/pdf.js/24176a9460ca69f4d2ea5df4577f5ac2302b6cc1/test/pdfs/rotated_freetexts.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 13693,
+      "sha256": "552b9a199acf8172bbf9c8f30827869401a9c0d4fa4a17db40218e00275ca041"
+    },
+    {
+      "id": "pdf-pypdf-with-attachment.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pypdf-sample-files",
+      "description": "PDF stress sample pdf-pypdf-with-attachment.pdf (1 page, from pypdf-sample-files)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/py-pdf/sample-files/02b8203bf416db3dbdb03438bc8278dfcb0555f3/025-attachment/with-attachment.pdf"
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {},
+      "bytes": 24296,
+      "sha256": "1c7e5f3bb3bbf9a2424cac84f46b17e5b62af0719d63b445c280c76634b316ba"
+    },
+    {
+      "id": "pdf-pypdf-pdflatex-forms.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pypdf-sample-files",
+      "description": "PDF stress sample pdf-pypdf-pdflatex-forms.pdf (1 page, from pypdf-sample-files)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/py-pdf/sample-files/02b8203bf416db3dbdb03438bc8278dfcb0555f3/010-pdflatex-forms/pdflatex-forms.pdf"
+      },
+      "licence": "CC-BY-SA-4.0",
+      "meta": {},
+      "bytes": 27712,
+      "sha256": "fc6265298caafffeee9dd2d7f3ae2e53ab9f61ec0561369429d442f731d339da"
+    },
+    {
+      "id": "pdf-vera-pdfa2b-devicen.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "verapdf-corpus",
+      "description": "PDF stress sample pdf-vera-pdfa2b-devicen.pdf (1 page, from verapdf-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.2%20Graphics/6.2.4.4%20Separation%20and%20DeviceN%20colour%20spaces/veraPDF%20test%20suite%206-2-4-4-t02-pass-a.pdf"
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {},
+      "bytes": 393545,
+      "sha256": "a5bd28bbb4952540e7e2f6b3ebcb5ecc080cc2ddafeefc0db5830d595530c8df"
+    },
+    {
+      "id": "pdf-vera-pdfa3b-embedded-file.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "verapdf-corpus",
+      "description": "PDF stress sample pdf-vera-pdfa3b-embedded-file.pdf (1 page, from verapdf-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-3b/6.8%20Embedded%20files/veraPDF%20test%20suite%206-8-t02-pass-c.pdf"
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {},
+      "bytes": 164656,
+      "sha256": "55c7cf316f78726f83c8a8545ff9a9be7d8628a47867aebec7bf4841d6cdb0dc"
+    },
+    {
+      "id": "pdf-vera-pdfa1b-devicen.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "verapdf-corpus",
+      "description": "PDF stress sample pdf-vera-pdfa1b-devicen.pdf (1 page, from verapdf-corpus)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-1b/6.2%20Graphics/6.2.3.4%20Separation%20and%20DeviceN%20colour%20spaces/veraPDF%20test%20suite%206-2-3-4-t01-pass-a.pdf"
+      },
+      "licence": "CC-BY-4.0",
+      "meta": {},
+      "bytes": 392848,
+      "sha256": "b6b836fb98dbab30ff7e3b201409c04dd207ae60c24cdc6129deceb863764a0a"
+    },
+    {
+      "id": "pdf-qpdf-merge-implicit-ranges.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "qpdf-tests",
+      "description": "PDF stress sample pdf-qpdf-merge-implicit-ranges.pdf (51 pages, from qpdf-tests)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qpdf/qpdf/4eba95899886e851cc41d76886483b347612f2a8/qpdf/qtest/qpdf/merge-implicit-ranges.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 17418,
+      "sha256": "a0a47d34fe90cdae65c522574c1890d65b199304a50968dc36cf443679a556d5"
+    },
+    {
+      "id": "pdf-pdfbox-pdfbox-5762-722238.pdf",
+      "family": "pdf-ops",
+      "class": "stress-eval",
+      "set": "pdfbox-tests",
+      "description": "PDF stress sample pdf-pdfbox-pdfbox-5762-722238.pdf (8 pages, from pdfbox-tests)",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/apache/pdfbox/c8ab655799cb0a2f15d8e9622a1a7a678fddf46e/pdfbox/src/test/resources/input/merge/PDFBOX-5762-722238.pdf"
+      },
+      "licence": "Apache-2.0",
+      "meta": {},
+      "bytes": 35644,
+      "sha256": "3b92a366939b3bcc0193c16e5f4d33c6ad3cb89417129a6d37a7d40e9aa8cb28"
     }
   ]
 }

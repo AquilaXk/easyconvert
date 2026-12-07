@@ -13,7 +13,6 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Compress PNG rows run at 1.20 (photographs) to 2.47 of the reference's speed since entry 276 (and Heckbert `PaletteInverseCmap` + lazy `32x32x32` `KdTree3` grid in entry 315), at 19.1% below its bytes and 1.1% above oxipng's; evaluate oxipng `-o1 -f 6 --zc 12` (0.6% byte gain) if `wm-deep-dart.png` and `clic-schicka-307.png` move above 0.9.
 - Check the Sketch and sK1 reader (entry 523) against a drawing saved by the editor itself: no program that reads the formats ran, so the cone gradient, the top row of a picture, `orientation` 1 of an sK1 page, the pages side by side and CMYK JPEG pictures rest on the behaviour specification and on Qt's published saturation bar alone; draw the cone of an EMF and a WMF as a picture, since its wedges show moire in the office suite.
 - Open the DWG files that entry 471 writes (convert `cad-floorplan.dxf`, `cad-text-fonts.dxf` and `dwg-example-2018.dwg` of the benchmark corpus) in a DWG viewer from the CAD vendors on Windows and in a second open reader (libopencad, MIT, reads release 2000) and note which open without a repair prompt; the run that wrote entry 471 had no reader besides LibreDWG's own and ezdxf, and the build of libopencad was refused.
-- Add a corpus of real bordered tables with human transcriptions (entry 394 measured the cell rule on 16 drawn tables and three real scans only).
 - Close the AVIF speed gap of `wm-deep-dart.png` (entry 469, 0.94 to 0.97 on CI): about 2.2 ms of sandbox chain and input handoff against the reference's bare `avifenc`; revisit when the sandbox chain is restructured or libavif reads PNG on several threads.
 - PDF to DOCX of `govdocs1-000208` page 31 has 1 residual line pair where flow tick `0 0` overlaps framed `0` (Cerium flow drift on p. 31, p. 57 captions, and `govdocs1-000152` p. 62 caption-legend join closed in entry 536; `govdocs1-004880` remains a Liberation Mono row-pitch metric artifact).
 - `govdocs1-004487` still prints in 6 to 11 s against 2.7 s without frames (entry 525): its 1,575 turned baselines stay one frame each, since a frame cannot hold lines that overlap (a table of vertical-text cells would need the rotated page's rows and merges).
@@ -34,6 +33,5 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
-- Evaluation-size sample sets: 30+ video, 30+ RAW from 10 makers, 40+ audio, 60+ PDF stress files.
-- Rare samples: DWG before R13, WP Greek accented letters, Word Wingdings check boxes.
+- Rare samples: WP Greek accented letters (DWG before R13 and Word Wingdings check boxes resolved in entry 550; no real public document with WordPerfect Character Set 8 accented Greek codes `>= 0x55` was found to confirm WP5 vs WP6 ordering).
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).

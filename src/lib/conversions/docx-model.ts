@@ -7,7 +7,7 @@ import { BlockSink, BodySink, DocumentContext, assembleDocument, listFormatOf, t
 import { DocumentFormatError, type Block, type DocumentModel, type ImageFormat, type Inline, type NoteDefinition, type SectionBreakType } from './document-model/model';
 import { anchorRun, imageRun, noteRun, normalizeBodySize, safeHref, sameRunFormat, sniffImageFormat, textRun } from './document-model/support';
 import { NumberingDefinitions } from './docx-numbering';
-import { mergeRunProps, readParagraphProps, readRunProps, sizePoints, StyleSheet, type RunProps } from './docx-styles';
+import { decodeDocxSymbolCode, mapDocxRunSymbolText, mergeRunProps, readParagraphProps, readRunProps, sizePoints, StyleSheet, type RunProps } from './docx-styles';
 import { childElements, firstChild, ownText, parseXmlTree, type XmlElement } from './xml-tree';
 
 /**
@@ -52,7 +52,7 @@ const DEFAULT_SECTION_TYPE: SectionBreakType = 'nextPage';
 const SECTION_TYPES: ReadonlySet<string> = new Set(['nextPage', 'continuous', 'evenPage', 'oddPage', 'nextColumn']);
 const FIELD_HYPERLINK = /^\s*HYPERLINK\s+(?:"([^"]*)"|(\S+))(.*)$/is;
 const FIELD_ANCHOR_SWITCH = /\\l\s+"([^"]*)"/i;
-const SYMBOL_PRIVATE_USE = /^[0-9a-f]{4}$/i;
+const SYMBOL_CHAR_HEX = /^[0-9a-f]{1,4}$/i;
 
 export interface DocxReadResult {
   model: DocumentModel;
@@ -545,7 +545,7 @@ class DocxReader {
       if (typeof child === 'string') continue;
       switch (child.local) {
         case 't':
-          if (!inInstruction) this.pushText(state, ownText(child), props, href);
+          if (!inInstruction) this.pushText(state, mapDocxRunSymbolText(ownText(child), props.symbolFont), props, href);
           break;
         case 'tab':
         case 'ptab':
@@ -556,8 +556,9 @@ class DocxReader {
           break;
         case 'sym': {
           const code = child.attrs.get('char');
-          if (!inInstruction && code !== undefined && SYMBOL_PRIVATE_USE.test(code)) {
-            this.pushText(state, String.fromCodePoint(Number.parseInt(code, 16)), props, href);
+          if (!inInstruction && code !== undefined && SYMBOL_CHAR_HEX.test(code)) {
+            const font = child.attrs.get('font') ?? (props.symbolFont || undefined);
+            this.pushText(state, decodeDocxSymbolCode(font, Number.parseInt(code, 16)), props, href);
           }
           break;
         }

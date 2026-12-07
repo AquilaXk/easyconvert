@@ -1,4 +1,12 @@
 import { DocumentFormatError, MAX_HEADING_LEVEL, type ParagraphBlock } from './document-model/model';
+import {
+  isSymbolFontName,
+  isSymbolFontPrivateUse,
+  mapSymbolFontCharacter,
+  SYMBOL_FONT_FIRST_CODE,
+  SYMBOL_FONT_LAST_CODE,
+  SYMBOL_FONT_PRIVATE_USE_BASE,
+} from './symbol-font-map';
 
 type DocAlign = ParagraphBlock['align'];
 import { childElements, firstChild, type XmlElement } from './xml-tree';
@@ -26,6 +34,8 @@ export interface RunProps {
   color?: string;
   vertAlign?: 'superscript' | 'subscript' | 'baseline';
   monospace?: boolean;
+  /** Symbol font declared on the run (`Wingdings`, `Symbol`, ...), or `''` when overridden by a non-symbol font. */
+  symbolFont?: string;
 }
 
 export interface ParagraphProps {
@@ -97,8 +107,16 @@ export function readRunProps(rPr: XmlElement | undefined): RunProps {
   const vertAlign = firstChild(rPr, 'vertAlign')?.attrs.get('val');
   if (vertAlign === 'superscript' || vertAlign === 'subscript' || vertAlign === 'baseline') props.vertAlign = vertAlign;
   const fonts = firstChild(rPr, 'rFonts');
-  const ascii = fonts?.attrs.get('ascii') ?? fonts?.attrs.get('hAnsi');
-  if (ascii !== undefined) props.monospace = MONOSPACE_FONTS.has(ascii.toLowerCase());
+  if (fonts) {
+    const candidates = [fonts.attrs.get('ascii'), fonts.attrs.get('hAnsi'), fonts.attrs.get('cs'), fonts.attrs.get('eastAsia')].filter(
+      (name): name is string => name !== undefined && name.trim() !== ''
+    );
+    const primary = candidates[0];
+    if (primary !== undefined) props.monospace = MONOSPACE_FONTS.has(primary.toLowerCase());
+    const symbol = candidates.find(isSymbolFontName);
+    if (symbol !== undefined) props.symbolFont = symbol;
+    else if (primary !== undefined) props.symbolFont = '';
+  }
   return props;
 }
 
@@ -250,4 +268,34 @@ export class StyleSheet {
 
 export function sizePoints(halfPoints: number | undefined): number | undefined {
   return halfPoints === undefined ? undefined : halfPoints / HALF_POINTS_PER_POINT;
+}
+
+/** Decodes a WordprocessingML `<w:sym w:font="..." w:char="..."/>` code point using symbol-font tables when `font` is a symbol font. */
+export function decodeDocxSymbolCode(font: string | undefined, rawCode: number): string {
+  if (font !== undefined && isSymbolFontName(font)) {
+    const puaCode =
+      rawCode >= SYMBOL_FONT_FIRST_CODE && rawCode <= SYMBOL_FONT_LAST_CODE
+        ? SYMBOL_FONT_PRIVATE_USE_BASE + rawCode
+        : rawCode;
+    return mapSymbolFontCharacter(font, puaCode) ?? '\uFFFD';
+  }
+  if (rawCode >= 0xd800 && rawCode <= 0xdfff) return '\uFFFD';
+  return String.fromCodePoint(rawCode);
+}
+
+/** Maps private-use symbol-font code points inside a `<w:t>` run whose resolved font is a symbol font (for example Wingdings or Symbol). */
+export function mapDocxRunSymbolText(text: string, symbolFont: string | undefined): string {
+  if (!symbolFont) return text;
+  let changed = false;
+  let out = '';
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    if (isSymbolFontPrivateUse(cp)) {
+      out += mapSymbolFontCharacter(symbolFont, cp) ?? '\uFFFD';
+      changed = true;
+    } else {
+      out += ch;
+    }
+  }
+  return changed ? out : text;
 }

@@ -75,6 +75,16 @@ describe('the manifest of the public sample sets', () => {
     for (const contentClass of ['text', 'source', 'binary', 'compressed']) expect(compression.get(contentClass), contentClass).toBeGreaterThanOrEqual(1);
   });
 
+  it('meets evaluation-size floors for video (30+), RAW (30+ from 10+ makers), audio (40+), and PDF stress (60+)', () => {
+    expect(remoteSamples('video', manifest).length).toBeGreaterThanOrEqual(30);
+    const rawSamples = remoteSamples('raw', manifest);
+    expect(rawSamples.length).toBeGreaterThanOrEqual(30);
+    const rawMakers = new Set(rawSamples.map((sample) => sample.id.split('-')[1]));
+    expect(rawMakers.size).toBeGreaterThanOrEqual(10);
+    expect(remoteSamples('audio', manifest).length).toBeGreaterThanOrEqual(40);
+    expect(remoteSamples('pdf-ops', manifest).length).toBeGreaterThanOrEqual(60);
+  });
+
   it('records the licence of every sample on its own row of PROVENANCE.md, and describes every licence code', () => {
     for (const sample of manifest.samples) {
       const line = provenance.split('\n').find((row) => row.startsWith('|') && row.includes(`\`${sample.id}\``) && row.includes(`\`${sample.licence}\``));

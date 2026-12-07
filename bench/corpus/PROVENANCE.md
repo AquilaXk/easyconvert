@@ -117,6 +117,20 @@ declared in the manifest and checked against the decoded file.
 | `aom-speedbag-360p.y4m` | highmotion | `a4_360p/SpeedBag_640x360_2997`, 90 frames; `NTIA-ITS-research` |
 | `aom-wikipedia-1080p.y4m` | screen | `b2_scc/Wikipedia_1920x1080p30`, 24 frames; `CC0-1.0` (Thomas Daede; the sequence's note names the CC0 licence) |
 | `aom-cosmos-treetrunk-858p.y4m` | animation | `b1_syn/CosmosTreeTrunk_sdr_2048x858_25_8bit` (an excerpt of the Blender open movie "Cosmos Laundromat"), 24 frames; `CC-BY-3.0` (Blender Foundation) |
+| `aom-snowmountain-360p.y4m` | highmotion-eval | `a4_360p/SnowMountain_640x360_2997`, 90 frames; `NTIA-ITS-research` |
+| `aom-controlledburn-720p.y4m` | highmotion-eval | `a3_720p/ControlledBurn_1280x720p30_420`, 36 frames; `NTIA-ITS-research` |
+| `aom-westwindeasy-720p.y4m` | natural-eval | `a3_720p/WestWindEasy_1280x720p30_420`, 36 frames; `NTIA-ITS-research` |
+| `aom-mountainbike-1080p.y4m` | highmotion-eval | `a2_2k/MountainBike_1920x1080_30fps_8bit`, 24 frames; `CC-BY-SA-4.0` (Neil Birkbeck) |
+| `aom-pedestrianarea-1080p.y4m` | natural-eval | `a2_2k/PedestrianArea_1920x1080p25`, 24 frames; `TUM-no-restrictions` |
+| `aom-riverbed-1080p.y4m` | highmotion-eval | `a2_2k/Riverbed_1920x1080p25`, 24 frames; `TUM-no-restrictions` |
+| `aom-rushfieldcuts-1080p.y4m` | highmotion-eval | `a2_2k/RushFieldCuts_1920x1080_2997`, 24 frames; `NTIA-ITS-research` |
+| `aom-treesandgrass-1080p.y4m` | natural-eval | `a2_2k/TreesAndGrass_1920_1080_30fps_8bit`, 24 frames; `CC-BY-SA-4.0` (Hangyu Kuang) |
+| `aom-vertical-carnaby-1080p.y4m` | natural-eval | `a2_2k/Vertical_Carnaby_1080x1920_5994`, 24 frames; `CC-BY-SA-4.0` (James Leslie Skinner) |
+| `aom-walkinginstreet-1080p.y4m` | natural-eval | `a2_2k/WalkingInStreet_1920x1080_30fps`, 24 frames; `CC-BY-SA-4.0` (Victor Cherepanov) |
+| `aom-eurotruck2-1080p.y4m` | screen-eval | `b1_syn/EuroTruckSimulator2_1920x1080p60`, 24 frames; `PD-game-capture` |
+| `aom-minecraft-1080p.y4m` | screen-eval | `b1_syn/MINECRAFT_1080p_60_8bit`, 24 frames; `PD-game-capture` |
+| `aom-noise-ocean-1080p.y4m` | grain-eval | `e_nonpristine/Noise_Ocean_1920x1080_60fps`, 24 frames; `CC-BY-SA-4.0` |
+| `aom-noise-soccer-1080p.y4m` | grain-eval | `e_nonpristine/Noise_Soccer_1920x1080_50fps`, 24 frames; `CC-BY-SA-4.0` |
 
 ### Audio (`bench/families/audio.ts`)
 
@@ -137,6 +151,19 @@ declared in the manifest and checked against the decoded file.
 | `sqam-70-pop-rabbitt.flac` | pop2 | the same archive, track 70 (Eddie Rabbitt); `EBU-SQAM-RD` |
 | `vctk-p232-001.wav`, `vctk-p232-003.wav`, `vctk-p232-005.wav` | speech-vctk | utterances of speaker p232 (male) from `clean_testset_wav.zip` of the Voice Bank noisy speech database (entries read with range requests), the clean read speech of the CSTR VCTK corpus (48 kHz, 16-bit, mono); `CC-BY-4.0` (Edinburgh DataShare item https://datashare.ed.ac.uk/handle/10283/2791, attribution to the CSTR team of the University of Edinburgh) |
 | `vctk-p257-001.wav`, `vctk-p257-002.wav`, `vctk-p257-003.wav` | speech-vctk | utterances of speaker p257 (female) from the same archive; `CC-BY-4.0` |
+| `vctk-p232-006.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-007.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p257-004.wav` | speech-vctk-eval | utterance of speaker p257 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p257-006.wav` | speech-vctk-eval | utterance of speaker p257 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-009.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-010.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-011.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-012.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-013.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-014.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p232-015.wav` | speech-vctk-eval | utterance of speaker p232 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p257-008.wav` | speech-vctk-eval | utterance of speaker p257 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
+| `vctk-p257-009.wav` | speech-vctk-eval | utterance of speaker p257 from `clean_testset_wav.zip` (`vctk-voicebank`, 48 kHz, 16-bit, mono); `CC-BY-4.0` |
 | `pteraxys-part1.flac` | modern24 | "Pteraxys Part 1", a 24-bit 44.1 kHz instrumental production by Cyrille R W Chaussepied on Wikimedia Commons; `CC-BY-SA-4.0` |
 | `edge-quiet-with-burst.wav` | edge | generated by ffmpeg `sine` (997 Hz, 0.5 s, -6 dB) inside 9 s of silence; nothing third-party, CC0 |
 | `edge-telephone-speech-8k.wav` | edge | `sqam-49-speech-en-f.flac` mixed to mono at 8 kHz; `EBU-SQAM-RD` |
@@ -257,6 +284,18 @@ by a third party).
 | `raw-nikon-z9-he.nef` | nikonz | Nikon Z 9, NEF with lossy high-efficiency compression; `pixls`; `CC0-1.0` |
 | `raw-sony-a7m4-lossless.arw` | sonynew | Sony A7 IV, ARW with lossless compression; `pixls`; `CC0-1.0` |
 | `raw-canon-r5-raw.cr3` | canoncr3 | Canon EOS R5, CR3 (RAW mode, cropped frame); `pixls`; `CC0-1.0` |
+| `raw-kodak-dcs760c.dcr` | kodak | Kodak DCS760C, DCR (12-bit, 6 MP); `pixls`; `CC0-1.0` |
+| `raw-epson-rd1.erf` | epson | Epson R-D1, ERF (12-bit, 6 MP); `pixls`; `CC0-1.0` |
+| `raw-minolta-dimage5.mrw` | minolta | Minolta DiMAGE 5, MRW (3 MP); `pixls`; `CC0-1.0` |
+| `raw-leaf-aptus22.mos` | leaf | Leaf Aptus 22, MOS (16-bit, 22 MP); `pixls`; `CC0-1.0` |
+| `raw-hasselblad-h3d.3fr` | hasselblad | Hasselblad H3D, 3FR (16-bit, 39 MP); `pixls`; `CC0-1.0` |
+| `raw-sony-a7s.arw` | sony-eval | Sony ILCE-7S, ARW (14-bit compressed, 12 MP); `pixls`; `CC0-1.0` |
+| `raw-canon-eos40d.cr2` | canon-eval | Canon EOS 40D, sRAW2 CR2; `pixls`; `CC0-1.0` |
+| `raw-canon-eos60d.dng` | dng-eval | Canon EOS 60D, 14-bit DNG; `pixls`; `CC0-1.0` |
+| `raw-olympus-e10.orf` | olympus-eval | Olympus E-10, ORF (16-bit, 4 MP); `pixls`; `CC0-1.0` |
+| `raw-pentax-k10d.pef` | pentax-eval | Pentax K10D, PEF (12-bit compressed, 10 MP); `pixls`; `CC0-1.0` |
+| `raw-fujifilm-s5000.raf` | fuji-eval | Fujifilm FinePix S5000, RAF (3 MP); `pixls`; `CC0-1.0` |
+| `raw-nikon-d1x.nef` | nikon-eval | Nikon D1X, NEF (12-bit, 5 MP); `pixls`; `CC0-1.0` |
 
 ### Fonts (`font`)
 
@@ -447,6 +486,26 @@ Both addresses timed out again from a GitHub-hosted runner on 2026-11-22 (parity
 | `pdf-pdfjs-issue5747.pdf` | imagecodecs | a page with a CCITT fax image and a CID TrueType font; `pdfjs-corpus`; `Apache-2.0` |
 | `pdf-pypdf-ocg_map_test.pdf` | features | optional content groups (layers); `pypdf-sample-files`; `CC-BY-SA-4.0` |
 | `pdf-qpdf-digitally-signed.pdf` | features | digitally signed document; `qpdf-tests`; `Apache-2.0` |
+| `pdf-pdfjs-issue5896.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue5896.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue918.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue918.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue6127.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue6127.pdf (3 pages, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue19971.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue19971.pdf (6 pages, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue5256.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue5256.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue13242.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue13242.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue5475.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue5475.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue14130.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue14130.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-french_diacritics.pdf` | stress-eval | PDF stress sample pdf-pdfjs-french_diacritics.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue9655_reduced.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue9655_reduced.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-issue17333.pdf` | stress-eval | PDF stress sample pdf-pdfjs-issue17333.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-page_with_number.pdf` | stress-eval | PDF stress sample pdf-pdfjs-page_with_number.pdf (17 pages, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pdfjs-rotated_freetexts.pdf` | stress-eval | PDF stress sample pdf-pdfjs-rotated_freetexts.pdf (1 page, from pdfjs-corpus); `pdfjs-corpus`; `Apache-2.0` |
+| `pdf-pypdf-with-attachment.pdf` | stress-eval | PDF stress sample pdf-pypdf-with-attachment.pdf (1 page, from pypdf-sample-files); `pypdf-sample-files`; `CC-BY-SA-4.0` |
+| `pdf-pypdf-pdflatex-forms.pdf` | stress-eval | PDF stress sample pdf-pypdf-pdflatex-forms.pdf (1 page, from pypdf-sample-files); `pypdf-sample-files`; `CC-BY-SA-4.0` |
+| `pdf-vera-pdfa2b-devicen.pdf` | stress-eval | PDF stress sample pdf-vera-pdfa2b-devicen.pdf (1 page, from verapdf-corpus); `verapdf-corpus`; `CC-BY-4.0` |
+| `pdf-vera-pdfa3b-embedded-file.pdf` | stress-eval | PDF stress sample pdf-vera-pdfa3b-embedded-file.pdf (1 page, from verapdf-corpus); `verapdf-corpus`; `CC-BY-4.0` |
+| `pdf-vera-pdfa1b-devicen.pdf` | stress-eval | PDF stress sample pdf-vera-pdfa1b-devicen.pdf (1 page, from verapdf-corpus); `verapdf-corpus`; `CC-BY-4.0` |
+| `pdf-qpdf-merge-implicit-ranges.pdf` | stress-eval | PDF stress sample pdf-qpdf-merge-implicit-ranges.pdf (51 pages, from qpdf-tests); `qpdf-tests`; `Apache-2.0` |
+| `pdf-pdfbox-pdfbox-5762-722238.pdf` | stress-eval | PDF stress sample pdf-pdfbox-pdfbox-5762-722238.pdf (8 pages, from pdfbox-tests); `pdfbox-tests`; `Apache-2.0` |
 
 ### Office documents (`document`)
 
