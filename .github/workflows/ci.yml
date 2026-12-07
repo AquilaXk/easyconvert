@@ -720,13 +720,16 @@ jobs:
 
       - name: Fingerprint the reference tools
         id: tools
-        run: echo "fingerprint=$(npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "fingerprint=$(npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
+          echo "office-fingerprint=$(PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
 
       # Read-only: the nightly run on main writes this cache (a pull request cannot save into main's scope).
       - name: Restore the reference measurements
         uses: ./.github/actions/bench-ref-cache
         with:
           fingerprint: ${{ steps.tools.outputs.fingerprint }}
+          office-fingerprint: ${{ steps.tools.outputs.office-fingerprint }}
 
       # The public sample sets the quick subset reads (bench/corpus/remote-manifest.json), checked against their digests.
       - name: Restore the public samples
@@ -793,9 +796,8 @@ jobs:
           echo "benchmark exit code: $code"
           exit 0
 
-      # The office suite of the worker image first on the PATH and in SOFFICE_PATH, for this step only: both sides of a row meet it. No
-      # reference measurement of the nightly run is read for these rows (the version line of soffice is part of the key of each one), so the
-      # reference side is measured here.
+      # The office suite of the worker image first on the PATH and in SOFFICE_PATH, for this step only: both sides of a row meet it. The
+      # nightly office shard saves its 26.8 reference measurements under office-fingerprint, restored into .bench-cache above.
       - name: Measure quality of the office families on the suite of the worker image
         id: bench-office
         if: steps.split.outputs.office != ''

@@ -165,16 +165,24 @@ describe('parity-quality', () => {
     const uses = quality.steps.map((step) => step.uses ?? '');
     expect(uses).toContain('./.github/actions/bench-ref-cache');
     expect(uses.some((u) => /^actions\/cache(\/save)?@/.test(u))).toBe(false);
+    const tools = runOf(quality, 'tools');
+    expect(tools).toContain('echo "fingerprint=$(npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"');
+    expect(tools).toContain('echo "office-fingerprint=$(PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"');
     const restore = quality.steps.find((step) => step.uses === './.github/actions/bench-ref-cache');
     expect(restore?.with?.fingerprint).toBe('${{ steps.tools.outputs.fingerprint }}');
+    expect(restore?.with?.['office-fingerprint']).toBe('${{ steps.tools.outputs.office-fingerprint }}');
     const action = parse(read('.github', 'actions', 'bench-ref-cache', 'action.yml')) as { runs: { steps: Step[] } };
     expect(action.runs.steps.length).toBeGreaterThan(0);
     for (const step of action.runs.steps) {
       expect(step.uses).toMatch(/^actions\/cache\/restore@[0-9a-f]{40}$/);
       expect(step.with?.path).toBe('.bench-cache');
-      expect(String(step.with?.key)).toContain('inputs.fingerprint');
-      expect(String(step.with?.key)).toContain("hashFiles('bench/corpus/manifest.json', 'bench/corpus/remote-manifest.json')");
-      expect(String(step.with?.['restore-keys'])).toContain('inputs.fingerprint');
+      const key = String(step.with?.key);
+      const isOffice = key.includes('-office-');
+      const expectedInput = isOffice ? 'inputs.office-fingerprint' : 'inputs.fingerprint';
+      expect(key).toContain(expectedInput);
+      expect(key).toContain("hashFiles('bench/corpus/manifest.json', 'bench/corpus/remote-manifest.json')");
+      expect(String(step.with?.['restore-keys'])).toContain(expectedInput);
+      if (isOffice) expect(step.if).toBe("inputs.office-fingerprint != ''");
     }
   });
 
@@ -211,6 +219,9 @@ describe('what the parity jobs add to the actions in use', () => {
 
 /** The families whose public samples the cache action restores: the four of phase 1 and the eight of phase 2 of #733. */
 const SAMPLE_FAMILIES = ['image', 'video', 'audio', 'compression', 'document', 'pdf-ops', 'ebook', 'font', 'cad', 'raw', 'vector', 'data'];
+const OFFICE_FAMILIES = ['document', 'data', 'cad'];
+const RUNNER_SAMPLE_FAMILIES = SAMPLE_FAMILIES.filter((family) => !OFFICE_FAMILIES.includes(family));
+const RUNNER_FAMILIES = FAMILIES.filter((family) => !OFFICE_FAMILIES.includes(family));
 
 describe('the public benchmark samples in the workflows', () => {
   const action = parse(read('.github', 'actions', 'bench-corpora', 'action.yml')) as { runs: { steps: Step[] } };
@@ -249,7 +260,7 @@ describe('the public benchmark samples in the workflows', () => {
     }
     for (const [job, families] of [
       [nightly.jobs['bench-parity-quality'], '${{ matrix.families }}'],
-      [nightly.jobs['bench-parity-speed'], SAMPLE_FAMILIES.join(',')],
+      [nightly.jobs['bench-parity-speed'], RUNNER_SAMPLE_FAMILIES.join(',')],
     ] as const) {
       const saved = job.steps.find((step) => step.uses === './.github/actions/bench-corpora-save');
       expect(saved?.if).toBe('always()');
@@ -289,7 +300,7 @@ describe('the public benchmark samples in the workflows', () => {
   it('is restored by the nightly parity jobs, which stay in the full tier, while the plain baseline run keeps to the generated corpus', () => {
     for (const [job, families] of [
       [nightlyQuality, '${{ matrix.families }}'],
-      [nightlySpeed, SAMPLE_FAMILIES.join(',')],
+      [nightlySpeed, RUNNER_SAMPLE_FAMILIES.join(',')],
     ] as const) {
       const restore = job.steps.find((step) => step.uses === './.github/actions/bench-corpora');
       expect(restore?.with?.families).toBe(families);
@@ -297,7 +308,13 @@ describe('the public benchmark samples in the workflows', () => {
     }
     const plain = nightly.jobs.bench;
     expect(plain.steps.some((step) => step.uses === './.github/actions/bench-corpora')).toBe(false);
-    expect(stepNamed(plain, 'Run the quality benchmark').env?.BENCH_CORPUS_TIER).toBe('pr');
+    const plainStep = stepNamed(plain, 'Run the quality benchmark');
+    expect(plainStep.env?.BENCH_CORPUS_TIER).toBe('pr');
+    expect(plainStep.env?.RUNNER_FAMILIES).toBe(RUNNER_FAMILIES.join(','));
+    expect(plainStep.env?.OFFICE_FAMILIES).toBe(OFFICE_FAMILIES.join(','));
+    expect(plainStep.run).toContain('npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner');
+    expect(plainStep.run).toContain('PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice');
+    expect(plainStep.run).toContain('--family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image');
     expect(plain['timeout-minutes']).toBe(45);
   });
 });
@@ -519,18 +536,20 @@ describe('the nightly run', () => {
   const quality = nightly.jobs['bench-parity-quality'];
   const speedJob = nightly.jobs['bench-parity-speed'];
 
-  it('runs the full parity benchmark in strict mode: every family, every case', () => {
+  it('runs the full parity benchmark in strict mode: quality covers every family and speed covers the non-office families (office speed runs in bench-parity-office-image)', () => {
     const q = stepNamed(quality, 'Run the quality parity benchmark');
     const s = stepNamed(speedJob, 'Run the speed parity benchmark');
     // The quality half is sharded by family group (below); the shards together measure every family.
-    expect(q.run).toBe('npm run bench:quality -- --parity --quality-only --family "$BENCH_FAMILIES"');
+    expect(q.run).toContain('npm run bench:quality -- --parity --quality-only --family "$BENCH_FAMILIES" "${extra[@]}"');
+    expect(q.run).toContain('--baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json');
     expect(q.env?.BENCH_FAMILIES).toBe('${{ matrix.families }}');
-    expect(s.run).toBe('npm run bench:quality -- --parity --speed-only');
+    expect(q.env?.USE_OFFICE_BASELINE).toBe('${{ matrix.libreoffice }}');
+    expect(s.run).toBe('npm run bench:quality -- --parity --speed-only --family "$BENCH_FAMILIES"');
+    expect(s.env?.BENCH_FAMILIES).toBe(RUNNER_FAMILIES.join(','));
     for (const step of [q, s]) {
       expect(step.env?.ORACLE_STRICT_MODE).toBe('1');
       expect(step.run).not.toContain('--quick');
     }
-    expect(s.run).not.toContain('--family');
   });
 
   it('measures quality with the heap bound the service runs with, as the speed jobs do', () => {
@@ -538,7 +557,7 @@ describe('the nightly run', () => {
   });
 
   describe('the quality half, sharded by family group', () => {
-    const matrix = (quality as unknown as { strategy: { 'fail-fast': boolean; matrix: { include: Array<{ group: string; families: string }> } } }).strategy;
+    const matrix = (quality as unknown as { strategy: { 'fail-fast': boolean; matrix: { include: Array<{ group: string; families: string; libreoffice: string }> } } }).strategy;
     const groups = matrix.matrix.include;
 
     it('keeps the job name the report job and the artifacts are keyed by, with one shard per group', () => {
@@ -548,9 +567,13 @@ describe('the nightly run', () => {
       expect(quality['timeout-minutes']).toBeLessThanOrEqual(60);
     });
 
-    it('measures every benchmark family in exactly one shard', () => {
+    it('measures every benchmark family in exactly one shard, with document, data and cad on LibreOffice 26.8', () => {
       const measured = groups.flatMap((entry) => entry.families.split(','));
       expect([...measured].sort()).toEqual([...FAMILIES].sort());
+      const officeGroups = groups.filter((entry) => entry.libreoffice === 'true');
+      expect(officeGroups).toEqual([{ group: 'office', families: 'document,data,cad', libreoffice: 'true' }]);
+      const setup = quality.steps.find((step) => step.uses === './.github/actions/ci-setup');
+      expect(setup?.with).toEqual({ libreoffice: '${{ matrix.libreoffice }}' });
     });
 
     it('puts no more than one of the heavy families in a shard', () => {
@@ -572,11 +595,12 @@ describe('the nightly run', () => {
       const action = parse(read('.github', 'actions', 'bench-ref-cache', 'action.yml')) as { runs: { steps: Step[] } };
       const [newest, ...perGroup] = action.runs.steps;
       expect(String(newest.with?.['restore-keys'])).toMatch(/inputs\.fingerprint \}\}-\s*$/);
-      const restored = perGroup.map((step) => /inputs\.fingerprint \}\}-([a-z-]+)-\$\{\{ hashFiles/.exec(String(step.with?.key))?.[1]);
+      const restored = perGroup.map((step) => /inputs\.(?:office-)?fingerprint \}\}-([a-z-]+)-\$\{\{ hashFiles/.exec(String(step.with?.key))?.[1]);
       expect(restored).toEqual(groups.map((entry) => entry.group));
       for (const entry of groups) {
         const step = perGroup[groups.indexOf(entry)];
-        expect(String(step.with?.['restore-keys'])).toContain(`inputs.fingerprint }}-${entry.group}-`);
+        const inputName = entry.libreoffice === 'true' ? 'inputs.office-fingerprint' : 'inputs.fingerprint';
+        expect(String(step.with?.['restore-keys'])).toContain(`${inputName} }}-${entry.group}-`);
       }
     });
   });
@@ -589,10 +613,13 @@ describe('the nightly run', () => {
     const ab = nightly.jobs['bench-ab-speed'];
     expect(ab.if).toBe("inputs.ab_base_ref != ''");
     expect((ab as unknown as { strategy: { matrix: { family: string[] } } }).strategy.matrix.family).toEqual(['image', 'video', 'audio', 'ocr', 'document', 'compression', 'pdf-ops', 'data', 'ebook', 'font', 'cad', 'raw', 'vector', 'vectorize', 'hdr-image']);
+    const abSetup = ab.steps.find((step) => step.uses === './.github/actions/ci-setup');
+    expect(abSetup?.with?.libreoffice).toBe("${{ (matrix.family == 'document' || matrix.family == 'data' || matrix.family == 'cad') && 'true' || 'false' }}");
     expect(stepNamed(ab, 'Check out the commit to compare with').run).toContain('bash scripts/ab-base-dependencies.sh false');
     const measure = stepNamed(ab, 'Measure the speed rows against that commit');
     expect(measure.env).toMatchObject({ ORACLE_STRICT_MODE: '1', BENCH_BASE_ROOT: 'ab-base', FAMILY: '${{ matrix.family }}' });
-    expect(measure.run).toContain('--parity --speed-only --family "$FAMILY"');
+    expect(measure.run).toContain('--parity --speed-only --family "$FAMILY" "${extra[@]}"');
+    expect(measure.run).toContain('--baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json');
   });
 
   it('is the writer of the reference cache, saved even when the benchmark fails', () => {

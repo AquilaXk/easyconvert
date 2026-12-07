@@ -318,13 +318,18 @@ describe('the nightly workflow', () => {
   });
 
   it('runs the benchmark and the licence gate only when their scripts exist, and says so when they do not', () => {
-    const guarded = (script: string, skipped: string): string =>
-      `if node -e "process.exit(require('./package.json').scripts?.['${script}'] ? 0 : 1)"; then\n  npm run ${script}\nelse\n  echo "skipped: ${skipped}"\nfi\n`;
+    const guarded = (script: string, body: string, skipped: string): string =>
+      `if node -e "process.exit(require('./package.json').scripts?.['${script}'] ? 0 : 1)"; then\n${body}\nelse\n  echo "skipped: ${skipped}"\nfi\n`;
     const bench = nightly.jobs.bench.steps.find((step) => step.name === 'Run the quality benchmark');
-    expect(bench?.run).toBe(guarded('bench:quality', 'package.json has no bench:quality script'));
+    const benchBody = [
+      '  npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner',
+      '  PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice \\',
+      '    npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image',
+    ].join('\n');
+    expect(bench?.run).toBe(guarded('bench:quality', benchBody, 'package.json has no bench:quality script'));
     expect(bench?.env?.ORACLE_STRICT_MODE).toBe('1');
     const licences = nightly.jobs.licenses.steps.find((step) => step.name === 'Check dependency licences');
-    expect(licences?.run).toBe(guarded('licenses:check', 'package.json has no licenses:check script yet'));
+    expect(licences?.run).toBe(guarded('licenses:check', '  npm run licenses:check', 'package.json has no licenses:check script yet'));
   });
 
   it('declares Redis service containers only on the CI jobs that talk to Redis, and never in nightly.yml or conformance', () => {
@@ -611,7 +616,7 @@ describe('the office suite of the worker image', () => {
   const SETUP_USE = './.github/actions/ci-setup';
   const jobsWithSuite = (workflow: Workflow): Array<[string, Step]> =>
     Object.entries(workflow.jobs).flatMap(([name, job]) =>
-      (job.steps ?? []).filter((step) => step.uses === SETUP_USE && step.with?.libreoffice === 'true').map((step): [string, Step] => [name, step])
+      (job.steps ?? []).filter((step) => step.uses === SETUP_USE && step.with?.libreoffice !== undefined && step.with?.libreoffice !== 'false').map((step): [string, Step] => [name, step])
     );
   const setupStep = (name: string): Step => {
     const found = setup.runs.steps.find((step) => step.name === name);
@@ -626,10 +631,16 @@ describe('the office suite of the worker image', () => {
     expect(setupStep('Install the tools and start the S3 test server').env?.LIBREOFFICE_SUITE).toBe('${{ inputs.libreoffice }}');
   });
 
-  it('is installed by the test shards, the conformance parts, the integration job and the parity quality job of the pull request workflow, and by no other job of any workflow', () => {
+  it('is installed by the CI jobs and the nightly office benchmark jobs, and by no other job of any workflow', () => {
     expect(jobsWithSuite(ci).map(([name]) => name).sort()).toEqual(['conformance', 'integration', 'parity-quality', 'tests']);
-    expect(jobsWithSuite(nightly)).toEqual([]);
+    expect(jobsWithSuite(nightly).map(([name]) => name).sort()).toEqual(['bench', 'bench-ab-speed', 'bench-parity-quality']);
     expect(jobsWithSuite(regression)).toEqual([]);
+    const nightlyWiths = (job: string) => (jobsWithSuite(nightly).find(([name]) => name === job) as [string, Step])[1].with;
+    expect(nightlyWiths('bench')).toEqual({ libreoffice: 'true', 'libreoffice-activate': 'false' });
+    expect(nightlyWiths('bench-parity-quality')).toEqual({ libreoffice: '${{ matrix.libreoffice }}' });
+    expect(nightlyWiths('bench-ab-speed')).toEqual({
+      libreoffice: "${{ (matrix.family == 'document' || matrix.family == 'data' || matrix.family == 'cad') && 'true' || 'false' }}",
+    });
   });
 
   it('makes the shards, the conformance parts and the integration job meet it (activation left on), so the worker, the tests and their oracles run the one suite', () => {
