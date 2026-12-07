@@ -28,7 +28,12 @@ import {
   registerLiveWorkerHeartbeat,
   unregisterLiveWorkerHeartbeat,
 } from '../lib/queue/worker-presence';
-import { describeEngines } from './engine-registry';
+import {
+  describeEngines,
+  probeEngineVersionsAtStartup,
+  type StartupEngineProbeOptions,
+  type StartupEngineProbeReport,
+} from './engine-registry';
 import { killProcessGroup } from '../lib/security/process-sandbox';
 import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandbox-launcher';
 import { libreOfficePool, probeNativeEngines } from './engines';
@@ -132,10 +137,10 @@ export function writeHeartbeatSync(
 let enginePublishInFlight = false;
 
 function refreshPublishedWorkerEngines(): void {
-  if (enginePublishInFlight || !redisKeyStore.getRedisClient()) return;
+  if (isDraining || enginePublishInFlight || !redisKeyStore.getRedisClient()) return;
   enginePublishInFlight = true;
   void describeEngines()
-    .then((engines) => (engines.length > 0 ? publishLiveWorkerEngines(engines) : undefined))
+    .then((engines) => (!isDraining && engines.length > 0 ? publishLiveWorkerEngines(engines) : undefined))
     .catch(() => undefined)
     .finally(() => {
       enginePublishInFlight = false;
@@ -143,18 +148,36 @@ function refreshPublishedWorkerEngines(): void {
 }
 
 /**
+ * Probes installed engine versions once at worker startup without blocking job polling and publishes
+ * the result to the live worker fleet hash when Redis is connected (docs/policy-decisions.md, entry 543).
+ */
+export function startWorkerEngineVersionProbe(
+  options?: StartupEngineProbeOptions
+): Promise<StartupEngineProbeReport> {
+  return probeEngineVersionsAtStartup(options).then(async (report) => {
+    if (!isDraining && report.engines.length > 0 && redisKeyStore.getRedisClient()) {
+      await publishLiveWorkerEngines(report.engines).catch(() => undefined);
+    }
+    return report;
+  });
+}
+
+/**
  * Starts periodic heartbeat updates.
  */
 export function startHeartbeat(
   intervalMs: number = getWorkerLifecycleConfig().heartbeatIntervalMs,
-  filePath?: string
+  filePath?: string,
+  options: { publishEnginesImmediately?: boolean } = {}
 ): NodeJS.Timeout {
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
   }
   writeHeartbeatSync('healthy', filePath);
   void registerLiveWorkerHeartbeat();
-  refreshPublishedWorkerEngines();
+  if (options.publishEnginesImmediately !== false) {
+    refreshPublishedWorkerEngines();
+  }
   heartbeatTimer = setInterval(() => {
     if (!isDraining) {
       writeHeartbeatSync('healthy', filePath);
@@ -408,13 +431,14 @@ export async function drainWorker(
   console.log(`[EasyConvert OCI Worker] Worker daemon drain completed cleanly.`);
 }
 
-// Start local heartbeat monitoring
-startHeartbeat();
-
 // Attach signal listeners in non-test environments
 if (process.env.NODE_ENV !== 'test') {
   // Boot and pin the small sandbox-launcher helper while the worker RSS is low, before heavy jobs inflate memory.
   void startSandboxLauncher({ idleMs: 0 }).catch(() => false);
+  // Start local heartbeat monitoring; initial engine publication is handled by the bounded startup probe below.
+  startHeartbeat(undefined, undefined, { publishEnginesImmediately: false });
+  // Warm the engine version cache and log installed engine versions without blocking job consumption.
+  void startWorkerEngineVersionProbe();
   startRetentionSweep(ociStorage);
   startEndedRecordSweep();
   // What a worker killed without a clean exit left in the temporary directory, which a restart does not clear (policy entry 244).
@@ -445,6 +469,9 @@ if (process.env.NODE_ENV !== 'test') {
         process.exit(1);
       });
   });
+} else {
+  // Start local heartbeat monitoring in test mode without booting the sandbox launcher or spawning startup probes.
+  startHeartbeat();
 }
 
 console.log(`[EasyConvert OCI Worker] Worker daemon online and listening for jobs.`);

@@ -82,9 +82,10 @@ def sync_detailed(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions. With `source`, `target` or `engine` it also lists, for
-    each pair they select, the engines that convert it: the id to send as `options.engine`, the
-    installed version to send as `options.engineVersion`, whether the engine is the default for the pair
+    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
+    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
+    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
+    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
     (the one that runs when a request names none) and whether its program is installed. Only the engines
     a pair really has are listed; a pair that one program or the in-process converter alone converts
     lists that one.
@@ -125,9 +126,10 @@ def sync(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions. With `source`, `target` or `engine` it also lists, for
-    each pair they select, the engines that convert it: the id to send as `options.engine`, the
-    installed version to send as `options.engineVersion`, whether the engine is the default for the pair
+    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
+    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
+    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
+    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
     (the one that runs when a request names none) and whether its program is installed. Only the engines
     a pair really has are listed; a pair that one program or the in-process converter alone converts
     lists that one.
@@ -163,9 +165,10 @@ async def asyncio_detailed(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions. With `source`, `target` or `engine` it also lists, for
-    each pair they select, the engines that convert it: the id to send as `options.engine`, the
-    installed version to send as `options.engineVersion`, whether the engine is the default for the pair
+    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
+    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
+    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
+    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
     (the one that runs when a request names none) and whether its program is installed. Only the engines
     a pair really has are listed; a pair that one program or the in-process converter alone converts
     lists that one.
@@ -204,9 +207,10 @@ async def asyncio(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions. With `source`, `target` or `engine` it also lists, for
-    each pair they select, the engines that convert it: the id to send as `options.engine`, the
-    installed version to send as `options.engineVersion`, whether the engine is the default for the pair
+    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
+    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
+    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
+    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
     (the one that runs when a request names none) and whether its program is installed. Only the engines
     a pair really has are listed; a pair that one program or the in-process converter alone converts
     lists that one.

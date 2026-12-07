@@ -244,23 +244,42 @@ export const components = {
       ...ArchiveInspectResponseSchema,
       $id: undefined,
     },
+    EngineVersion: {
+      type: 'object',
+      required: ['version', 'default', 'latest'],
+      properties: {
+        version: { type: 'string', description: 'Exact version string to send as `options.engineVersion`.' },
+        default: { type: 'boolean', description: 'Whether this version runs when a request names the engine without `options.engineVersion`.' },
+        latest: { type: 'boolean', description: 'Whether this version is the newest installed release of the engine.' },
+      },
+    },
     Engine: {
       type: 'object',
-      required: ['id', 'name', 'installed'],
+      required: ['id', 'name', 'installed', 'versions'],
       properties: {
         id: { type: 'string', enum: [...ENGINE_IDS], description: 'The id a request names in `options.engine`. Stable across releases.' },
         name: { type: 'string', description: 'Display name of the engine.' },
         installed: { type: 'boolean', description: 'Whether the program of the engine is installed on this deployment (the in-process converter always is).' },
-        version: { type: 'string', description: 'The one version installed, which `options.engineVersion` may name. Absent when the engine is not installed or its program prints no version.' },
+        version: { type: 'string', description: 'The default installed version, which `options.engineVersion` may name. Absent when the engine is not installed or its program prints no version.' },
+        versions: {
+          type: 'array',
+          items: { $ref: '#/components/schemas/EngineVersion' },
+          description: 'Installed versions of this engine with `default` and `latest` flags. Empty when the engine is not installed or its program prints no version.',
+        },
       },
     },
     PairEngine: {
       type: 'object',
-      required: ['id', 'name', 'default', 'available'],
+      required: ['id', 'name', 'versions', 'default', 'available'],
       properties: {
         id: { type: 'string', enum: [...ENGINE_IDS] },
         name: { type: 'string' },
-        version: { type: 'string', description: 'The installed version of the engine; the only version a request may name.' },
+        version: { type: 'string', description: 'The default installed version of the engine.' },
+        versions: {
+          type: 'array',
+          items: { $ref: '#/components/schemas/EngineVersion' },
+          description: 'Installed versions of this engine with `default` and `latest` flags. Empty when the program is not installed or prints no version.',
+        },
         default: { type: 'boolean', description: 'Whether this engine converts the pair when a request names none. Exactly one engine of a pair is the default, and it is listed first.' },
         available: { type: 'boolean', description: 'Whether the program is installed here. A named engine that is not available answers 503 with the code `engine_unavailable`.' },
       },

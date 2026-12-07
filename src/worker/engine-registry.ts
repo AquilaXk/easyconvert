@@ -207,10 +207,14 @@ const VERSION_PROBES: Readonly<Record<ProbedEngineId, VersionProbe>> = {
 /** The debian package that carries LibRaw's `dcraw_emu`, which prints no version: its version is the package's (the epoch and the release suffix cut). */
 const LIBRAW_PACKAGE = 'libraw-bin';
 const DPKG_STATUS_FILE = '/var/lib/dpkg/status';
+const MAX_DPKG_STATUS_BYTES = 16 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 10_000;
 const PROBE_MAX_BYTES = 64 * 1024;
 /** A probe that could not run is asked again after this long; a version that was read is kept for the life of the process. */
 const FAILED_PROBE_RETRY_MS = 60_000;
+/** Default overall deadline for the non-blocking engine version probe run at worker startup. */
+export const STARTUP_ENGINE_PROBE_TIMEOUT_MS = 15_000;
+const MAX_STARTUP_ENGINE_PROBE_TIMEOUT_MS = 60_000;
 
 interface ProbeState {
   version?: string;
@@ -258,6 +262,8 @@ async function runVersionProbe(binary: string, probe: VersionProbe): Promise<str
 export function debianPackageVersion(name: string, statusFile = DPKG_STATUS_FILE): string | undefined {
   let status: string;
   try {
+    const stat = fs.statSync(statusFile);
+    if (!stat.isFile() || stat.size > MAX_DPKG_STATUS_BYTES) return undefined;
     status = fs.readFileSync(statusFile, 'utf-8');
   } catch {
     return undefined;
@@ -295,7 +301,12 @@ export async function installedEngineVersion(id: EngineId): Promise<string | und
     if (version !== undefined) probes.set(key, { version });
     return version;
   }
-  const stat = fs.statSync(binary);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(binary);
+  } catch {
+    return undefined;
+  }
   const key = `${id}|${binary}|${stat.size}|${stat.mtimeMs}`;
   let state = probes.get(key);
   if (state === undefined) {
@@ -306,13 +317,16 @@ export async function installedEngineVersion(id: EngineId): Promise<string | und
   if (state.pending !== undefined) return state.pending;
   if (state.failedAt !== undefined && Date.now() - state.failedAt < FAILED_PROBE_RETRY_MS) return undefined;
   const settled = state;
-  settled.pending = runVersionProbe(binary, VERSION_PROBES[id]).then((version) => {
-    if (version === undefined) settled.failedAt = Date.now();
-    else settled.version = version;
-    return version;
-  }).finally(() => {
-    settled.pending = undefined;
-  });
+  settled.pending = runVersionProbe(binary, VERSION_PROBES[id])
+    .catch(() => undefined)
+    .then((version) => {
+      if (version === undefined) settled.failedAt = Date.now();
+      else settled.version = version;
+      return version;
+    })
+    .finally(() => {
+      settled.pending = undefined;
+    });
   return settled.pending;
 }
 
@@ -321,21 +335,206 @@ export function resetEngineVersionProbes(): void {
   probes.clear();
 }
 
+export interface EngineVersionInfo {
+  /** Exact version string to send as `options.engineVersion`. */
+  version: string;
+  /** Whether this version runs when a request names the engine without `options.engineVersion`. */
+  default: boolean;
+  /** Whether this version is the newest installed release of the engine. */
+  latest: boolean;
+}
+
+/**
+ * Builds the version list for an engine. Today at most one version of each engine is installed
+ * (docs/policy-decisions.md, entries 267 and 543), so that version is both `default` and `latest`.
+ */
+export function buildEngineVersions(version: string | undefined): EngineVersionInfo[] {
+  const trimmed = version?.trim();
+  return !trimmed ? [] : [{ version: trimmed, default: true, latest: true }];
+}
+
 export interface EngineDescription {
   id: EngineId;
   name: string;
   /** Whether the program is installed on this deployment. */
   installed: boolean;
-  /** The one version installed; absent when the engine is not installed or its program prints none. */
+  /** The default installed version; absent when the engine is not installed or its program prints none. */
   version?: string;
+  /** Installed versions of this engine with `default` and `latest` flags. Empty when absent or unreadable. */
+  versions: EngineVersionInfo[];
 }
 
 /** Every engine with its installed version, in the order of `ENGINE_IDS`. */
 export async function describeEngines(): Promise<EngineDescription[]> {
   return Promise.all(ENGINE_IDS.map(async (id) => {
-    const version = await installedEngineVersion(id);
-    return { id, name: ENGINE_NAMES[id], installed: isEngineInstalled(id), ...(version === undefined ? {} : { version }) };
+    const initiallyInstalled = isEngineInstalled(id);
+    const probedVersion = initiallyInstalled ? await installedEngineVersion(id) : undefined;
+    const installed = initiallyInstalled && isEngineInstalled(id);
+    const version = installed ? probedVersion : undefined;
+    return {
+      id,
+      name: ENGINE_NAMES[id],
+      installed,
+      ...(version === undefined ? {} : { version }),
+      versions: buildEngineVersions(version),
+    };
   }));
+}
+
+export interface StartupEngineProbeLogger {
+  info: (message: string) => void;
+  warn: (message: string) => void;
+}
+
+export interface StartupEngineProbeOptions {
+  /** Overall deadline in milliseconds. Clamped to [1, 60000]; defaults to 15000. */
+  timeoutMs?: number;
+  /** Version probe function; defaults to `installedEngineVersion`. */
+  probeVersion?: (id: EngineId) => Promise<string | undefined>;
+  /** Install check function; defaults to `isEngineInstalled`. */
+  checkInstalled?: (id: EngineId) => boolean;
+  /** Logger for summary and warnings; defaults to `console.log` and `console.warn`. */
+  logger?: StartupEngineProbeLogger;
+}
+
+export interface StartupEngineProbeReport {
+  engines: EngineDescription[];
+  installedCount: number;
+  probedVersionCount: number;
+  missingVersionIds: EngineId[];
+  failedIds: EngineId[];
+  timedOutIds: EngineId[];
+  timedOut: boolean;
+  durationMs: number;
+}
+
+function clampStartupProbeTimeout(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return STARTUP_ENGINE_PROBE_TIMEOUT_MS;
+  return Math.min(MAX_STARTUP_ENGINE_PROBE_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
+}
+
+function safeCheckInstalled(
+  id: EngineId,
+  checkInstalled: (engineId: EngineId) => boolean
+): { installed: boolean; failed: boolean } {
+  try {
+    return { installed: Boolean(checkInstalled(id)), failed: false };
+  } catch {
+    return { installed: false, failed: true };
+  }
+}
+
+/**
+ * Probes every installed engine version at worker startup within a bounded deadline
+ * (docs/policy-decisions.md, entry 543). Warms the in-process probe cache without blocking
+ * job consumption; a throwing or hung engine is isolated, logged, and never crashes the worker.
+ */
+export async function probeEngineVersionsAtStartup(
+  options: StartupEngineProbeOptions = {}
+): Promise<StartupEngineProbeReport> {
+  const timeoutMs = clampStartupProbeTimeout(options.timeoutMs);
+  const probeVersion = options.probeVersion ?? installedEngineVersion;
+  const checkInstalled = options.checkInstalled ?? isEngineInstalled;
+  const logger: StartupEngineProbeLogger = options.logger ?? {
+    info: (message) => console.log(message),
+    warn: (message) => console.warn(message),
+  };
+
+  const startedAt = Date.now();
+  const installedById = new Map<EngineId, boolean>();
+  const versionsById = new Map<EngineId, string>();
+  const failedSet = new Set<EngineId>();
+  const settledSet = new Set<EngineId>();
+
+  const tasks: Promise<void>[] = [];
+  for (const id of ENGINE_IDS) {
+    const check = safeCheckInstalled(id, checkInstalled);
+    installedById.set(id, check.installed);
+    if (check.failed) {
+      failedSet.add(id);
+      settledSet.add(id);
+      continue;
+    }
+    if (!check.installed) {
+      settledSet.add(id);
+      continue;
+    }
+    const task = Promise.resolve()
+      .then(() => probeVersion(id))
+      .then((version) => {
+        if (typeof version === 'string' && version.trim().length > 0) {
+          versionsById.set(id, version.trim());
+        }
+      })
+      .catch(() => {
+        failedSet.add(id);
+      })
+      .finally(() => {
+        settledSet.add(id);
+      });
+    tasks.push(task);
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    timedOut = await Promise.race([
+      Promise.all(tasks).then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
+  const engines: EngineDescription[] = ENGINE_IDS.map((id) => {
+    const installed = installedById.get(id) ?? false;
+    const version = versionsById.get(id);
+    return {
+      id,
+      name: ENGINE_NAMES[id],
+      installed,
+      ...(version === undefined ? {} : { version }),
+      versions: buildEngineVersions(version),
+    };
+  });
+
+  const timedOutIds = ENGINE_IDS.filter((id) => !settledSet.has(id));
+  const failedIds = ENGINE_IDS.filter((id) => failedSet.has(id));
+  const missingVersionIds = ENGINE_IDS.filter(
+    (id) => (installedById.get(id) ?? false) && !versionsById.has(id) && !failedSet.has(id) && settledSet.has(id)
+  );
+  const installedCount = engines.filter((entry) => entry.installed).length;
+  const probedVersionCount = versionsById.size;
+  const durationMs = Math.max(0, Date.now() - startedAt);
+  const versionSummary = engines
+    .filter((entry) => entry.version !== undefined)
+    .map((entry) => `${entry.id}@${entry.version}`)
+    .join(', ');
+
+  logger.info(
+    `[EasyConvert OCI Worker] Engine version probe finished in ${durationMs}ms ` +
+      `(${installedCount}/${ENGINE_IDS.length} installed, ${probedVersionCount} versioned): ${versionSummary || 'none'}.`
+  );
+  if (timedOut || failedIds.length > 0) {
+    logger.warn(
+      `[EasyConvert OCI Worker] Engine version probe incomplete ` +
+        `(timedOut: ${timedOutIds.join(', ') || 'none'}, failed: ${failedIds.join(', ') || 'none'}).`
+    );
+  }
+
+  return {
+    engines,
+    installedCount,
+    probedVersionCount,
+    missingVersionIds,
+    failedIds,
+    timedOutIds,
+    timedOut,
+    durationMs,
+  };
 }
 
 /** The engine a request chose for a pair, as validated. */

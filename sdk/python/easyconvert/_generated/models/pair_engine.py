@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.pair_engine_id import PairEngineId
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.engine_version import EngineVersion
+
 
 T = TypeVar("T", bound="PairEngine")
 
@@ -19,15 +23,18 @@ class PairEngine:
     Attributes:
         id (PairEngineId):
         name (str):
+        versions (list[EngineVersion]): Installed versions of this engine with `default` and `latest` flags. Empty when
+            the program is not installed or prints no version.
         default (bool): Whether this engine converts the pair when a request names none. Exactly one engine of a pair is
             the default, and it is listed first.
         available (bool): Whether the program is installed here. A named engine that is not available answers 503 with
             the code `engine_unavailable`.
-        version (str | Unset): The installed version of the engine; the only version a request may name.
+        version (str | Unset): The default installed version of the engine.
     """
 
     id: PairEngineId
     name: str
+    versions: list[EngineVersion]
     default: bool
     available: bool
     version: str | Unset = UNSET
@@ -37,6 +44,11 @@ class PairEngine:
         id = self.id.value
 
         name = self.name
+
+        versions = []
+        for versions_item_data in self.versions:
+            versions_item = versions_item_data.to_dict()
+            versions.append(versions_item)
 
         default = self.default
 
@@ -50,6 +62,7 @@ class PairEngine:
             {
                 "id": id,
                 "name": name,
+                "versions": versions,
                 "default": default,
                 "available": available,
             }
@@ -61,10 +74,19 @@ class PairEngine:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.engine_version import EngineVersion
+
         d = dict(src_dict)
         id = PairEngineId(d.pop("id"))
 
         name = d.pop("name")
+
+        versions = []
+        _versions = d.pop("versions")
+        for versions_item_data in _versions:
+            versions_item = EngineVersion.from_dict(versions_item_data)
+
+            versions.append(versions_item)
 
         default = d.pop("default")
 
@@ -75,6 +97,7 @@ class PairEngine:
         pair_engine = cls(
             id=id,
             name=name,
+            versions=versions,
             default=default,
             available=available,
             version=version,

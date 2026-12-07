@@ -29,11 +29,11 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Turn on `UNVERIFIED_ACCOUNT_PURGE_ENABLED` on or after 2026-12-20 (30 days after the privacy text naming it was published), first with `UNVERIFIED_ACCOUNT_PURGE_DRY_RUN=true` (the default) for one pass, check the counts in the worker log, then set it to `false` (entry 364).
 - Confirm the Paddle checkout script under the nonce policy (entry 370) in the first sandbox purchase.
 - Watch `auth_mail_budget level=warn` (350 mails/day; verification stops at 400, resets at 480, entry 288) and move auth mail to a dedicated provider before sign-ups reach the cap, raising `AUTH_MAIL_DAILY_WARN`, `AUTH_MAIL_DAILY_VERIFY_CAP` and `AUTH_MAIL_DAILY_HARD_CAP` via `.env` (entry 326).
-- Remove the host-setting lines (`EASYCONVERT_SCRATCH_DIR`, `EASYCONVERT_EGRESS_SUBNET`, `EASYCONVERT_EGRESS_GATEWAY`, `EASYCONVERT_METRICS_HOST`, and `EASYCONVERT_TRUSTED_PROXIES` or `EASYCONVERT_WEB_PORT` if present) from the `EASYCONVERT_ENV` deploy secret (entries 532 and 534 drop them at deploy and log each line number; stage entry 534 on the host before the next deploy). A secret change needs QA approval.
+- Remove the host-setting lines (`EASYCONVERT_SCRATCH_DIR`, `EASYCONVERT_EGRESS_SUBNET`, `EASYCONVERT_EGRESS_GATEWAY`, `EASYCONVERT_METRICS_HOST`, and `EASYCONVERT_TRUSTED_PROXIES` or `EASYCONVERT_WEB_PORT` if present) from the `EASYCONVERT_ENV` deploy secret (entries 532 and 534 drop them at deploy and log each line number; staged on the host 2026-12-07). A secret change needs QA approval.
 - Decide whether to remove `python3-dev` from the Lima VM `default` (installed 2026-12-04 by the Sketch reader work to try a package build that turned out unrelated; removal may pull other packages with it).
 
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
-- Engine choice, second step (entry 267): install a second engine version when a pair needs it, expose `default` and `latest` flags in `GET /api/formats`, show per-node engine and version in the graph view, and probe engine versions at worker startup.
+- Engine choice, second step (entries 267 and 543): install a second engine version when a pair needs it, and show per-node engine and version in the graph view.
 - Presets and watched sources.
 - Additional UI locales beyond `en` and `ko`, and dedicated PDF sign and content-redaction engines.
 - Evaluation-size sample sets: 30+ video, 30+ RAW from 10 makers, 40+ audio, 60+ PDF stress files.

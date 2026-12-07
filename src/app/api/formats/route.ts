@@ -4,7 +4,13 @@ import { CAPTURE_OUTPUT_FORMATS, websiteCaptureEnabled } from '@/lib/capture/cap
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { BUILT_IN_ENGINE, ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '@/lib/conversions/engine-ids';
 import { getLiveWorkerEngines, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
-import { describeEngines, enginesForPair, installedEngineVersion, type EngineDescription } from '@/worker/engine-registry';
+import {
+  buildEngineVersions,
+  describeEngines,
+  enginesForPair,
+  installedEngineVersion,
+  type EngineDescription,
+} from '@/worker/engine-registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +37,7 @@ async function resolveDeploymentEngines(): Promise<{ engines: EngineDescription[
               name: ENGINE_NAMES[id],
               installed: true,
               ...(builtInVersion === undefined ? {} : { version: builtInVersion }),
+              versions: buildEngineVersions(builtInVersion),
             };
           }
           const entry = fleet.get(id);
@@ -39,6 +46,7 @@ async function resolveDeploymentEngines(): Promise<{ engines: EngineDescription[
             name: ENGINE_NAMES[id],
             installed: entry?.installed ?? false,
             ...(entry?.version === undefined ? {} : { version: entry.version }),
+            versions: buildEngineVersions(entry?.version),
           };
         }),
       };
@@ -59,6 +67,7 @@ function pairEntry(source: string, target: string, engineById: ReadonlyMap<Engin
       id,
       name: ENGINE_NAMES[id],
       ...(info?.version === undefined ? {} : { version: info.version }),
+      versions: info?.versions ?? buildEngineVersions(info?.version),
       default: isDefault,
       available: formatAvailable && (info?.installed ?? false),
     };

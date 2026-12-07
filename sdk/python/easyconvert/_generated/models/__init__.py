@@ -137,6 +137,7 @@ from .dither_of_audio import DitherOfAudio
 from .downmix_of_audio import DownmixOfAudio
 from .engine import Engine
 from .engine_id import EngineId
+from .engine_version import EngineVersion
 from .error_response import ErrorResponse
 from .fit import Fit
 from .fit_of_scale_of_video import FitOfScaleOfVideo
@@ -433,6 +434,7 @@ __all__ = (
     "DownmixOfAudio",
     "Engine",
     "EngineId",
+    "EngineVersion",
     "ErrorResponse",
     "Fit",
     "FitOfScaleOfVideo",

@@ -251,24 +251,47 @@ describe('a node of a graph with an engine', () => {
 describe('GET /api/formats with engines', () => {
   const get = async (query = ''): Promise<Response> => getFormats(new NextRequest(`${BASE_URL}/api/formats${query}`));
 
-  it('lists every engine of the deployment with its installed version, and keeps the format catalogue', async () => {
+  it('lists every engine of the deployment with its installed version and default/latest flags, and keeps the format catalogue', async () => {
     const body = await (await get()).json();
     expect(body.formats.length).toBeGreaterThan(100);
     expect(body).not.toHaveProperty('pairs');
+    const easyconvertVersion = await installedEngineVersion('easyconvert');
     const easyconvert = body.engines.find((e: { id: string }) => e.id === 'easyconvert');
-    expect(easyconvert).toMatchObject({ name: 'EasyConvert (built-in)', installed: true, version: await installedEngineVersion('easyconvert') });
+    expect(easyconvert).toMatchObject({
+      name: 'EasyConvert (built-in)',
+      installed: true,
+      version: easyconvertVersion,
+      versions: [{ version: easyconvertVersion, default: true, latest: true }],
+    });
+    for (const engine of body.engines as Array<{ version?: string; versions: Array<{ version: string; default: boolean; latest: boolean }> }>) {
+      expect(Array.isArray(engine.versions)).toBe(true);
+      if (engine.version === undefined) {
+        expect(engine.versions).toEqual([]);
+      } else {
+        expect(engine.versions).toEqual([{ version: engine.version, default: true, latest: true }]);
+      }
+    }
     expect(body.engines.map((e: { id: string }) => e.id)).toEqual(expect.arrayContaining(['libreoffice', 'ffmpeg', 'poppler', '7zip']));
   });
 
-  it('lists the engines of one pair with the version, the default and whether the program is installed', async () => {
+  it('lists the engines of one pair with the version, version flags, the default and whether the program is installed', async () => {
     const res = await get('?source=docx&target=pdf');
     expect(res.status).toBe(HTTP_OK);
     const { pairs } = await res.json();
     expect(pairs).toHaveLength(1);
     expect(pairs[0]).toMatchObject({ source: 'docx', target: 'pdf' });
     expect(pairs[0].engines.map((e: { id: string; default: boolean }) => [e.id, e.default])).toEqual([['libreoffice', true], ['easyconvert', false]]);
-    expect(pairs[0].engines[1]).toMatchObject({ version: await installedEngineVersion('easyconvert'), available: true });
-    expect(pairs[0].engines[0].available).toBe((await installedEngineVersion('libreoffice')) !== undefined);
+    const easyconvertVersion = await installedEngineVersion('easyconvert');
+    expect(pairs[0].engines[1]).toMatchObject({
+      version: easyconvertVersion,
+      versions: [{ version: easyconvertVersion, default: true, latest: true }],
+      available: true,
+    });
+    const libreOfficeVersion = await installedEngineVersion('libreoffice');
+    expect(pairs[0].engines[0].available).toBe(libreOfficeVersion !== undefined);
+    expect(pairs[0].engines[0].versions).toEqual(
+      libreOfficeVersion === undefined ? [] : [{ version: libreOfficeVersion, default: true, latest: true }]
+    );
   });
 
   it('lists one engine for a pair that one engine converts', async () => {
@@ -344,17 +367,20 @@ describe('GET /api/formats with engines', () => {
         name: 'LibreOffice',
         installed: true,
         version: '26.8.3.1',
+        versions: [{ version: '26.8.3.1', default: true, latest: true }],
       });
       expect(catalogue.engines.find((e: { id: string }) => e.id === 'ffmpeg')).toEqual({
         id: 'ffmpeg',
         name: 'FFmpeg',
         installed: true,
         version: '7.1.1',
+        versions: [{ version: '7.1.1', default: true, latest: true }],
       });
       expect(catalogue.engines.find((e: { id: string }) => e.id === 'poppler')).toEqual({
         id: 'poppler',
         name: 'Poppler',
         installed: false,
+        versions: [],
       });
 
       const { pairs } = await (await get('?source=docx&target=pdf')).json();
@@ -363,6 +389,7 @@ describe('GET /api/formats with engines', () => {
         id: 'libreoffice',
         name: 'LibreOffice',
         version: '26.8.3.1',
+        versions: [{ version: '26.8.3.1', default: true, latest: true }],
         default: true,
         available: true,
       });
@@ -422,6 +449,52 @@ describe('GET /api/formats with engines', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it('selects versions deterministically in queue-only mode across partial and multi-worker snapshots', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+    try {
+      const now = Date.now();
+      await publishLiveWorkerEngines(
+        [
+          { id: 'libreoffice', installed: true },
+          { id: 'ffmpeg', installed: true, version: '7.1.0' },
+        ],
+        'worker-a:10',
+        now
+      );
+      await publishLiveWorkerEngines(
+        [
+          { id: 'libreoffice', installed: true, version: '26.8.3.1' },
+          { id: 'ffmpeg', installed: true, version: '7.1.1' },
+        ],
+        'worker-b:20',
+        now
+      );
+
+      const catalogue = await (await get('?source=docx&target=pdf')).json();
+      expect(catalogue.engines.find((e: { id: string }) => e.id === 'libreoffice')).toEqual({
+        id: 'libreoffice',
+        name: 'LibreOffice',
+        installed: true,
+        version: '26.8.3.1',
+        versions: [{ version: '26.8.3.1', default: true, latest: true }],
+      });
+      expect(catalogue.engines.find((e: { id: string }) => e.id === 'ffmpeg')).toEqual({
+        id: 'ffmpeg',
+        name: 'FFmpeg',
+        installed: true,
+        version: '7.1.0',
+        versions: [{ version: '7.1.0', default: true, latest: true }],
+      });
+      expect(catalogue.pairs[0].engines[0].versions).toEqual([
+        { version: '26.8.3.1', default: true, latest: true },
+      ]);
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('the OpenAPI document', () => {
@@ -439,6 +512,14 @@ describe('the OpenAPI document', () => {
     const formats = spec.paths['/api/formats'].get;
     expect(formats.parameters.map((p: { name: string }) => p.name)).toEqual(['source', 'target', 'engine']);
     expect(spec.components.schemas.Engine.properties.id.enum).toContain('libreoffice');
+    expect(spec.components.schemas.EngineVersion).toMatchObject({
+      type: 'object',
+      required: ['version', 'default', 'latest'],
+    });
+    expect(spec.components.schemas.Engine.required).toContain('versions');
+    expect(spec.components.schemas.Engine.properties.versions.items.$ref).toBe('#/components/schemas/EngineVersion');
+    expect(spec.components.schemas.PairEngine.required).toContain('versions');
+    expect(spec.components.schemas.PairEngine.properties.versions.items.$ref).toBe('#/components/schemas/EngineVersion');
     expect(Object.keys(spec.paths['/api/v1/convert'].post.responses['200'].headers)).toEqual(expect.arrayContaining(['X-Engine', 'X-Engine-Version']));
   });
 });

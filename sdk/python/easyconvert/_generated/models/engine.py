@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.engine_id import EngineId
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.engine_version import EngineVersion
+
 
 T = TypeVar("T", bound="Engine")
 
@@ -21,13 +25,16 @@ class Engine:
         name (str): Display name of the engine.
         installed (bool): Whether the program of the engine is installed on this deployment (the in-process converter
             always is).
-        version (str | Unset): The one version installed, which `options.engineVersion` may name. Absent when the engine
-            is not installed or its program prints no version.
+        versions (list[EngineVersion]): Installed versions of this engine with `default` and `latest` flags. Empty when
+            the engine is not installed or its program prints no version.
+        version (str | Unset): The default installed version, which `options.engineVersion` may name. Absent when the
+            engine is not installed or its program prints no version.
     """
 
     id: EngineId
     name: str
     installed: bool
+    versions: list[EngineVersion]
     version: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -38,6 +45,11 @@ class Engine:
 
         installed = self.installed
 
+        versions = []
+        for versions_item_data in self.versions:
+            versions_item = versions_item_data.to_dict()
+            versions.append(versions_item)
+
         version = self.version
 
         field_dict: dict[str, Any] = {}
@@ -47,6 +59,7 @@ class Engine:
                 "id": id,
                 "name": name,
                 "installed": installed,
+                "versions": versions,
             }
         )
         if version is not UNSET:
@@ -56,6 +69,8 @@ class Engine:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.engine_version import EngineVersion
+
         d = dict(src_dict)
         id = EngineId(d.pop("id"))
 
@@ -63,12 +78,20 @@ class Engine:
 
         installed = d.pop("installed")
 
+        versions = []
+        _versions = d.pop("versions")
+        for versions_item_data in _versions:
+            versions_item = EngineVersion.from_dict(versions_item_data)
+
+            versions.append(versions_item)
+
         version = d.pop("version", UNSET)
 
         engine = cls(
             id=id,
             name=name,
             installed=installed,
+            versions=versions,
             version=version,
         )
 

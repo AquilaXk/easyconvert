@@ -591,6 +591,7 @@ Security
 540. [Decode plain JPEG, WebP, TIFF, GIF, SDR AVIF and in-memory rasters once for free noise estimation, disable photograph overshoot deringing from quality 90, and close remaining jpegli and 5-scan candidates on measured evidence](#540-decode-plain-jpeg-webp-tiff-gif-sdr-avif-and-in-memory-rasters-once-for-free-noise-estimation-disable-photograph-overshoot-deringing-from-quality-90-and-close-remaining-jpegli-and-5-scan-candidates-on-measured-evidence)
 541. [Publish both TypeScript and Python SDKs under the free unscoped package name `easyconvert-sdk` and document their install commands in each SDK README](#541-publish-both-typescript-and-python-sdks-under-the-free-unscoped-package-name-easyconvert-sdk-and-document-their-install-commands-in-each-sdk-readme)
 542. [Move nightly office benchmark shards (`document`, `data`, `cad`) onto LibreOffice 26.8 and cache their 26.8 reference measurements for CI parity runs](#542-move-nightly-office-benchmark-shards-document-data-cad-onto-libreoffice-268-and-cache-their-268-reference-measurements-for-ci-parity-runs)
+543. [Expose per-version `default` and `latest` flags in `GET /api/formats` and probe engine versions asynchronously at worker startup](#543-expose-per-version-default-and-latest-flags-in-get-apiformats-and-probe-engine-versions-asynchronously-at-worker-startup)
 
 ---
 
@@ -16142,3 +16143,37 @@ Security
   - **Keeping `document,data,cad` in nightly `bench-parity-speed` on 24.2**: continues testing a retired LibreOffice release that production no longer ships and duplicates `bench-parity-office-image`.
 - **Verified by**: `tests/ci-parity-workflow.test.ts`, `tests/ci-workflows.test.ts`, `tests/bench-in-worker-image.test.ts`, `tests/ci-setup-tasks.test.ts`, `tests/private-images.test.ts`, `tests/ci-parity-families.test.ts`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: The first nightly `bench-parity-quality (office)` run completes on `main` (re-record any font-sensitive full-tier row in `bench/baseline-office-image.json` via `--baseline-from-report` if needed), or `bench/baseline.json` tests read office rows from `bench/baseline-office-image.json`.
+
+## 543. Expose per-version `default` and `latest` flags in `GET /api/formats` and probe engine versions asynchronously at worker startup
+
+- **Status**: Implemented, decided 2026-12-07 (QA request: advance entry 267 engine choice backend, OpenAPI/SDK sync, and worker startup probing while keeping graph-view UI changes for a separate visual review). Refines entry 267.
+- **Decision**:
+  1. **Expose `versions[]` with `default` and `latest` flags on every engine entry in `GET /api/formats` (`src/worker/engine-registry.ts`, `src/app/api/formats/route.ts`)**: Add `EngineVersionInfo` (`{ version, default, latest }`) and `buildEngineVersions(version)` to `EngineDescription` and pair listings (`pairs[].engines[]`). Preserve the scalar `version?: string` field for backward compatibility. Because each deployment installs at most one version of an engine today, an installed version emits `[{ version, default: true, latest: true }]`, while an uninstalled or unversioned engine emits `[]`. Both hybrid mode and `WEB_EXECUTION_MODE=queue-only` fleet mode emit the same structure.
+  2. **Synchronize OpenAPI and generated SDKs (`src/lib/api/openapi/components.ts`, `src/lib/api/openapi/paths/conversion.ts`, `sdk/`)**: Define the `EngineVersion` component schema with required `version`, `default`, and `latest` fields. Add required `versions` arrays referencing `EngineVersion` to both `Engine` and `PairEngine`. Regenerate `sdk/typescript/src/generated` and `sdk/python/easyconvert/_generated` via `npm run sdk:generate`.
+  3. **Probe installed engine versions asynchronously at worker startup (`src/worker/engine-registry.ts`, `src/worker/index.ts`)**: Add `probeEngineVersionsAtStartup` (default overall deadline `STARTUP_ENGINE_PROBE_TIMEOUT_MS = 15_000`, clamped to `[1, 60_000]` ms, unref'd timer cleared in `finally`) and `startWorkerEngineVersionProbe`. On worker boot in non-test environments, pin `startSandboxLauncher({ idleMs: 0 })` first and launch `void startWorkerEngineVersionProbe()` to own the initial bounded Redis publish while heartbeat handles subsequent refreshes. Isolate each engine's install check and version probe so a throwing or hung binary is recorded in `failedIds`/`timedOutIds`, logged in one summary line plus a warning on failure or timeout, and never crashes the worker. Skip publishing to Redis if `drainWorker()` has already started (`isDraining`).
+  4. **Harden probe boundaries (`src/worker/engine-registry.ts`)**: Bound `debianPackageVersion` reads to regular files at or below 16 MiB (`MAX_DPKG_STATUS_BYTES`). Catch `fs.statSync` errors in `installedEngineVersion` so a binary removed after path resolution returns `undefined` instead of throwing.
+- **Why**:
+  - Entry 267 modeled the formats API after the reference converter's per-engine version flags (`default` and `latest`), but omitted the `versions[]` list until a second step. Shipping the schema now lets API and SDK callers adopt the multi-version shape before a second engine version is installed.
+  - Entry 267 noted that a cold LibreOffice version probe takes ~360 ms on the first conversion or `/api/formats` call, while warm reads take 0.14 ms. Probing asynchronously at worker boot warms the cache and logs exact installed engine versions in startup logs without delaying queue consumption.
+  - Three-tier open-source evaluation:
+    1. Tier 1 (permissive package or source copy): evaluated `gotenberg/gotenberg` (13,734 stars, MIT, `7c32700740ef`), `apache/tika` (4,183 stars, Apache-2.0, `0231c76d3d1b`), `sindresorhus/p-timeout` (310 stars, MIT, `4a2445f4e9b7`), and `Stirling-Tools/Stirling-PDF` (98,253 stars, custom `NOASSERTION`, `c397f4c94453`). Gotenberg and Tika are Go and Java servers whose startup/version reporting patterns inform our design but cannot be copied into Node/TypeScript; Stirling-PDF is Java and non-standard-licensed; `p-timeout` is trivial to implement cleanly with `Promise.race`, `setTimeout().unref()`, and `clearTimeout` without adding a runtime dependency.
+    2. Tier 2 (existing dependencies): reuse existing `launchSandboxedBinary` (`src/lib/security/sandbox-launcher.ts`), `installedEngineVersion` in-flight deduplication (`src/worker/engine-registry.ts`), and `publishLiveWorkerEngines` (`src/lib/queue/worker-presence.ts`).
+    3. Tier 3 (clean implementation): extend `src/worker/engine-registry.ts` and `src/worker/index.ts` directly with bounded timeouts and fail-safe per-engine isolation.
+
+  | Candidate repository | Stars | License | Commit | Decision |
+  | --- | ---: | --- | --- | --- |
+  | `gotenberg/gotenberg` | 13,734 | MIT | `7c32700740ef` | Rejected for code copy (Go); followed per-engine startup/health isolation design |
+  | `Stirling-Tools/Stirling-PDF` | 98,253 | `NOASSERTION` | `c397f4c94453` | Rejected (Java, non-standard license) |
+  | `apache/tika` | 4,183 | Apache-2.0 | `0231c76d3d1b` | Rejected for code copy (Java); informs parser/version inventory reporting |
+  | `sindresorhus/p-timeout` | 310 | MIT | `4a2445f4e9b7` | Rejected; native `Promise.race` with unref'd `setTimeout` avoids a new runtime dependency |
+
+- **Trade-offs**:
+  - `Engine.versions` and `PairEngine.versions` contain at most one entry until a deployment installs two versions of an engine; `deprecated` is not added yet because no retired version is co-installed.
+  - Because startup probing is non-blocking, a conversion arriving in the first ~360 ms of a cold worker still awaits the in-flight `state.pending` probe rather than spawning a second process.
+  - Graph-view per-node engine display requires a UI change with multi-resolution screenshot QA approval, so it remains tracked in `TODO.md`.
+- **Alternatives rejected**:
+  - **Replacing scalar `version` with `versions[]`**: breaks existing API and SDK consumers that read `engine.version`. Keeping both preserves backward compatibility.
+  - **Blocking worker queue startup until every `--version` probe finishes**: delays job consumption on cold boot and risks stalling startup if one binary hangs.
+  - **Adding `deprecated: false` to every single-version entry**: emits a constant false flag with no lifecycle semantics until multiple versions coexist.
+- **Verified by**: `tests/engine-registry.test.ts`, `tests/engine-choice-api.test.ts`, `tests/worker-drain-engines.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openapi-convert-contract.test.ts`, `npm run sdk:check`, `npm run build:worker`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
+- **Revisit when**: A second version of an engine is co-installed in the worker image (extending `buildEngineVersions` and adding `deprecated` when needed), or the graph view displays per-node engine and version metadata.

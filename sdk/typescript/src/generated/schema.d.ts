@@ -122,7 +122,7 @@ export interface paths {
         };
         /**
          * List Supported Formats and Engines
-         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed version to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.
+         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.
          */
         get: operations["getFormats"];
         put?: never;
@@ -1877,6 +1877,14 @@ export interface components {
                 duplicate?: boolean;
             }[];
         };
+        EngineVersion: {
+            /** @description Exact version string to send as `options.engineVersion`. */
+            version: string;
+            /** @description Whether this version runs when a request names the engine without `options.engineVersion`. */
+            default: boolean;
+            /** @description Whether this version is the newest installed release of the engine. */
+            latest: boolean;
+        };
         Engine: {
             /**
              * @description The id a request names in `options.engine`. Stable across releases.
@@ -1887,15 +1895,19 @@ export interface components {
             name: string;
             /** @description Whether the program of the engine is installed on this deployment (the in-process converter always is). */
             installed: boolean;
-            /** @description The one version installed, which `options.engineVersion` may name. Absent when the engine is not installed or its program prints no version. */
+            /** @description The default installed version, which `options.engineVersion` may name. Absent when the engine is not installed or its program prints no version. */
             version?: string;
+            /** @description Installed versions of this engine with `default` and `latest` flags. Empty when the engine is not installed or its program prints no version. */
+            versions: components["schemas"]["EngineVersion"][];
         };
         PairEngine: {
             /** @enum {string} */
             id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
             name: string;
-            /** @description The installed version of the engine; the only version a request may name. */
+            /** @description The default installed version of the engine. */
             version?: string;
+            /** @description Installed versions of this engine with `default` and `latest` flags. Empty when the program is not installed or prints no version. */
+            versions: components["schemas"]["EngineVersion"][];
             /** @description Whether this engine converts the pair when a request names none. Exactly one engine of a pair is the default, and it is listed first. */
             default: boolean;
             /** @description Whether the program is installed here. A named engine that is not available answers 503 with the code `engine_unavailable`. */

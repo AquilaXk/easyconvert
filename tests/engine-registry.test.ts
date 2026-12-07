@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { ENGINE_IDS, ENGINE_NAMES, type EngineId } from '../src/lib/conversions/engine-ids';
 import { requiresNativeEngine } from '../src/lib/conversions/native-engine-pairs';
 import {
+  buildEngineVersions,
   debianPackageVersion,
   describeEngines,
   engineOfResult,
   enginesForPair,
   installedEngineVersion,
+  probeEngineVersionsAtStartup,
   resetEngineVersionProbes,
   resolveEngineChoice,
 } from '../src/worker/engine-registry';
@@ -22,6 +24,9 @@ import { withBinaryAt, withMissingBinary } from './helpers/native-tools';
  * Which engines a pair lists. The expected lists below are written from what each worker route converts (the engine of the
  * program that draws or writes the pair, and the in-process converter where it converts the pair too), not read from the registry.
  */
+
+/** The wait for a hung probe ends at its own 30 ms timeout; this only catches a wait that never ends. */
+const STARTUP_PROBE_HANG_GUARD_MS = 10_000;
 
 const listing = (src: string, tgt: string): string => enginesForPair(src, tgt).map((e) => (e.default ? `${e.id}*` : e.id)).join(' ');
 
@@ -170,6 +175,24 @@ describe('the version of an engine', () => {
     expect(await withBinaryAt('RSVG_CONVERT_PATH', binary, () => installedEngineVersion('librsvg'))).toBeUndefined();
   });
 
+  it('returns undefined cleanly when a resolved binary vanishes before statSync (TOCTOU)', async () => {
+    const binary = script('probe-toctou', 'echo "rsvg-convert version 2.60.0"');
+    const originalStatSync = fs.statSync;
+    const spy = vi.spyOn(fs, 'statSync').mockImplementation(((target: fs.PathLike, options?: unknown) => {
+      if (String(target) === binary) {
+        const err = new Error('ENOENT') as NodeJS.ErrnoException;
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return originalStatSync(target, options as never);
+    }) as typeof fs.statSync);
+    try {
+      expect(await withBinaryAt('RSVG_CONVERT_PATH', binary, () => installedEngineVersion('librsvg'))).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('suppresses a second immediate probe binary execution after failure within FAILED_PROBE_RETRY_MS', async () => {
     const counter = path.join(dir, 'probe-fail-calls');
     const binary = script('probe-fail-counted', `printf '1\\n' >> '${counter}'\nexit 1`);
@@ -222,21 +245,155 @@ describe('the version of an engine', () => {
     }
   });
 
-  it('reads LibRaw from the debian package, as its program prints none', () => {
+  it('reads LibRaw from the debian package, as its program prints none, and refuses non-files or oversized status files', () => {
     const status = path.join(dir, 'dpkg-status');
     fs.writeFileSync(status, 'Package: libraw23t64\nVersion: 0.21.1-9\n\nPackage: libraw-bin\nStatus: install ok installed\nVersion: 1:0.21.4-2+b1\nArchitecture: arm64\n\nPackage: zlib\nVersion: 1:1.3\n');
     expect(debianPackageVersion('libraw-bin', status)).toBe('0.21.4');
     expect(debianPackageVersion('absent-package', status)).toBeUndefined();
     expect(debianPackageVersion('libraw-bin', path.join(dir, 'no-such-file'))).toBeUndefined();
+    expect(debianPackageVersion('libraw-bin', dir)).toBeUndefined();
+    const oversized = path.join(dir, 'dpkg-status-oversized');
+    fs.writeFileSync(oversized, 'Package: libraw-bin\nVersion: 0.21.4-2\n');
+    fs.truncateSync(oversized, 17 * 1024 * 1024);
+    expect(debianPackageVersion('libraw-bin', oversized)).toBeUndefined();
   });
 
-  it('lists every engine with its installed state', async () => {
+  it('lists every engine with its installed state and version default/latest flags', async () => {
+    expect(buildEngineVersions(undefined)).toEqual([]);
+    expect(buildEngineVersions('')).toEqual([]);
+    expect(buildEngineVersions('   ')).toEqual([]);
+    expect(buildEngineVersions(' 26.8.3.1 ')).toEqual([{ version: '26.8.3.1', default: true, latest: true }]);
     const engines = await describeEngines();
     expect(engines.map((e) => e.id)).toEqual([...ENGINE_IDS]);
-    expect(engines.find((e) => e.id === 'easyconvert')).toMatchObject({ installed: true, name: ENGINE_NAMES.easyconvert });
+    const builtIn = engines.find((e) => e.id === 'easyconvert');
+    expect(builtIn).toMatchObject({
+      installed: true,
+      name: ENGINE_NAMES.easyconvert,
+      versions: [{ version: builtIn?.version, default: true, latest: true }],
+    });
     const missing = await withMissingBinary('SOFFICE_PATH', async () => (await describeEngines()).find((e) => e.id === 'libreoffice'));
     expect(missing?.installed).toBe(false);
     expect(missing).not.toHaveProperty('version');
+    expect(missing?.versions).toEqual([]);
+  });
+
+  it('probes installed engine versions at worker startup with fail-safe isolation and a bounded timeout', async () => {
+    const infoLogs: string[] = [];
+    const warnLogs: string[] = [];
+    const logger = { info: (m: string) => infoLogs.push(m), warn: (m: string) => warnLogs.push(m) };
+
+    const probed: EngineId[] = [];
+    const clean = await probeEngineVersionsAtStartup({
+      checkInstalled: (id) => id === 'easyconvert' || id === 'libreoffice' || id === 'libraw',
+      probeVersion: async (id) => {
+        probed.push(id);
+        if (id === 'easyconvert') return '0.1.0';
+        if (id === 'libreoffice') return '26.8.3.1';
+        return '   ';
+      },
+      logger,
+    });
+    expect(probed).toEqual(['easyconvert', 'libreoffice', 'libraw']);
+    expect(clean.installedCount).toBe(3);
+    expect(clean.probedVersionCount).toBe(2);
+    expect(clean.missingVersionIds).toEqual(['libraw']);
+    expect(clean.failedIds).toEqual([]);
+    expect(clean.timedOutIds).toEqual([]);
+    expect(clean.timedOut).toBe(false);
+    expect(clean.engines.find((e) => e.id === 'libreoffice')).toEqual({
+      id: 'libreoffice',
+      name: ENGINE_NAMES.libreoffice,
+      installed: true,
+      version: '26.8.3.1',
+      versions: [{ version: '26.8.3.1', default: true, latest: true }],
+    });
+    expect(clean.engines.find((e) => e.id === 'libraw')?.versions).toEqual([]);
+    expect(infoLogs[0]).toContain('libreoffice@26.8.3.1');
+    expect(warnLogs).toEqual([]);
+
+    infoLogs.length = 0;
+    warnLogs.length = 0;
+    const started = Date.now();
+    const partial = await probeEngineVersionsAtStartup({
+      timeoutMs: 30,
+      checkInstalled: (id) => {
+        if (id === 'pandoc') throw new Error('broken check');
+        return id === 'easyconvert' || id === 'ffmpeg' || id === 'libreoffice';
+      },
+      probeVersion: async (id) => {
+        if (id === 'easyconvert') return '0.1.0';
+        if (id === 'ffmpeg') throw new Error('probe crash');
+        return new Promise<string | undefined>(() => {});
+      },
+      logger,
+    });
+    expect(Date.now() - started).toBeLessThan(STARTUP_PROBE_HANG_GUARD_MS);
+    expect(partial.timedOut).toBe(true);
+    expect(partial.timedOutIds).toEqual(['libreoffice']);
+    expect(partial.failedIds).toEqual(['ffmpeg', 'pandoc']);
+    expect(partial.engines.find((e) => e.id === 'easyconvert')?.version).toBe('0.1.0');
+    expect(partial.engines.find((e) => e.id === 'pandoc')?.installed).toBe(false);
+    expect(warnLogs[0]).toContain('timedOut: libreoffice');
+    expect(warnLogs[0]).toContain('failed: ffmpeg, pandoc');
+
+    // An install-check exception alone must still mark the engine failed and emit a warning.
+    warnLogs.length = 0;
+    const checkOnlyFailure = await probeEngineVersionsAtStartup({
+      checkInstalled: (id) => {
+        if (id === 'pandoc') throw new Error('EACCES');
+        return id === 'easyconvert';
+      },
+      probeVersion: async () => '0.1.0',
+      logger,
+    });
+    expect(checkOnlyFailure.timedOut).toBe(false);
+    expect(checkOnlyFailure.failedIds).toEqual(['pandoc']);
+    expect(checkOnlyFailure.engines.find((e) => e.id === 'pandoc')).toMatchObject({
+      installed: false,
+      versions: [],
+    });
+    expect(warnLogs).toHaveLength(1);
+    expect(warnLogs[0]).toContain('failed: pandoc');
+
+    // Boundary timeout values (0, negative, NaN) clamp cleanly without throwing.
+    const clamped = await probeEngineVersionsAtStartup({
+      timeoutMs: -5,
+      checkInstalled: (id) => id === 'easyconvert',
+      probeVersion: async () => '0.1.0',
+      logger: { info: () => {}, warn: () => {} },
+    });
+    expect(clamped.engines.find((e) => e.id === 'easyconvert')?.version).toBe('0.1.0');
+
+    const nanTimeout = await probeEngineVersionsAtStartup({
+      timeoutMs: Number.NaN,
+      checkInstalled: (id) => id === 'easyconvert',
+      probeVersion: async () => '0.1.0',
+      logger: { info: () => {}, warn: () => {} },
+    });
+    expect(nanTimeout.timedOut).toBe(false);
+  });
+
+  it('warms the process probe cache during startup probing so later reads avoid re-spawning binaries', async () => {
+    const counter = path.join(dir, 'startup-probe-calls');
+    const binary = script('probe-startup-rsvg', `printf '1\\n' >> '${counter}'\necho "rsvg-convert version 2.60.0"`);
+    const prevConfinement = process.env.SANDBOX_CONFINE_FILES;
+    process.env.SANDBOX_CONFINE_FILES = 'false';
+    try {
+      await withBinaryAt('RSVG_CONVERT_PATH', binary, async () => {
+        const report = await probeEngineVersionsAtStartup({
+          checkInstalled: (id) => id === 'librsvg',
+          logger: { info: () => {}, warn: () => {} },
+        });
+        expect(report.engines.find((e) => e.id === 'librsvg')?.version).toBe('2.60.0');
+        expect(await installedEngineVersion('librsvg')).toBe('2.60.0');
+      });
+      const calls = fs.readFileSync(counter, 'utf-8').split('\n').filter(Boolean).length;
+      expect(calls).toBe(1);
+    } finally {
+      fs.rmSync(counter, { force: true });
+      if (prevConfinement === undefined) delete process.env.SANDBOX_CONFINE_FILES;
+      else process.env.SANDBOX_CONFINE_FILES = prevConfinement;
+    }
   });
 });
 
