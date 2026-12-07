@@ -129,7 +129,8 @@ describe('additional UI locales (es, de, fr)', () => {
     expect(links.map((link) => link.getAttribute('hreflang'))).toEqual(['en', 'ko', 'es', 'de', 'fr']);
     const activeLink = links.find((link) => link.getAttribute('hreflang') === 'fr');
     expect(activeLink?.getAttribute('aria-current')).toBe('true');
-    expect(activeLink?.className).toContain('bg-rule/55');
+    expect(activeLink?.className).toContain('bg-rule/75');
+    expect(activeLink?.className).not.toContain('dark:');
     expect(activeLink?.querySelector('svg')).toBeNull();
 
     const firstLink = links[0]!;

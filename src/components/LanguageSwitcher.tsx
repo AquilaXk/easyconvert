@@ -53,8 +53,8 @@ function LanguageLinks({
               aria-current={isCurrent ? 'true' : undefined}
               className={`focus-inset rounded-none w-full px-5 min-h-[38px] md:min-h-[32px] inline-flex items-center text-sm whitespace-nowrap transition-colors ${
                 isCurrent
-                  ? 'bg-rule/55 dark:bg-rule font-medium text-ink forced-colors:underline forced-colors:decoration-2 forced-colors:underline-offset-4'
-                  : 'font-normal text-ink-2 hover:bg-rule/30 dark:hover:bg-rule/55 hover:text-ink'
+                  ? 'bg-rule/75 font-medium text-ink forced-colors:underline forced-colors:decoration-2 forced-colors:underline-offset-4'
+                  : 'font-normal text-ink-2 hover:bg-rule/45 hover:text-ink'
               }`}
             >
               {LANGUAGE_NAMES[target]}
