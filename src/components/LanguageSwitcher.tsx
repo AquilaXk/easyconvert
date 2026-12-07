@@ -53,7 +53,7 @@ function LanguageLinks({
               aria-current={isCurrent ? 'true' : undefined}
               className={`focus-inset rounded-none w-full px-5 min-h-[38px] md:min-h-[32px] inline-flex items-center text-sm whitespace-nowrap transition-colors ${
                 isCurrent
-                  ? 'bg-rule/55 dark:bg-rule font-medium text-ink'
+                  ? 'bg-rule/55 dark:bg-rule font-medium text-ink forced-colors:underline forced-colors:decoration-2 forced-colors:underline-offset-4'
                   : 'font-normal text-ink-2 hover:bg-rule/30 dark:hover:bg-rule/55 hover:text-ink'
               }`}
             >
@@ -108,7 +108,7 @@ export default function LanguageSwitcher({ className = '' }: Readonly<{ classNam
             unmount={false}
             className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-0 min-w-[170px] rounded-xs bg-surface text-ink border border-rule shadow-elev-2 z-50"
           >
-            <div className="max-h-[calc(100dvh-5rem)] overflow-y-auto py-2">
+            <div className="max-h-[max(4rem,calc(100dvh-8.5rem))] overflow-y-auto py-2">
               <Suspense fallback={<LanguageLinks query="" label={label} onSelect={close} />}>
                 <LanguageLinksWithQuery label={label} onSelect={close} />
               </Suspense>
@@ -121,8 +121,8 @@ export default function LanguageSwitcher({ className = '' }: Readonly<{ classNam
               fill="none"
               className="pointer-events-none overflow-visible absolute top-full left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-2"
             >
-              <path d="M0.5 -1 H15.5 V0.5 L8 8 L0.5 0.5 Z" className="fill-surface" />
-              <path d="M0 0.5 H0.5 L8 8 L15.5 0.5 H16" className="stroke-rule" strokeWidth="1" />
+              <path d="M0.5 -1 H15.5 V0.5 L8 8 L0.5 0.5 Z" className="fill-surface forced-colors:fill-[Canvas]" />
+              <path d="M0 0.5 H0.5 L8 8 L15.5 0.5 H16" className="stroke-rule forced-colors:stroke-[CanvasText]" strokeWidth="1" />
             </svg>
           </PopoverPanel>
         </>
