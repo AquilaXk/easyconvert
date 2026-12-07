@@ -40,9 +40,16 @@ const EXCLUDED_FILES = new Set([
 ]);
 /** Upper bound on the shard count: a larger value is a typo, not a plan. */
 export const MAX_SHARDS = 64;
+/**
+ * Fixed per-file Vitest worker overhead in seconds (transform, setup, import, and environment cost).
+ * Grounded in CI runner measurements and prevents 0 s files from piling onto one shard
+ * (docs/policy-decisions.md, entry 544).
+ */
+export const FILE_OVERHEAD_SECONDS = 1.5;
 const MS_PER_SECOND = 1000;
 const DURATION_DECIMALS = 10;
 const FALLBACK_SECONDS = 1;
+const LOAD_TIE_EPSILON = 1e-9;
 
 export class ShardPlanError extends Error {}
 
@@ -93,30 +100,55 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+function pickLightestShard(shards) {
+  let lightest = shards[0];
+  for (const shard of shards) {
+    const delta = shard.load - lightest.load;
+    if (delta < -LOAD_TIE_EPSILON || (Math.abs(delta) <= LOAD_TIE_EPSILON && shard.files.length < lightest.files.length)) {
+      lightest = shard;
+    }
+  }
+  return lightest;
+}
+
 /**
- * Packs `files` into `count` shards: longest file first, always into the shard with the least load. `baseLoads`
- * gives shard i work it carries whatever the files are (the conformance gate's part 1 also runs the registry-wide
- * checks), so the packing leaves room for it; a missing entry is 0.
+ * Packs `files` into `count` shards: longest item first, always into the shard with the least load (breaking ties by
+ * fewest items, then lowest index). `baseLoads` gives shard i work it carries whatever the items are (the conformance
+ * gate's part 1 also runs the registry-wide checks), so the packing leaves room for it; a missing entry is 0.
+ * `itemOverhead` adds a fixed per-item cost in seconds to every entry.
  */
-export function planShards(files, durations, count, baseLoads = []) {
+export function planShards(files, durations, count, baseLoads = [], itemOverhead = 0) {
   if (!Number.isInteger(count) || count < 1 || count > MAX_SHARDS) {
     throw new ShardPlanError(`the shard count must be an integer from 1 to ${MAX_SHARDS}, got ${count}`);
   }
   if (baseLoads.length > count || baseLoads.some((load) => typeof load !== 'number' || !Number.isFinite(load) || load < 0)) {
     throw new ShardPlanError(`the base loads must be at most ${count} non-negative numbers`);
   }
+  if (typeof itemOverhead !== 'number' || !Number.isFinite(itemOverhead) || itemOverhead < 0) {
+    throw new ShardPlanError(`the item overhead must be a non-negative finite number, got ${itemOverhead}`);
+  }
   const fallback = median(files.filter((file) => file in durations).map((file) => durations[file]));
-  const weighted = files.map((file) => ({ file, seconds: file in durations ? durations[file] : fallback }));
-  weighted.sort((a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : 1));
+  const weighted = files.map((file) => ({
+    file,
+    seconds: (file in durations ? durations[file] : fallback) + itemOverhead,
+  }));
+  weighted.sort((a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   const shards = Array.from({ length: count }, (_, index) => ({ load: baseLoads[index] ?? 0, files: [] }));
   for (const item of weighted) {
-    let lightest = shards[0];
-    for (const shard of shards) if (shard.load < lightest.load) lightest = shard;
+    const lightest = pickLightestShard(shards);
     lightest.load += item.seconds;
     lightest.files.push(item.file);
   }
   for (const shard of shards) shard.files.sort();
   return shards;
+}
+
+/**
+ * Packs sharded Vitest files into `count` shards, adding `fileOverhead` seconds per file so Vitest per-file startup
+ * cost is budgeted and 0 s files cannot pile onto one shard (docs/policy-decisions.md, entry 544).
+ */
+export function planTestShards(files, durations, count, fileOverhead = FILE_OVERHEAD_SECONDS) {
+  return planShards(files, durations, count, [], fileOverhead);
 }
 
 /**
@@ -161,7 +193,7 @@ function main(argv) {
   const files = listShardedTests();
   const durations = loadDurations();
   if (first === '--summary') {
-    const shards = planShards(files, durations, Number(rest[0]));
+    const shards = planTestShards(files, durations, Number(rest[0]));
     shards.forEach((shard, index) => console.log(`shard ${index + 1}: ${shard.files.length} files, ${shard.load.toFixed(1)} s`));
     console.log(`${unrecordedFiles(files, durations).length} of ${files.length} files have no recorded duration`);
     return;
@@ -171,7 +203,7 @@ function main(argv) {
   if (!Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
     throw new ShardPlanError(`usage: ci-test-shards.mjs <index> <count>, got ${argv.join(' ')}`);
   }
-  console.log(planShards(files, durations, count)[index - 1].files.join('\n'));
+  console.log(planTestShards(files, durations, count)[index - 1].files.join('\n'));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

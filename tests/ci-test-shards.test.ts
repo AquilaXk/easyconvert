@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  FILE_OVERHEAD_SECONDS,
   MAX_SHARDS,
   ShardPlanError,
   dropUnshardedEntries,
@@ -10,6 +11,7 @@ import {
   loadDurations,
   mergeReports,
   planShards,
+  planTestShards,
   unrecordedFiles,
 } from '../scripts/ci-test-shards.mjs';
 
@@ -58,7 +60,7 @@ describe('which files the sharded job runs', () => {
 });
 
 describe.each([1, 2, 3, 4, 5, 6, 7, 8, 12])('a plan of %i shards', (count) => {
-  const shards = planShards(FILES, DURATIONS, count);
+  const shards = planTestShards(FILES, DURATIONS, count);
 
   it('runs every file exactly once', () => {
     expect(shards).toHaveLength(count);
@@ -67,7 +69,7 @@ describe.each([1, 2, 3, 4, 5, 6, 7, 8, 12])('a plan of %i shards', (count) => {
   });
 
   it('keeps the heaviest shard within the list-scheduling bound of the mean', () => {
-    const weightOf = (file: string): number => DURATIONS[file] ?? 0;
+    const weightOf = (file: string): number => (DURATIONS[file] ?? 0) + FILE_OVERHEAD_SECONDS;
     const total = shards.map(load).reduce((sum, value) => sum + value, 0);
     const largest = Math.max(...FILES.map(weightOf));
     const bound = total / count + largest * (1 - 1 / count);
@@ -75,26 +77,86 @@ describe.each([1, 2, 3, 4, 5, 6, 7, 8, 12])('a plan of %i shards', (count) => {
   });
 
   it('is the same plan every time', () => {
-    expect(planShards(FILES, DURATIONS, count)).toEqual(shards);
+    expect(planTestShards(FILES, DURATIONS, count)).toEqual(shards);
   });
 });
 
 describe('the plan of the CI shards', () => {
-  const shards = planShards(FILES, DURATIONS, CI_SHARDS);
+  const shards = planTestShards(FILES, DURATIONS, CI_SHARDS);
 
   it('uses the shard count of the tests job', () => {
     expect(ci).toMatch(/shard: \[1, 2, 3, 4, 5, 6\]/);
     expect(shards).toHaveLength(CI_SHARDS);
   });
 
-  it('keeps every shard within 5% of the mean planned duration', () => {
+  it('keeps every shard within 5% of the mean planned duration and raw test duration', () => {
     const mean = shards.map(load).reduce((sum, value) => sum + value, 0) / CI_SHARDS;
     for (const shard of shards) expect(Math.abs(shard.load - mean) / mean).toBeLessThan(0.05);
+
+    const rawLoads = shards.map((shard) => shard.files.reduce((sum, file) => sum + (DURATIONS[file] ?? 0), 0));
+    const meanRaw = rawLoads.reduce((sum, value) => sum + value, 0) / CI_SHARDS;
+    for (const raw of rawLoads) expect(Math.abs(raw - meanRaw) / meanRaw).toBeLessThan(0.05);
+  });
+
+  it('keeps every shard within 5% of the mean file count so 0 s files cannot pile onto one shard', () => {
+    const meanFiles = FILES.length / CI_SHARDS;
+    for (const shard of shards) expect(Math.abs(shard.files.length - meanFiles) / meanFiles).toBeLessThan(0.05);
   });
 
   it('keeps the heaviest single file below half of a shard, so no file sets the wall time alone', () => {
     const mean = shards.map(load).reduce((sum, value) => sum + value, 0) / CI_SHARDS;
-    expect(Math.max(...Object.values(DURATIONS))).toBeLessThan(mean / 2);
+    expect(Math.max(...Object.values(DURATIONS)) + FILE_OVERHEAD_SECONDS).toBeLessThan(mean / 2);
+  });
+});
+
+describe('per-file overhead and tie-breaking', () => {
+  it('spreads 0 s files evenly even when one shard starts slightly lighter than the others', () => {
+    const seed = {
+      'tests/s1.test.ts': 10.0,
+      'tests/s2.test.ts': 10.0,
+      'tests/s3.test.ts': 10.0,
+      'tests/s4.test.ts': 9.9,
+      'tests/s5.test.ts': 10.0,
+      'tests/s6.test.ts': 10.0,
+    };
+    const zeroFiles = Array.from({ length: 354 }, (_, i) => `tests/zero-${String(i).padStart(3, '0')}.test.ts`);
+    const durations: Record<string, number> = { ...seed, ...Object.fromEntries(zeroFiles.map((file) => [file, 0])) };
+    const shards = planTestShards([...Object.keys(seed), ...zeroFiles], durations, 6);
+    const counts = shards.map((shard) => shard.files.length);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(360);
+  });
+
+  it('budgets per-file Vitest overhead when packing one heavy file against many 0 s files', () => {
+    const zeroFiles = Array.from({ length: 200 }, (_, i) => `tests/fast-${String(i).padStart(3, '0')}.test.ts`);
+    const durations: Record<string, number> = {
+      'tests/heavy.test.ts': 200,
+      ...Object.fromEntries(zeroFiles.map((file) => [file, 0])),
+    };
+    const shards = planTestShards(['tests/heavy.test.ts', ...zeroFiles], durations, 2);
+    const loads = shards.map(load).sort((a, b) => a - b);
+    expect(loads[1] - loads[0]).toBeLessThanOrEqual(FILE_OVERHEAD_SECONDS + 1e-6);
+    expect(loads[0] + loads[1]).toBeCloseTo(200 + 201 * FILE_OVERHEAD_SECONDS, 6);
+  });
+
+  it('breaks equal-load ties by fewest assigned items even with zero overhead and IEEE 754 drift', () => {
+    const durations: Record<string, number> = {
+      'tests/a.test.ts': 0.3,
+      'tests/b.test.ts': 0.2,
+      'tests/c.test.ts': 0.1,
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`tests/z-${String(i).padStart(2, '0')}.test.ts`, 0])),
+    };
+    const shards = planShards(Object.keys(durations), durations, 2, [], 0);
+    // Shard 1 gets 0.3 (1 file); shard 2 gets 0.2 + 0.1 = 0.30000000000000004 (2 files); the 12 zero-second files balance counts.
+    expect(shards.map((shard) => shard.files.length).sort((a, b) => a - b)).toEqual([7, 8]);
+  });
+
+  it('returns empty zero-load shards when given no files', () => {
+    expect(planTestShards([], {}, 3)).toEqual([
+      { load: 0, files: [] },
+      { load: 0, files: [] },
+      { load: 0, files: [] },
+    ]);
   });
 });
 
@@ -154,6 +216,14 @@ describe('invalid input', () => {
     expect(() => planShards(FILES, DURATIONS, count)).toThrow(ShardPlanError);
   });
 
+  it.each([-0.1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '1.5' as unknown as number])(
+    'refuses an invalid per-item overhead of %s with a typed error',
+    (overhead) => {
+      expect(() => planShards(FILES, DURATIONS, CI_SHARDS, [], overhead)).toThrow(ShardPlanError);
+      expect(() => planTestShards(FILES, DURATIONS, CI_SHARDS, overhead)).toThrow(ShardPlanError);
+    }
+  );
+
   it('refuses a shard index outside the count on the command line', () => {
     for (const args of [['0', '6'], ['7', '6'], ['x', '6'], ['1']]) {
       const result = spawnSync('node', [PLANNER, ...args], { encoding: 'utf-8' });
@@ -165,7 +235,17 @@ describe('invalid input', () => {
   it('prints one path per line for a valid shard', () => {
     const result = spawnSync('node', [PLANNER, '2', String(CI_SHARDS)], { encoding: 'utf-8' });
     expect(result.status).toBe(0);
-    expect(result.stdout.trim().split('\n')).toEqual(planShards(FILES, DURATIONS, CI_SHARDS)[1].files);
+    expect(result.stdout.trim().split('\n')).toEqual(planTestShards(FILES, DURATIONS, CI_SHARDS)[1].files);
+  });
+
+  it('prints one balanced summary line per shard for --summary', () => {
+    const result = spawnSync('node', [PLANNER, '--summary', String(CI_SHARDS)], { encoding: 'utf-8' });
+    expect(result.status).toBe(0);
+    const lines = result.stdout.trim().split('\n');
+    expect(lines).toHaveLength(CI_SHARDS + 1);
+    for (let i = 0; i < CI_SHARDS; i += 1) {
+      expect(lines[i]).toMatch(new RegExp(`^shard ${i + 1}: \\d+ files, [\\d.]+ s$`));
+    }
   });
 });
 

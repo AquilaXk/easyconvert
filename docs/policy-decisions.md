@@ -592,6 +592,7 @@ Security
 541. [Publish both TypeScript and Python SDKs under the free unscoped package name `easyconvert-sdk` and document their install commands in each SDK README](#541-publish-both-typescript-and-python-sdks-under-the-free-unscoped-package-name-easyconvert-sdk-and-document-their-install-commands-in-each-sdk-readme)
 542. [Move nightly office benchmark shards (`document`, `data`, `cad`) onto LibreOffice 26.8 and cache their 26.8 reference measurements for CI parity runs](#542-move-nightly-office-benchmark-shards-document-data-cad-onto-libreoffice-268-and-cache-their-268-reference-measurements-for-ci-parity-runs)
 543. [Expose per-version `default` and `latest` flags in `GET /api/formats` and probe engine versions asynchronously at worker startup](#543-expose-per-version-default-and-latest-flags-in-get-apiformats-and-probe-engine-versions-asynchronously-at-worker-startup)
+544. [Budget 1.5 s per-file Vitest overhead and break equal-load ties by item count in CI test shard planning](#544-budget-15-s-per-file-vitest-overhead-and-break-equal-load-ties-by-item-count-in-ci-test-shard-planning)
 
 ---
 
@@ -16177,3 +16178,38 @@ Security
   - **Adding `deprecated: false` to every single-version entry**: emits a constant false flag with no lifecycle semantics until multiple versions coexist.
 - **Verified by**: `tests/engine-registry.test.ts`, `tests/engine-choice-api.test.ts`, `tests/worker-drain-engines.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openapi-convert-contract.test.ts`, `npm run sdk:check`, `npm run build:worker`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, and `npm run guard:anti-cheat`.
 - **Revisit when**: A second version of an engine is co-installed in the worker image (extending `buildEngineVersions` and adding `deprecated` when needed), or the graph view displays per-node engine and version metadata.
+
+## 544. Budget 1.5 s per-file Vitest overhead and break equal-load ties by item count in CI test shard planning
+
+- **Status**: Implemented, decided 2026-12-07 (after two 20-minute CI `tests` shard cancellations on runs `47664468091` and `47731029501`). Refines entry 127.
+- **Decision**:
+  1. **Add fixed per-file Vitest overhead (`FILE_OVERHEAD_SECONDS = 1.5`, `planTestShards`) in `scripts/ci-test-shards.mjs`**: Extend `planShards(files, durations, count, baseLoads = [], itemOverhead = 0)` with a validated non-negative finite `itemOverhead` parameter. Export `FILE_OVERHEAD_SECONDS = 1.5` and `planTestShards(files, durations, count, fileOverhead = FILE_OVERHEAD_SECONDS)`. Route both `--summary` and `<index> <count>` CLI modes through `planTestShards`.
+  2. **Break equal-load ties by fewest assigned items (`pickLightestShard`)**: Treat shard loads within `1e-9` s as tied (absorbing IEEE 754 addition drift) and choose the shard with fewer assigned items, then the lower shard index.
+  3. **Keep `itemOverhead = 0` for generic `planShards` and `scripts/ci-conformance-parts.mjs`**: Conformance keys run inside one Vitest file (`tests/registry-engine-conformance.test.ts`) without per-key worker startup, so `planConformanceParts` keeps `itemOverhead = 0` while inheriting deterministic item-count tie-breaking.
+- **Why**:
+  - Vitest JSON reports record `endTime - startTime` per file rounded to `0.1` s, which excludes worker transform, setup, module import, environment, and V8 coverage overhead. In `.github/ci/test-durations.json`, `353` of `1,636` sharded test files recorded `0.0` s.
+  - Because `planShards` weighted each `0.0` s file as `0` and selected strictly by `shard.load < lightest.load`, adding `0` left the lightest shard permanently lightest. All `353` zero-second files piled onto a single shard (`tests (2/6)` had `553` files in run `47664468091`; `tests (4/6)` had `567` files vs `213–214` on other shards in run `47731029501`).
+  - Real `ubuntu-24.04` CI logs across 10 normal `213–214` file shards in runs `47696944055` and `47731029501` measured `transform + setup + import + environment` at `1.28` to `1.81` s per file (mean `1.51` s per file). On run `47731029501`, the `567`-file `tests (4/6)` shard spent `650.29` s in non-test overhead (`99.34` s setup, `510.34` s import) vs `279.60–359.94` s on the other five shards, pushing total wall time past the 20-minute job timeout (`1,068.76` s Vitest plus runner setup).
+  - With `FILE_OVERHEAD_SECONDS = 1.5`, `node scripts/ci-test-shards.mjs --summary 6` balances all six shards to `272–273` files (spread `1` file, down from `354`), `2,120.8–2,122.3` s planned worker load (`0.05%` max deviation), and `1,712.8–1,712.9` s raw test duration (`0.00%` max deviation).
+  - Three-tier open-source evaluation:
+    1. Tier 1 (permissive package or source copy): evaluated `vitest-dev/vitest` (17,682 stars, MIT, `fa8530230d0b`), `jestjs/jest` (45,490 stars, MIT, `aa88f7cf0bfc`), `CircleCI-Public/circleci-cli` (463 stars, MIT, `996bccdc34bb`), `jerry-git/pytest-split` (330 stars, MIT, `19abca7cc357`), and `buildkite/test-engine-client` (31 stars, MIT, `8bc4f068b43f`). Vitest and Jest shard by equal file count only without historical durations; `pytest-split` (`LeastDurationAlgorithm`) is Python and exhibits the same zero-duration heap pile-up; CircleCI CLI and Buildkite client are Go CLI binaries rather than embeddable Node planners.
+    2. Tier 2 (existing dependencies): extend the repository's existing zero-dependency `scripts/ci-test-shards.mjs` LPT planner directly.
+    3. Tier 3 (targeted fix): add `FILE_OVERHEAD_SECONDS`, `planTestShards`, and epsilon-aware item-count tie-breaking with zero new dependencies.
+
+  | Candidate repository | Stars | License | Commit | Decision |
+  | --- | ---: | --- | --- | --- |
+  | `vitest-dev/vitest` | 17,682 | MIT | `fa8530230d0b` | Rejected; `BaseSequencer.shard` splits by file count hash only, ignoring historical durations |
+  | `jestjs/jest` | 45,490 | MIT | `aa88f7cf0bfc` | Rejected; `TestSequencer` shards by file count without duration-weighted packing |
+  | `CircleCI-Public/circleci-cli` | 463 | MIT | `996bccdc34bb` | Rejected for code copy (Go CLI); informs timing-based shard balancing |
+  | `jerry-git/pytest-split` | 330 | MIT | `19abca7cc357` | Rejected (Python); `LeastDurationAlgorithm` uses min-heap LPT without per-file startup overhead |
+  | `buildkite/test-engine-client` | 31 | MIT | `8bc4f068b43f` | Rejected (Go client tied to external server plan API) |
+
+- **Trade-offs**:
+  - `FILE_OVERHEAD_SECONDS = 1.5` is a uniform per-file constant rather than a per-file measured transform/import duration, so files with unusually heavy imports still count at `1.5` s overhead.
+  - Planned `--summary` totals rise from ~`1,713` s (raw test execution only) to ~`2,122` s (test execution plus `1.5` s per file), which better reflects actual Vitest worker-seconds on CI runners.
+- **Alternatives rejected**:
+  - **Tie-breaking alone without `FILE_OVERHEAD_SECONDS`**: tested against `.github/ci/test-durations.json`; because shard 1 started `0.1` s heavier (`1,712.9` s vs `1,712.8` s), `0.0` s files still skipped shard 1 (`214` vs `285` files), and any single shard `0.1` s lighter would still absorb all `353` zero-second files.
+  - **Raising `tests` `timeout-minutes` above 20 or adding a 7th shard**: hides the 567-file imbalance instead of fixing it and burns extra runner setup minutes on every CI push.
+  - **Adding `1.5` s overhead inside `planShards` by default**: breaks `planConformanceParts` where conformance keys run inside a single Vitest file with negligible per-key startup cost.
+- **Verified by**: `tests/ci-test-shards.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `node scripts/ci-test-shards.mjs --summary 6`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `npm run guard:anti-cheat`, `npx tsc --noEmit`, and `npm run lint`.
+- **Revisit when**: Vitest JSON reports expose per-file `transform`/`setup`/`import` durations directly so `--update` can record real per-file total worker time instead of adding a uniform constant.
