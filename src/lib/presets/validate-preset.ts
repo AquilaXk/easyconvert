@@ -22,7 +22,9 @@ const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const MAX_SECRET_WALK_DEPTH = 32;
 const MAX_SECRET_WALK_NODES = 10_000;
 
-const SERVER_ONLY_KEY_SET: ReadonlySet<string> = new Set(SERVER_ONLY_OPTION_KEYS);
+const SERVER_ONLY_KEY_SET: ReadonlySet<string> = new Set(
+  SERVER_ONLY_OPTION_KEYS.map((key) => key.toLowerCase())
+);
 const EXTRA_FORBIDDEN_SECRET_KEYS: ReadonlySet<string> = new Set([
   'accesskeyid',
   'userpassword',
@@ -77,8 +79,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isForbiddenSecretKeyName(key: string): boolean {
-  if (SERVER_ONLY_KEY_SET.has(key)) return true;
-  const normalized = key.toLowerCase().replace(/[_\-. ]/g, '');
+  const lower = key.toLowerCase();
+  const normalized = lower.replace(/[_\-. ]/g, '');
+  if (SERVER_ONLY_KEY_SET.has(lower) || SERVER_ONLY_KEY_SET.has(normalized)) return true;
   if (EXTRA_FORBIDDEN_SECRET_KEYS.has(normalized)) return true;
   return isSecretKey(key);
 }

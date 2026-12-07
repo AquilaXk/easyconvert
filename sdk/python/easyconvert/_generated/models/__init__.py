@@ -334,7 +334,7 @@ from .preset_of_vectorize import PresetOfVectorize
 from .preset_tasks import PresetTasks
 from .preset_update_request import PresetUpdateRequest
 from .preset_update_request_kind import PresetUpdateRequestKind
-from .preset_update_request_tasks import PresetUpdateRequestTasks
+from .preset_update_request_tasks_type_0 import PresetUpdateRequestTasksType0
 from .print_of_permissions_of_protect import PrintOfPermissionsOfProtect
 from .problem_details import ProblemDetails
 from .problem_details_invalid_params_item import ProblemDetailsInvalidParamsItem
@@ -652,7 +652,7 @@ __all__ = (
     "PresetTasks",
     "PresetUpdateRequest",
     "PresetUpdateRequestKind",
-    "PresetUpdateRequestTasks",
+    "PresetUpdateRequestTasksType0",
     "PrintOfPermissionsOfProtect",
     "ProblemDetails",
     "ProblemDetailsInvalidParamsItem",

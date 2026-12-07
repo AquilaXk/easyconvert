@@ -53,6 +53,7 @@ export interface WatchedSourceRecord {
   destination: WatchedSourceDestinationConfig;
   pollIntervalSeconds: number;
   webhookUrl?: string;
+  webhookSecret?: string;
   seeded: boolean;
   lastPolledAt?: number;
   lastTriggeredAt?: number;
@@ -60,6 +61,10 @@ export interface WatchedSourceRecord {
   consecutiveFailures: number;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface PublicWatchedSourceRecord extends Omit<WatchedSourceRecord, 'webhookSecret'> {
+  hasWebhookSecret: boolean;
 }
 
 export interface WatchedSourceCreateInput {
@@ -71,6 +76,8 @@ export interface WatchedSourceCreateInput {
   destination: WatchedSourceDestinationConfig;
   pollIntervalSeconds: number;
   webhookUrl?: string;
+  webhookSecret?: string;
+  webhookSecretEncrypted?: string;
 }
 
 export interface WatchedSourcePollResult {

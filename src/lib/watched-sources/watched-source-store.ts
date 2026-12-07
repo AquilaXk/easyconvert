@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { encryptWebhookSecret } from '../api-keys/webhook-secret-store';
 import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import {
@@ -154,6 +155,18 @@ function parseStoredWatch(raw: string | null): WatchedSourceRecord | null {
   }
 }
 
+function resolveStoredWebhookSecret(
+  userId: string,
+  watchId: string,
+  input: Pick<WatchedSourceCreateInput, 'webhookUrl' | 'webhookSecret' | 'webhookSecretEncrypted'>
+): string | undefined {
+  if (!input.webhookUrl) return undefined;
+  if (input.webhookSecret) {
+    return encryptWebhookSecret(input.webhookSecret, watchedSourceItemKey(userId, watchId));
+  }
+  return input.webhookSecretEncrypted;
+}
+
 export class WatchedSourceStore {
   private readonly records = new Map<string, WatchedSourceRecord>();
   private readonly userIndex = new Map<string, Set<string>>();
@@ -214,6 +227,7 @@ export class WatchedSourceStore {
   async create(userId: string, input: WatchedSourceCreateInput): Promise<WatchedSourceRecord> {
     const id = `ws_${crypto.randomBytes(16).toString('hex')}`;
     const now = Date.now();
+    const storedSecret = resolveStoredWebhookSecret(userId, id, input);
     const record: WatchedSourceRecord = cloneWatch({
       id,
       userId,
@@ -225,6 +239,7 @@ export class WatchedSourceStore {
       destination: input.destination,
       pollIntervalSeconds: input.pollIntervalSeconds,
       ...(input.webhookUrl !== undefined ? { webhookUrl: input.webhookUrl } : {}),
+      ...(storedSecret !== undefined ? { webhookSecret: storedSecret } : {}),
       seeded: false,
       consecutiveFailures: 0,
       createdAt: now,
@@ -324,6 +339,7 @@ export class WatchedSourceStore {
 
     const resetFailures = Boolean(options?.resetFailures && next.enabled);
     const now = Date.now();
+    const storedSecret = resolveStoredWebhookSecret(userId, existing.id, next);
     const updated: WatchedSourceRecord = cloneWatch({
       id: existing.id,
       userId,
@@ -335,6 +351,7 @@ export class WatchedSourceStore {
       destination: next.destination,
       pollIntervalSeconds: next.pollIntervalSeconds,
       ...(next.webhookUrl !== undefined ? { webhookUrl: next.webhookUrl } : {}),
+      ...(storedSecret !== undefined ? { webhookSecret: storedSecret } : {}),
       seeded: existing.seeded,
       ...(existing.lastPolledAt !== undefined ? { lastPolledAt: existing.lastPolledAt } : {}),
       ...(existing.lastTriggeredAt !== undefined ? { lastTriggeredAt: existing.lastTriggeredAt } : {}),
@@ -534,6 +551,21 @@ export class WatchedSourceStore {
       return out;
     } catch (err) {
       failClosed('listDueActiveSources', err);
+    }
+  }
+
+  /** Removes a deleted or disabled member from `watched:active` so it no longer consumes tick slots. */
+  async removeFromActiveIndex(userId: string, id: string): Promise<void> {
+    const member = activeScheduleMember(userId, id);
+    const redis = this.getRedis();
+    if (!redis) {
+      this.activeSchedule.delete(member);
+      return;
+    }
+    try {
+      await redis.zrem(WATCH_ACTIVE_INDEX_KEY, member);
+    } catch (err) {
+      console.error('[WatchedSourceStore] Failed pruning stale watched:active entry:', err);
     }
   }
 

@@ -10,12 +10,17 @@ import {
 import { credentialsVault, type CustomerStorageCredentials } from '../storage/credentials-vault';
 import { joinRemotePath } from '../storage/customer-storage-paths';
 import { listS3Files } from '../storage/s3-customer-listing';
+import { FORMAT_REGISTRY } from '../registry';
 import {
   MAX_FILES_PER_WATCH_LISTING,
   type ListableStorageProvider,
   type WatchedSourceListEntry,
   type WatchedSourceSourceConfig,
 } from './types';
+
+const COMPOUND_FORMAT_SUFFIXES: readonly string[] = Object.keys(FORMAT_REGISTRY)
+  .filter((key) => key.includes('.'))
+  .sort((a, b) => b.length - a.length);
 
 function matchesExcludePrefix(provider: ListableStorageProvider, key: string, excludePrefix: string | undefined): boolean {
   if (!excludePrefix) return false;
@@ -29,10 +34,27 @@ function matchesExcludePrefix(provider: ListableStorageProvider, key: string, ex
   return normExcl !== '' && normKey.startsWith(normExcl);
 }
 
+/** Collects both the trailing dot extension (e.g. `gz`) and any known compound suffix (e.g. `tar.gz`). */
+export function collectEntryExtensions(key: string): string[] {
+  const found: string[] = [];
+  const lower = path.posix.basename(key).toLowerCase();
+  for (const compound of COMPOUND_FORMAT_SUFFIXES) {
+    if (lower.endsWith(`.${compound}`)) {
+      found.push(compound);
+      break;
+    }
+  }
+  const trailing = path.posix.extname(lower).replace(/^\./, '');
+  if (trailing && !found.includes(trailing)) {
+    found.push(trailing);
+  }
+  return found;
+}
+
 function matchesIncludeExtensions(key: string, includeExtensions: readonly string[] | undefined): boolean {
   if (!includeExtensions || includeExtensions.length === 0) return true;
-  const ext = path.posix.extname(key).replace(/^\./, '').toLowerCase();
-  return ext !== '' && includeExtensions.includes(ext);
+  const exts = collectEntryExtensions(key);
+  return exts.some((ext) => includeExtensions.includes(ext));
 }
 
 export function filterAndSortSourceEntries(

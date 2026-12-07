@@ -31,6 +31,8 @@ class WatchedSourceCreateRequest:
         seed_existing (bool | Unset):  Default: True.
         poll_interval_seconds (int | Unset):  Default: 300.
         webhook_url (str | Unset):
+        webhook_secret (str | Unset): HMAC-SHA256 signing secret. Required when webhookUrl is set and never returned in
+            responses.
     """
 
     name: str
@@ -41,6 +43,7 @@ class WatchedSourceCreateRequest:
     seed_existing: bool | Unset = True
     poll_interval_seconds: int | Unset = 300
     webhook_url: str | Unset = UNSET
+    webhook_secret: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +63,8 @@ class WatchedSourceCreateRequest:
 
         webhook_url = self.webhook_url
 
+        webhook_secret = self.webhook_secret
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -78,6 +83,8 @@ class WatchedSourceCreateRequest:
             field_dict["pollIntervalSeconds"] = poll_interval_seconds
         if webhook_url is not UNSET:
             field_dict["webhookUrl"] = webhook_url
+        if webhook_secret is not UNSET:
+            field_dict["webhookSecret"] = webhook_secret
 
         return field_dict
 
@@ -104,6 +111,8 @@ class WatchedSourceCreateRequest:
 
         webhook_url = d.pop("webhookUrl", UNSET)
 
+        webhook_secret = d.pop("webhookSecret", UNSET)
+
         watched_source_create_request = cls(
             name=name,
             source=source,
@@ -113,6 +122,7 @@ class WatchedSourceCreateRequest:
             seed_existing=seed_existing,
             poll_interval_seconds=poll_interval_seconds,
             webhook_url=webhook_url,
+            webhook_secret=webhook_secret,
         )
 
         watched_source_create_request.additional_properties = d

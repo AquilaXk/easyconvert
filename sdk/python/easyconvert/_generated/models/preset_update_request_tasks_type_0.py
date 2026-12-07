@@ -11,11 +11,11 @@ if TYPE_CHECKING:
     from ..models.named_task import NamedTask
 
 
-T = TypeVar("T", bound="PresetUpdateRequestTasks")
+T = TypeVar("T", bound="PresetUpdateRequestTasksType0")
 
 
 @_attrs_define
-class PresetUpdateRequestTasks:
+class PresetUpdateRequestTasksType0:
     additional_properties: dict[str, NamedTask] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,7 +31,7 @@ class PresetUpdateRequestTasks:
         from ..models.named_task import NamedTask
 
         d = dict(src_dict)
-        preset_update_request_tasks = cls()
+        preset_update_request_tasks_type_0 = cls()
 
         additional_properties = {}
         for prop_name, prop_dict in d.items():
@@ -39,8 +39,8 @@ class PresetUpdateRequestTasks:
 
             additional_properties[prop_name] = additional_property
 
-        preset_update_request_tasks.additional_properties = additional_properties
-        return preset_update_request_tasks
+        preset_update_request_tasks_type_0.additional_properties = additional_properties
+        return preset_update_request_tasks_type_0
 
     @property
     def additional_keys(self) -> list[str]:

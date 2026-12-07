@@ -6,6 +6,7 @@ import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { PresetStoreUnavailableError } from '@/lib/presets';
 import {
+  serializeWatchedSource,
   validateWatchedSourceUpdateInput,
   watchedSourceStore,
   WatchedSourceStoreUnavailableError,
@@ -49,7 +50,10 @@ export async function GET(
   try {
     const watchedSource = await watchedSourceStore.get(id, auth.user.id);
     if (!watchedSource) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(NextResponse.json({ success: true, watchedSource }), auth.rateLimit);
+    return withRateLimitHeaders(
+      NextResponse.json({ success: true, watchedSource: serializeWatchedSource(watchedSource) }),
+      auth.rateLimit
+    );
   } catch (err: unknown) {
     return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
   }
@@ -121,7 +125,10 @@ export async function PATCH(
 
     const updated = await watchedSourceStore.update(id, auth.user.id, validation.data, { resetFailures });
     if (!updated) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(NextResponse.json({ success: true, watchedSource: updated }), auth.rateLimit);
+    return withRateLimitHeaders(
+      NextResponse.json({ success: true, watchedSource: serializeWatchedSource(updated) }),
+      auth.rateLimit
+    );
   } catch (err: unknown) {
     return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
   }

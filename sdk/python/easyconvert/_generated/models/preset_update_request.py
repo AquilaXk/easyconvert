@@ -12,7 +12,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.conversion_options import ConversionOptions
-    from ..models.preset_update_request_tasks import PresetUpdateRequestTasks
+    from ..models.preset_update_request_tasks_type_0 import (
+        PresetUpdateRequestTasksType0,
+    )
 
 
 T = TypeVar("T", bound="PresetUpdateRequest")
@@ -27,8 +29,8 @@ class PresetUpdateRequest:
         kind (PresetUpdateRequestKind | Unset):
         source_format (None | str | Unset):
         target_format (None | str | Unset):
-        options (ConversionOptions | Unset):
-        tasks (PresetUpdateRequestTasks | Unset):
+        options (ConversionOptions | None | Unset):
+        tasks (None | PresetUpdateRequestTasksType0 | Unset):
     """
 
     name: str | Unset = UNSET
@@ -36,11 +38,16 @@ class PresetUpdateRequest:
     kind: PresetUpdateRequestKind | Unset = UNSET
     source_format: None | str | Unset = UNSET
     target_format: None | str | Unset = UNSET
-    options: ConversionOptions | Unset = UNSET
-    tasks: PresetUpdateRequestTasks | Unset = UNSET
+    options: ConversionOptions | None | Unset = UNSET
+    tasks: None | PresetUpdateRequestTasksType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.conversion_options import ConversionOptions
+        from ..models.preset_update_request_tasks_type_0 import (
+            PresetUpdateRequestTasksType0,
+        )
+
         name = self.name
 
         description: None | str | Unset
@@ -65,13 +72,21 @@ class PresetUpdateRequest:
         else:
             target_format = self.target_format
 
-        options: dict[str, Any] | Unset = UNSET
-        if not isinstance(self.options, Unset):
+        options: dict[str, Any] | None | Unset
+        if isinstance(self.options, Unset):
+            options = UNSET
+        elif isinstance(self.options, ConversionOptions):
             options = self.options.to_dict()
+        else:
+            options = self.options
 
-        tasks: dict[str, Any] | Unset = UNSET
-        if not isinstance(self.tasks, Unset):
+        tasks: dict[str, Any] | None | Unset
+        if isinstance(self.tasks, Unset):
+            tasks = UNSET
+        elif isinstance(self.tasks, PresetUpdateRequestTasksType0):
             tasks = self.tasks.to_dict()
+        else:
+            tasks = self.tasks
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -96,7 +111,9 @@ class PresetUpdateRequest:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.conversion_options import ConversionOptions
-        from ..models.preset_update_request_tasks import PresetUpdateRequestTasks
+        from ..models.preset_update_request_tasks_type_0 import (
+            PresetUpdateRequestTasksType0,
+        )
 
         d = dict(src_dict)
         name = d.pop("name", UNSET)
@@ -135,19 +152,39 @@ class PresetUpdateRequest:
 
         target_format = _parse_target_format(d.pop("targetFormat", UNSET))
 
-        _options = d.pop("options", UNSET)
-        options: ConversionOptions | Unset
-        if isinstance(_options, Unset):
-            options = UNSET
-        else:
-            options = ConversionOptions.from_dict(_options)
+        def _parse_options(data: object) -> ConversionOptions | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                options_type_0 = ConversionOptions.from_dict(data)
 
-        _tasks = d.pop("tasks", UNSET)
-        tasks: PresetUpdateRequestTasks | Unset
-        if isinstance(_tasks, Unset):
-            tasks = UNSET
-        else:
-            tasks = PresetUpdateRequestTasks.from_dict(_tasks)
+                return options_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ConversionOptions | None | Unset, data)
+
+        options = _parse_options(d.pop("options", UNSET))
+
+        def _parse_tasks(data: object) -> None | PresetUpdateRequestTasksType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                tasks_type_0 = PresetUpdateRequestTasksType0.from_dict(data)
+
+                return tasks_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PresetUpdateRequestTasksType0 | Unset, data)
+
+        tasks = _parse_tasks(d.pop("tasks", UNSET))
 
         preset_update_request = cls(
             name=name,

@@ -31,6 +31,8 @@ class WatchedSourceUpdateRequest:
         destination (WatchedDestinationConfig | Unset):
         poll_interval_seconds (int | Unset):
         webhook_url (None | str | Unset):
+        webhook_secret (None | str | Unset): Replacement HMAC-SHA256 signing secret. Send webhookUrl: null to remove
+            both webhook URL and secret.
     """
 
     name: str | Unset = UNSET
@@ -41,6 +43,7 @@ class WatchedSourceUpdateRequest:
     destination: WatchedDestinationConfig | Unset = UNSET
     poll_interval_seconds: int | Unset = UNSET
     webhook_url: None | str | Unset = UNSET
+    webhook_secret: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +73,12 @@ class WatchedSourceUpdateRequest:
         else:
             webhook_url = self.webhook_url
 
+        webhook_secret: None | str | Unset
+        if isinstance(self.webhook_secret, Unset):
+            webhook_secret = UNSET
+        else:
+            webhook_secret = self.webhook_secret
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -89,6 +98,8 @@ class WatchedSourceUpdateRequest:
             field_dict["pollIntervalSeconds"] = poll_interval_seconds
         if webhook_url is not UNSET:
             field_dict["webhookUrl"] = webhook_url
+        if webhook_secret is not UNSET:
+            field_dict["webhookSecret"] = webhook_secret
 
         return field_dict
 
@@ -137,6 +148,15 @@ class WatchedSourceUpdateRequest:
 
         webhook_url = _parse_webhook_url(d.pop("webhookUrl", UNSET))
 
+        def _parse_webhook_secret(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        webhook_secret = _parse_webhook_secret(d.pop("webhookSecret", UNSET))
+
         watched_source_update_request = cls(
             name=name,
             enabled=enabled,
@@ -146,6 +166,7 @@ class WatchedSourceUpdateRequest:
             destination=destination,
             poll_interval_seconds=poll_interval_seconds,
             webhook_url=webhook_url,
+            webhook_secret=webhook_secret,
         )
 
         watched_source_update_request.additional_properties = d

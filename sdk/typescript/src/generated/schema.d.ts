@@ -2422,10 +2422,10 @@ export interface components {
             kind?: "convert" | "tasks";
             sourceFormat?: string | null;
             targetFormat?: string | null;
-            options?: components["schemas"]["ConversionOptions"];
+            options?: components["schemas"]["ConversionOptions"] | null;
             tasks?: {
                 [key: string]: components["schemas"]["NamedTask"];
-            };
+            } | null;
         };
         WatchedSourceConfig: {
             /** @example cred_0123456789abcdef0123456789abcdef */
@@ -2458,6 +2458,8 @@ export interface components {
             pollIntervalSeconds: number;
             /** Format: uri */
             webhookUrl?: string;
+            /** @description Whether a webhook signing secret is configured; the secret itself is never returned. */
+            hasWebhookSecret: boolean;
             seeded: boolean;
             lastPolledAt?: number;
             lastTriggeredAt?: number;
@@ -2479,6 +2481,8 @@ export interface components {
             pollIntervalSeconds?: number;
             /** Format: uri */
             webhookUrl?: string;
+            /** @description HMAC-SHA256 signing secret. Required when webhookUrl is set and never returned in responses. */
+            webhookSecret?: string;
         };
         WatchedSourceUpdateRequest: {
             name?: string;
@@ -2490,6 +2494,8 @@ export interface components {
             pollIntervalSeconds?: number;
             /** Format: uri */
             webhookUrl?: string | null;
+            /** @description Replacement HMAC-SHA256 signing secret. Send webhookUrl: null to remove both webhook URL and secret. */
+            webhookSecret?: string | null;
         };
         WatchedSourcePollResult: {
             /** @constant */

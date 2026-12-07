@@ -7,6 +7,7 @@ import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { PresetStoreUnavailableError } from '@/lib/presets';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import {
+  serializeWatchedSource,
   validateWatchedSourceInput,
   WatchedSourceLimitError,
   watchedSourceStore,
@@ -89,7 +90,10 @@ export async function POST(req: NextRequest) {
     }
 
     const watchedSource = await watchedSourceStore.create(auth.user.id, validation.data);
-    return withRateLimitHeaders(NextResponse.json({ success: true, watchedSource }, { status: 201 }), auth.rateLimit);
+    return withRateLimitHeaders(
+      NextResponse.json({ success: true, watchedSource: serializeWatchedSource(watchedSource) }, { status: 201 }),
+      auth.rateLimit
+    );
   } catch (err: unknown) {
     return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
   }
@@ -115,7 +119,11 @@ export async function GET(req: NextRequest) {
   try {
     const watchedSources = await watchedSourceStore.list(auth.user.id);
     return withRateLimitHeaders(
-      NextResponse.json({ success: true, total: watchedSources.length, watchedSources }),
+      NextResponse.json({
+        success: true,
+        total: watchedSources.length,
+        watchedSources: watchedSources.map(serializeWatchedSource),
+      }),
       auth.rateLimit
     );
   } catch (err: unknown) {

@@ -144,6 +144,18 @@ describe('Presets API (/api/v1/presets and execution integration)', () => {
     expect(patchedBody.preset.description).toBeUndefined();
     expect(patchedBody.preset.options).toEqual({ delimiter: ';' });
 
+    // Owner updates PATCH with options: null and switches kind clearing tasks -> 200.
+    const clearPatch = await v1PresetPatch(
+      jsonRequest(`/api/v1/presets/${presetId}`, 'PATCH', owner.apiKey, {
+        options: null,
+        tasks: null,
+      }),
+      { params: Promise.resolve({ id: presetId }) }
+    );
+    expect(clearPatch.status).toBe(200);
+    const clearedBody = await clearPatch.json();
+    expect(clearedBody.preset.options).toBeUndefined();
+
     // Owner deletes preset -> 204 and gone.
     const deleteRes = await v1PresetDelete(
       jsonRequest(`/api/v1/presets/${presetId}`, 'DELETE', owner.apiKey),
@@ -208,6 +220,20 @@ describe('Presets API (/api/v1/presets and execution integration)', () => {
         sourceFormat: 'csv',
         targetFormat: 'json',
         options: { maxBufferBytes: 100 },
+      },
+      {
+        name: 'Bad lowercase server-only key',
+        kind: 'convert',
+        sourceFormat: 'csv',
+        targetFormat: 'json',
+        options: { inprocessfallback: true },
+      },
+      {
+        name: 'Bad camelCase server-only key',
+        kind: 'convert',
+        sourceFormat: 'csv',
+        targetFormat: 'json',
+        options: { inProcessFallback: true },
       },
       {
         name: 'Bad webhookSecret in tasks',

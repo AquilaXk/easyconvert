@@ -1,7 +1,9 @@
 import type { UserTier } from '../auth/types';
 import { ConversionOptionsSchema, validateOrProblem } from '../api/contracts';
-import { MAX_WEBHOOK_URL_LENGTH } from '../api/field-limits';
-import { findForbiddenSecretPath, presetStore, PRESET_ID_PATTERN, type PresetRecord } from '../presets';
+import { MAX_WEBHOOK_SECRET_LENGTH, MAX_WEBHOOK_URL_LENGTH } from '../api/field-limits';
+import { canonicalGraphOperation, FIXED_OUTPUT_FORMATS, type GraphOperation } from '../jobs/graph-operations';
+import type { NamedTask, NamedTaskMap } from '../jobs/named-tasks';
+import { findForbiddenSecretPath, presetStore, PRESET_ID_PATTERN, terminalNamedTaskNames, type PresetRecord } from '../presets';
 import { getFormatByExtension } from '../registry';
 import { assertPublicOutboundUrl, OutboundRequestBlockedError } from '../security/safe-fetch';
 import { UNAVAILABLE_STORAGE_PROVIDERS } from '../storage/adapters';
@@ -17,6 +19,7 @@ import {
   MAX_WATCH_PREFIX_LENGTH,
   MIN_POLL_INTERVAL_SECONDS,
   type ListableStorageProvider,
+  type PublicWatchedSourceRecord,
   type WatchedSourceAction,
   type WatchedSourceCreateInput,
   type WatchedSourceDestinationConfig,
@@ -25,7 +28,8 @@ import {
 } from './types';
 
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
-const EXTENSION_TOKEN_PATTERN = /^[a-z0-9]{1,16}$/;
+const EXTENSION_TOKEN_PATTERN = /^[a-z0-9]+(?:\.[a-z0-9]+)?$/;
+const MAX_EXTENSION_TOKEN_LENGTH = 16;
 const CREDENTIAL_ID_PATTERN = /^cred_[a-f0-9]{32}$/;
 const CREATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'name',
@@ -36,7 +40,44 @@ const CREATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'destination',
   'pollIntervalSeconds',
   'webhookUrl',
+  'webhookSecret',
 ]);
+
+const SLASH_TO_GRAPH_OP: Readonly<Record<string, GraphOperation>> = {
+  'archive/create': 'archive.create',
+  'archive/extract': 'archive.extract',
+  'metadata/write': 'metadata.write',
+  'capture/website': 'capture.website',
+};
+
+const PDF_PRESERVING_OPS: ReadonlySet<string> = new Set<GraphOperation>([
+  'watermark',
+  'pdf.watermark',
+  'pdf.protect',
+  'pdf.unlock',
+  'pdf.extract-pages',
+  'pdf.delete-pages',
+  'pdf.reorder-pages',
+  'pdf.rotate-pages',
+  'pdf.sign',
+  'pdf.redact',
+]);
+
+const EXPLICIT_TARGET_OPS: ReadonlySet<string> = new Set<GraphOperation>([
+  'convert',
+  'merge',
+  'archive.create',
+  'capture.website',
+]);
+
+/** Strips internal encrypted `webhookSecret` and exposes `hasWebhookSecret` on API payloads. */
+export function serializeWatchedSource(record: WatchedSourceRecord): PublicWatchedSourceRecord {
+  const { webhookSecret, ...rest } = record;
+  return {
+    ...rest,
+    hasWebhookSecret: Boolean(webhookSecret),
+  };
+}
 
 export type WatchedSourceValidationResult =
   | { ok: true; data: WatchedSourceCreateInput }
@@ -73,6 +114,27 @@ function normalizedComparable(provider: ListableStorageProvider, prefix: string)
   return provider === 'sftp' || provider === 'webdav' ? normalizeDirPath(prefix) : normalizeKeyPrefix(prefix);
 }
 
+function expandTargetExtensions(targetFormat: string): string[] {
+  const raw = targetFormat.trim().toLowerCase().replace(/^\./, '');
+  const tokens = new Set<string>();
+  const addWithTrailing = (candidate: string) => {
+    const clean = candidate.trim().toLowerCase().replace(/^\./, '');
+    if (!clean) return;
+    tokens.add(clean);
+    const dotIdx = clean.lastIndexOf('.');
+    if (dotIdx !== -1 && dotIdx + 1 < clean.length) {
+      tokens.add(clean.slice(dotIdx + 1));
+    }
+  };
+  addWithTrailing(raw);
+  const def = getFormatByExtension(raw);
+  if (def) {
+    addWithTrailing(def.id);
+    addWithTrailing(def.extension);
+  }
+  return [...tokens];
+}
+
 /** Checks whether a watched source can feed its own converted output back into its input listing. */
 export function hasWatchLoopRisk(params: {
   provider: ListableStorageProvider;
@@ -95,55 +157,113 @@ export function hasWatchLoopRisk(params: {
     return false;
   }
 
-  if (
-    params.targetFormat &&
-    params.includeExtensions &&
-    params.includeExtensions.length > 0 &&
-    !params.includeExtensions.includes(params.targetFormat)
-  ) {
-    return false;
-  }
-
-  return true;
-}
-
-/** Extracts single known final target format from a preset (`convert` or compatible `tasks`). */
-export function resolvePresetEffectiveTargetFormat(preset: PresetRecord): string | undefined {
-  if (preset.kind === 'convert') return preset.targetFormat;
-  if (preset.targetFormat) return preset.targetFormat;
-  if (!preset.tasks) return undefined;
-  const tasks = Object.values(preset.tasks);
-  for (let i = tasks.length - 1; i >= 0; i -= 1) {
-    const t = tasks[i]!;
-    if ((t.operation === 'convert' || t.operation === 'merge' || t.operation === 'archive/create') && t.output_format) {
-      return getFormatByExtension(t.output_format.toLowerCase())?.id;
-    }
-  }
-  return undefined;
-}
-
-/** Ensures a `tasks` preset has no external import/capture step overriding the watched-source input. */
-export function isPresetCompatibleWithWatch(preset: PresetRecord): boolean {
-  if (preset.kind === 'convert') return Boolean(preset.targetFormat);
-  if (!preset.tasks || Object.keys(preset.tasks).length === 0) return false;
-  for (const task of Object.values(preset.tasks)) {
-    const op = task.operation;
-    if (
-      op === 'capture/website' ||
-      op === 'import/url' ||
-      op === 'import/s3' ||
-      op === 'import/gcs' ||
-      op === 'import/azure-blob' ||
-      op === 'import/sftp' ||
-      op === 'import/webdav'
-    ) {
+  if (params.targetFormat && params.includeExtensions && params.includeExtensions.length > 0) {
+    const outputSuffixes = expandTargetExtensions(params.targetFormat);
+    const overlapsIncludeFilter = outputSuffixes.some((ext) => params.includeExtensions!.includes(ext));
+    if (!overlapsIncludeFilter) {
       return false;
     }
   }
+
   return true;
 }
 
-function validatePrefixValue(raw: unknown, fieldName: string): { ok: true; value: string } | WatchedSourceValidationFailure {
+function canonicalTaskOp(rawOp: string): string {
+  const mapped = SLASH_TO_GRAPH_OP[rawOp] ?? rawOp;
+  return canonicalGraphOperation(mapped) ?? rawOp;
+}
+
+function inferTaskOutputFormat(
+  taskName: string,
+  tasks: NamedTaskMap,
+  presetSourceFormat: string | undefined,
+  visited: Set<string>
+): string | undefined {
+  if (visited.has(taskName)) return undefined;
+  visited.add(taskName);
+  const task: NamedTask | undefined = tasks[taskName];
+  if (!task) return undefined;
+
+  const op = canonicalTaskOp(task.operation);
+  const fixed = (FIXED_OUTPUT_FORMATS as Readonly<Record<string, string | undefined>>)[op];
+  if (fixed) return fixed;
+  if (PDF_PRESERVING_OPS.has(op)) return 'pdf';
+
+  if (EXPLICIT_TARGET_OPS.has(op)) {
+    const rawFmt = task.output_format?.trim().toLowerCase().replace(/^\./, '');
+    return rawFmt ? (getFormatByExtension(rawFmt)?.id ?? rawFmt) : undefined;
+  }
+
+  if (op === 'thumbnail') {
+    const thumbRaw = task.output_format ?? task.options?.thumbnail?.format;
+    if (typeof thumbRaw !== 'string') return undefined;
+    const clean = thumbRaw.trim().toLowerCase().replace(/^\./, '');
+    return clean ? (getFormatByExtension(clean)?.id ?? clean) : undefined;
+  }
+
+  if (op === 'optimize' || op === 'metadata.write') {
+    const inp = Array.isArray(task.input) ? task.input[0] : task.input;
+    if (typeof inp === 'string' && Object.hasOwn(tasks, inp) && tasks[inp]?.operation !== 'import/upload') {
+      return inferTaskOutputFormat(inp, tasks, presetSourceFormat, visited);
+    }
+    if (presetSourceFormat) {
+      const cleanSrc = presetSourceFormat.trim().toLowerCase().replace(/^\./, '');
+      return getFormatByExtension(cleanSrc)?.id ?? cleanSrc;
+    }
+    return undefined;
+  }
+
+  return undefined;
+}
+
+/** Extracts single known final target format from a preset DAG terminal node, or undefined when unknown/multi-terminal. */
+export function resolvePresetEffectiveTargetFormat(preset: PresetRecord): string | undefined {
+  if (preset.kind === 'convert') {
+    if (!preset.targetFormat) return undefined;
+    const clean = preset.targetFormat.trim().toLowerCase().replace(/^\./, '');
+    return getFormatByExtension(clean)?.id ?? clean;
+  }
+  if (!preset.tasks || Object.keys(preset.tasks).length === 0) {
+    return preset.targetFormat ? (getFormatByExtension(preset.targetFormat.toLowerCase())?.id ?? preset.targetFormat) : undefined;
+  }
+  const terminals = terminalNamedTaskNames(preset.tasks);
+  if (terminals.length !== 1) return undefined;
+  return inferTaskOutputFormat(terminals[0]!, preset.tasks, preset.sourceFormat, new Set<string>());
+}
+
+/** Returns null when a preset can execute under a watched source, or a clear refusal message otherwise. */
+export function watchPresetCompatibilityError(preset: PresetRecord): string | null {
+  if (preset.kind === 'convert') {
+    return preset.targetFormat ? null : `Preset "${preset.id}" has no targetFormat.`;
+  }
+  if (!preset.tasks || Object.keys(preset.tasks).length === 0) {
+    return `Preset "${preset.id}" has no saved tasks.`;
+  }
+  for (const [taskName, task] of Object.entries(preset.tasks)) {
+    const op = task.operation;
+    if (op.startsWith('export/') || op.startsWith('export.')) {
+      return `Preset "${preset.id}" contains export task "${taskName}" ("${op}"); watched sources manage export through destination.`;
+    }
+    if (op === 'capture/website' || op === 'capture.website') {
+      return `Preset "${preset.id}" contains "${op}", which cannot run from a watched source.`;
+    }
+    if ((op.startsWith('import/') || op.startsWith('import.')) && op !== 'import/upload' && op !== 'import.upload') {
+      return `Preset "${preset.id}" contains non-upload import "${op}" in task "${taskName}".`;
+    }
+  }
+  return null;
+}
+
+/** Ensures a preset has no capture, external import, or export step overriding watched-source execution. */
+export function isPresetCompatibleWithWatch(preset: PresetRecord): boolean {
+  return watchPresetCompatibilityError(preset) === null;
+}
+
+function validatePrefixValue(
+  raw: unknown,
+  fieldName: string,
+  allowEmpty = true
+): { ok: true; value: string } | WatchedSourceValidationFailure {
   if (typeof raw !== 'string') {
     return { ok: false, status: 400, detail: `Invalid "${fieldName}": expected a string.` };
   }
@@ -151,7 +271,7 @@ function validatePrefixValue(raw: unknown, fieldName: string): { ok: true; value
   if (trimmed.length > MAX_WATCH_PREFIX_LENGTH) {
     return { ok: false, status: 400, detail: `Invalid "${fieldName}": must be at most ${MAX_WATCH_PREFIX_LENGTH} characters.` };
   }
-  const problem = remotePathProblem(trimmed, { allowEmpty: true });
+  const problem = remotePathProblem(trimmed, { allowEmpty });
   if (problem) {
     return { ok: false, status: 400, detail: `Invalid "${fieldName}" ${problem}.` };
   }
@@ -169,11 +289,11 @@ function validateIncludeExtensions(raw: unknown): { ok: true; value: string[] | 
   const deduped: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
-    if (typeof item !== 'string' || !EXTENSION_TOKEN_PATTERN.test(item)) {
+    if (typeof item !== 'string' || item.length > MAX_EXTENSION_TOKEN_LENGTH || !EXTENSION_TOKEN_PATTERN.test(item)) {
       return {
         ok: false,
         status: 400,
-        detail: 'Invalid "source.includeExtensions": each item must be a lowercase alphanumeric extension without a leading dot.',
+        detail: 'Invalid "source.includeExtensions": each item must be a lowercase alphanumeric extension (or compound suffix like "tar.gz") without a leading dot.',
       };
     }
     if (!seen.has(item)) {
@@ -243,8 +363,17 @@ async function validateSourceConfig(
   const cred = await resolveValidatedCredential(rawSource.credentialId, userId, 'source');
   if (!cred.ok) return cred;
 
-  const prefixRes = validatePrefixValue(rawSource.prefix ?? '', 'source.prefix');
-  if (!prefixRes.ok) return prefixRes;
+  const prefixRes = validatePrefixValue(rawSource.prefix ?? '', 'source.prefix', cred.type !== 'sftp');
+  if (!prefixRes.ok) {
+    if (cred.type === 'sftp' && typeof rawSource.prefix === 'string' && rawSource.prefix.trim() === '') {
+      return {
+        ok: false,
+        status: 400,
+        detail: 'Invalid "source.prefix": SFTP watched sources require a non-empty directory path (for example "incoming").',
+      };
+    }
+    return prefixRes;
+  }
 
   let excludePrefix: string | undefined;
   if (rawSource.excludePrefix !== undefined && rawSource.excludePrefix !== null) {
@@ -334,11 +463,12 @@ async function validateActionConfig(
     if (!preset) {
       return { ok: false, status: 400, code: 'preset_not_found', detail: `Preset "${rawAction.presetId}" not found.` };
     }
-    if (!isPresetCompatibleWithWatch(preset)) {
+    const compatError = watchPresetCompatibilityError(preset);
+    if (compatError) {
       return {
         ok: false,
         status: 400,
-        detail: `Preset "${preset.id}" contains non-upload import or capture steps that cannot run from a watched source.`,
+        detail: compatError,
       };
     }
     return {
@@ -381,22 +511,61 @@ async function validateActionConfig(
   };
 }
 
-async function validateOptionalWebhookUrl(rawUrl: unknown): Promise<{ ok: true; value?: string } | WatchedSourceValidationFailure> {
-  if (rawUrl === undefined) return { ok: true, value: undefined };
+async function validateOptionalWebhookSettings(
+  rawUrl: unknown,
+  rawSecret: unknown,
+  existingEncryptedSecret?: string
+): Promise<
+  | { ok: true; webhookUrl?: string; webhookSecret?: string; webhookSecretEncrypted?: string }
+  | WatchedSourceValidationFailure
+> {
+  let plainSecret: string | undefined;
+  if (rawSecret !== undefined) {
+    if (typeof rawSecret !== 'string' || !rawSecret.trim()) {
+      return { ok: false, status: 400, detail: 'Invalid "webhookSecret": expected a non-empty string.' };
+    }
+    plainSecret = rawSecret.trim();
+    if (plainSecret.length > MAX_WEBHOOK_SECRET_LENGTH) {
+      return {
+        ok: false,
+        status: 400,
+        detail: `Invalid "webhookSecret": must be at most ${MAX_WEBHOOK_SECRET_LENGTH} characters long.`,
+      };
+    }
+  }
+
+  if (rawUrl === undefined) {
+    if (plainSecret !== undefined) {
+      return { ok: false, status: 400, detail: 'Cannot configure "webhookSecret" without "webhookUrl".' };
+    }
+    return { ok: true };
+  }
+
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     return { ok: false, status: 400, detail: 'Invalid "webhookUrl": expected a public HTTP(S) URL string.' };
   }
-  const trimmed = rawUrl.trim();
-  if (trimmed.length > MAX_WEBHOOK_URL_LENGTH) {
+  const trimmedUrl = rawUrl.trim();
+  if (trimmedUrl.length > MAX_WEBHOOK_URL_LENGTH) {
     return { ok: false, status: 400, detail: `Invalid "webhookUrl": at most ${MAX_WEBHOOK_URL_LENGTH} characters allowed.` };
   }
+
   try {
-    await assertPublicOutboundUrl(trimmed);
+    await assertPublicOutboundUrl(trimmedUrl);
   } catch (err) {
     const detail = err instanceof OutboundRequestBlockedError ? err.message : 'Invalid or restricted "webhookUrl".';
     return { ok: false, status: 400, code: 'watched_source_webhook_blocked', detail };
   }
-  return { ok: true, value: trimmed };
+
+  const effectiveEncrypted = plainSecret ? undefined : existingEncryptedSecret;
+  if (!plainSecret && !effectiveEncrypted) {
+    return { ok: false, status: 400, detail: 'webhookSecret is required when webhookUrl is provided.' };
+  }
+
+  return {
+    ok: true,
+    webhookUrl: trimmedUrl,
+    ...(plainSecret ? { webhookSecret: plainSecret } : { webhookSecretEncrypted: effectiveEncrypted }),
+  };
 }
 
 function validateScalarFields(record: Record<string, unknown>):
@@ -436,7 +605,7 @@ function validateScalarFields(record: Record<string, unknown>):
 /** Validates a watched-source payload including vault ownership, action schema, loop guard, and outbound SSRF guard. */
 export async function validateWatchedSourceInput(
   rawBody: unknown,
-  options: { userId: string; userTier?: UserTier; instanceUri: string }
+  options: { userId: string; userTier?: UserTier; instanceUri: string; existingEncryptedWebhookSecret?: string }
 ): Promise<WatchedSourceValidationResult> {
   if (!isPlainRecord(rawBody)) {
     return { ok: false, status: 400, detail: 'Expected a JSON object request body.' };
@@ -449,7 +618,11 @@ export async function validateWatchedSourceInput(
   const scalar = validateScalarFields(rawBody);
   if (!scalar.ok) return scalar;
 
-  const webhookRes = await validateOptionalWebhookUrl(rawBody.webhookUrl);
+  const webhookRes = await validateOptionalWebhookSettings(
+    rawBody.webhookUrl,
+    rawBody.webhookSecret,
+    options.existingEncryptedWebhookSecret
+  );
   if (!webhookRes.ok) return webhookRes;
 
   const sourceRes = await validateSourceConfig(rawBody.source, options.userId);
@@ -492,7 +665,9 @@ export async function validateWatchedSourceInput(
       action: actionRes.value,
       destination: destRes.value,
       pollIntervalSeconds: scalar.pollIntervalSeconds,
-      ...(webhookRes.value ? { webhookUrl: webhookRes.value } : {}),
+      ...(webhookRes.webhookUrl ? { webhookUrl: webhookRes.webhookUrl } : {}),
+      ...(webhookRes.webhookSecret ? { webhookSecret: webhookRes.webhookSecret } : {}),
+      ...(webhookRes.webhookSecretEncrypted ? { webhookSecretEncrypted: webhookRes.webhookSecretEncrypted } : {}),
     },
   };
 }
@@ -521,12 +696,22 @@ export async function validateWatchedSourceUpdateInput(
     destination: has('destination') ? rawBody.destination : existing.destination,
     pollIntervalSeconds: has('pollIntervalSeconds') ? rawBody.pollIntervalSeconds : existing.pollIntervalSeconds,
   };
+  let existingEncryptedWebhookSecret: string | undefined = existing.webhookSecret;
   if (has('webhookUrl')) {
-    if (rawBody.webhookUrl !== null) {
+    if (rawBody.webhookUrl === null) {
+      existingEncryptedWebhookSecret = undefined;
+    } else {
       merged.webhookUrl = rawBody.webhookUrl;
     }
   } else if (existing.webhookUrl !== undefined) {
     merged.webhookUrl = existing.webhookUrl;
   }
-  return validateWatchedSourceInput(merged, options);
+  if (has('webhookSecret')) {
+    if (rawBody.webhookSecret === null) {
+      existingEncryptedWebhookSecret = undefined;
+    } else {
+      merged.webhookSecret = rawBody.webhookSecret;
+    }
+  }
+  return validateWatchedSourceInput(merged, { ...options, existingEncryptedWebhookSecret });
 }

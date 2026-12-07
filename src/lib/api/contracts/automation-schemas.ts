@@ -190,9 +190,11 @@ export const PresetUpdateRequestSchema = {
     kind: { type: 'string', enum: ['convert', 'tasks'] },
     sourceFormat: { type: ['string', 'null'] },
     targetFormat: { type: ['string', 'null'] },
-    options: { $ref: '#/components/schemas/ConversionOptions' },
+    options: {
+      anyOf: [{ $ref: '#/components/schemas/ConversionOptions' }, { type: 'null' }],
+    },
     tasks: {
-      type: 'object',
+      type: ['object', 'null'],
       additionalProperties: { $ref: '#/components/schemas/NamedTask' },
     },
   },
@@ -240,6 +242,7 @@ export const WatchedSourceSchema = {
     'action',
     'destination',
     'pollIntervalSeconds',
+    'hasWebhookSecret',
     'seeded',
     'consecutiveFailures',
     'createdAt',
@@ -256,6 +259,10 @@ export const WatchedSourceSchema = {
     destination: { $ref: '#/components/schemas/WatchedDestinationConfig' },
     pollIntervalSeconds: { type: 'integer', minimum: 60, maximum: 86400 },
     webhookUrl: { type: 'string', format: 'uri' },
+    hasWebhookSecret: {
+      type: 'boolean',
+      description: 'Whether a webhook signing secret is configured; the secret itself is never returned.',
+    },
     seeded: { type: 'boolean' },
     lastPolledAt: { type: 'number' },
     lastTriggeredAt: { type: 'number' },
@@ -278,6 +285,11 @@ export const WatchedSourceCreateRequestSchema = {
     destination: { $ref: '#/components/schemas/WatchedDestinationConfig' },
     pollIntervalSeconds: { type: 'integer', minimum: 60, maximum: 86400, default: 300 },
     webhookUrl: { type: 'string', format: 'uri' },
+    webhookSecret: {
+      type: 'string',
+      maxLength: 512,
+      description: 'HMAC-SHA256 signing secret. Required when webhookUrl is set and never returned in responses.',
+    },
   },
 } as const;
 
@@ -292,6 +304,11 @@ export const WatchedSourceUpdateRequestSchema = {
     destination: { $ref: '#/components/schemas/WatchedDestinationConfig' },
     pollIntervalSeconds: { type: 'integer', minimum: 60, maximum: 86400 },
     webhookUrl: { type: ['string', 'null'], format: 'uri' },
+    webhookSecret: {
+      type: ['string', 'null'],
+      maxLength: 512,
+      description: 'Replacement HMAC-SHA256 signing secret. Send webhookUrl: null to remove both webhook URL and secret.',
+    },
   },
 } as const;
 

@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as v1WatchesGet, POST as v1WatchesPost } from '../src/app/api/v1/watched-sources/route';
+import { PATCH as v1PresetPatch } from '../src/app/api/v1/presets/[id]/route';
 import {
   DELETE as v1WatchDelete,
   GET as v1WatchGet,
@@ -17,6 +18,7 @@ import { FREE_DAILY_CREDITS } from '../src/lib/plan-limits';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { presetStore } from '../src/lib/presets';
 import { graphScheduler } from '../src/lib/queue/graph';
+import * as nodeJobs from '../src/lib/queue/graph/node-jobs';
 import { resetLocalSweepLocksForTests } from '../src/lib/redis/leader-lock';
 import { S3StorageAdapter } from '../src/lib/storage/adapters/s3';
 import { credentialsVault } from '../src/lib/storage/credentials-vault';
@@ -31,6 +33,7 @@ import {
   MAX_WATCHED_SOURCES_PER_WORKER_TICK,
   pollWatchedSource,
   readWatchedSourcesPollSettings,
+  resolvePresetEffectiveTargetFormat,
   runWatchedSourcesPollTick,
   startWatchedSourcesPoller,
   stopWatchedSourcesPoller,
@@ -144,6 +147,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
         action: { targetFormat: 'json' },
         destination: { credentialId: destCred, prefix: 'out/' },
         webhookUrl: 'http://127.0.0.1:8080/hook',
+        webhookSecret: 'whsec_ssrf_test',
       })
     );
     expect(ssrfRes.status).toBe(400);
@@ -161,7 +165,30 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     expect(secretActionRes.status).toBe(400);
     expect((await secretActionRes.json()).code).toBe('watched_source_secret_forbidden');
 
-    // 3. Create valid watched source -> 201, get/list/patch/delete with 404 isolation.
+    // 3. Enforce webhookUrl <-> webhookSecret parity, encryption at rest, redaction, and CRUD lifecycle.
+    const urlWithoutSecretRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Missing secret',
+        source: { credentialId: srcCred, prefix: 'incoming/' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: destCred, prefix: 'converted/' },
+        webhookUrl: 'https://93.184.215.14/watched-hook',
+      })
+    );
+    expect(urlWithoutSecretRes.status).toBe(400);
+
+    const secretWithoutUrlRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Orphan secret',
+        source: { credentialId: srcCred, prefix: 'incoming/' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: destCred, prefix: 'converted/' },
+        webhookSecret: 'whsec_orphan_secret',
+      })
+    );
+    expect(secretWithoutUrlRes.status).toBe(400);
+
+    const plainWebhookSecret = 'whsec_create_watched_secret_001';
     const createRes = await v1WatchesPost(
       jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
         name: 'Invoices Watcher',
@@ -170,6 +197,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
         destination: { credentialId: destCred, prefix: 'converted/' },
         pollIntervalSeconds: 120,
         webhookUrl: 'https://93.184.215.14/watched-hook',
+        webhookSecret: plainWebhookSecret,
       })
     );
     expect(createRes.status).toBe(201);
@@ -177,8 +205,42 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     const watchId = createdBody.watchedSource.id as string;
     expect(watchId).toMatch(/^ws_[a-f0-9]{32}$/);
     expect(createdBody.watchedSource.pollIntervalSeconds).toBe(120);
+    expect(createdBody.watchedSource.hasWebhookSecret).toBe(true);
+    expect(createdBody.watchedSource.webhookSecret).toBeUndefined();
 
-    expect((await v1WatchesGet(jsonRequest('/api/v1/watched-sources', 'GET', owner.apiKey))).status).toBe(200);
+    const storedWatch = await watchedSourceStore.get(watchId, owner.user.id);
+    expect(storedWatch?.webhookSecret).toBeDefined();
+    expect(storedWatch?.webhookSecret).not.toBe(plainWebhookSecret);
+    expect(storedWatch?.webhookSecret?.startsWith('enc:wh:v2:')).toBe(true);
+
+    const listBody = await (await v1WatchesGet(jsonRequest('/api/v1/watched-sources', 'GET', owner.apiKey))).json();
+    expect(listBody.watchedSources[0].hasWebhookSecret).toBe(true);
+    expect(listBody.watchedSources[0].webhookSecret).toBeUndefined();
+
+    // PATCH updating webhookUrl keeps existing encrypted secret; clearing webhookUrl removes both.
+    const patchUrlRes = await v1WatchPatch(
+      jsonRequest(`/api/v1/watched-sources/${watchId}`, 'PATCH', owner.apiKey, {
+        webhookUrl: 'https://93.184.215.14/watched-hook-v2',
+      }),
+      { params: Promise.resolve({ id: watchId }) }
+    );
+    expect(patchUrlRes.status).toBe(200);
+    const patchUrlBody = await patchUrlRes.json();
+    expect(patchUrlBody.watchedSource.hasWebhookSecret).toBe(true);
+    expect(patchUrlBody.watchedSource.webhookSecret).toBeUndefined();
+
+    const clearHookRes = await v1WatchPatch(
+      jsonRequest(`/api/v1/watched-sources/${watchId}`, 'PATCH', owner.apiKey, {
+        webhookUrl: null,
+      }),
+      { params: Promise.resolve({ id: watchId }) }
+    );
+    expect(clearHookRes.status).toBe(200);
+    const clearHookBody = await clearHookRes.json();
+    expect(clearHookBody.watchedSource.hasWebhookSecret).toBe(false);
+    expect(clearHookBody.watchedSource.webhookUrl).toBeUndefined();
+    expect((await watchedSourceStore.get(watchId, owner.user.id))?.webhookSecret).toBeUndefined();
+
     expect(
       (await v1WatchGet(jsonRequest(`/api/v1/watched-sources/${watchId}`, 'GET', foreign.apiKey), {
         params: Promise.resolve({ id: watchId }),
@@ -277,6 +339,56 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     );
     expect(unsafeExts.status).toBe(400);
     expect((await unsafeExts.json()).code).toBe('watched_source_loop_detected');
+
+    // Compound extensions: includeExtensions: ['gz'] must block targetFormat: 'tar.gz'.
+    expect(
+      hasWatchLoopRisk({
+        provider: 's3',
+        sourceCredentialId: sameCred,
+        sourcePrefix: 'inbox/',
+        includeExtensions: ['gz'],
+        destinationCredentialId: sameCred,
+        destinationPrefix: 'inbox/',
+        targetFormat: 'tar.gz',
+      })
+    ).toBe(true);
+    const compoundLoopRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Compound extension loop',
+        source: { credentialId: sameCred, prefix: 'inbox/', includeExtensions: ['gz'] },
+        action: { targetFormat: 'tar.gz' },
+        destination: { credentialId: sameCred, prefix: 'inbox/' },
+      })
+    );
+    expect(compoundLoopRes.status).toBe(400);
+    expect((await compoundLoopRes.json()).code).toBe('watched_source_loop_detected');
+
+    // SFTP source requires non-empty directory prefix.
+    const sftpCred = await credentialsVault.store(owner.user.id, {
+      type: 'sftp',
+      host: '93.184.215.14',
+      port: 22,
+      username: 'watcher',
+      privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----',
+    });
+    const emptySftpRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Empty SFTP prefix',
+        source: { credentialId: sftpCred, prefix: '' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: sameCred, prefix: 'out/' },
+      })
+    );
+    expect(emptySftpRes.status).toBe(400);
+    const validSftpRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Non-empty SFTP prefix',
+        source: { credentialId: sftpCred, prefix: 'incoming' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: sameCred, prefix: 'out/' },
+      })
+    );
+    expect(validSftpRes.status).toBe(201);
   });
 
   it('seeds existing objects without converting, converts new/resized files, enforces 10 jobs/tick and 200 listing cap, and bounds seen history at 10000', async () => {
@@ -559,6 +671,294 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     expect(eraseOutcome.runningJobIds).toEqual([]);
     expect(await watchedSourceStore.list(owner.user.id)).toEqual([]);
     expect(await watchedSourceStore.listIdsByUser(owner.user.id)).toEqual([]);
+  });
+
+  it('passes decrypted webhookSecret to initGraph, rolls back quota on sealGraph failure, and preserves jobId on markFilesSeen error', async () => {
+    const owner = await createAccount('seal-webhook');
+    await redisKeyStore.creditPackage(owner.user.id, {
+      transactionId: `seal-cred-${crypto.randomUUID()}`,
+      credits: 5,
+      paid: '50',
+      at: Date.now(),
+    });
+    const srcCred = await storeS3Cred(owner.user.id, 'seal-src');
+    const destCred = await storeS3Cred(owner.user.id, 'seal-dst');
+
+    const hookSecret = 'whsec_end_to_end_signing_key';
+    const watchRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Signed Watch',
+        seedExisting: false,
+        source: { credentialId: srcCred, prefix: 'in/' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: destCred, prefix: 'out/' },
+        webhookUrl: 'https://93.184.215.14/hook',
+        webhookSecret: hookSecret,
+      })
+    );
+    expect(watchRes.status).toBe(201);
+    const createdJson = await watchRes.json();
+    expect(createdJson.watchedSource.hasWebhookSecret).toBe(true);
+    expect(createdJson.watchedSource.webhookSecret).toBeUndefined();
+    const watchId = createdJson.watchedSource.id as string;
+
+    // 1. Verify sealGraph throw runs inside withReservedUnit so quota rolls back immediately (no 90s leak).
+    const sealSpy = vi.spyOn(nodeJobs, 'sealGraph').mockImplementationOnce(() => {
+      throw new Error('simulated sealGraph failure');
+    });
+    const beforeSealRemaining = (await redisKeyStore.getQuotaUsage(owner.user.id)).remaining;
+    const sealFailTick = await pollWatchedSource(watchId, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'in/one.csv', size: 100 }] }),
+    });
+    expect(sealSpy).toHaveBeenCalledTimes(1);
+    expect(sealFailTick?.triggeredJobIds).toEqual([]);
+    expect(sealFailTick?.lastError).toContain('simulated sealGraph failure');
+    expect((await redisKeyStore.getQuotaUsage(owner.user.id)).remaining).toBe(beforeSealRemaining);
+    expect((await watchedSourceStore.listSeen(watchId, owner.user.id)).size).toBe(0);
+    sealSpy.mockRestore();
+
+    // 2. Verify markFilesSeen failure after handOff still returns the submitted jobId and passes decrypted webhookSecret.
+    const initSpy = vi.spyOn(graphScheduler, 'initGraph');
+    const markSpy = vi.spyOn(watchedSourceStore, 'markFilesSeen').mockRejectedValueOnce(new Error('transient redis HSET'));
+    const pollOk = await pollWatchedSource(watchId, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'in/one.csv', size: 100 }] }),
+    });
+    expect(pollOk?.triggeredJobIds).toHaveLength(1);
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(initSpy.mock.calls[0]?.[2]).toMatchObject({
+      webhookUrl: 'https://93.184.215.14/hook',
+      webhookSecret: hookSecret,
+    });
+    markSpy.mockRestore();
+    initSpy.mockRestore();
+  });
+
+  it('resolves reversed DAG terminal formats, refuses export/* and post-create preset mutations, fails on structural graph errors, isolates compound extensions, and guards suspended/stale watches', async () => {
+    const owner = await createAccount('hardening');
+    const sameCred = await storeS3Cred(owner.user.id, 'shared-hardening');
+    const srcCred = await storeS3Cred(owner.user.id, 'sep-src');
+    const destCred = await storeS3Cred(owner.user.id, 'sep-dst');
+
+    // 1. Reversed task key order & fixed-output operations resolve exact terminal format.
+    const reversedPreset = await presetStore.create(owner.user.id, {
+      name: 'Reversed Keys',
+      kind: 'tasks',
+      tasks: {
+        step_final: { operation: 'convert', input: 'step_first', output_format: 'pdf' },
+        step_first: { operation: 'convert', input: 'import', output_format: 'html' },
+      },
+    });
+    expect(resolvePresetEffectiveTargetFormat(reversedPreset)).toBe('pdf');
+
+    const ocrPreset = await presetStore.create(owner.user.id, {
+      name: 'OCR Preset',
+      kind: 'tasks',
+      tasks: { step_ocr: { operation: 'ocr', input: 'import' } },
+    });
+    expect(resolvePresetEffectiveTargetFormat(ocrPreset)).toBe('pdf');
+
+    const splitPreset = await presetStore.create(owner.user.id, {
+      name: 'Split Preset',
+      kind: 'tasks',
+      tasks: { split: { operation: 'pdf.split-pages', input: 'import' } },
+    });
+    expect(resolvePresetEffectiveTargetFormat(splitPreset)).toBe('zip');
+
+    const pkgPreset = await presetStore.create(owner.user.id, {
+      name: 'Package Preset',
+      kind: 'tasks',
+      tasks: { pkg: { operation: 'media.package', input: 'import' } },
+    });
+    expect(resolvePresetEffectiveTargetFormat(pkgPreset)).toBe('zip');
+
+    const metaPreset = await presetStore.create(owner.user.id, {
+      name: 'Meta Preset',
+      kind: 'tasks',
+      tasks: { meta: { operation: 'metadata', input: 'import' } },
+    });
+    expect(resolvePresetEffectiveTargetFormat(metaPreset)).toBe('json');
+
+    const wmPreset = await presetStore.create(owner.user.id, {
+      name: 'WM Preset',
+      kind: 'tasks',
+      tasks: { wm: { operation: 'pdf.watermark', input: 'import', options: { watermark: { text: 'CONFIDENTIAL' } } } },
+    });
+    expect(resolvePresetEffectiveTargetFormat(wmPreset)).toBe('pdf');
+
+    // 2. Tasks preset containing export/s3 is refused at watch create (400).
+    const exportPreset = await presetStore.create(owner.user.id, {
+      name: 'Export Preset',
+      kind: 'tasks',
+      tasks: {
+        conv: { operation: 'convert', input: 'import', output_format: 'json' },
+        exp: { operation: 'export/s3', input: 'conv', credential_ref: destCred, prefix: 'other/' },
+      },
+    });
+    const exportWatchRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Export Rejected',
+        source: { credentialId: srcCred, prefix: 'in/' },
+        action: { presetId: exportPreset.id },
+        destination: { credentialId: destCred, prefix: 'out/' },
+      })
+    );
+    expect(exportWatchRes.status).toBe(400);
+
+    // 3. Post-creation preset PATCH introducing a loop fails closed on poll without submitting or marking seen.
+    const mutablePreset = await presetStore.create(owner.user.id, {
+      name: 'Mutable',
+      kind: 'convert',
+      targetFormat: 'json',
+    });
+    const watchRes = await v1WatchesPost(
+      jsonRequest('/api/v1/watched-sources', 'POST', owner.apiKey, {
+        name: 'Loop Guard Watch',
+        seedExisting: false,
+        source: { credentialId: sameCred, prefix: 'inbox/', includeExtensions: ['csv'] },
+        action: { presetId: mutablePreset.id },
+        destination: { credentialId: sameCred, prefix: 'inbox/' },
+      })
+    );
+    expect(watchRes.status).toBe(201);
+    const mutableWatchId = (await watchRes.json()).watchedSource.id as string;
+
+    const mutateToCsvRes = await v1PresetPatch(
+      jsonRequest(`/api/v1/presets/${mutablePreset.id}`, 'PATCH', owner.apiKey, { targetFormat: 'csv' }),
+      { params: Promise.resolve({ id: mutablePreset.id }) }
+    );
+    expect(mutateToCsvRes.status).toBe(200);
+    const mutatedPoll = await pollWatchedSource(mutableWatchId, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'inbox/a.csv', size: 42 }] }),
+    });
+    expect(mutatedPoll?.triggeredJobIds).toEqual([]);
+    expect(mutatedPoll?.lastError).toMatch(/loop/i);
+    expect((await watchedSourceStore.listSeen(mutableWatchId, owner.user.id)).size).toBe(0);
+
+    // Mutating preset to export/s3 (bypassing initial watch save) fails poll cleanly too.
+    await presetStore.update(mutablePreset.id, owner.user.id, {
+      name: 'Mutable',
+      kind: 'tasks',
+      tasks: {
+        conv: { operation: 'convert', input: 'import', output_format: 'json' },
+        exp: { operation: 'export/s3', input: 'conv', credential_ref: destCred, prefix: 'out/' },
+      },
+    });
+    const mutatedExportPoll = await pollWatchedSource(mutableWatchId, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'inbox/a.csv', size: 42 }] }),
+    });
+    expect(mutatedExportPoll?.triggeredJobIds).toEqual([]);
+    expect(mutatedExportPoll?.lastError).toMatch(/export/i);
+    expect((await watchedSourceStore.get(mutableWatchId, owner.user.id))?.consecutiveFailures).toBe(2);
+
+    // 4. Structural validateJobGraph error during poll is an error (never silent seen skip).
+    const brokenPreset = await presetStore.create(owner.user.id, {
+      name: 'Broken Graph Preset',
+      kind: 'tasks',
+      tasks: {
+        c1: { operation: 'convert', input: 'import', output_format: 'json' },
+      },
+    });
+    // Force structural failure (missing metadata.set) via store update.
+    await presetStore.update(brokenPreset.id, owner.user.id, {
+      name: 'Broken Graph Preset',
+      kind: 'tasks',
+      tasks: {
+        mw: { operation: 'metadata/write', input: 'import' },
+      },
+    });
+    const brokenWatch = await watchedSourceStore.create(owner.user.id, {
+      name: 'Structural Error Watch',
+      enabled: true,
+      seedExisting: false,
+      source: { credentialId: srcCred, prefix: 'in/' },
+      action: { presetId: brokenPreset.id },
+      destination: { credentialId: destCred, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+    const structPoll = await pollWatchedSource(brokenWatch.id, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'in/doc.pdf', size: 128 }] }),
+    });
+    expect(structPoll?.triggeredJobIds).toEqual([]);
+    expect(structPoll?.lastError).toBeTruthy();
+    expect((await watchedSourceStore.listSeen(brokenWatch.id, owner.user.id)).size).toBe(0);
+    expect((await watchedSourceStore.get(brokenWatch.id, owner.user.id))?.consecutiveFailures).toBe(1);
+
+    // 5. Compound extension listing filter matches tar.gz for both ['tar.gz'] and ['gz'], and excludes plain.gz for ['tar.gz'].
+    vi.spyOn(S3StorageAdapter.prototype, 'listObjectsXml').mockResolvedValueOnce(
+      buildS3ListXml(
+        [
+          { key: 'in/archive.tar.gz', size: 200 },
+          { key: 'in/plain.gz', size: 100 },
+        ],
+        false
+      )
+    );
+    const compoundList = await listWatchedSourceFiles(
+      { credentialId: srcCred, prefix: 'in/', includeExtensions: ['tar.gz'] },
+      owner.user.id
+    );
+    expect(compoundList.entries.map((e) => e.key)).toEqual(['in/archive.tar.gz']);
+
+    // 6. Suspended owner skips polling without converting, and worker tick isolates errors and prunes disabled watches.
+    const suspendedUser = await createAccount('suspended');
+    const suspSrc = await storeS3Cred(suspendedUser.user.id, 'susp-src');
+    const suspDst = await storeS3Cred(suspendedUser.user.id, 'susp-dst');
+    const suspWatch = await watchedSourceStore.create(suspendedUser.user.id, {
+      name: 'Suspended Owner Watch',
+      enabled: true,
+      seedExisting: false,
+      source: { credentialId: suspSrc, prefix: 'in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: suspDst, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+    await userStore.updateUser(suspendedUser.user.id, { suspendedAt: Date.now() });
+    const suspPoll = await pollWatchedSource(suspWatch.id, suspendedUser.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'in/a.csv', size: 10 }] }),
+    });
+    expect(suspPoll?.triggeredJobIds).toEqual([]);
+    expect(suspPoll?.lastError).toContain('suspended');
+
+    // Clean stale active member and verify tick isolation across healthy watches.
+    resetLocalSweepLocksForTests();
+    const healthyUser = await createAccount('healthy-tick');
+    const hSrc = await storeS3Cred(healthyUser.user.id, 'h-src');
+    const hDst = await storeS3Cred(healthyUser.user.id, 'h-dst');
+    const hWatch = await watchedSourceStore.create(healthyUser.user.id, {
+      name: 'Healthy Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: hSrc, prefix: 'in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: hDst, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+    const staleWatch = await watchedSourceStore.create(healthyUser.user.id, {
+      name: 'Deleted Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: hSrc, prefix: 'in2/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: hDst, prefix: 'out2/' },
+      pollIntervalSeconds: 60,
+    });
+    // Force an active index orphan check by disabling directly and checking tick succeeds.
+    await watchedSourceStore.delete(staleWatch.id, healthyUser.user.id);
+    await watchedSourceStore.update(brokenWatch.id, owner.user.id, {
+      name: 'Disabled Watch',
+      enabled: false,
+      seedExisting: false,
+      source: { credentialId: srcCred, prefix: 'in/' },
+      action: { presetId: brokenPreset.id },
+      destination: { credentialId: destCred, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+    const isolatedTick = await runWatchedSourcesPollTick({
+      now: () => Date.now() + 3_600_000,
+      listFiles: async () => ({ provider: 's3', entries: [] }),
+    });
+    expect(isolatedTick.polledSources).toBeGreaterThanOrEqual(1);
+    expect((await watchedSourceStore.get(hWatch.id, healthyUser.user.id))?.seeded).toBe(true);
   });
 
   // skip-ok: mode selection. Executes live Redis Lua/ZSET scripts when REDIS_URL is set.

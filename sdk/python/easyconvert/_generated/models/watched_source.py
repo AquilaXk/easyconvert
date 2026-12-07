@@ -32,6 +32,7 @@ class WatchedSource:
             with optional `options`.
         destination (WatchedDestinationConfig):
         poll_interval_seconds (int):
+        has_webhook_secret (bool): Whether a webhook signing secret is configured; the secret itself is never returned.
         seeded (bool):
         consecutive_failures (int):
         created_at (float):
@@ -51,6 +52,7 @@ class WatchedSource:
     action: WatchedSourceAction
     destination: WatchedDestinationConfig
     poll_interval_seconds: int
+    has_webhook_secret: bool
     seeded: bool
     consecutive_failures: int
     created_at: float
@@ -79,6 +81,8 @@ class WatchedSource:
         destination = self.destination.to_dict()
 
         poll_interval_seconds = self.poll_interval_seconds
+
+        has_webhook_secret = self.has_webhook_secret
 
         seeded = self.seeded
 
@@ -109,6 +113,7 @@ class WatchedSource:
                 "action": action,
                 "destination": destination,
                 "pollIntervalSeconds": poll_interval_seconds,
+                "hasWebhookSecret": has_webhook_secret,
                 "seeded": seeded,
                 "consecutiveFailures": consecutive_failures,
                 "createdAt": created_at,
@@ -151,6 +156,8 @@ class WatchedSource:
 
         poll_interval_seconds = d.pop("pollIntervalSeconds")
 
+        has_webhook_secret = d.pop("hasWebhookSecret")
+
         seeded = d.pop("seeded")
 
         consecutive_failures = d.pop("consecutiveFailures")
@@ -177,6 +184,7 @@ class WatchedSource:
             action=action,
             destination=destination,
             poll_interval_seconds=poll_interval_seconds,
+            has_webhook_secret=has_webhook_secret,
             seeded=seeded,
             consecutive_failures=consecutive_failures,
             created_at=created_at,

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { reserveConversionUnit, withReservedUnit } from '../api-keys/guard';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { decryptWebhookSecret } from '../api-keys/webhook-secret-store';
 import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
 import { baseCredits } from '../billing/credits';
@@ -34,8 +35,8 @@ import {
   type WatchedSourceRecord,
   type WatchedSourcesWorkerTickReport,
 } from './types';
-import { resolvePresetEffectiveTargetFormat } from './validate-watched-source';
-import { watchedSourceStore, type WatchedSourceStore } from './watched-source-store';
+import { hasWatchLoopRisk, resolvePresetEffectiveTargetFormat, watchPresetCompatibilityError } from './validate-watched-source';
+import { watchedSourceItemKey, watchedSourceStore, type WatchedSourceStore } from './watched-source-store';
 
 const WORKER_POLL_LOCK_NAME = 'watched_sources_poll';
 const WORKER_POLL_LEASE_MS = 120_000;
@@ -59,6 +60,13 @@ export interface RunWorkerTickOptions extends PollWatchedSourceDeps {
 type ResolvedAction =
   | { kind: 'direct'; targetFormat: string; options?: ConversionOptions }
   | { kind: 'tasks'; preset: PresetRecord; targetFormat: string };
+
+const FILE_FORMAT_SKIP_CODES: ReadonlySet<string> = new Set([
+  'INCOMPATIBLE_FORMAT_CONVERSION',
+  'UNKNOWN_SOURCE_FORMAT',
+  'SOURCE_FORMAT_UNKNOWN',
+  'UNSUPPORTED_SOURCE_FORMAT',
+]);
 
 function sanitizeErrorReason(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -167,7 +175,7 @@ function buildTasksGraph(params: {
   return {
     ok: true,
     graph: { nodes, failurePolicy: 'fail_fast' },
-    targetFormat: resolvePresetEffectiveTargetFormat(params.preset) ?? 'bin',
+    targetFormat: resolvePresetEffectiveTargetFormat(params.preset) ?? '',
   };
 }
 
@@ -201,12 +209,13 @@ function buildDirectGraph(params: {
 }
 
 async function resolveActionForPoll(watch: WatchedSourceRecord): Promise<
-  | { ok: true; action: ResolvedAction; sourceFormatConstraint?: string }
+  | { ok: true; action: ResolvedAction; effectiveTargetFormat?: string; sourceFormatConstraint?: string }
   | { ok: false; reason: string }
 > {
   if ('targetFormat' in watch.action) {
     return {
       ok: true,
+      effectiveTargetFormat: watch.action.targetFormat,
       action: { kind: 'direct', targetFormat: watch.action.targetFormat, options: watch.action.options },
     };
   }
@@ -214,19 +223,44 @@ async function resolveActionForPoll(watch: WatchedSourceRecord): Promise<
   if (!preset) {
     return { ok: false, reason: `Referenced preset "${watch.action.presetId}" no longer exists.` };
   }
+  const compatError = watchPresetCompatibilityError(preset);
+  if (compatError) {
+    return { ok: false, reason: compatError };
+  }
   if (preset.kind === 'convert') {
     if (!preset.targetFormat) return { ok: false, reason: `Preset "${preset.id}" has no targetFormat.` };
     return {
       ok: true,
+      effectiveTargetFormat: preset.targetFormat,
       sourceFormatConstraint: preset.sourceFormat,
       action: { kind: 'direct', targetFormat: preset.targetFormat, options: preset.options },
     };
   }
+  const inferredTarget = resolvePresetEffectiveTargetFormat(preset);
   return {
     ok: true,
+    effectiveTargetFormat: inferredTarget,
     sourceFormatConstraint: preset.sourceFormat,
-    action: { kind: 'tasks', preset, targetFormat: resolvePresetEffectiveTargetFormat(preset) ?? '' },
+    action: { kind: 'tasks', preset, targetFormat: inferredTarget ?? '' },
   };
+}
+
+function resolveWatchWebhookSecret(
+  watch: WatchedSourceRecord
+): { ok: true; secret: string | undefined } | { ok: false; reason: string } {
+  if (!watch.webhookUrl) return { ok: true, secret: undefined };
+  if (!watch.webhookSecret) {
+    return { ok: false, reason: 'Watched source webhookUrl requires webhookSecret.' };
+  }
+  try {
+    const plain = decryptWebhookSecret(watch.webhookSecret, watchedSourceItemKey(watch.userId, watch.id));
+    if (!plain) {
+      return { ok: false, reason: 'Watched source webhookSecret is empty.' };
+    }
+    return { ok: true, secret: plain };
+  } catch {
+    return { ok: false, reason: 'Watched source webhookSecret could not be decrypted.' };
+  }
 }
 
 async function resolveDestinationProvider(watch: WatchedSourceRecord): Promise<ListableStorageProvider> {
@@ -290,7 +324,15 @@ function buildAndValidateWatchGraph(params: {
     sourceFilename: basename,
   });
   if (!validation.valid) {
-    return { status: 'skip' };
+    const onlyFormatMismatch =
+      validation.errors.length > 0 && validation.errors.every((err) => FILE_FORMAT_SKIP_CODES.has(err.code));
+    if (onlyFormatMismatch) {
+      return { status: 'skip' };
+    }
+    return {
+      status: 'error',
+      detail: validation.errors[0]?.message ?? 'Generated conversion graph failed validation.',
+    };
   }
 
   const reservedUnits = graphReservationUnits(normalizeGraphNodes(graph));
@@ -309,11 +351,15 @@ async function dispatchWatchedFileJob(params: {
   graph: JobGraph;
   targetFormat: string;
   creditsNeeded: number;
+  webhookSecret?: string;
   owner: User;
   store: WatchedSourceStore;
 }): Promise<{ ok: true; jobId: string } | { ok: false; error: string; countFailure: 'always' | 'if_none' | 'never' }> {
-  const { watch, file, basename, sourceFormat, graph, targetFormat, creditsNeeded, owner, store } = params;
+  const { watch, file, basename, sourceFormat, graph, targetFormat, creditsNeeded, webhookSecret, owner, store } = params;
   if (watch.webhookUrl) {
+    if (!webhookSecret) {
+      return { ok: false, error: 'Watched source webhookUrl requires webhookSecret.', countFailure: 'always' };
+    }
     try {
       await assertPublicOutboundUrl(watch.webhookUrl);
     } catch (err) {
@@ -329,14 +375,15 @@ async function dispatchWatchedFileJob(params: {
 
   const graphId = generateJobId();
   try {
-    const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
     await withReservedUnit(reservation.reservationId, async (reserved) => {
+      const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
       await reserved.handOff({
         start: (reservationId) =>
           graphScheduler.initGraph(graphId, sealed, {
             ownerUserId: watch.userId,
             reservationId,
             webhookUrl: watch.webhookUrl,
+            webhookSecret,
             originalFilename: basename,
             sourceFormat,
             targetFormat,
@@ -344,16 +391,25 @@ async function dispatchWatchedFileJob(params: {
         recover: () => graphScheduler.recoverStart(graphId),
       });
     });
-    await store.markFilesSeen(watch.id, watch.userId, [file]);
-    return { ok: true, jobId: graphId };
   } catch (err) {
     return { ok: false, error: sanitizeErrorReason(err), countFailure: 'if_none' };
   }
+
+  try {
+    await store.markFilesSeen(watch.id, watch.userId, [file]);
+  } catch (err) {
+    console.error(
+      `[WatchedSourcesPoller] Failed marking seen file after submitting graph ${graphId}:`,
+      sanitizeErrorReason(err)
+    );
+  }
+  return { ok: true, jobId: graphId };
 }
 
 async function runSingleWatchedPollLocked(
   watch: WatchedSourceRecord,
-  deps: PollWatchedSourceDeps
+  deps: PollWatchedSourceDeps,
+  renew?: RenewLease
 ): Promise<WatchedSourcePollResult> {
   const store = deps.store ?? watchedSourceStore;
   const nowFn = deps.now ?? Date.now;
@@ -378,10 +434,17 @@ async function runSingleWatchedPollLocked(
       return recordPollFailure(sanitizeErrorReason(err));
     }
   }
+  const secretRes = resolveWatchWebhookSecret(watch);
+  if (!secretRes.ok) {
+    return recordPollFailure(secretRes.reason);
+  }
 
   const rawOwner = await redisUserStore.findById(watch.userId);
   if (!rawOwner) {
     return recordPollFailure('Owner account was not found.');
+  }
+  if (typeof rawOwner.suspendedAt === 'number') {
+    return recordPollFailure('Owner account is suspended.');
   }
   const owner: User = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(rawOwner));
 
@@ -402,6 +465,25 @@ async function runSingleWatchedPollLocked(
     entries = listed.entries;
   } catch (err) {
     return recordPollFailure(sanitizeErrorReason(err));
+  }
+
+  if (
+    hasWatchLoopRisk({
+      provider: sourceProvider,
+      sourceCredentialId: watch.source.credentialId,
+      sourcePrefix: watch.source.prefix,
+      excludePrefix: watch.source.excludePrefix,
+      includeExtensions: watch.source.includeExtensions,
+      destinationCredentialId: watch.destination.credentialId,
+      destinationPrefix: watch.destination.prefix,
+      targetFormat: actionRes.effectiveTargetFormat,
+    })
+  ) {
+    return recordPollFailure('Watched source destination overlaps source prefix and risks an infinite conversion loop.');
+  }
+
+  if (renew && !(await renew())) {
+    return { polled: true, seeded: false, discovered: 0, triggeredJobIds: [], skipped: 0, lastError: 'Poll lock expired.' };
   }
 
   if (watch.seedExisting && !watch.seeded) {
@@ -431,6 +513,10 @@ async function runSingleWatchedPollLocked(
 
   for (const file of candidates) {
     if (triggeredJobIds.length >= MAX_JOBS_PER_WATCH_TICK) break;
+    if (renew && !(await renew())) {
+      stopError = 'Poll lock expired.';
+      break;
+    }
 
     const basename = sanitizeNodeOutputFilename(path.posix.basename(file.key), 'input');
     const sourceDef = detectUploadedSourceFormat(basename);
@@ -469,6 +555,7 @@ async function runSingleWatchedPollLocked(
       graph: built.graph,
       targetFormat: built.targetFormat,
       creditsNeeded: built.creditsNeeded,
+      webhookSecret: secretRes.secret,
       owner,
       store,
     });
@@ -511,10 +598,10 @@ export async function pollWatchedSource(
   if (!watch) return null;
 
   let result: WatchedSourcePollResult | null = null;
-  const acquired = await withRedisLeaderLock(`watched_source:${id}`, PER_WATCH_LOCK_LEASE_MS, 0, async () => {
+  const acquired = await withRedisLeaderLock(`watched_source:${id}`, PER_WATCH_LOCK_LEASE_MS, 0, async (renew) => {
     const fresh = await store.get(id, userId);
     if (!fresh) return;
-    result = await runSingleWatchedPollLocked(fresh, deps);
+    result = await runSingleWatchedPollLocked(fresh, deps, renew);
   });
 
   if (!acquired) {
@@ -568,13 +655,24 @@ export async function runWatchedSourcesPollTick(
         report.stoppedEarly = true;
         return;
       }
-      const watch = await store.get(target.id, target.userId);
-      if (!watch || !watch.enabled) continue;
-      const pollResult = await pollWatchedSource(watch.id, watch.userId, options);
-      if (!pollResult) continue;
-      report.polledSources += 1;
-      report.triggeredJobs += pollResult.triggeredJobIds.length;
-      if (pollResult.lastError) report.failures += 1;
+      try {
+        const watch = await store.get(target.id, target.userId);
+        if (!watch || !watch.enabled) {
+          await store.removeFromActiveIndex(target.userId, target.id);
+          continue;
+        }
+        const pollResult = await pollWatchedSource(watch.id, watch.userId, options);
+        if (!pollResult) continue;
+        report.polledSources += 1;
+        report.triggeredJobs += pollResult.triggeredJobIds.length;
+        if (pollResult.lastError) report.failures += 1;
+      } catch (err) {
+        report.failures += 1;
+        console.error(
+          `[WatchedSourcesPoller] Failed polling watched source ${target.id}:`,
+          sanitizeErrorReason(err)
+        );
+      }
     }
   });
 
