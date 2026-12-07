@@ -209,4 +209,30 @@ describe('keyboard and target-size guards that jsdom can see', () => {
     });
     expect(violations.map(describeViolation)).toEqual([]);
   });
+
+  it('passes WCAG 2.1 AA with the Header LanguageSwitcher popover open', async () => {
+    document.documentElement.lang = 'fr';
+    document.title = 'EasyConvert';
+    await mount('fr', () =>
+      createElement(
+        'div',
+        null,
+        createElement(Header),
+        createElement('main', { id: 'main-content' }, createElement('h1', null, 'EasyConvert'))
+      )
+    );
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Langue : Français"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    expect(trigger!.getAttribute('aria-expanded')).toBe('true');
+    const panelId = trigger!.getAttribute('aria-controls');
+    expect(panelId).toBeTruthy();
+    const panel = document.getElementById(panelId!);
+    expect(panel?.hidden).toBe(false);
+    const { violations } = await axe.run(document, {
+      runOnly: { type: 'tag', values: WCAG_TAGS },
+      rules: Object.fromEntries(NEEDS_LAYOUT.map((id) => [id, { enabled: false }])),
+    });
+    expect(violations.map(describeViolation)).toEqual([]);
+  });
 });

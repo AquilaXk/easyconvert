@@ -127,7 +127,7 @@ describe('additional UI locales (es, de, fr)', () => {
     const firstLink = links[0]!;
     await act(async () => {
       firstLink.focus();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      firstLink.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
@@ -139,14 +139,15 @@ describe('additional UI locales (es, de, fr)', () => {
     expect(panel?.hidden).toBe(false);
 
     await act(async () => {
-      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      document.body.dispatchEvent(new Event('pointerup', { bubbles: true }));
     });
     expect(panel?.hidden).toBe(true);
 
     const outsideButton = document.createElement('button');
     outsideButton.type = 'button';
     outsideButton.textContent = 'Outside';
-    document.body.append(outsideButton);
+    host.append(outsideButton);
 
     await act(async () => {
       trigger!.click();
@@ -156,6 +157,17 @@ describe('additional UI locales (es, de, fr)', () => {
     await act(async () => {
       outsideButton.focus();
       outsideButton.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
+
+    await act(async () => {
+      trigger!.click();
+    });
+    expect(panel?.hidden).toBe(false);
+    await act(async () => {
+      trigger!.focus();
+      trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
