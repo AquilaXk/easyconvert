@@ -30,15 +30,29 @@ describe('the language selector', () => {
     }
   });
 
-  it('renders a closed upward popover button with five hidden SSR hrefLang links and marks the active locale', () => {
+  it('renders a closed upward popover button with five hidden SSR hrefLang links, flush rows, and a bottom pointer', () => {
     const dom = renderDom(createElement(LanguageSwitcher), 'es');
     const [trigger] = select(dom, 'button', 'aria-expanded', 'false');
     expect(trigger).toBeDefined();
     expect(attrOf(trigger, 'aria-label')).toBe('Idioma: Español');
+    expect(attrOf(trigger, 'class')).toContain('bg-transparent');
+    expect(attrOf(trigger, 'class')).toContain('font-normal');
 
     const [panel] = select(dom, 'div', 'hidden', '');
     expect(panel).toBeDefined();
     expect(attrOf(panel, 'class')).toContain('bottom-full');
+    expect(attrOf(panel, 'class')).toContain('min-w-[170px]');
+    expect(attrOf(panel, 'class')).not.toContain('overflow-y-auto');
+
+    const scrollContainers = select(panel, 'div').filter((node) => attrOf(node, 'class')?.includes('overflow-y-auto'));
+    expect(scrollContainers).toHaveLength(1);
+    expect(attrOf(scrollContainers[0], 'class')).toContain('py-2');
+
+    const pointerSvgs = select(panel, 'svg').filter(
+      (svg) => attrOf(svg, 'width') === '16' && attrOf(svg, 'height') === '9'
+    );
+    expect(pointerSvgs).toHaveLength(1);
+    expect(attrOf(pointerSvgs[0], 'aria-hidden')).toBe('true');
 
     const anchors = select(panel, 'a');
     expect(anchors.map((a) => ({ hrefLang: attrOf(a, 'hreflang'), lang: attrOf(a, 'lang'), current: attrOf(a, 'aria-current') }))).toEqual([
@@ -48,5 +62,15 @@ describe('the language selector', () => {
       { hrefLang: 'de', lang: 'de', current: null },
       { hrefLang: 'fr', lang: 'fr', current: null },
     ]);
+
+    for (const anchor of anchors) {
+      expect(select(anchor, 'svg')).toHaveLength(0);
+      expect(attrOf(anchor, 'class')).toContain('rounded-none');
+      expect(attrOf(anchor, 'class')).toContain('focus-inset');
+    }
+    const activeAnchor = anchors.find((a) => attrOf(a, 'aria-current') === 'true');
+    if (!activeAnchor) throw new Error('Expected active locale anchor');
+    expect(attrOf(activeAnchor, 'class')).toContain('bg-rule/55');
+    expect(attrOf(activeAnchor, 'class')).toContain('dark:bg-rule');
   });
 });

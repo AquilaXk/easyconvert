@@ -4,7 +4,7 @@ import React, { Suspense } from 'react';
 import NextLink from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Popover, PopoverBackdrop, PopoverButton, PopoverPanel } from '@headlessui/react';
-import { Check, ChevronUp, Globe } from 'lucide-react';
+import { ChevronUp, Globe } from 'lucide-react';
 import { useLocale, useTranslations } from '#intl';
 import { getPathname, usePathname } from '@/i18n/navigation';
 import { LOCALE_COOKIE, routing, type AppLocale } from '@/i18n/routing';
@@ -36,7 +36,7 @@ function LanguageLinks({
   };
 
   return (
-    <ul aria-label={label} className="flex flex-col gap-0.5">
+    <ul aria-label={label} className="flex flex-col">
       {routing.locales.map((target) => {
         const isCurrent = target === locale;
         return (
@@ -51,14 +51,13 @@ function LanguageLinks({
               }}
               lang={target}
               aria-current={isCurrent ? 'true' : undefined}
-              className={`min-h-[44px] lg:min-h-[36px] w-full px-3 py-1.5 rounded-xs inline-flex items-center justify-between gap-2 text-sm whitespace-nowrap transition-colors ${
+              className={`focus-inset rounded-none w-full px-5 min-h-[38px] md:min-h-[32px] inline-flex items-center text-sm whitespace-nowrap transition-colors ${
                 isCurrent
-                  ? 'bg-sunken font-medium text-ink'
-                  : 'font-normal text-ink-2 hover:bg-sunken/70 hover:text-ink'
+                  ? 'bg-rule/55 dark:bg-rule font-medium text-ink'
+                  : 'font-normal text-ink-2 hover:bg-rule/30 dark:hover:bg-rule/55 hover:text-ink'
               }`}
             >
-              <span>{LANGUAGE_NAMES[target]}</span>
-              {isCurrent && <Check aria-hidden="true" className="size-3.5 shrink-0 text-accent-ink" />}
+              {LANGUAGE_NAMES[target]}
             </NextLink>
           </li>
         );
@@ -90,8 +89,8 @@ export default function LanguageSwitcher({ className = '' }: Readonly<{ classNam
 
           <PopoverButton
             aria-label={t('currentLabel', { language: LANGUAGE_NAMES[locale] })}
-            className={`group min-h-[44px] px-2.5 inline-flex items-center gap-2 rounded-xs text-sm font-medium whitespace-nowrap transition-colors cursor-pointer hover:text-ink hover:bg-canvas/60 ${
-              open ? 'relative z-50 text-ink bg-surface' : 'text-ink-2'
+            className={`group min-h-[44px] px-2.5 inline-flex items-center gap-2 rounded-xs bg-transparent text-sm font-normal whitespace-nowrap transition-colors cursor-pointer hover:text-ink ${
+              open ? 'relative z-50 text-ink' : 'text-ink-2'
             }`}
           >
             <Globe
@@ -107,11 +106,24 @@ export default function LanguageSwitcher({ className = '' }: Readonly<{ classNam
 
           <PopoverPanel
             unmount={false}
-            className="absolute bottom-full mb-2 left-0 md:left-auto md:right-0 w-44 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xs bg-surface text-ink border border-rule dark:border-rule-strong/60 shadow-elev-2 p-1 z-50"
+            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-0 min-w-[170px] rounded-xs bg-surface text-ink border border-rule shadow-elev-2 z-50"
           >
-            <Suspense fallback={<LanguageLinks query="" label={label} onSelect={close} />}>
-              <LanguageLinksWithQuery label={label} onSelect={close} />
-            </Suspense>
+            <div className="max-h-[calc(100dvh-5rem)] overflow-y-auto py-2">
+              <Suspense fallback={<LanguageLinks query="" label={label} onSelect={close} />}>
+                <LanguageLinksWithQuery label={label} onSelect={close} />
+              </Suspense>
+            </div>
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="9"
+              viewBox="0 0 16 9"
+              fill="none"
+              className="pointer-events-none overflow-visible absolute top-full left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-2"
+            >
+              <path d="M0.5 -1 H15.5 V0.5 L8 8 L0.5 0.5 Z" className="fill-surface" />
+              <path d="M0 0.5 H0.5 L8 8 L15.5 0.5 H16" className="stroke-rule" strokeWidth="1" />
+            </svg>
           </PopoverPanel>
         </>
       )}

@@ -120,11 +120,17 @@ describe('additional UI locales (es, de, fr)', () => {
       trigger!.click();
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger?.className).toContain('bg-transparent');
+    expect(trigger?.className).not.toContain('bg-surface');
     expect(panel?.hidden).toBe(false);
+    expect(panel?.querySelector(':scope > svg[width="16"][height="9"]')).not.toBeNull();
 
     const links = [...panel!.querySelectorAll<HTMLAnchorElement>('a')];
     expect(links.map((link) => link.getAttribute('hreflang'))).toEqual(['en', 'ko', 'es', 'de', 'fr']);
-    expect(links.find((link) => link.getAttribute('hreflang') === 'fr')?.getAttribute('aria-current')).toBe('true');
+    const activeLink = links.find((link) => link.getAttribute('hreflang') === 'fr');
+    expect(activeLink?.getAttribute('aria-current')).toBe('true');
+    expect(activeLink?.className).toContain('bg-rule/55');
+    expect(activeLink?.querySelector('svg')).toBeNull();
 
     const firstLink = links[0]!;
     await act(async () => {
