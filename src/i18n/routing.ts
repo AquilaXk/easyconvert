@@ -4,7 +4,7 @@ import { defineRouting } from '#intl/routing';
 export const LOCALE_COOKIE = { name: 'NEXT_LOCALE', sameSite: 'lax' } as const;
 
 export const routing = defineRouting({
-  locales: ['en', 'ko'],
+  locales: ['en', 'ko', 'es', 'de', 'fr'],
   defaultLocale: 'en',
   localePrefix: 'as-needed',
   localeCookie: LOCALE_COOKIE,

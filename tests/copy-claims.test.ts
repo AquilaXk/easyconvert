@@ -32,6 +32,27 @@ const BANNED_CLAIMS: Readonly<Record<TestLocale, readonly RegExp[]>> = {
     /모든 처리를 브라우저에서/,
     /브라우저 메모리|메모리에서 (?:바로 )?처리/,
   ],
+  es: [
+    /directamente en tu navegador/i,
+    /cero retención|sin retención de datos|sin almacenamiento en servidor/i,
+    /100% en el navegador/i,
+    /memoria del navegador/i,
+    /x-zero-data-retention/i,
+  ],
+  de: [
+    /direkt in deinem browser/i,
+    /keine datenspeicherung|null datenspeicherung/i,
+    /100% im browser/i,
+    /browser-speicher/i,
+    /x-zero-data-retention/i,
+  ],
+  fr: [
+    /directement dans votre navigateur/i,
+    /zéro conservation|aucune conservation de données/i,
+    /100% dans le navigateur/i,
+    /mémoire du navigateur/i,
+    /x-zero-data-retention/i,
+  ],
 };
 
 /**
@@ -45,6 +66,9 @@ const UNMEASURED_CLAIMS: Readonly<Record<TestLocale, readonly RegExp[]>> = {
     /\blossless\b/i, /\bcrisp(?:ly)?\b/i,
   ],
   ko: [/정확하게|정확히/, /빠르게|빠르고/, /보존/, /무손실/, /선명/],
+  es: [/\bsin pérdida\b/i, /\binstantáne[oa]\b/i],
+  de: [/\bverlustfrei(?:e|es|en|er)?\b/i, /\bblitzschnell\b/i],
+  fr: [/\bsans perte\b/i, /\binstantané(?:e|ment)?\b/i],
 };
 
 /** Each message that states a true property of a format or codec in one of the words above, by key. */
@@ -76,13 +100,13 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('the interface copy', () => {
-  it.each(['en', 'ko'] as const)('in %s makes none of the retired claims about storage, browser-only processing, speed or quality', (locale) => {
+  it.each(['en', 'ko', 'es', 'de', 'fr'] as const)('in %s makes none of the retired claims about storage, browser-only processing, speed or quality', (locale) => {
     const hits = strings(testMessages(locale)).filter(([key, text]) => claimsIn(locale, key, text));
     expect(hits).toEqual([]);
   });
 
   it('lists only format facts that a message still states', () => {
-    for (const locale of ['en', 'ko'] as const) {
+    for (const locale of ['en', 'ko', 'es', 'de', 'fr'] as const) {
       const keys = new Set(strings(testMessages(locale)).map(([key]) => key));
       expect([...FORMAT_FACTS].filter((key) => !keys.has(key)), locale).toEqual([]);
     }

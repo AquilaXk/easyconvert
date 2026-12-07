@@ -13,11 +13,12 @@ import { EdgeUnsupportedError } from '../src/lib/edge/workers/worker-errors';
 import { socialMetadata } from '../src/i18n/metadata';
 import { generateMetadata as generateApiDocsTopicMetadata } from '../src/app/[locale]/api-docs/[topic]/page';
 import { legalPageMetadata } from '../src/components/legal/LegalDocumentPage';
+import type { TestLocale } from './helpers/intl';
 
 vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
-  getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: string }) =>
+  getTranslations: async ({ locale, namespace }: { locale: TestLocale; namespace: string }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace as never),
 }));
 
@@ -369,8 +370,17 @@ describe('3. Dynamic localized OpenGraph / Twitter / KakaoTalk 1200x630 preview 
     const staticOg = fs.readFileSync(path.join(process.cwd(), 'public', 'og.png'));
     expect(readPngDimensions(staticOg)).toEqual({ width: 1200, height: 630 });
 
+    // Added European locales (es, de, fr) also render valid 1200x630 PNG preview cards
+    for (const loc of ['es', 'de', 'fr'] as const) {
+      const res = await GET(new NextRequest(`https://convert.aquilaxk.site/api/og?locale=${loc}&path=%2F`));
+      expect(res.status, loc).toBe(200);
+      expect(res.headers.get('content-type'), loc).toBe('image/png');
+      const png = new Uint8Array(await res.arrayBuffer());
+      expect(readPngDimensions(png), loc).toEqual({ width: 1200, height: 630 });
+    }
+
     // Spoofed / unknown paths and locales fail closed
-    const badLocale = await GET(new NextRequest('https://convert.aquilaxk.site/api/og?locale=fr&path=%2F'));
+    const badLocale = await GET(new NextRequest('https://convert.aquilaxk.site/api/og?locale=xx&path=%2F'));
     expect(badLocale.status).toBe(400);
     const spoofPath = await GET(new NextRequest('https://convert.aquilaxk.site/api/og?locale=en&path=%2Ffree-crypto-giveaway'));
     expect(spoofPath.status).toBe(404);

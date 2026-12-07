@@ -21,7 +21,13 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     expect(rules[0].userAgent).toBe('*');
     expect(rules[0].allow).toEqual(['/', '/api/og']);
     expect(rules[0].disallow).toEqual(
-      expect.arrayContaining(['/api/', '/dashboard/', '/account/', '/auth/', '/ko/dashboard/', '/ko/account/', '/ko/auth/'])
+      expect.arrayContaining([
+        '/api/', '/dashboard/', '/account/', '/auth/',
+        '/ko/dashboard/', '/ko/account/', '/ko/auth/',
+        '/es/dashboard/', '/es/account/', '/es/auth/',
+        '/de/dashboard/', '/de/account/', '/de/auth/',
+        '/fr/dashboard/', '/fr/account/', '/fr/auth/',
+      ])
     );
   });
 
@@ -36,8 +42,14 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     const urls = new Set(entries.map((e) => e.url));
     expect(urls.has('https://convert.aquilaxk.site/')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/ko')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/es')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/de')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/fr')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/pdf-to-jpg')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/ko/pdf-to-jpg')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/es/pdf-to-jpg')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/de/pdf-to-jpg')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/fr/pdf-to-jpg')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/pricing')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/ko/pricing')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/api-docs')).toBe(true);
@@ -67,6 +79,9 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     expect(pdfToJpg?.alternates?.languages).toEqual({
       en: 'https://convert.aquilaxk.site/pdf-to-jpg',
       ko: 'https://convert.aquilaxk.site/ko/pdf-to-jpg',
+      es: 'https://convert.aquilaxk.site/es/pdf-to-jpg',
+      de: 'https://convert.aquilaxk.site/de/pdf-to-jpg',
+      fr: 'https://convert.aquilaxk.site/fr/pdf-to-jpg',
       'x-default': 'https://convert.aquilaxk.site/pdf-to-jpg',
     });
 
@@ -74,6 +89,9 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     expect(saveWebPdf?.alternates?.languages).toEqual({
       en: 'https://convert.aquilaxk.site/save-website-as-pdf',
       ko: 'https://convert.aquilaxk.site/ko/save-website-as-pdf',
+      es: 'https://convert.aquilaxk.site/es/save-website-as-pdf',
+      de: 'https://convert.aquilaxk.site/de/save-website-as-pdf',
+      fr: 'https://convert.aquilaxk.site/fr/save-website-as-pdf',
       'x-default': 'https://convert.aquilaxk.site/save-website-as-pdf',
     });
   });

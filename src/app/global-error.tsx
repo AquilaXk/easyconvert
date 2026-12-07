@@ -1,18 +1,26 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
+import { routing, type AppLocale } from '@/i18n/routing';
 import { useReportBoundaryError } from '@/lib/client-errors/use-report-boundary-error';
 import { GLOBAL_ERROR_COPY } from '@/lib/global-error-copy';
 import './globals.css';
 
-const HOME_HREF = { en: '/', ko: '/ko' } as const;
+function homeHrefOf(locale: AppLocale): string {
+  return locale === routing.defaultLocale ? '/' : `/${locale}`;
+}
+
+function resolveErrorLocale(pathname: string | null): AppLocale {
+  const firstSegment = pathname?.split('/')[1];
+  return routing.locales.find((candidate) => candidate === firstSegment) ?? routing.defaultLocale;
+}
 
 const ACTION_CLASS = 'inline-flex items-center justify-center h-8 [@media(pointer:coarse)]:h-11 px-4 rounded-xs text-sm font-medium transition-colors';
 
 /** The error boundary of the root layout itself, which replaces it: no provider is there, so the page carries its own markup and copy, in the language of the path, with the site's stylesheet and tokens. The error is reported to this site (entry 384). */
 export default function GlobalError({ error, reset }: Readonly<{ error: Error & { digest?: string }; reset: () => void }>) {
   useReportBoundaryError(error);
-  const locale = usePathname()?.split('/')[1] === 'ko' ? 'ko' : 'en';
+  const locale = resolveErrorLocale(usePathname());
   const copy = GLOBAL_ERROR_COPY[locale];
 
   return (
@@ -25,7 +33,7 @@ export default function GlobalError({ error, reset }: Readonly<{ error: Error & 
             <button type="button" onClick={reset} className={`${ACTION_CLASS} bg-accent text-on-accent hover:bg-accent-hover cursor-pointer`}>
               {copy.retry}
             </button>
-            <a href={HOME_HREF[locale]} className={`${ACTION_CLASS} text-ink-2 hover:text-ink hover:bg-sunken/50`}>
+            <a href={homeHrefOf(locale)} className={`${ACTION_CLASS} text-ink-2 hover:text-ink hover:bg-sunken/50`}>
               {copy.home}
             </a>
           </div>

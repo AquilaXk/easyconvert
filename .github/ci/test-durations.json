@@ -548,6 +548,7 @@
   "tests/hwp-section-decompression-limits.test.ts": 1.1,
   "tests/hwp.test.ts": 1.8,
   "tests/hwp3.test.ts": 3.8,
+  "tests/i18n-additional-locales.test.ts": 1,
   "tests/i18n-api-errors.test.ts": 1,
   "tests/i18n-cleanroom-runtime.test.ts": 0,
   "tests/i18n-client-messages.test.ts": 11.9,

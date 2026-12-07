@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TestLocale } from './helpers/intl';
 
 vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
-  getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: string }) =>
+  getTranslations: async ({ locale, namespace }: { locale: TestLocale; namespace: string }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace as never),
 }));
 import { POST as v1JobsPost } from '../src/app/api/v1/jobs/route';

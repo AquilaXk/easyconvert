@@ -66,10 +66,12 @@ open(out, 'wb').write(body + request['url'].encode())
 sys.stdout.write(json.dumps({'ok': True, 'output': request['output'], 'finalUrl': request['url'], 'title': 'Captured', 'blocked': []}) + '\\n')
 `;
 
+import type { TestLocale } from './helpers/intl';
+
 vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
-  getTranslations: async (arg: string | { locale: 'en' | 'ko'; namespace: string }) => {
+  getTranslations: async (arg: string | { locale: TestLocale; namespace: string }) => {
     const { locale, namespace } = typeof arg === 'string' ? { locale: 'en' as const, namespace: arg } : arg;
     return (await import('./helpers/intl')).testTranslator(locale, namespace as 'slugPages');
   },

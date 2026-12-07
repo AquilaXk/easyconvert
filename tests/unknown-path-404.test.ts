@@ -23,7 +23,7 @@ import type { TestLocale } from './helpers/intl';
  * through the functions a request calls, and the parser the slug page asks is swept over the registry.
  */
 
-const request = vi.hoisted(() => ({ locale: 'en' as 'en' | 'ko', pathname: '/' }));
+const request = vi.hoisted(() => ({ locale: 'en' as TestLocale, pathname: '/' }));
 
 vi.mock('next/font/local', () => ({
   default: (options: { variable: string }) => ({ variable: options.variable }),
@@ -32,7 +32,7 @@ vi.mock('next/font/local', () => ({
 vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
-  getTranslations: async (arg: string | { locale: 'en' | 'ko'; namespace: string }) => {
+  getTranslations: async (arg: string | { locale: TestLocale; namespace: string }) => {
     const { locale, namespace } = typeof arg === 'string' ? { locale: request.locale, namespace: arg } : arg;
     return (await import('./helpers/intl')).testTranslator(locale, namespace as 'slugPages');
   },
@@ -197,7 +197,7 @@ describe('the parser reads a pair as a page exactly when the registry offers it'
   it('locks the locale layout to the supported locales with dynamicParams off', async () => {
     expect(localeDynamicParams).toBe(false);
     expect(localeStaticParams()).toEqual(routing.locales.map((locale) => ({ locale })));
-    for (const unknown of ['robots.txt', 'foo.html', 'api', 'fr']) {
+    for (const unknown of ['robots.txt', 'foo.html', 'api', 'xx']) {
       expect(await statusOf(() => LocaleLayout({ params: Promise.resolve({ locale: unknown }), children: null })), unknown).toBe(404);
     }
   });
@@ -233,6 +233,9 @@ describe('the page a path with no page shows', () => {
   const WORDING: Record<TestLocale, { code: string; title: (route: string) => string; description: string; home: string }> = {
     en: { code: '404', title: (route) => `The page ${route} could not be found.`, description: 'Sorry, the page you are looking for could not be found.', home: '/' },
     ko: { code: '404', title: () => '페이지를 찾을 수 없습니다.', description: '주소가 잘못되었거나 페이지가 옮겨졌습니다.', home: '/ko' },
+    es: { code: '404', title: (route) => `No se pudo encontrar la página ${route}.`, description: 'Lo sentimos, no se pudo encontrar la página que buscas.', home: '/es' },
+    de: { code: '404', title: (route) => `Die Seite ${route} wurde nicht gefunden.`, description: 'Die gesuchte Seite konnte leider nicht gefunden werden.', home: '/de' },
+    fr: { code: '404', title: (route) => `La page ${route} est introuvable.`, description: 'Désolé, la page que vous recherchez est introuvable.', home: '/fr' },
   };
   const render = (locale: TestLocale, pathname: string) => {
     request.pathname = pathname;
@@ -240,7 +243,7 @@ describe('the page a path with no page shows', () => {
   };
 
   it.each(routing.locales)('shows in %s the header and the footer of every page around a code, one heading that names the route and one sentence', (locale) => {
-    const page = render(locale, locale === 'en' ? '/nonexistent-page-xyz' : '/ko/nonexistent-page-xyz');
+    const page = render(locale, locale === 'en' ? '/nonexistent-page-xyz' : `/${locale}/nonexistent-page-xyz`);
     expect(select(page, 'header')).toHaveLength(1);
     expect(select(page, 'footer')).toHaveLength(1);
     expect(links(select(page, 'header')[0]).some((link) => link.href === WORDING[locale].home)).toBe(true);
@@ -289,6 +292,9 @@ describe('the page a path with no page shows', () => {
   it.each([
     ['en', 'Page not found | EasyConvert'],
     ['ko', '페이지를 찾을 수 없습니다 | EasyConvert'],
+    ['es', 'Página no encontrada | EasyConvert'],
+    ['de', 'Seite nicht gefunden | EasyConvert'],
+    ['fr', 'Page introuvable | EasyConvert'],
   ] as const)('titles the page in %s as not found, not as the home page', async (locale, title) => {
     request.locale = locale;
     const metadata = await notFoundMetadata();

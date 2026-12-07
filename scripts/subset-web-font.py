@@ -32,7 +32,7 @@ from fontTools.varLib import instancer
 
 PINNED_TOOLS = {'fonttools': '4.68.0', 'brotli': '1.2.1'}
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MESSAGES = [ROOT / 'messages' / 'ko.json', ROOT / 'messages' / 'en.json']
+MESSAGES = sorted((ROOT / 'messages').glob('*.json'))
 LEGAL_TEXTS = sorted(path for locale in ('en', 'ko') for path in (ROOT / 'docs' / 'legal').glob(f'*.{locale}.md'))
 FONT_DIR = ROOT / 'src' / 'app' / 'fonts'
 OUTPUTS = {'latin': FONT_DIR / 'EasyConvertSans-latin.woff2', 'hangul': FONT_DIR / 'EasyConvertSans-hangul.woff2'}

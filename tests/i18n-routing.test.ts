@@ -25,7 +25,7 @@ vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
   setRequestLocale: () => undefined,
   // The metadata reads its titles from the messages of the locale, as the page's translator would.
-  getTranslations: async ({ locale, namespace }: { locale: 'en' | 'ko'; namespace: 'slugPages' | 'meta.converter' }) =>
+  getTranslations: async ({ locale, namespace }: { locale: import('../src/i18n/routing').AppLocale; namespace: 'slugPages' | 'meta.converter' }) =>
     (await import('./helpers/intl')).testTranslator(locale, namespace),
 }));
 
@@ -72,11 +72,13 @@ describe('locale routing of pages', () => {
     expect((await answer('/api-docs')).rewrite).toBe(`${ORIGIN}/en/api-docs`);
   });
 
-  it('serves Korean under /ko', async () => {
-    const home = await answer('/ko');
-    expect(home.rewrite ?? null).toBeNull();
-    expect(home.status).toBe(200);
-    expect((await answer('/ko/png-to-jpg')).status).toBe(200);
+  it('serves Korean, Spanish, German, and French under their prefixes', async () => {
+    for (const locale of ['ko', 'es', 'de', 'fr'] as const) {
+      const home = await answer(`/${locale}`);
+      expect(home.rewrite ?? null, locale).toBeNull();
+      expect(home.status, locale).toBe(200);
+      expect((await answer(`/${locale}/png-to-jpg`)).status, locale).toBe(200);
+    }
   });
 
   it('sends a superfluous /en prefix to the unprefixed URL', async () => {
@@ -179,6 +181,9 @@ describe('locale routing of pages', () => {
 
   it('negotiates the language from Accept-Language on the root only', async () => {
     expect(await answer('/', KOREAN_BROWSER)).toMatchObject({ status: 307, location: `${ORIGIN}/ko` });
+    expect(await answer('/', { 'accept-language': 'es-MX,es;q=0.9,en;q=0.5' })).toMatchObject({ status: 307, location: `${ORIGIN}/es` });
+    expect(await answer('/', { 'accept-language': 'de-DE,de;q=0.9,en;q=0.5' })).toMatchObject({ status: 307, location: `${ORIGIN}/de` });
+    expect(await answer('/', { 'accept-language': 'fr-CA,fr;q=0.9,en;q=0.5' })).toMatchObject({ status: 307, location: `${ORIGIN}/fr` });
     const shared = await answer('/png-to-jpg', KOREAN_BROWSER);
     expect(shared.location).toBeNull();
     expect(shared.rewrite).toBe(`${ORIGIN}/en/png-to-jpg`);
@@ -231,13 +236,14 @@ describe('API routes are not locale routed', () => {
   });
 
   it('answers 404 for an API path under a locale prefix instead of routing it as a page', async () => {
-    for (const pathname of ['/ko/api/health', '/en/api/v1/jobs', '/ko/api']) {
+    for (const pathname of ['/ko/api/health', '/es/api/health', '/de/api/v1/jobs', '/fr/api/health', '/en/api/v1/jobs', '/ko/api']) {
       expect(matched(pathname), pathname).toBe(true);
       const res = await answer(pathname);
       expect(res, pathname).toMatchObject({ status: 404, location: null, link: null });
       expect(res.rewrite ?? null, pathname).toBeNull();
     }
     expect((await answer('/ko/api-docs')).status).toBe(200);
+    expect((await answer('/es/api-docs')).status).toBe(200);
   });
 
   it('matches API paths and page paths, never framework files or static assets', () => {
@@ -268,14 +274,25 @@ describe('API routes are not locale routed', () => {
 
 describe('page metadata names every language', () => {
   it('gives each locale its canonical URL and every locale as an alternate, English as x-default', () => {
-    expect(routing.locales).toEqual(['en', 'ko']);
+    expect(routing.locales).toEqual(['en', 'ko', 'es', 'de', 'fr']);
     expect(localeAlternates('ko', '/png-to-jpg')).toEqual({
       canonical: '/ko/png-to-jpg',
-      languages: { en: '/png-to-jpg', ko: '/ko/png-to-jpg', 'x-default': '/png-to-jpg' },
+      languages: {
+        en: '/png-to-jpg',
+        ko: '/ko/png-to-jpg',
+        es: '/es/png-to-jpg',
+        de: '/de/png-to-jpg',
+        fr: '/fr/png-to-jpg',
+        'x-default': '/png-to-jpg',
+      },
+    });
+    expect(localeAlternates('es', '/')).toEqual({
+      canonical: '/es',
+      languages: { en: '/', ko: '/ko', es: '/es', de: '/de', fr: '/fr', 'x-default': '/' },
     });
     expect(localeAlternates('en', '/')).toEqual({
       canonical: '/',
-      languages: { en: '/', ko: '/ko', 'x-default': '/' },
+      languages: { en: '/', ko: '/ko', es: '/es', de: '/de', fr: '/fr', 'x-default': '/' },
     });
   });
 });
@@ -300,10 +317,21 @@ describe('converter slug pages name one canonical URL', () => {
     ['ko', 'compress-jpg', '/ko/compress-jpg', '/compress-jpg'],
     ['en', 'split-pdf', '/split-pdf', '/ko/split-pdf'],
     ['ko', 'create-zip-archive', '/ko/create-zip-archive', '/create-zip-archive'],
-  ])('names the page of the parsed format as the canonical of %s %s, and the other locale as its alternate', async (locale, slug, canonical, other) => {
+  ])('names the page of the parsed format as the canonical of %s %s, and every locale as an alternate', async (locale, slug, canonical, other) => {
     const { alternates } = await generateMetadata({ params: Promise.resolve({ locale, slug }) });
     const [english, korean] = locale === 'en' ? [canonical, other] : [other, canonical];
-    expect(alternates).toEqual({ canonical, languages: { en: english, ko: korean, 'x-default': english } });
+    const basePath = english;
+    expect(alternates).toEqual({
+      canonical,
+      languages: {
+        en: english,
+        ko: korean,
+        es: `/es${basePath}`,
+        de: `/de${basePath}`,
+        fr: `/fr${basePath}`,
+        'x-default': english,
+      },
+    });
   });
 
   // The slugs the parser reads as the page of their source: every conversion the registry lists between two names of one

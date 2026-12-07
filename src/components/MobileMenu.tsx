@@ -235,7 +235,7 @@ export default function MobileMenu({
         </div>
 
         <div className="pt-4 border-t border-rule">
-          <LanguageSwitcher />
+          <LanguageSwitcher variant="inline" />
         </div>
       </div>
     </dialog>

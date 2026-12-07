@@ -38,6 +38,9 @@ const SUBSTITUTION = 'x';
 const ALLOWED_TEXT = new Set([
   'EasyConvert', // brand
   'English', // language names are written in their own language (LanguageSwitcher)
+  'Español',
+  'Deutsch',
+  'Français',
   'cURL', 'Node.js', 'Python', // SDK names on the integration guide tabs
   '00:00 UTC', // the quota reset time, a clock reading
   'ms', // the unit after a probe's latency

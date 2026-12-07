@@ -13,10 +13,14 @@ import { readFileSync } from 'node:fs';
 const [baseUrl] = process.argv.slice(2);
 const REQUEST_TIMEOUT_MS = 15_000;
 
+const LOCALES = ['en', 'ko', 'es', 'de', 'fr'];
 const messages = Object.fromEntries(
-  ['en', 'ko'].map((locale) => [locale, JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8')).meta])
+  LOCALES.map((locale) => [locale, JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8')).meta])
 );
-const localeOf = (path) => (/^\/ko(?:\/|$)/i.test(path) ? 'ko' : 'en');
+const localeOf = (path) => {
+  const first = path.split('/')[1]?.toLowerCase();
+  return LOCALES.includes(first) ? first : 'en';
+};
 
 /** A path the site offers no page at: 404, noindex, and the 404 page's own title in the language of the path, not the layout's. */
 const notFound = (path) => ({ path, status: 404, noindex: true, title: messages[localeOf(path)].notFound.title });

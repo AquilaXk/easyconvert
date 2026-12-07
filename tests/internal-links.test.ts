@@ -36,7 +36,7 @@ const ROUTES = new Set([
 function sitePath(href: string): string | null {
   if (!href.startsWith('/')) return null;
   const [pathname] = href.split(/[?#]/);
-  const unprefixed = pathname.replace(/^\/ko(?=\/|$)/, '') || '/';
+  const unprefixed = pathname.replace(/^\/(?:ko|es|de|fr)(?=\/|$)/, '') || '/';
   return unprefixed.startsWith('/api/') || unprefixed === '/api' ? null : unprefixed;
 }
 

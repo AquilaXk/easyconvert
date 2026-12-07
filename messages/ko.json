@@ -1107,14 +1107,16 @@
     }
   },
   "languageSwitcher": {
-    "label": "언어"
+    "label": "언어",
+    "currentLabel": "언어: {language}"
   },
   "layout": {
     "skipToContent": "본문 바로가기"
   },
   "legal": {
     "effective": "시행일 {date}",
-    "contents": "목차"
+    "contents": "목차",
+    "englishFallbackNotice": "이 문서는 영문으로 제공됩니다."
   },
   "meta": {
     "site": {

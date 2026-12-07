@@ -3,7 +3,7 @@ import { getPathname } from '@/i18n/navigation';
 import type { AppLocale } from '@/i18n/routing';
 import { parseMarkdownTokens, renderMarkdownTokens } from '@/lib/markdown/safe-markdown';
 import type { LegalDocumentId } from './documents';
-import { LEGAL_TEXTS } from './texts';
+import { LEGAL_TEXTS, legalTextLocale, type LegalTextLocale } from './texts';
 
 /** A numbered section of a legal page, as its table of contents links to it. */
 export interface LegalSection {
@@ -19,6 +19,8 @@ export interface LegalPageContent {
   introHtml: string;
   sections: readonly LegalSection[];
   bodyHtml: string;
+  /** Language of the authoritative legal Markdown prose rendered for this page. */
+  textLocale: LegalTextLocale;
 }
 
 function plainText(inline: Token | undefined): string {
@@ -62,6 +64,7 @@ export function readLegalPage(markdown: string, locale: AppLocale): LegalPageCon
       isHeading(token, 'h2') ? [{ id: token.attrGet('id') ?? '', title: plainText(body[index + 1]) }] : []
     ),
     bodyHtml: renderMarkdownTokens(body),
+    textLocale: legalTextLocale(locale),
   };
 }
 
@@ -72,7 +75,8 @@ export function legalPage(id: LegalDocumentId, locale: AppLocale): LegalPageCont
   const key = `${id}:${locale}`;
   let page = readPages.get(key);
   if (!page) {
-    page = readLegalPage(LEGAL_TEXTS[id][locale], locale);
+    const sourceLocale = legalTextLocale(locale);
+    page = readLegalPage(LEGAL_TEXTS[id][sourceLocale], locale);
     readPages.set(key, page);
   }
   return page;

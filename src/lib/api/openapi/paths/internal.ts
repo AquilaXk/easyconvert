@@ -111,7 +111,7 @@ const jsonBody = (properties: Record<string, unknown>, required: string[]) => ({
   content: { 'application/json': { schema: { type: 'object', required, properties } } },
 });
 
-const localeProperty = { type: 'string', enum: ['en', 'ko'], description: 'Language of the mail.' };
+const localeProperty = { type: 'string', enum: ['en', 'ko', 'es', 'de', 'fr'], description: 'Language of the mail.' };
 const tokenProperty = { type: 'string', description: 'The token in the fragment of the mailed link.' };
 const opaqueAccepted = (description: string) => createJsonResponse(description, { success: { type: 'boolean' } });
 const mailUnavailable = createCodedErrorResponse('Mail is not configured on this server.', ['mail_unavailable']);
@@ -435,7 +435,7 @@ export const internalPaths = {
       operationId: 'getOAuthAuthorizationUrl',
       security: PUBLIC_ACCESS,
       parameters: [
-        { name: 'locale', in: 'query', required: false, schema: { type: 'string', enum: ['en', 'ko'] }, description: 'Language the callback answers in.' },
+        { name: 'locale', in: 'query', required: false, schema: { type: 'string', enum: ['en', 'ko', 'es', 'de', 'fr'] }, description: 'Language the callback answers in.' },
         {
           name: 'acceptedTermsVersion',
           in: 'query',
@@ -1233,8 +1233,8 @@ export const internalPaths = {
           name: 'locale',
           in: 'query',
           required: false,
-          description: 'Card locale (`en` or `ko`; defaults to `en`).',
-          schema: { type: 'string', enum: ['en', 'ko'], default: 'en' },
+          description: 'Card locale (`en`, `ko`, `es`, `de`, or `fr`; defaults to `en`).',
+          schema: { type: 'string', enum: ['en', 'ko', 'es', 'de', 'fr'], default: 'en' },
         },
         {
           name: 'path',

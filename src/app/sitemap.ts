@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import { API_DOC_SUBPAGES, apiDocsHref } from '@/components/api-docs/topics';
 import { siteMetadataBase } from '@/i18n/metadata';
 import { getPathname } from '@/i18n/navigation';
+import { routing } from '@/i18n/routing';
 import { CATEGORY_WORDS } from '@/lib/category-words';
 import { websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 import { COMPRESSED_IMAGE_FORMATS } from '@/lib/image-compression';
@@ -76,19 +77,20 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const entries: MetadataRoute.Sitemap = [];
 
   for (const pathname of canonicalPaths) {
-    const enUrl = `${origin}${getPathname({ locale: 'en', href: pathname })}`;
-    const koUrl = `${origin}${getPathname({ locale: 'ko', href: pathname })}`;
-    const languages = {
-      en: enUrl,
-      ko: koUrl,
-      'x-default': enUrl,
+    const urlsByLocale = routing.locales.map((locale) => [
+      locale,
+      `${origin}${getPathname({ locale, href: pathname })}`,
+    ] as const);
+    const defaultUrl = urlsByLocale.find(([locale]) => locale === routing.defaultLocale)![1];
+    const languages: Record<string, string> = {
+      ...Object.fromEntries(urlsByLocale),
+      'x-default': defaultUrl,
     };
     const priority = routePriority(pathname);
 
-    entries.push(
-      { url: enUrl, changeFrequency: 'weekly', priority, alternates: { languages } },
-      { url: koUrl, changeFrequency: 'weekly', priority, alternates: { languages } }
-    );
+    for (const [, url] of urlsByLocale) {
+      entries.push({ url, changeFrequency: 'weekly', priority, alternates: { languages } });
+    }
   }
 
   return entries;

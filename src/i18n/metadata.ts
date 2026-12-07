@@ -9,6 +9,9 @@ const OG_IMAGE_HEIGHT = 630;
 const OG_LOCALE: Readonly<Record<AppLocale, string>> = {
   en: 'en_US',
   ko: 'ko_KR',
+  es: 'es_ES',
+  de: 'de_DE',
+  fr: 'fr_FR',
 };
 
 /** Root-relative URL of the localized 1200x630 OpenGraph / Twitter / KakaoTalk preview card for `pathname`. */

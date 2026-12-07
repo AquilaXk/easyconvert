@@ -1,13 +1,19 @@
 import type { Messages } from '#intl';
 import en from '../../messages/en.json';
 import ko from '../../messages/ko.json';
+import es from '../../messages/es.json';
+import de from '../../messages/de.json';
+import fr from '../../messages/fr.json';
 import { completeMessages } from '../../src/i18n/messages';
+import type { AppLocale } from '../../src/i18n/routing';
 
-export type TestLocale = 'en' | 'ko';
+export type TestLocale = AppLocale;
+
+const RAW_MESSAGES: Readonly<Record<TestLocale, object>> = { en, ko, es, de, fr };
 
 /** The messages a page in `locale` reads, assembled with `completeMessages`. */
 export function testMessages(locale: TestLocale): Messages {
-  return completeMessages(locale, locale === 'en' ? en : ko) as Messages;
+  return completeMessages(locale, RAW_MESSAGES[locale]) as Messages;
 }
 
 /**

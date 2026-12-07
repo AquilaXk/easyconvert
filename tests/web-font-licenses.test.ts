@@ -3,6 +3,7 @@ import node_fs from 'node:fs';
 import node_path from 'node:path';
 import node_crypto from 'node:crypto';
 import { parseCmapTable, parseFontToSfnt } from '../src/lib/conversions/font';
+import { routing } from '../src/i18n/routing';
 
 /**
  * OFL-1.1 clause 2 requires every copy of a font to carry the copyright notice and the licence text. The web image copies
@@ -50,10 +51,10 @@ function declaredHangulRanges(): Array<[number, number]> {
   });
 }
 
-/** The texts the pages draw: the messages and the legal pages rendered from docs/legal. */
+/** The texts the pages draw: the messages in every offered locale and the legal pages rendered from docs/legal. */
 const LEGAL_DIR = node_path.join(REPO_ROOT, 'docs', 'legal');
 const drawnTexts = [
-  ...['ko', 'en'].map((locale) => node_path.join(REPO_ROOT, 'messages', `${locale}.json`)),
+  ...routing.locales.map((locale) => node_path.join(REPO_ROOT, 'messages', `${locale}.json`)),
   ...node_fs.readdirSync(LEGAL_DIR).filter((name) => /\.(en|ko)\.md$/.test(name)).map((name) => node_path.join(LEGAL_DIR, name)),
 ];
 const messageCodePoints = new Set(
@@ -88,12 +89,13 @@ describe('The two font files draw every character of the messages', () => {
     expect(missing.map((codePoint) => String.fromCodePoint(codePoint)), 'rerun scripts/subset-web-font.py').toEqual([]);
   });
 
-  it('draws the language names of the switcher from the Latin file, so an English page never asks for the Hangul file', () => {
+  it('draws the language names of the switcher from the Latin file, so a non-Korean page never asks for the Hangul file', () => {
     const switcher = node_fs.readFileSync(node_path.join(REPO_ROOT, 'src', 'components', 'LanguageSwitcher.tsx'), 'utf8');
-    const names = [...new Set((switcher.match(/[\u3131-\u318e\uac00-\ud7a3]/g) ?? []).map((character) => character.codePointAt(0)!))];
-    expect(names.length).toBeGreaterThan(0);
+    const namesBlock = /const LANGUAGE_NAMES[\s\S]*?\};/.exec(switcher)?.[0] ?? '';
+    const nonAscii = [...new Set([...namesBlock].map((character) => character.codePointAt(0)!).filter((cp) => cp > 0x7f))];
+    expect(nonAscii.length).toBeGreaterThanOrEqual(5);
     const latin = drawnBy(FONT_FILES.latin.file);
-    expect(names.filter((codePoint) => !latin.has(codePoint)).map((codePoint) => String.fromCodePoint(codePoint))).toEqual([]);
+    expect(nonAscii.filter((codePoint) => !latin.has(codePoint)).map((codePoint) => String.fromCodePoint(codePoint))).toEqual([]);
   });
 
   it('keeps the Hangul file inside the unicode-range the layout declares, so the browser asks for it only to draw Hangul', () => {

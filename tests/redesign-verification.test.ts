@@ -96,6 +96,9 @@ describe('Redesign & Free Static Architecture Verification', () => {
       { text: 'Pricing', href: '/pricing' },
       { text: 'English', href: '/' },
       { text: '한국어', href: '/ko' },
+      { text: 'Español', href: '/es' },
+      { text: 'Deutsch', href: '/de' },
+      { text: 'Français', href: '/fr' },
       { text: 'Log in', href: '/auth' },
       { text: 'Sign up', href: '/auth?tab=register' },
     ]);
@@ -287,13 +290,19 @@ describe('Redesign & Free Static Architecture Verification', () => {
   });
 
   // The section of the format cards is named for a screen reader; it is the one place the cards are told from the headings around them.
-  const CARDS_LABEL = { en: 'Formats', ko: '형식' } as const;
+  const CARDS_LABEL: Readonly<Record<TestLocale, string>> = {
+    en: 'Formats',
+    ko: '형식',
+    es: 'Formatos',
+    de: 'Formate',
+    fr: 'Formats',
+  };
   const formatCards = (slug: string, locale: TestLocale = 'en') => {
     const [section] = select(select(renderSlug(slug, locale), 'main')[0], 'section', 'aria-label', CARDS_LABEL[locale]);
     return {
       exists: section !== undefined,
       names: section ? headings(section) : [],
-      hrefs: section ? links(section).map((link) => link.href.replace(/^\/ko(?=\/)/, '')) : [],
+      hrefs: section ? links(section).map((link) => link.href.replace(/^\/(?:en|ko|es|de|fr)(?=\/)/, '')) : [],
     };
   };
 

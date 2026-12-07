@@ -1,6 +1,9 @@
 import { createTranslator, type Messages } from '#intl';
 import enMessages from '../../../messages/en.json';
 import koMessages from '../../../messages/ko.json';
+import esMessages from '../../../messages/es.json';
+import deMessages from '../../../messages/de.json';
+import frMessages from '../../../messages/fr.json';
 import { findApiDocTopic } from '@/components/api-docs/topics';
 import { localizeSlugCopy } from '@/components/converter/slug-copy';
 import { routing, type AppLocale } from '@/i18n/routing';
@@ -37,6 +40,9 @@ const FORMAT_COUNT = Object.keys(FORMAT_REGISTRY).length;
 const MESSAGES_BY_LOCALE: Readonly<Record<AppLocale, Messages>> = {
   en: enMessages as unknown as Messages,
   ko: koMessages as unknown as Messages,
+  es: esMessages as unknown as Messages,
+  de: deMessages as unknown as Messages,
+  fr: frMessages as unknown as Messages,
 };
 
 const LEGAL_BY_PATH: ReadonlyMap<string, LegalDocumentId> = new Map(
@@ -62,11 +68,41 @@ const CATEGORY_NAME_KEY: Readonly<Record<FormatCategory, keyof Messages['slugPag
 const HOME_PILLS: Readonly<Record<AppLocale, readonly string[]>> = {
   en: ['DOCUMENTS', 'IMAGES', 'VIDEO & AUDIO', 'ARCHIVES'],
   ko: ['문서', '이미지', '동영상 · 오디오', '압축 파일'],
+  es: ['DOCUMENTOS', 'IMÁGENES', 'VIDEO Y AUDIO', 'ARCHIVOS'],
+  de: ['DOKUMENTE', 'BILDER', 'VIDEO & AUDIO', 'ARCHIVE'],
+  fr: ['DOCUMENTS', 'IMAGES', 'VIDÉO & AUDIO', 'ARCHIVES'],
 };
 
 const FOOTER_RIGHT: Readonly<Record<AppLocale, string>> = {
   en: `${FORMAT_COUNT} Formats · Encrypted · Auto-Deleted`,
   ko: `${FORMAT_COUNT}개 형식 · 암호화 전송 · 자동 삭제`,
+  es: `${FORMAT_COUNT} formatos · Cifrado · Borrado automático`,
+  de: `${FORMAT_COUNT} Formate · Verschlüsselt · Automatisch gelöscht`,
+  fr: `${FORMAT_COUNT} formats · Chiffré · Suppression automatique`,
+};
+
+const HOME_EYEBROW: Readonly<Record<AppLocale, string>> = {
+  en: `${FORMAT_COUNT} FORMATS · ONLINE`,
+  ko: `${FORMAT_COUNT}개 형식 · 무료`,
+  es: `${FORMAT_COUNT} FORMATOS · EN LÍNEA`,
+  de: `${FORMAT_COUNT} FORMATE · ONLINE`,
+  fr: `${FORMAT_COUNT} FORMATS · EN LIGNE`,
+};
+
+const PRICING_EYEBROW: Readonly<Record<AppLocale, string>> = {
+  en: 'PRICING',
+  ko: '요금',
+  es: 'PRECIOS',
+  de: 'PREISE',
+  fr: 'TARIFS',
+};
+
+const LEGAL_EYEBROW: Readonly<Record<AppLocale, string>> = {
+  en: 'LEGAL',
+  ko: '문서',
+  es: 'LEGAL',
+  de: 'RECHTLICHES',
+  fr: 'MENTIONS LÉGALES',
 };
 
 export function isValidOgLocale(raw: string): raw is AppLocale {
@@ -125,7 +161,7 @@ async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messag
     return {
       locale,
       pathname,
-      eyebrow: locale === 'ko' ? `${FORMAT_COUNT}개 형식 · 무료` : `${FORMAT_COUNT} FORMATS · ONLINE`,
+      eyebrow: HOME_EYEBROW[locale],
       headline: stripBrandSuffix(t('title')),
       description: truncateDescription(t('description'), locale),
       pills: HOME_PILLS[locale],
@@ -137,7 +173,7 @@ async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messag
     return {
       locale,
       pathname,
-      eyebrow: locale === 'ko' ? '요금' : 'PRICING',
+      eyebrow: PRICING_EYEBROW[locale],
       headline: stripBrandSuffix(t('title')),
       description: truncateDescription(t('description'), locale),
       footerRight,
@@ -176,7 +212,7 @@ async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messag
     return {
       locale,
       pathname,
-      eyebrow: locale === 'ko' ? '문서' : 'LEGAL',
+      eyebrow: LEGAL_EYEBROW[locale],
       headline: doc.title,
       description: truncateDescription(doc.summary, locale),
       footerRight,

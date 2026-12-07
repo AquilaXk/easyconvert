@@ -64,6 +64,9 @@ function formatPageFiles(t: SlugCopyTranslator, name: SlugName): string {
 const LIST_OF: Readonly<Record<AppLocale, (items: readonly string[]) => string>> = {
   en: (items) => new Intl.ListFormat('en', { type: 'conjunction' }).format(items),
   ko: (items) => items.join(', '),
+  es: (items) => new Intl.ListFormat('es', { type: 'conjunction' }).format(items),
+  de: (items) => new Intl.ListFormat('de', { type: 'conjunction' }).format(items),
+  fr: (items) => new Intl.ListFormat('fr', { type: 'conjunction' }).format(items),
 };
 
 /** Formats the registry converts `source` to, each named once by its own name, other than `source` and `target`. */

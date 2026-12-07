@@ -31,8 +31,11 @@ beforeEach(() => {
 describe('the Google sign-in keeps the language it started in', () => {
   const accepted = `acceptedTermsVersion=${TERMS_VERSION}`;
 
-  it('lands on the Korean dashboard after starting on /ko', async () => {
+  it('lands on the localized dashboard after starting on /ko, /es, /de, or /fr', async () => {
     expect(await signInFrom(`?locale=ko&${accepted}`)).toBe('/ko/dashboard');
+    expect(await signInFrom(`?locale=es&${accepted}`)).toBe('/es/dashboard');
+    expect(await signInFrom(`?locale=de&${accepted}`)).toBe('/de/dashboard');
+    expect(await signInFrom(`?locale=fr&${accepted}`)).toBe('/fr/dashboard');
   });
 
   it('lands on the English dashboard without a locale or with one the site does not offer', async () => {

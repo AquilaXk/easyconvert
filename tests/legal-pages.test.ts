@@ -30,13 +30,14 @@ vi.mock('#intl/server', async (importOriginal) => ({
 
 const rootDir = path.resolve(__dirname, '..');
 const DOCUMENTS = Object.keys(LEGAL_DOCUMENTS) as LegalDocumentId[];
-const LOCALES: readonly TestLocale[] = ['en', 'ko'];
+const LOCALES: readonly ('en' | 'ko')[] = ['en', 'ko'];
+const FALLBACK_LOCALES: readonly ('es' | 'de' | 'fr')[] = ['es', 'de', 'fr'];
 const CASES = DOCUMENTS.flatMap((id) => LOCALES.map((locale) => [id, locale] as const));
 
 /** The version date as each language writes it, typed out from the requirement rather than from the formatter. */
-const VERSION_DATE: Record<TestLocale, string> = { en: 'Effective December 13, 2026', ko: '시행일 2026년 12월 13일' };
+const VERSION_DATE: Record<'en' | 'ko', string> = { en: 'Effective December 13, 2026', ko: '시행일 2026년 12월 13일' };
 
-const TITLES: Record<LegalDocumentId, Record<TestLocale, string>> = {
+const TITLES: Record<LegalDocumentId, Record<'en' | 'ko', string>> = {
   terms: { en: 'Terms of Service', ko: '이용약관' },
   privacy: { en: 'Privacy Policy', ko: '개인정보 처리방침' },
   dpa: { en: 'Data Processing Terms', ko: '개인정보 처리위탁 약관' },
@@ -203,6 +204,35 @@ describe('the refund policy', () => {
     const text = visibleText(renderPage('terms', locale));
     expect(text).toContain(locale === 'en' ? 'non-refundable, except where the law requires otherwise' : '환불하지 않습니다. 다만 청약철회권처럼 법령이 환불을 요구하는 경우는 예외입니다');
     expect(text).toContain(locale === 'en' ? 'Refund requests go through Paddle' : '환불은 Paddle을 통해 요청하며');
+  });
+});
+
+const FALLBACK_NOTICE: Readonly<Record<'es' | 'de' | 'fr', string>> = {
+  es: 'Este documento legal se ofrece en inglés',
+  de: 'Dieses rechtliche Dokument wird auf Englisch bereitgestellt',
+  fr: 'Ce document juridique est fourni en anglais',
+};
+
+describe('legal pages in additional UI locales fall back cleanly to the governing English text', () => {
+  it.each(FALLBACK_LOCALES)('serves governing English legal text with a localized notice, lang="en" prose, localized site links, and valid refund anchor in %s', (locale) => {
+    const termsPage = renderPage('terms', locale);
+    const text = visibleText(termsPage);
+    expect(text).toContain(FALLBACK_NOTICE[locale]);
+    expect(text).toContain('Terms of Service');
+    expect(attrOf(select(termsPage, 'h1')[0]!, 'lang')).toBe('en');
+    expect(attrOf(select(termsPage, 'ol')[0]!, 'lang')).toBe('en');
+    expect(select(termsPage, 'div').filter((div) => attrOf(div, 'lang') === 'en')).toHaveLength(2);
+    const inSite = links(termsPage).map((link) => link.href).filter((href) => href.startsWith('/'));
+    expect(inSite.length).toBeGreaterThan(0);
+    expect(inSite.every((href) => href.startsWith(`/${locale}/`))).toBe(true);
+
+    const anchor = REFUND_POLICY_SECTION_ID[locale];
+    expect(anchor).toBe('refunds');
+    const sectionIds = select(termsPage, 'h3').map((heading) => attrOf(heading, 'id'));
+    expect(sectionIds).toContain(anchor);
+    const footer = renderDom(createElement(Footer), locale);
+    const refundLinks = select(footer, 'a').filter((a) => decodeURIComponent(attrOf(a, 'href') ?? '') === `/${locale}/terms#${anchor}`);
+    expect(refundLinks).toHaveLength(1);
   });
 });
 

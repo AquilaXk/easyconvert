@@ -1107,14 +1107,16 @@
     }
   },
   "languageSwitcher": {
-    "label": "Language"
+    "label": "Language",
+    "currentLabel": "Language: {language}"
   },
   "layout": {
     "skipToContent": "Skip to main content"
   },
   "legal": {
     "effective": "Effective {date}",
-    "contents": "Contents"
+    "contents": "Contents",
+    "englishFallbackNotice": "This legal document is provided in English."
   },
   "meta": {
     "site": {

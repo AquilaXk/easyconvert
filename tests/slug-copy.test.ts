@@ -5,6 +5,7 @@ import { isSameFormat } from '../src/lib/format-aliases';
 import { CATEGORY_WORDS } from '../src/lib/category-words';
 import { parseConverterSlug } from '../src/lib/slug-parser';
 import { FORMAT_REGISTRY, getAvailableTargetFormats } from '../src/lib/registry';
+import { routing } from '../src/i18n/routing';
 import { slugPageCopy, type TestLocale } from './helpers/intl';
 import { allElements, attrOf, renderDom } from './helpers/rendered-dom';
 import { REGISTRY_WIDE_TIMEOUT_MS } from './helpers/registry-wide-timeout';
@@ -15,7 +16,14 @@ import { REGISTRY_WIDE_TIMEOUT_MS } from './helpers/registry-wide-timeout';
  * comparable converters do.
  */
 
-const LOCALES: readonly TestLocale[] = ['en', 'ko'];
+const LOCALES: readonly TestLocale[] = routing.locales;
+const OPTIONS_WORD: Readonly<Record<TestLocale, RegExp>> = {
+  en: /option/i,
+  ko: /옵션/,
+  es: /opcion/i,
+  de: /option/i,
+  fr: /option/i,
+};
 const FIRST_SENTENCE_MAX = 120;
 const INTRO_MAX = 160;
 
@@ -84,7 +92,7 @@ describe('the intro of a converter page', () => {
   });
 
   it.each(LOCALES)('in %s names no options on a format page, whose options depend on the target', (locale) => {
-    const word = locale === 'en' ? /option/i : /옵션/;
+    const word = OPTIONS_WORD[locale];
     const naming = [...formatPages, ...categoryPages].filter((slug) => word.test(slugPageCopy(slug, locale).description));
     expect(naming).toEqual([]);
   });

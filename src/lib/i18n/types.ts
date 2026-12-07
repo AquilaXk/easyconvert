@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { FormatCategory } from '@/lib/types';
 import type enMessages from '../../../messages/en.json';
 
-export type AppLocale = 'en' | 'ko';
+export type AppLocale = 'en' | 'ko' | 'es' | 'de' | 'fr';
 
 export type Messages = typeof enMessages & {
   formatDescriptions: Record<string, string>;

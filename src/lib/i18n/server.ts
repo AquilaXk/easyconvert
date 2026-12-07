@@ -2,11 +2,22 @@ import { cache } from 'react';
 import { headers } from 'next/headers';
 import enMessages from '../../../messages/en.json';
 import koMessages from '../../../messages/ko.json';
+import esMessages from '../../../messages/es.json';
+import deMessages from '../../../messages/de.json';
+import frMessages from '../../../messages/fr.json';
 import { completeMessages } from '@/i18n/messages';
 import { routing } from '@/i18n/routing';
 import { INTL_LOCALE_HEADER } from './middleware';
 import { createFormatter, createTranslator, hasLocale } from './translator';
 import type { AllNamespaceKeys, AppLocale, Formatter, Messages, Translator } from './types';
+
+const RAW_MESSAGES_BY_LOCALE: Readonly<Record<AppLocale, object>> = {
+  en: enMessages,
+  ko: koMessages,
+  es: esMessages,
+  de: deMessages,
+  fr: frMessages,
+};
 
 interface RequestIntlState {
   locale: AppLocale | undefined;
@@ -39,7 +50,7 @@ export function getRequestNowSync(): Date {
 }
 
 export function getMessagesSync(locale: AppLocale): Messages {
-  return completeMessages(locale, locale === 'en' ? enMessages : koMessages) as Messages;
+  return completeMessages(locale, RAW_MESSAGES_BY_LOCALE[locale]) as Messages;
 }
 
 export async function getLocale(): Promise<AppLocale> {

@@ -72,12 +72,40 @@ describe('every language carries every message', () => {
     expect(mismatched).toEqual([]);
   });
 
-  it('describes every registry format in Korean, and words every written dossier in both languages', () => {
+  it('describes every registry format in every non-English locale, and words every written dossier in every locale', () => {
     const ids = Object.keys(FORMAT_REGISTRY).map(formatMessageKey);
-    expect(ids.filter((id) => !korean.has(`formatDescriptions.${id}`))).toEqual([]);
+    for (const locale of LOCALES.filter((item) => item !== 'en')) {
+      const catalog = MESSAGES.get(locale)!;
+      expect(ids.filter((id) => !catalog.has(`formatDescriptions.${id}`)), locale).toEqual([]);
+    }
     for (const locale of LOCALES) {
       const specs = [...MESSAGES.get(locale)!.keys()].filter((key) => key.startsWith('formatSpecs.'));
-      expect(new Set(specs.map((key) => key.split('.')[1]))).toEqual(new Set(Object.keys(FORMAT_FULL_NAMES)));
+      expect(new Set(specs.map((key) => key.split('.')[1])), locale).toEqual(new Set(Object.keys(FORMAT_FULL_NAMES)));
+    }
+  });
+
+  it('translates multi-word prose sentences in every non-English locale instead of leaving English text behind', () => {
+    const allowedShared = new Set([
+      'meta.converter.title',
+      'meta.legal.title',
+      'options.document.pdfOptimizeProfiles.web',
+      'plans.exactBytes',
+      'features.categoryNouns.cad',
+      'formatCategories.cad',
+      'meta.dashboard.title',
+      'pricing.limits.processing.value',
+      'footer.copyright',
+    ]);
+    for (const locale of LOCALES.filter((item) => item !== 'en')) {
+      const catalog = MESSAGES.get(locale)!;
+      const untranslated = [...english]
+        .filter(([key, enText]) => {
+          if (allowedShared.has(key)) return false;
+          if (enText.split(/\s+/).length < 3) return false;
+          return catalog.get(key) === enText;
+        })
+        .map(([key]) => key);
+      expect(untranslated, `untranslated English prose in ${locale}`).toEqual([]);
     }
   });
 
