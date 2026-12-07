@@ -1,12 +1,55 @@
 import { safeDecodeXmlEntities, safeExtractXmlElements } from '../safe-xml-scanner';
 import { PayloadLimitError } from '../../types';
 import { DOCX_MAX_TABLE_COLUMNS } from '../docx-model';
+import { decodeDocxSymbolCode, mapDocxRunSymbolText } from '../docx-styles';
+import { isSymbolFontName } from '../symbol-font-map';
 import { withoutElements } from './xml-without';
 import { type DocxBlockElement, type DocxParagraph, type DocxRun, type DocxTable, type DocxTableCell, type OpenXmlChartData, type TableBorder } from './types';
 import { parseOpenXmlChart } from './chart-parse';
 import { renderChartToSvg } from './chart-svg';
 import { renderDrawingMlToSvg } from './drawingml-shapes';
 import { safeExtractDocxBlocks, safeExtractFirstXmlElement, safeExtractXmlTags } from './xml-helpers';
+
+const SYMBOL_CHAR_HEX = /^[0-9a-f]{1,4}$/i;
+
+function extractRunSymbolFont(rXml: string): string | undefined {
+  const rPr = safeExtractFirstXmlElement(rXml, 'w:rPr');
+  if (!rPr) return undefined;
+  const rFonts = safeExtractFirstXmlElement(rPr.content, 'w:rFonts');
+  if (!rFonts) return undefined;
+  const candidates = [
+    rFonts.attrs['w:ascii'] ?? rFonts.attrs.ascii,
+    rFonts.attrs['w:hAnsi'] ?? rFonts.attrs.hAnsi,
+    rFonts.attrs['w:cs'] ?? rFonts.attrs.cs,
+    rFonts.attrs['w:eastAsia'] ?? rFonts.attrs.eastAsia,
+  ];
+  return candidates.find((name): name is string => name !== undefined && name.trim() !== '' && isSymbolFontName(name));
+}
+
+function extractDocxRunText(rContent: string, symbolFont: string | undefined): string {
+  const parts: string[] = [];
+  for (const el of safeExtractXmlElements(rContent, ['w:t', 'w:sym'])) {
+    if (el.localName === 'sym') {
+      const code = el.attrs['w:char'] ?? el.attrs.char;
+      if (code !== undefined && SYMBOL_CHAR_HEX.test(code)) {
+        const font = el.attrs['w:font'] ?? el.attrs.font ?? symbolFont;
+        parts.push(decodeDocxSymbolCode(font, Number.parseInt(code, 16)));
+      }
+      continue;
+    }
+    const decoded = safeDecodeXmlEntities(el.content.replace(/<[^>]+>/g, ''));
+    parts.push(mapDocxRunSymbolText(decoded, symbolFont));
+  }
+  return parts.join('');
+}
+
+function extractCellParagraphText(xml: string): string {
+  const rEls = safeExtractXmlElements(xml, 'w:r');
+  if (rEls.length > 0) {
+    return rEls.map((rEl) => extractDocxRunText(rEl.content, extractRunSymbolFont(rEl.raw))).join('').trim();
+  }
+  return extractDocxRunText(xml, undefined).trim();
+}
 
 function borderStyleOf(val: string): 'double' | 'dashed' | 'dotted' | 'solid' {
   if (val === 'double') return 'double';
@@ -266,19 +309,11 @@ function parseSingleDocxTable(
       let cellText = '';
       if (pList.length > 0) {
         cellText = pList
-          .map((pXml) => {
-            const tTags = safeExtractXmlTags(pXml, 'w:t');
-            return safeDecodeXmlEntities(
-              tTags.map((m) => m.replace(/<[^>]+>/g, '')).join('')
-            ).trim();
-          })
+          .map((pXml) => extractCellParagraphText(pXml))
           .filter(Boolean)
           .join('\n');
       } else {
-        const tTags = safeExtractXmlTags(directTcXml, 'w:t');
-        cellText = safeDecodeXmlEntities(
-          tTags.map((m) => m.replace(/<[^>]+>/g, '')).join('')
-        ).trim();
+        cellText = extractCellParagraphText(directTcXml);
       }
 
       let fullCellText = cellText;
@@ -433,10 +468,7 @@ export function parseDocxXml(
       const szMatch = rXml.match(/<w:sz\s+[^>]*w:val="(\d+)"/);
       const fontSize = szMatch ? parseInt(szMatch[1], 10) / 2 : undefined;
 
-      const tEls = safeExtractXmlElements(rEl.content, 'w:t');
-      const rText = tEls
-        .map((m) => safeDecodeXmlEntities(m.content.replace(/<[^>]+>/g, '')))
-        .join('');
+      const rText = extractDocxRunText(rEl.content, extractRunSymbolFont(rXml));
 
       if (rText) {
         if (rBold) overallBold = true;

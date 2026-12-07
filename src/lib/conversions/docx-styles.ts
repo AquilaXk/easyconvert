@@ -1,4 +1,5 @@
 import { DocumentFormatError, MAX_HEADING_LEVEL, type ParagraphBlock } from './document-model/model';
+import { isOpenSymbolFontName } from './pdf-opensymbol-map';
 import {
   isSymbolFontName,
   isSymbolFontPrivateUse,
@@ -108,14 +109,23 @@ export function readRunProps(rPr: XmlElement | undefined): RunProps {
   if (vertAlign === 'superscript' || vertAlign === 'subscript' || vertAlign === 'baseline') props.vertAlign = vertAlign;
   const fonts = firstChild(rPr, 'rFonts');
   if (fonts) {
+    const ascii = fonts.attrs.get('ascii') ?? fonts.attrs.get('hAnsi');
+    if (ascii !== undefined) props.monospace = MONOSPACE_FONTS.has(ascii.toLowerCase());
     const candidates = [fonts.attrs.get('ascii'), fonts.attrs.get('hAnsi'), fonts.attrs.get('cs'), fonts.attrs.get('eastAsia')].filter(
       (name): name is string => name !== undefined && name.trim() !== ''
     );
-    const primary = candidates[0];
-    if (primary !== undefined) props.monospace = MONOSPACE_FONTS.has(primary.toLowerCase());
     const symbol = candidates.find(isSymbolFontName);
-    if (symbol !== undefined) props.symbolFont = symbol;
-    else if (primary !== undefined) props.symbolFont = '';
+    if (symbol !== undefined) {
+      props.symbolFont = symbol;
+    } else if (
+      candidates.length > 0 ||
+      fonts.attrs.has('asciiTheme') ||
+      fonts.attrs.has('hAnsiTheme') ||
+      fonts.attrs.has('csTheme') ||
+      fonts.attrs.has('eastAsiaTheme')
+    ) {
+      props.symbolFont = '';
+    }
   }
   return props;
 }
@@ -270,28 +280,55 @@ export function sizePoints(halfPoints: number | undefined): number | undefined {
   return halfPoints === undefined ? undefined : halfPoints / HALF_POINTS_PER_POINT;
 }
 
+const MAX_UNICODE_SCALAR = 0x10ffff;
+const FIRST_PRINTABLE_ASCII = 0x20;
+const FIRST_C1_CONTROL = 0x7f;
+const LAST_C1_CONTROL = 0x9f;
+const SURROGATE_START = 0xd800;
+const SURROGATE_END = 0xdfff;
+const PUA_START = 0xe000;
+const PUA_END = 0xf8ff;
+const REPLACEMENT_CHAR = '\uFFFD';
+
+function isInvalidDirectScalar(code: number): boolean {
+  return (
+    code < FIRST_PRINTABLE_ASCII ||
+    (code >= FIRST_C1_CONTROL && code <= LAST_C1_CONTROL) ||
+    (code >= SURROGATE_START && code <= SURROGATE_END) ||
+    code > MAX_UNICODE_SCALAR
+  );
+}
+
 /** Decodes a WordprocessingML `<w:sym w:font="..." w:char="..."/>` code point using symbol-font tables when `font` is a symbol font. */
 export function decodeDocxSymbolCode(font: string | undefined, rawCode: number): string {
+  if (!Number.isInteger(rawCode) || rawCode < 0 || rawCode > MAX_UNICODE_SCALAR) return REPLACEMENT_CHAR;
+  if (font !== undefined && isOpenSymbolFontName(font)) {
+    const mapped = mapSymbolFontCharacter(font, rawCode);
+    if (mapped !== undefined) return mapped;
+    if (isInvalidDirectScalar(rawCode) || (rawCode >= PUA_START && rawCode <= PUA_END)) return REPLACEMENT_CHAR;
+    return String.fromCodePoint(rawCode);
+  }
   if (font !== undefined && isSymbolFontName(font)) {
     const puaCode =
       rawCode >= SYMBOL_FONT_FIRST_CODE && rawCode <= SYMBOL_FONT_LAST_CODE
         ? SYMBOL_FONT_PRIVATE_USE_BASE + rawCode
         : rawCode;
-    return mapSymbolFontCharacter(font, puaCode) ?? '\uFFFD';
+    return mapSymbolFontCharacter(font, puaCode) ?? REPLACEMENT_CHAR;
   }
-  if (rawCode >= 0xd800 && rawCode <= 0xdfff) return '\uFFFD';
+  if (isInvalidDirectScalar(rawCode) || isSymbolFontPrivateUse(rawCode)) return REPLACEMENT_CHAR;
   return String.fromCodePoint(rawCode);
 }
 
-/** Maps private-use symbol-font code points inside a `<w:t>` run whose resolved font is a symbol font (for example Wingdings or Symbol). */
+/** Maps private-use symbol-font code points inside a `<w:t>` run whose resolved font is a symbol font (for example Wingdings, Symbol, or OpenSymbol). */
 export function mapDocxRunSymbolText(text: string, symbolFont: string | undefined): string {
   if (!symbolFont) return text;
+  const openSymbol = isOpenSymbolFontName(symbolFont);
   let changed = false;
   let out = '';
   for (const ch of text) {
     const cp = ch.codePointAt(0)!;
-    if (isSymbolFontPrivateUse(cp)) {
-      out += mapSymbolFontCharacter(symbolFont, cp) ?? '\uFFFD';
+    if (isSymbolFontPrivateUse(cp) || (openSymbol && cp >= PUA_START && cp <= PUA_END)) {
+      out += mapSymbolFontCharacter(symbolFont, cp) ?? REPLACEMENT_CHAR;
       changed = true;
     } else {
       out += ch;

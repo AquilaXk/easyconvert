@@ -1,4 +1,5 @@
 import { DocumentFormatError, MAX_LIST_LEVELS } from './document-model/model';
+import { mapDocxRunSymbolText, readRunProps } from './docx-styles';
 import { childElements, firstChild, type XmlElement } from './xml-tree';
 
 /**
@@ -39,6 +40,8 @@ export interface NumberingLevel {
   /** `w:lvlRestart`: undefined restarts after any higher level, 0 never restarts. */
   readonly restart?: number;
   readonly legal: boolean;
+  /** Symbol font declared on the level's `<w:rPr>` (`Wingdings`, `Wingdings 2`, `Symbol`, ...). */
+  readonly symbolFont?: string;
 }
 
 interface AbstractNumbering {
@@ -82,6 +85,7 @@ function readLevel(element: XmlElement): NumberingLevel {
   const format = firstChild(element, 'numFmt')?.attrs.get('val') ?? 'decimal';
   const legal = firstChild(element, 'isLgl') !== undefined;
   const restartElement = firstChild(element, 'lvlRestart');
+  const symbolFont = readRunProps(firstChild(element, 'rPr')).symbolFont || undefined;
   return {
     start: (() => {
       const startElement = firstChild(element, 'start');
@@ -91,6 +95,7 @@ function readLevel(element: XmlElement): NumberingLevel {
     text: firstChild(element, 'lvlText')?.attrs.get('val') ?? '',
     restart: restartElement ? intAttribute(restartElement, 'val') : undefined,
     legal,
+    symbolFont,
   };
 }
 
@@ -152,9 +157,15 @@ function isOrderedFormat(format: string): boolean {
   return format !== 'bullet' && format !== 'none';
 }
 
-function bulletMarker(text: string): string {
+function bulletMarker(text: string, symbolFont?: string): string {
   const glyph = text.trim();
-  return BULLET_GLYPHS.get(glyph) ?? (glyph.length > 0 && !/[-]/.test(glyph) ? glyph : DEFAULT_BULLET);
+  const known = BULLET_GLYPHS.get(glyph);
+  if (known !== undefined) return known;
+  if (glyph.length > 0 && symbolFont !== undefined) {
+    const mapped = mapDocxRunSymbolText(glyph, symbolFont);
+    if (mapped !== glyph && !/[-\uFFFD]/.test(mapped)) return mapped;
+  }
+  return glyph.length > 0 && !/[-]/.test(glyph) ? glyph : DEFAULT_BULLET;
 }
 
 export class NumberingDefinitions {
@@ -270,7 +281,7 @@ export class NumberingDefinitions {
     const ordered = isOrderedFormat(definition.format);
     const value = counters[level] as number;
     if (!ordered) {
-      return { ordered, marker: definition.format === 'none' ? '' : bulletMarker(definition.text), number: value, format: definition.format };
+      return { ordered, marker: definition.format === 'none' ? '' : bulletMarker(definition.text, definition.symbolFont), number: value, format: definition.format };
     }
     const template = definition.text === '' ? `%${level + 1}.` : definition.text;
     const marker = template.replace(/%([1-9])/g, (_match, digit: string) => {

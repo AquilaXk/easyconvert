@@ -531,6 +531,13 @@ class DocxReader {
     this.pushRun(state, run);
   }
 
+  private pushSymbol(state: ParagraphState, child: XmlElement, props: RunProps, href: string | undefined): void {
+    const code = child.attrs.get('char');
+    if (code === undefined || !SYMBOL_CHAR_HEX.test(code)) return;
+    const font = child.attrs.get('font') ?? (props.symbolFont || undefined);
+    this.pushText(state, decodeDocxSymbolCode(font, Number.parseInt(code, 16)), props, href);
+  }
+
   private readRun(r: XmlElement, part: PartContext, state: ParagraphState): void {
     const rPrElement = firstChild(r, 'rPr');
     const direct = readRunProps(rPrElement);
@@ -554,14 +561,9 @@ class DocxReader {
         case 'noBreakHyphen':
           if (!inInstruction) this.pushText(state, '‑', props, href);
           break;
-        case 'sym': {
-          const code = child.attrs.get('char');
-          if (!inInstruction && code !== undefined && SYMBOL_CHAR_HEX.test(code)) {
-            const font = child.attrs.get('font') ?? (props.symbolFont || undefined);
-            this.pushText(state, decodeDocxSymbolCode(font, Number.parseInt(code, 16)), props, href);
-          }
+        case 'sym':
+          if (!inInstruction) this.pushSymbol(state, child, props, href);
           break;
-        }
         case 'br': {
           const type = child.attrs.get('type');
           if (type === 'page') state.pageBreaks.push(state.inlines.length);

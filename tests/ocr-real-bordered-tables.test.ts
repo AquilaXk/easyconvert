@@ -4,19 +4,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { readManifest } from '../bench/realworld/manifest';
 import { recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
 import { hasUncoveredRuledTableInk } from '../src/lib/conversions/ocr-ruled-table';
 import { wordRecall } from './helpers/ocr-cer';
-import { isStrictMode, skipUnless, skipWithoutTools } from './helpers/strict-skip';
+import { requireRealworldSample } from './helpers/realworld-sample';
+import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 
 /**
  * Real bordered-table corpus with human-corrected cell transcriptions from the ICDAR 2013 Table Competition
  * (bsmock/ICDAR-2013-Table-Competition-Corrected, CDLA-Permissive-2.0). Policy decision 394 previously measured
  * the dropped-cell ruled-table trigger only on 16 synthetic tables and 3 un-transcribed scans; this suite pins
- * 12 real US Government and EU bordered-table pages by archive and entry SHA-256 and evaluates both the
- * ruled-table detector (ocr-ruled-table.ts) and the product OCR pipeline against the human XML transcriptions.
+ * 12 real US Government and EU bordered-table pages by archive and entry SHA-256 (prefetched via
+ * bench/realworld/rare-samples-manifest.json) and evaluates both the ruled-table detector (ocr-ruled-table.ts)
+ * and the product OCR pipeline against the human XML transcriptions.
  */
 
 interface RealTableArtifact {
@@ -50,8 +53,10 @@ interface RealTablesManifest {
   pages: RealTablePage[];
 }
 
+// Quoted manifest ID so `npm run prefetch:test-samples` fetches and caches the archive before CI runs the suite.
+const ARCHIVE_ID = 'icdar-2013-table-competition-corrected.tar.gz';
 const MANIFEST_PATH = path.join(__dirname, 'fixtures', 'ocr-tables', 'real-manifest.json');
-const CACHE_DIR = path.join(os.homedir(), '.cache', 'easyconvert-ocr-real-tables');
+const RARE_MANIFEST_PATH = path.join(__dirname, '..', 'bench', 'realworld', 'rare-samples-manifest.json');
 const TIMEOUT_MS = 180_000;
 
 const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as RealTablesManifest;
@@ -63,25 +68,8 @@ const onnxAvailable = onnxOcrUnavailableReason(undefined, 'eng') === null;
 
 let extractedRoot: string | null = null;
 
-async function ensureCorpusExtracted(): Promise<string | null> {
+function extractPinnedEntries(archivePath: string): string {
   if (extractedRoot && fs.existsSync(extractedRoot)) return extractedRoot;
-  const archivePath = path.join(CACHE_DIR, `${manifest.source.sha256}.tar.gz`);
-  if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size !== manifest.source.bytes || sha256(fs.readFileSync(archivePath)) !== manifest.source.sha256) {
-    try {
-      const response = await fetch(manifest.source.url, { signal: AbortSignal.timeout(60_000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status} from ${manifest.source.url}`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      const digest = sha256(bytes);
-      if (bytes.length !== manifest.source.bytes || digest !== manifest.source.sha256) {
-        throw new Error(`archive digest mismatch: got ${bytes.length} bytes / ${digest}`);
-      }
-      fs.mkdirSync(CACHE_DIR, { recursive: true });
-      fs.writeFileSync(archivePath, bytes);
-    } catch (error) {
-      if (isStrictMode()) throw error;
-      return null;
-    }
-  }
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-icdar13-'));
   const entriesToExtract = Array.from(new Set(manifest.pages.flatMap((p) => [p.pdf.entry, p.groundTruthXml.entry])));
   execFileSync('tar', ['-xzf', archivePath, '-C', dest, ...entriesToExtract], { stdio: 'pipe' });
@@ -128,13 +116,20 @@ afterAll(async () => {
 });
 
 describe('real bordered-table corpus manifest (ICDAR 2013 Corrected)', () => {
-  it('pins the CDLA-Permissive-2.0 archive and 12 real US and EU bordered-table pages by SHA-256', () => {
+  it('pins the CDLA-Permissive-2.0 archive in sync with rare-samples-manifest.json and 12 real US and EU bordered-table pages by SHA-256', () => {
     expect(manifest.schemaVersion).toBe(1);
     expect(manifest.source.licence).toBe('CDLA-Permissive-2.0');
     expect(manifest.source.url).toMatch(/^https:\/\//);
     expect(manifest.source.terms).toMatch(/^https:\/\//);
     expect(manifest.source.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.source.bytes).toBeGreaterThan(0);
+
+    const prefetchEntry = readManifest(RARE_MANIFEST_PATH).files.find((file) => file.id === ARCHIVE_ID);
+    expect(prefetchEntry).toBeDefined();
+    expect(prefetchEntry?.origin).toEqual({ kind: 'file', url: manifest.source.url });
+    expect(prefetchEntry?.size).toBe(manifest.source.bytes);
+    expect(prefetchEntry?.sha256).toBe(manifest.source.sha256);
+
     expect(manifest.pages).toHaveLength(12);
     expect(manifest.pages.filter((p) => p.subset === 'us-gov').length).toBeGreaterThanOrEqual(8);
     expect(manifest.pages.filter((p) => p.subset === 'eu').length).toBeGreaterThanOrEqual(4);
@@ -148,17 +143,19 @@ describe('real bordered-table corpus manifest (ICDAR 2013 Corrected)', () => {
 
 describe.skipIf(toolsMissing || engMissing)('real bordered-table OCR evaluation', () => {
   it(
-    'detects every real bordered table where Tesseract drops cells while scoring high confidence',
+    'detects every real bordered table where Tesseract drops cells while leaving clean pages untriggered',
     async (ctx) => {
-      const root = await ensureCorpusExtracted();
-      // skip-ok: ensureCorpusExtracted returns null only outside ORACLE_STRICT_MODE when offline; strict mode throws.
-      if (!root) return ctx.skip();
+      const archive = await requireRealworldSample(ctx, ARCHIVE_ID);
+      const root = extractPinnedEntries(archive.path);
 
       const renderDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-icdar13-render-'));
       let severeDropPages = 0;
       let severeDropCaught = 0;
+      let cleanUntriggeredPages = 0;
       let tessRecallSum = 0;
       let productRecallSum = 0;
+      let tessSevereRecallSum = 0;
+      let productSevereRecallSum = 0;
 
       try {
         for (const page of manifest.pages) {
@@ -184,28 +181,39 @@ describe.skipIf(toolsMissing || engMissing)('real bordered-table OCR evaluation'
           const triggered = hasUncoveredRuledTableInk(pgm, tess.result.lineBlocks ?? []);
           tessRecallSum += recall;
 
-          if (recall < 0.75) {
+          const isSevereDrop = recall < 0.75;
+          if (isSevereDrop) {
             severeDropPages++;
+            tessSevereRecallSum += recall;
             if (triggered) severeDropCaught++;
+          } else if (!triggered) {
+            cleanUntriggeredPages++;
           }
-          if (page.expectRuledTrigger) {
-            expect(triggered, `${page.id}: expected ruled-table detector trigger (tessRecall=${(recall * 100).toFixed(1)}%)`).toBe(true);
-          }
+
+          expect(
+            triggered,
+            `${page.id}: expected ruled-table detector=${String(page.expectRuledTrigger)} (tessRecall=${(recall * 100).toFixed(1)}%)`
+          ).toBe(page.expectRuledTrigger);
 
           if (onnxAvailable) {
             const prod = await recognizePage(png, 'eng', { detectOrientation: false });
-            productRecallSum += wordRecall(truth, prod.result.text);
+            const prodRecall = wordRecall(truth, prod.result.text);
+            productRecallSum += prodRecall;
+            if (isSevereDrop) productSevereRecallSum += prodRecall;
           }
         }
       } finally {
         fs.rmSync(renderDir, { recursive: true, force: true });
       }
 
-      // At least 5 real tables suffer >=25% word loss under Tesseract alone, and the detector catches 100% of them.
+      // At least 5 real tables suffer >=25% word loss under Tesseract alone, the detector catches 100% of them,
+      // and at least 4 clean high-recall pages remain untriggered (zero false-positive triggers on clean tables).
       expect(severeDropPages).toBeGreaterThanOrEqual(5);
       expect(severeDropCaught).toBe(severeDropPages);
+      expect(cleanUntriggeredPages).toBeGreaterThanOrEqual(4);
       if (onnxAvailable) {
-        expect(productRecallSum / manifest.pages.length).toBeGreaterThan(tessRecallSum / manifest.pages.length + 0.1);
+        expect(productSevereRecallSum / severeDropPages).toBeGreaterThan(tessSevereRecallSum / severeDropPages + 0.15);
+        expect(productRecallSum / manifest.pages.length).toBeGreaterThan(tessRecallSum / manifest.pages.length);
       }
     },
     TIMEOUT_MS

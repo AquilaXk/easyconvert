@@ -162,6 +162,16 @@ How the files were chosen (`scripts/regression-corpus-manifest.ts`, steps `index
 - **Known gap.** The government corpus holds few OOXML files (162 docx, 37 xlsx and 204 pptx within the size cap), so those strata are
   small; the office sets of the format-sample sources above cover them better.
 
+## Rare and OCR evaluation samples
+
+`bench/realworld/rare-samples-manifest.json` pins seven additional test inputs that `scripts/prefetch-test-samples.ts` fetches into `~/.cache/easyconvert-realworld` alongside `bench/realworld/manifest.json` and `bench/dwf/manifest.json` (entry 550 of `docs/policy-decisions.md`). None is committed or redistributed.
+
+| Source id | What it is | Licence statement | Files |
+|---|---|---|---|
+| `libredwg-pre-r13` | AutoCAD R10 (`AC1006`) and R11/R12 (`AC1009`) drawings from `LibreDWG/libredwg` `test/test-data` at commit `a3d51f13f7afc143c2adb87d4b0e858e24cdac95` | GNU GPL-3.0-or-later (`COPYING` of `LibreDWG/libredwg`); fetched at run time by digest for read-only version-refusal testing only | 3: dwg 3 |
+| `libreoffice-sw-qa` | Word binary (`.doc`) and OOXML (`.docx`) Wingdings and Wingdings 2 check-box test documents from `LibreOffice/core` `sw/qa` at commit `ee635c00431ee7fe912e2dd5362afd6135a747c8` | MPL-2.0 (`LICENSE` of `LibreOffice/core`); fetched at run time by digest for testing only | 3: doc 1, docx 2 |
+| `icdar-2013-table-competition-corrected` | ICDAR 2013 Table Competition Corrected archive (`bsmock/ICDAR-2013-Table-Competition-Corrected` on Hugging Face at revision `bdb9585690d261e568fd86e3db78df5f24fbf3ae`) holding real US Government and EU bordered-table PDFs with human `-str.xml` cell transcriptions (`tests/fixtures/ocr-tables/real-manifest.json` pins the 12 evaluated pages) | CDLA-Permissive-2.0 (`README.md` of the dataset); fetched at run time by digest for OCR bordered-table evaluation only | 1: tar.gz 1 |
+
 ## Licence codes of single files
 
 Files from Wikimedia Commons carry the licence code of their file page; the page itself and the author are in the manifest (`page`,

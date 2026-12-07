@@ -381,7 +381,7 @@
     "rule": "complexity",
     "function": "readRun",
     "count": 1,
-    "maxValue": 34
+    "maxValue": 32
   },
   {
     "file": "src/lib/conversions/fb2-model.ts",
