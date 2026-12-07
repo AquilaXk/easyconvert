@@ -338,7 +338,7 @@ export class WatchedSourceStore {
       seeded: existing.seeded,
       ...(existing.lastPolledAt !== undefined ? { lastPolledAt: existing.lastPolledAt } : {}),
       ...(existing.lastTriggeredAt !== undefined ? { lastTriggeredAt: existing.lastTriggeredAt } : {}),
-      ...(resetFailures ? {} : existing.lastError !== undefined ? { lastError: existing.lastError } : {}),
+      ...(!resetFailures && existing.lastError !== undefined ? { lastError: existing.lastError } : {}),
       consecutiveFailures: resetFailures ? 0 : existing.consecutiveFailures,
       createdAt: existing.createdAt,
       updatedAt: now,

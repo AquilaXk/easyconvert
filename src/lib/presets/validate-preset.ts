@@ -467,6 +467,7 @@ export function validatePresetUpdateInput(
 
   const has = (key: string) => Object.hasOwn(rawBody, key);
   const nextKind = has('kind') ? (rawBody.kind as PresetKind) : existing.kind;
+  const keepExistingTarget = nextKind === 'convert' || !has('kind');
   const mergedCandidate: Record<string, unknown> = {
     name: has('name') ? rawBody.name : existing.name,
     description: mergePatchField(has('description'), rawBody.description, existing.description),
@@ -475,7 +476,7 @@ export function validatePresetUpdateInput(
     targetFormat: mergePatchField(
       has('targetFormat'),
       rawBody.targetFormat,
-      nextKind === 'convert' ? existing.targetFormat : has('kind') ? undefined : existing.targetFormat
+      keepExistingTarget ? existing.targetFormat : undefined
     ),
     options: mergePatchField(has('options'), rawBody.options, existing.options),
     tasks: mergePatchField(

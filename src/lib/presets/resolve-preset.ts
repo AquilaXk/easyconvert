@@ -176,17 +176,29 @@ function applyDefaultsToGraph(graph: JobGraph, preset: PresetRecord, callerOptio
 export function terminalNamedTaskNames(tasks: NamedTaskMap): string[] {
   const referenced = new Set<string>();
   for (const task of Object.values(tasks)) {
-    const inputs = Array.isArray(task.input) ? task.input : typeof task.input === 'string' ? [task.input] : [];
+    let inputs: string[] = [];
+    if (Array.isArray(task.input)) {
+      inputs = task.input;
+    } else if (typeof task.input === 'string') {
+      inputs = [task.input];
+    }
     for (const inp of inputs) referenced.add(inp);
   }
   return Object.keys(tasks).filter((name) => !referenced.has(name));
+}
+
+function resolveExportOperationName(exportSpec: JobPresetExportSpec): string {
+  if (exportSpec.operation) return exportSpec.operation;
+  if (exportSpec.type) return `export/${exportSpec.type}`;
+  if (exportSpec.url) return 'export/url';
+  return '';
 }
 
 function buildExportNamedTask(
   exportSpec: JobPresetExportSpec,
   inputTaskName: string
 ): { ok: true; task: NamedTask } | { ok: false; detail: string } {
-  const rawOp = exportSpec.operation || (exportSpec.type ? `export/${exportSpec.type}` : exportSpec.url ? 'export/url' : '');
+  const rawOp = resolveExportOperationName(exportSpec);
   if (!rawOp.startsWith('export/')) {
     return { ok: false, detail: 'Invalid "export" specification: specify a valid export "operation" or "type".' };
   }
@@ -236,13 +248,14 @@ function instantiatePresetTasks(params: {
   const entries = Object.entries(template);
   const hasExplicitImport = entries.some(([, task]) => isImportOrCaptureTask(task.operation));
   const importTaskName = Object.hasOwn(template, 'import') ? 'preset_import' : 'import';
-  const uploadBinding: Partial<NamedTask> = params.storageKey
-    ? { storage_key: params.storageKey }
-    : params.uploadId
-      ? { upload_id: params.uploadId }
-      : params.callerHasInlinePayload
-        ? { storage_key: 'inline' }
-        : {};
+  const uploadBinding: Partial<NamedTask> = {};
+  if (params.storageKey) {
+    uploadBinding.storage_key = params.storageKey;
+  } else if (params.uploadId) {
+    uploadBinding.upload_id = params.uploadId;
+  } else if (params.callerHasInlinePayload) {
+    uploadBinding.storage_key = 'inline';
+  }
 
   const materialized: NamedTaskMap = {};
   if (!hasExplicitImport) {

@@ -237,6 +237,120 @@ async function resolveDestinationProvider(watch: WatchedSourceRecord): Promise<L
   return destCred.type as ListableStorageProvider;
 }
 
+type BuildWatchGraphResult =
+  | { status: 'ok'; graph: JobGraph; targetFormat: string; creditsNeeded: number }
+  | { status: 'skip' }
+  | { status: 'error'; detail: string };
+
+function buildAndValidateWatchGraph(params: {
+  watch: WatchedSourceRecord;
+  actionRes: { action: ResolvedAction };
+  sourceProvider: ListableStorageProvider;
+  destProvider: ListableStorageProvider;
+  sourceFormat: string;
+  fileKey: string;
+  basename: string;
+  ownerTier: User['tier'];
+}): BuildWatchGraphResult {
+  const { watch, actionRes, sourceProvider, destProvider, sourceFormat, fileKey, basename, ownerTier } = params;
+  let graph: JobGraph;
+  let targetFormat: string;
+  if (actionRes.action.kind === 'direct') {
+    targetFormat = actionRes.action.targetFormat;
+    graph = buildDirectGraph({
+      sourceProvider,
+      sourceCredentialId: watch.source.credentialId,
+      destProvider,
+      destCredentialId: watch.destination.credentialId,
+      destPrefix: watch.destination.prefix,
+      fileKey,
+      targetFormat,
+      options: actionRes.action.options,
+    });
+  } else {
+    const built = buildTasksGraph({
+      preset: actionRes.action.preset,
+      sourceProvider,
+      sourceCredentialId: watch.source.credentialId,
+      destProvider,
+      destCredentialId: watch.destination.credentialId,
+      destPrefix: watch.destination.prefix,
+      fileKey,
+    });
+    if (!built.ok) {
+      return { status: 'error', detail: built.detail };
+    }
+    graph = built.graph;
+    targetFormat = built.targetFormat || sourceFormat;
+  }
+
+  const validation = validateJobGraph(graph, {
+    userTier: ownerTier,
+    sourceFormat,
+    sourceFilename: basename,
+  });
+  if (!validation.valid) {
+    return { status: 'skip' };
+  }
+
+  const reservedUnits = graphReservationUnits(normalizeGraphNodes(graph));
+  const creditsNeeded =
+    actionRes.action.kind === 'direct'
+      ? Math.max(reservedUnits, baseCredits(sourceFormat, targetFormat))
+      : reservedUnits;
+  return { status: 'ok', graph, targetFormat, creditsNeeded };
+}
+
+async function dispatchWatchedFileJob(params: {
+  watch: WatchedSourceRecord;
+  file: WatchedSourceListEntry;
+  basename: string;
+  sourceFormat: string;
+  graph: JobGraph;
+  targetFormat: string;
+  creditsNeeded: number;
+  owner: User;
+  store: WatchedSourceStore;
+}): Promise<{ ok: true; jobId: string } | { ok: false; error: string; countFailure: 'always' | 'if_none' | 'never' }> {
+  const { watch, file, basename, sourceFormat, graph, targetFormat, creditsNeeded, owner, store } = params;
+  if (watch.webhookUrl) {
+    try {
+      await assertPublicOutboundUrl(watch.webhookUrl);
+    } catch (err) {
+      return { ok: false, error: sanitizeErrorReason(err), countFailure: 'always' };
+    }
+  }
+
+  const reservation = await reserveConversionUnit(owner, creditsNeeded);
+  if (!reservation.reserved) {
+    const err = reservation.refusal.reason === 'used-up' ? 'Quota exhausted' : sanitizeErrorReason(reservation.refusal.error);
+    return { ok: false, error: err, countFailure: 'never' };
+  }
+
+  const graphId = generateJobId();
+  try {
+    const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
+    await withReservedUnit(reservation.reservationId, async (reserved) => {
+      await reserved.handOff({
+        start: (reservationId) =>
+          graphScheduler.initGraph(graphId, sealed, {
+            ownerUserId: watch.userId,
+            reservationId,
+            webhookUrl: watch.webhookUrl,
+            originalFilename: basename,
+            sourceFormat,
+            targetFormat,
+          }),
+        recover: () => graphScheduler.recoverStart(graphId),
+      });
+    });
+    await store.markFilesSeen(watch.id, watch.userId, [file]);
+    return { ok: true, jobId: graphId };
+  } catch (err) {
+    return { ok: false, error: sanitizeErrorReason(err), countFailure: 'if_none' };
+  }
+}
+
 async function runSingleWatchedPollLocked(
   watch: WatchedSourceRecord,
   deps: PollWatchedSourceDeps
@@ -308,16 +422,8 @@ async function runSingleWatchedPollLocked(
   }
 
   const seenMap = await store.listSeen(watch.id, watch.userId);
-  let skipped = 0;
-  const candidates: WatchedSourceListEntry[] = [];
-  for (const entry of entries) {
-    const previousSize = seenMap.get(entry.key);
-    if (previousSize !== undefined && previousSize === entry.size) {
-      skipped += 1;
-    } else {
-      candidates.push(entry);
-    }
-  }
+  const candidates = entries.filter((entry) => seenMap.get(entry.key) !== entry.size);
+  let skipped = entries.length - candidates.length;
 
   const triggeredJobIds: string[] = [];
   let stopError: string | undefined;
@@ -334,96 +440,46 @@ async function runSingleWatchedPollLocked(
       continue;
     }
 
-    let graph: JobGraph;
-    let targetFormat: string;
-    if (actionRes.action.kind === 'direct') {
-      targetFormat = actionRes.action.targetFormat;
-      graph = buildDirectGraph({
-        sourceProvider,
-        sourceCredentialId: watch.source.credentialId,
-        destProvider,
-        destCredentialId: watch.destination.credentialId,
-        destPrefix: watch.destination.prefix,
-        fileKey: file.key,
-        targetFormat,
-        options: actionRes.action.options,
-      });
-    } else {
-      const built = buildTasksGraph({
-        preset: actionRes.action.preset,
-        sourceProvider,
-        sourceCredentialId: watch.source.credentialId,
-        destProvider,
-        destCredentialId: watch.destination.credentialId,
-        destPrefix: watch.destination.prefix,
-        fileKey: file.key,
-      });
-      if (!built.ok) {
-        stopError = built.detail;
-        countFailure = true;
-        break;
-      }
-      graph = built.graph;
-      targetFormat = built.targetFormat || sourceDef.id;
-    }
-
-    const validation = validateJobGraph(graph, {
-      userTier: owner.tier,
+    const built = buildAndValidateWatchGraph({
+      watch,
+      actionRes,
+      sourceProvider,
+      destProvider,
       sourceFormat: sourceDef.id,
-      sourceFilename: basename,
+      fileKey: file.key,
+      basename,
+      ownerTier: owner.tier,
     });
-    if (!validation.valid) {
+    if (built.status === 'skip') {
       skipped += 1;
       await store.markFilesSeen(watch.id, watch.userId, [file]);
       continue;
     }
+    if (built.status === 'error') {
+      stopError = built.detail;
+      countFailure = true;
+      break;
+    }
 
-    const reservedUnits = graphReservationUnits(normalizeGraphNodes(graph));
-    const creditsNeeded =
-      actionRes.action.kind === 'direct'
-        ? Math.max(reservedUnits, baseCredits(sourceDef.id, targetFormat))
-        : reservedUnits;
-
-    if (watch.webhookUrl) {
-      try {
-        await assertPublicOutboundUrl(watch.webhookUrl);
-      } catch (err) {
-        stopError = sanitizeErrorReason(err);
+    const dispatch = await dispatchWatchedFileJob({
+      watch,
+      file,
+      basename,
+      sourceFormat: sourceDef.id,
+      graph: built.graph,
+      targetFormat: built.targetFormat,
+      creditsNeeded: built.creditsNeeded,
+      owner,
+      store,
+    });
+    if (!dispatch.ok) {
+      stopError = dispatch.error;
+      if (dispatch.countFailure === 'always' || (dispatch.countFailure === 'if_none' && triggeredJobIds.length === 0)) {
         countFailure = true;
-        break;
       }
-    }
-
-    const reservation = await reserveConversionUnit(owner, creditsNeeded);
-    if (!reservation.reserved) {
-      stopError = reservation.refusal.reason === 'used-up' ? 'Quota exhausted' : sanitizeErrorReason(reservation.refusal.error);
       break;
     }
-
-    const graphId = generateJobId();
-    try {
-      const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
-      await withReservedUnit(reservation.reservationId, async (reserved) => {
-        await reserved.handOff({
-          start: (reservationId) =>
-            graphScheduler.initGraph(graphId, sealed, {
-              ownerUserId: watch.userId,
-              reservationId,
-              webhookUrl: watch.webhookUrl,
-              originalFilename: basename,
-              sourceFormat: sourceDef.id,
-              targetFormat,
-            }),
-          recover: () => graphScheduler.recoverStart(graphId),
-        });
-      });
-      await store.markFilesSeen(watch.id, watch.userId, [file]);
-      triggeredJobIds.push(graphId);
-    } catch (err) {
-      stopError = sanitizeErrorReason(err);
-      if (triggeredJobIds.length === 0) countFailure = true;
-      break;
-    }
+    triggeredJobIds.push(dispatch.jobId);
   }
 
   await store.recordPollOutcome(watch.id, watch.userId, {

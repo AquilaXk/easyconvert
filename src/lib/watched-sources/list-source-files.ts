@@ -47,7 +47,11 @@ export function filterAndSortSourceEntries(
     if (!matchesIncludeExtensions(entry.key, source.includeExtensions)) continue;
     filtered.push({ key: entry.key, size: entry.size });
   }
-  return filtered.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return filtered.sort((a, b) => {
+    if (a.key < b.key) return -1;
+    if (a.key > b.key) return 1;
+    return 0;
+  });
 }
 
 async function listViaCredentials(

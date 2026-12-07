@@ -104,6 +104,75 @@ type ParsedConvertForm =
   | { facts: RequestFacts; problem: NextResponse; data?: undefined }
   | { facts: RequestFacts; data: ValidatedConvertInput; problem?: undefined };
 
+type PresetFormStep =
+  | { ok: true; targetFormat: string; presetOptions?: ConversionOptions; presetSourceFormat?: string }
+  | { ok: false; parsed: ParsedConvertForm };
+
+async function resolveConvertFormPreset(
+  formData: FormData,
+  userId: string,
+  instanceUri: string,
+  headers: Record<string, string>,
+  facts: RequestFacts
+): Promise<PresetFormStep> {
+  const targetFormatEntry = formData.get('targetFormat');
+  const rawTarget = typeof targetFormatEntry === 'string' ? targetFormatEntry.trim() : '';
+  const presetIdEntry = formData.get('presetId');
+  const presetId = typeof presetIdEntry === 'string' && presetIdEntry.trim() ? presetIdEntry.trim() : undefined;
+  if (!presetId) {
+    return { ok: true, targetFormat: rawTarget };
+  }
+  const resolved = await resolveConvertPreset({
+    presetId,
+    userId,
+    callerTargetFormat: rawTarget || undefined,
+  });
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      parsed: {
+        facts,
+        problem: createProblemDetailsResponse(resolved.status, resolved.detail, instanceUri, resolved.title, undefined, headers),
+      },
+    };
+  }
+  return {
+    ok: true,
+    targetFormat: resolved.targetFormat,
+    presetOptions: resolved.preset.options,
+    presetSourceFormat: resolved.preset.sourceFormat,
+  };
+}
+
+function parseConvertCallerOptions(
+  formData: FormData,
+  instanceUri: string,
+  headers: Record<string, string>,
+  facts: RequestFacts
+): { ok: true; options: ConversionOptions } | { ok: false; parsed: ParsedConvertForm } {
+  const optionsRaw = formData.get('options');
+  if (typeof optionsRaw !== 'string' || !optionsRaw.trim()) {
+    return { ok: true, options: {} };
+  }
+  const parsed = parseBoundedJsonField(optionsRaw);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      parsed:
+        parsed.kind === 'invalid_json'
+          ? { facts, problem: createProblemDetailsResponse(400, 'Invalid JSON string provided in "options" field.', instanceUri, 'Bad Request', undefined, headers) }
+          : { facts, problem: boundedJsonFieldProblem('options', parsed.kind, instanceUri, headers) },
+    };
+  }
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return {
+      ok: false,
+      parsed: { facts, problem: createProblemDetailsResponse(400, 'The "options" field must be a valid JSON object.', instanceUri, 'Bad Request', undefined, headers) },
+    };
+  }
+  return { ok: true, options: parsed.value as ConversionOptions };
+}
+
 /** The validated input of a convert request, or the problem answer for the first thing wrong with it, with the facts read on the way. */
 async function parseConvertFormData(
   formData: FormData,
@@ -130,29 +199,9 @@ async function parseConvertFormData(
   const sentAsFile = fileSentAsText(formData, TEXT_FIELDS);
   if (sentAsFile) return badRequest(`The "${sentAsFile}" field must be text, not a file.`);
 
-  const targetFormatEntry = formData.get('targetFormat');
-  let targetFormat = typeof targetFormatEntry === 'string' ? targetFormatEntry.trim() : '';
-  const presetIdEntry = formData.get('presetId');
-  const presetId = typeof presetIdEntry === 'string' && presetIdEntry.trim() ? presetIdEntry.trim() : undefined;
-
-  let presetOptions: ConversionOptions | undefined;
-  let presetSourceFormat: string | undefined;
-  if (presetId) {
-    const resolved = await resolveConvertPreset({
-      presetId,
-      userId,
-      callerTargetFormat: targetFormat || undefined,
-    });
-    if (!resolved.ok) {
-      return {
-        facts,
-        problem: createProblemDetailsResponse(resolved.status, resolved.detail, instanceUri, resolved.title, undefined, headers),
-      };
-    }
-    targetFormat = resolved.targetFormat;
-    presetOptions = resolved.preset.options;
-    presetSourceFormat = resolved.preset.sourceFormat;
-  }
+  const presetStep = await resolveConvertFormPreset(formData, userId, instanceUri, headers, facts);
+  if (!presetStep.ok) return presetStep.parsed;
+  const { targetFormat, presetOptions, presetSourceFormat } = presetStep;
 
   if (!targetFormat) {
     return badRequest('Missing required "targetFormat" parameter.');
@@ -189,22 +238,10 @@ async function parseConvertFormData(
     );
   }
 
-  let callerOptions: ConversionOptions = {};
-  const optionsRaw = formData.get('options');
-  if (typeof optionsRaw === 'string' && optionsRaw.trim()) {
-    const parsed = parseBoundedJsonField(optionsRaw);
-    if (!parsed.ok) {
-      return parsed.kind === 'invalid_json'
-        ? badRequest('Invalid JSON string provided in "options" field.')
-        : { facts, problem: boundedJsonFieldProblem('options', parsed.kind, instanceUri, headers) };
-    }
-    if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
-      return badRequest('The "options" field must be a valid JSON object.');
-    }
-    callerOptions = parsed.value as ConversionOptions;
-  }
+  const callerOptsStep = parseConvertCallerOptions(formData, instanceUri, headers, facts);
+  if (!callerOptsStep.ok) return callerOptsStep.parsed;
 
-  const options = presetOptions ? deepMergePresetOptions(presetOptions, callerOptions) : callerOptions;
+  const options = presetOptions ? deepMergePresetOptions(presetOptions, callerOptsStep.options) : callerOptsStep.options;
   return { facts, data: { file: file as File, sourceDef, targetDef, options } };
 }
 

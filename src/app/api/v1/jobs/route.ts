@@ -448,7 +448,7 @@ function parseMultipartExport(raw: string, instanceUri: string): { exportSpec: J
 }
 
 function mergeJsonPresetInput(
-  validBody: Record<string, any>,
+  validBody: Record<string, unknown>,
   current: {
     originalFilename: string;
     sourceFormatParam: string | undefined;
@@ -458,12 +458,19 @@ function mergeJsonPresetInput(
     fileSize: number;
   }
 ) {
+  const rawInput = validBody.input;
   const nested =
-    validBody.input && typeof validBody.input === 'object' && !Array.isArray(validBody.input)
-      ? (validBody.input as JobPresetInputSpec)
+    rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)
+      ? (rawInput as JobPresetInputSpec)
       : undefined;
-  if (!nested) return current;
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const presetId = str(validBody.presetId) || undefined;
+  const rawExport = validBody.export;
+  const exportSpec =
+    rawExport && typeof rawExport === 'object' && !Array.isArray(rawExport)
+      ? (rawExport as JobPresetExportSpec)
+      : undefined;
+  if (!nested) return { ...current, presetId, exportSpec };
   return {
     originalFilename: current.originalFilename || sanitizeInboundFilename(str(nested.filename)),
     sourceFormatParam: current.sourceFormatParam || str(nested.sourceFormat) || undefined,
@@ -472,6 +479,51 @@ function mergeJsonPresetInput(
     inputBufferBase64:
       current.inputBufferBase64 || (typeof nested.inputBufferBase64 === 'string' ? nested.inputBufferBase64 : undefined),
     fileSize: current.fileSize || Number(nested.fileSize) || 0,
+    presetId,
+    exportSpec,
+  };
+}
+
+function readMultipartPresetFields(
+  formData: FormData,
+  instanceUri: string
+): { response: NextResponse } | { presetId: string | undefined; exportSpec: JobPresetExportSpec | undefined } {
+  const rawPresetId = formData.get('presetId');
+  const presetId = typeof rawPresetId === 'string' && rawPresetId.trim() ? rawPresetId.trim() : undefined;
+  const exportRaw = formData.get('export');
+  if (typeof exportRaw !== 'string' || !exportRaw) {
+    return { presetId, exportSpec: undefined };
+  }
+  const parsedExport = parseMultipartExport(exportRaw, instanceUri);
+  if ('response' in parsedExport) return parsedExport;
+  return { presetId, exportSpec: parsedExport.exportSpec };
+}
+
+async function applyOptionalJobPreset(
+  params: Parameters<typeof resolveJobPreset>[0],
+  instanceUri: string
+): Promise<
+  | { response: NextResponse }
+  | {
+      targetFormat: string;
+      sourceFormatParam: string | undefined;
+      options: ConversionOptions;
+      tasks: PipelineTask[] | undefined;
+      namedTasks: NamedTaskMap | undefined;
+      graph: JobGraph | undefined;
+    }
+> {
+  const resolved = await resolveJobPreset(params);
+  if (!resolved.ok) {
+    return { response: createProblemDetailsResponse(resolved.status, resolved.detail, instanceUri, resolved.title) };
+  }
+  return {
+    targetFormat: resolved.targetFormat,
+    sourceFormatParam: resolved.sourceFormat,
+    options: resolved.options,
+    tasks: resolved.tasks,
+    namedTasks: resolved.namedTasks,
+    graph: resolved.graph,
   };
 }
 
@@ -480,6 +532,9 @@ function unhandledJobErrorResponse(
   instanceUri: string,
   rateLimit: Parameters<typeof withRateLimitHeaders>[1]
 ): NextResponse {
+  if (error instanceof PresetStoreUnavailableError) {
+    return withRateLimitHeaders(createProblemDetailsResponse(503, error.message, instanceUri, 'Service Unavailable'), rateLimit);
+  }
   const deadlineProblem = deadlineErrorResponse(error, instanceUri);
   if (deadlineProblem) return withRateLimitHeaders(deadlineProblem, rateLimit);
   const limitStatus = payloadLimitStatus(error);
@@ -493,6 +548,83 @@ function unhandledJobErrorResponse(
   }
   console.error('[Jobs] Unhandled job enqueue error:', error);
   return withRateLimitHeaders(createProblemDetailsResponse(500, 'Internal server error', instanceUri, 'Internal Server Error'), rateLimit);
+}
+
+function inlineBase64TooLargeResponse(inputBufferBase64: string | undefined, instanceUri: string): NextResponse | null {
+  if (!inputBufferBase64) return null;
+  const approxBytes = Math.floor((inputBufferBase64.length * 3) / 4);
+  if (approxBytes <= INLINE_JOB_PAYLOAD_MAX_BYTES) return null;
+  return createProblemDetailsResponse(
+    413,
+    'Base64 payload exceeds the 32 MiB inline boundary. For files larger than 32 MiB, use /api/v1/uploads direct multipart or /api/v1/uploads/tus resumable upload.',
+    instanceUri,
+    'Payload Too Large'
+  );
+}
+
+interface UploadAndPresetState {
+  presetId: string | undefined;
+  userId: string;
+  targetFormat: string;
+  sourceFormatParam: string | undefined;
+  options: ConversionOptions;
+  tasks: PipelineTask[] | undefined;
+  namedTasks: NamedTaskMap | undefined;
+  graph: JobGraph | undefined;
+  storageKey: string | undefined;
+  uploadId: string | undefined;
+  originalFilename: string;
+  fileSize: number;
+  hasInlinePayload: boolean;
+  exportSpec: JobPresetExportSpec | undefined;
+}
+
+async function resolveUploadAndPreset(
+  state: UploadAndPresetState,
+  instanceUri: string
+): Promise<
+  | { response: NextResponse }
+  | Pick<
+      UploadAndPresetState,
+      'targetFormat' | 'sourceFormatParam' | 'options' | 'tasks' | 'namedTasks' | 'graph' | 'storageKey' | 'originalFilename' | 'fileSize'
+    >
+> {
+  let { storageKey, originalFilename, fileSize } = state;
+  if (state.uploadId && !storageKey) {
+    const resolved = await completedUploadSession(state.uploadId, state.userId);
+    if ('refusal' in resolved) {
+      return { response: createProblemDetailsResponse(resolved.refusal.status, resolved.refusal.message, instanceUri, resolved.refusal.title) };
+    }
+    storageKey = resolved.session.key;
+    if (!originalFilename) originalFilename = sanitizeInboundFilename(resolved.session.filename, 'upload');
+    if (!fileSize) fileSize = resolved.session.uploadLength;
+  }
+
+  const preset = await applyOptionalJobPreset(
+    {
+      presetId: state.presetId,
+      userId: state.userId,
+      targetFormat: state.targetFormat,
+      sourceFormat: state.sourceFormatParam,
+      options: state.options,
+      tasks: state.tasks,
+      namedTasks: state.namedTasks,
+      graph: state.graph,
+      storageKey,
+      uploadId: state.uploadId,
+      hasInlinePayload: state.hasInlinePayload,
+      exportSpec: state.exportSpec,
+    },
+    instanceUri
+  );
+  if ('response' in preset) return preset;
+
+  const pageRangeError = normalizePageRanges(preset.options, preset.tasks ?? namedTaskList(preset.namedTasks));
+  if (pageRangeError !== undefined) {
+    return { response: createProblemDetailsResponse(422, pageRangeError, instanceUri, 'Unprocessable Entity') };
+  }
+
+  return { ...preset, storageKey, originalFilename, fileSize };
 }
 
 export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(async function POST(req: NextRequest) {
@@ -571,14 +703,10 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       uploadId = ((formData.get('uploadId') as string) || '').trim() || undefined;
       webhookUrl = ((formData.get('webhookUrl') as string) || '').trim() || undefined;
       webhookSecret = ((formData.get('webhookSecret') as string) || '').trim() || undefined;
-      presetId = ((formData.get('presetId') as string) || '').trim() || undefined;
-
-      const exportRaw = formData.get('export') as string | null;
-      if (exportRaw) {
-        const parsedExport = parseMultipartExport(exportRaw, instanceUri);
-        if ('response' in parsedExport) return reply(parsedExport.response);
-        exportSpec = parsedExport.exportSpec;
-      }
+      const presetFields = readMultipartPresetFields(formData, instanceUri);
+      if ('response' in presetFields) return reply(presetFields.response);
+      presetId = presetFields.presetId;
+      exportSpec = presetFields.exportSpec;
 
       const optionsRaw = formData.get('options') as string | null;
       if (optionsRaw) {
@@ -660,88 +788,23 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       fileSize = Number(validBody.fileSize) || 0;
       webhookUrl = (validBody.webhookUrl || '').trim() || undefined;
       webhookSecret = (validBody.webhookSecret || '').trim() || undefined;
-      presetId = (validBody.presetId || '').trim() || undefined;
-      exportSpec =
-        validBody.export && typeof validBody.export === 'object' && !Array.isArray(validBody.export)
-          ? (validBody.export as JobPresetExportSpec)
-          : undefined;
-      ({
-        originalFilename,
-        sourceFormatParam,
-        storageKey,
-        uploadId,
-        inputBufferBase64,
-        fileSize,
-      } = mergeJsonPresetInput(validBody, {
-        originalFilename,
-        sourceFormatParam,
-        storageKey,
-        uploadId,
-        inputBufferBase64,
-        fileSize,
-      }));
+      const mergedPreset = mergeJsonPresetInput(validBody, { originalFilename, sourceFormatParam, storageKey, uploadId, inputBufferBase64, fileSize });
+      ({ originalFilename, sourceFormatParam, storageKey, uploadId, inputBufferBase64, fileSize, presetId, exportSpec } = mergedPreset);
 
-      if (inputBufferBase64) {
-        const approxBytes = Math.floor((inputBufferBase64.length * 3) / 4);
-        if (approxBytes > INLINE_JOB_PAYLOAD_MAX_BYTES) {
-          return reply(
-            createProblemDetailsResponse(
-              413,
-              'Base64 payload exceeds the 32 MiB inline boundary. For files larger than 32 MiB, use /api/v1/uploads direct multipart or /api/v1/uploads/tus resumable upload.',
-              instanceUri,
-              'Payload Too Large'
-            )
-          );
-        }
-      }
+      const base64TooLarge = inlineBase64TooLargeResponse(inputBufferBase64, instanceUri);
+      if (base64TooLarge) return reply(base64TooLarge);
     }
 
     const resolvedWebhook = resolveEffectiveWebhook(webhookUrl, webhookSecret, auth.apiKey?.webhookUrl, auth.apiKey?.webhookSecret, auth.apiKey?.id);
     if (resolvedWebhook.error) return await fail(400, resolvedWebhook.error);
     const { webhookUrl: effectiveWebhookUrl, webhookSecret: effectiveWebhookSecret, webhookKeyId } = resolvedWebhook;
 
-    // Resolve uploadId if provided
-    if (uploadId && !storageKey) {
-      const resolved = await completedUploadSession(uploadId, auth.user.id);
-      if ('refusal' in resolved) return await fail(resolved.refusal.status, resolved.refusal.message, resolved.refusal.title);
-      storageKey = resolved.session.key;
-      if (!originalFilename) {
-        originalFilename = sanitizeInboundFilename(resolved.session.filename, 'upload');
-      }
-      if (!fileSize) {
-        fileSize = resolved.session.uploadLength;
-      }
-    }
-
-    if (presetId) {
-      const presetResolved = await resolveJobPreset({
-        presetId,
-        userId: auth.user.id,
-        targetFormat,
-        sourceFormat: sourceFormatParam,
-        options,
-        tasks,
-        namedTasks,
-        graph,
-        storageKey,
-        uploadId,
-        hasInlinePayload: Boolean(uploadedBuffer || inputBufferBase64),
-        exportSpec,
-      });
-      if (!presetResolved.ok) {
-        return await fail(presetResolved.status, presetResolved.detail, presetResolved.title);
-      }
-      targetFormat = presetResolved.targetFormat;
-      sourceFormatParam = presetResolved.sourceFormat;
-      options = presetResolved.options;
-      tasks = presetResolved.tasks;
-      namedTasks = presetResolved.namedTasks;
-      graph = presetResolved.graph;
-    }
-
-    // Normalize page / pages option and validate the page range syntax
-    const pageRangeError = normalizePageRanges(options, tasks ?? namedTaskList(namedTasks));
-    if (pageRangeError !== undefined) return await fail(422, pageRangeError, 'Unprocessable Entity');
+    const prepared = await resolveUploadAndPreset(
+      { presetId, userId: auth.user.id, targetFormat, sourceFormatParam, options, tasks, namedTasks, graph, storageKey, uploadId, originalFilename, fileSize, hasInlinePayload: Boolean(uploadedBuffer || inputBufferBase64), exportSpec },
+      instanceUri
+    );
+    if ('response' in prepared) return reply(prepared.response);
+    ({ targetFormat, sourceFormatParam, options, tasks, namedTasks, graph, storageKey, originalFilename, fileSize } = prepared);
 
     if (namedTasks) {
       const named = await namedTasksGraph(namedTasks, { duplicates: duplicateTaskNames, graphGiven: graph !== undefined, user: auth.user, instanceUri });
@@ -939,9 +1002,6 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
     return reply(await withReservedUnit(unit.reservationId, (reserved) => queueReserved(submission, reserved)));
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
-    if (error instanceof PresetStoreUnavailableError) {
-      return fail(503, error.message, 'Service Unavailable');
-    }
     if (error instanceof SecretSealError && error.code === 'PLAINTEXT_TOO_LARGE') {
       return fail(400, 'A URL, header, or signing credential is too large to store securely.');
     }

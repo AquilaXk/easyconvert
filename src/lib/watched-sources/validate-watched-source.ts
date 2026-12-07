@@ -520,13 +520,13 @@ export async function validateWatchedSourceUpdateInput(
     action: has('action') ? rawBody.action : existing.action,
     destination: has('destination') ? rawBody.destination : existing.destination,
     pollIntervalSeconds: has('pollIntervalSeconds') ? rawBody.pollIntervalSeconds : existing.pollIntervalSeconds,
-    ...(has('webhookUrl')
-      ? rawBody.webhookUrl === null
-        ? {}
-        : { webhookUrl: rawBody.webhookUrl }
-      : existing.webhookUrl !== undefined
-        ? { webhookUrl: existing.webhookUrl }
-        : {}),
   };
+  if (has('webhookUrl')) {
+    if (rawBody.webhookUrl !== null) {
+      merged.webhookUrl = rawBody.webhookUrl;
+    }
+  } else if (existing.webhookUrl !== undefined) {
+    merged.webhookUrl = existing.webhookUrl;
+  }
   return validateWatchedSourceInput(merged, options);
 }
