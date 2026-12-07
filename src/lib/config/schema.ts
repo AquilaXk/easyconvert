@@ -679,6 +679,17 @@ const SCHEMA_ENTRIES = [
     BOTH
   ),
   {
+    name: 'EASYCONVERT_OCR_LAYOUT_ONNX',
+    area: 'tools',
+    description:
+      'Whether the opt-in learned document layout tier (`docling-layout-heron-onnx`, RT-DETR v2 in a sandboxed helper process, `src/lib/conversions/ocr-layout-onnx-helper.ts`, policy decision 548) runs alongside OCR to supply semantic layout regions to DLA fusion. `off` (the default) uses the built-in XY-Cut layout analyzer only; `auto` runs the layout helper when the pinned model files, `onnxruntime-node`, and `ocr-layout-onnx-child.js` are installed, and falls back cleanly to XY-Cut otherwise.',
+    kind: { type: 'enum', values: ['auto', 'off'], caseInsensitive: true },
+    default: 'off',
+    requiredInProduction: false,
+    secret: false,
+    roles: BOTH,
+  },
+  {
     name: 'HTML_IMAGE_FETCH',
     area: 'security',
     description:
@@ -1162,6 +1173,12 @@ const SCHEMA_ENTRIES = [
     'floor(CPUs / helper count), capped at 6'
   ),
   computedIntLimit(
+    'EASYCONVERT_OCR_LAYOUT_ONNX_THREADS',
+    'Upper bound on intra-op compute threads leased by each ONNX layout helper process (`EASYCONVERT_OCR_LAYOUT_ONNX=auto`), capped at the built-in helper thread ceiling (6).',
+    INT32_MAX,
+    'floor(CPUs / helper count), capped at 6'
+  ),
+  computedIntLimit(
     'EASYCONVERT_PDF_PAGE_CONCURRENCY',
     'Upper bound on concurrent Poppler page-render processes per conversion request, capped at the built-in page render ceiling (8). Multi-worker corpus pools set it to floor(CPUs / workers) so sibling job servers do not oversubscribe CPU and RAM.',
     INT32_MAX,
@@ -1297,6 +1314,7 @@ const SCHEMA_ENTRIES = [
   toolPath('TESSERACT_PATH', 'Path of the `tesseract` executable.', BOTH),
   toolResourcePath('TESSDATA_PREFIX', 'Directory of the Tesseract language data.', BOTH),
   toolResourcePath('EASYCONVERT_OCR_ONNX_DIR', 'Directory of the ONNX OCR models (`det.onnx`; `rec.onnx` and `dict.txt` for Korean, `rec-eng.onnx` and `dict-eng.txt` for English); `/opt/ocr-onnx` (the worker image) when unset. Installed by `scripts/install-onnx-ocr-models.sh`.', BOTH),
+  toolResourcePath('EASYCONVERT_OCR_LAYOUT_ONNX_DIR', 'Directory of the optional ONNX layout model (`model.onnx`, `config.json`, `preprocessor_config.json` from `docling-project/docling-layout-heron-onnx`); `/opt/ocr-layout-onnx` when unset. Installed on demand by `scripts/install-onnx-layout-model.sh`.', BOTH),
   toolPath('VERAPDF_PATH', 'Path of the `verapdf` executable that validates PDF/A output.', BOTH),
   toolPath('QPDF_PATH', 'Path of the `qpdf` executable that encrypts PDF output.', BOTH),
   toolPath('FC_LIST_PATH', 'Path of the fontconfig `fc-list` executable.', BOTH),

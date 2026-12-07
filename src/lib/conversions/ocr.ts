@@ -28,6 +28,7 @@ import {
   OcrEngineFallback,
 } from './ocr-pdf-combiner';
 import { createLosslessSandwichPdfFromPdf } from './ocr-pdf-sandwich';
+import { tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
 import { hasUncoveredRuledTableInk } from './ocr-ruled-table';
 import { openPdfPageRenderer } from './pdf-page-render';
 import { OcrWorkBudget, type OcrRescueGate } from './ocr-work-budget';
@@ -153,7 +154,9 @@ export async function performOcr(
   signal?: AbortSignal
 ): Promise<OcrResult> {
   const recognized = await recognizePage(imageBuffer, language, { steps, detectOrientation, parallelBands, signal });
-  return calibrateOcrResult(recognized.result, recognized.enginePath);
+  const calibrated = calibrateOcrResult(recognized.result, recognized.enginePath);
+  const layoutRegions = await tryDetectPageLayoutWithOnnx(imageBuffer, { signal });
+  return layoutRegions && layoutRegions.length > 0 ? { ...calibrated, layoutRegions } : calibrated;
 }
 
 /**

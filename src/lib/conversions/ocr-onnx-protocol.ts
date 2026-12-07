@@ -33,7 +33,7 @@ export type OnnxReply =
   | { type: 'result'; id: number; result: OcrResult }
   | { type: 'error'; id: number; kind: OnnxFailureKind; message: string };
 
-export function encodeFrame(header: OnnxRunRequest | OnnxReply, payload?: Buffer): Buffer[] {
+export function encodeFrame<T extends object>(header: T, payload?: Buffer): Buffer[] {
   const json = Buffer.from(JSON.stringify(header), 'utf8');
   const prefix = Buffer.alloc(FRAME_PREFIX_BYTES);
   prefix.writeUInt32BE(json.length, 0);

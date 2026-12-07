@@ -360,7 +360,7 @@
     "rule": "complexity",
     "function": "convertDocument",
     "count": 1,
-    "maxValue": 112
+    "maxValue": 105
   },
   {
     "file": "src/lib/conversions/document.ts",
@@ -374,7 +374,7 @@
     "rule": "max-lines-per-function",
     "function": "convertDocument",
     "count": 1,
-    "maxValue": 380
+    "maxValue": 374
   },
   {
     "file": "src/lib/conversions/docx-model.ts",
@@ -743,7 +743,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 1658
+    "maxValue": 1647
   },
   {
     "file": "src/lib/conversions/ocr-sauvola.ts",

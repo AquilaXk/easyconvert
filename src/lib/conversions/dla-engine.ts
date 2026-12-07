@@ -29,6 +29,17 @@ export type DlaBlockType =
   | 'figure'
   | 'caption';
 
+export interface DlaLayoutRegion {
+  /** Raw model label name (for example `section_header`, `table`, `picture`). */
+  label: string;
+  /** Mapped semantic DLA block type. */
+  blockType: DlaBlockType;
+  /** Detection confidence score in `[0, 1]`. */
+  score: number;
+  /** Region box in page pixel coordinates. */
+  bbox: DlaBoundingBox;
+}
+
 export interface DlaBlock {
   id: string;
   type: DlaBlockType;
@@ -40,6 +51,8 @@ export interface DlaBlock {
   columnIndex: number;
   lineCount: number;
   items?: DlaBoundingBox[];
+  /** Raw learned model label when this block was classified by the learned layout tier. */
+  learnedLabel?: string;
 }
 
 export interface DlaPageLayout {
@@ -468,5 +481,194 @@ export function analyzeDocumentLayout(
     columnCount: detectedColumns,
     blocks: allBlocks,
     fullText,
+  };
+}
+
+const MAX_FUSION_REGIONS = 512;
+const MIN_BOX_REGION_OVERLAP = 0.3;
+
+function intersectionArea(a: DlaBoundingBox, b: DlaBoundingBox): number {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.width, b.x + b.width);
+  const y2 = Math.min(a.y + a.height, b.y + b.height);
+  if (x2 <= x1 || y2 <= y1) return 0;
+  return (x2 - x1) * (y2 - y1);
+}
+
+function clampRegionBox(region: DlaLayoutRegion, pageWidth: number, pageHeight: number): DlaLayoutRegion | null {
+  const x1 = Math.max(0, Math.min(pageWidth, region.bbox.x));
+  const y1 = Math.max(0, Math.min(pageHeight, region.bbox.y));
+  const x2 = Math.max(0, Math.min(pageWidth, region.bbox.x + region.bbox.width));
+  const y2 = Math.max(0, Math.min(pageHeight, region.bbox.y + region.bbox.height));
+  if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return null;
+  if (x2 <= x1 || y2 <= y1) return null;
+  return {
+    ...region,
+    bbox: { x: x1, y: y1, width: x2 - x1, height: y2 - y1 },
+  };
+}
+
+function pickRegionForBox(box: DlaBoundingBox, regions: readonly DlaLayoutRegion[]): number {
+  const boxArea = box.width * box.height;
+  if (boxArea <= 0) return -1;
+  let bestIdx = -1;
+  let bestOverlap = 0;
+  let bestArea = Infinity;
+  let bestScore = -1;
+  for (let i = 0; i < regions.length; i++) {
+    const region = regions[i];
+    const overlap = intersectionArea(box, region.bbox) / boxArea;
+    if (overlap < MIN_BOX_REGION_OVERLAP) continue;
+    const regionArea = region.bbox.width * region.bbox.height;
+    const betterOverlap = overlap > bestOverlap + 0.05;
+    const tiedOverlap = Math.abs(overlap - bestOverlap) <= 0.05;
+    const tighterRegion = tiedOverlap && regionArea < bestArea;
+    const higherScore = tiedOverlap && regionArea === bestArea && region.score > bestScore;
+    if (bestIdx === -1 || betterOverlap || tighterRegion || higherScore) {
+      bestIdx = i;
+      bestOverlap = overlap;
+      bestArea = regionArea;
+      bestScore = region.score;
+    }
+  }
+  return bestIdx;
+}
+
+function sortBoxesReadingOrder(items: readonly DlaBoundingBox[]): DlaBoundingBox[] {
+  return [...items].sort((a, b) => {
+    const dy = a.y - b.y;
+    if (Math.abs(dy) > 4) return dy;
+    return a.x - b.x;
+  });
+}
+
+function assignBodyColumns(bodyBlocks: readonly DlaBlock[], minColumnGap: number): number {
+  if (bodyBlocks.length <= 1) {
+    for (const block of bodyBlocks) block.columnIndex = 0;
+    return 1;
+  }
+  const span = computeEnclosingBox(bodyBlocks.map((b) => b.bbox));
+  const w = Math.max(1, Math.ceil(span.width));
+  const xProj = new Array<number>(w).fill(0);
+  for (const block of bodyBlocks) {
+    const startX = Math.max(0, Math.floor(block.bbox.x - span.x));
+    const endX = Math.min(w, Math.ceil(block.bbox.x + block.bbox.width - span.x));
+    for (let x = startX; x < endX; x++) xProj[x]++;
+  }
+  // Valleys strictly inside [span.x, span.x + span.width] separate real columns without counting page margins.
+  const cuts = findValleys(xProj, minColumnGap).map((v) => span.x + v.mid);
+  for (const block of bodyBlocks) {
+    const centerX = block.bbox.x + block.bbox.width / 2;
+    let col = 0;
+    while (col < cuts.length && centerX >= cuts[col]) col++;
+    block.columnIndex = col;
+  }
+  return cuts.length + 1;
+}
+
+function buildRegionBlock(
+  region: DlaLayoutRegion,
+  assigned: readonly DlaBoundingBox[],
+  blockIndex: number,
+  medianFontSize: number
+): DlaBlock | null {
+  const sortedItems = sortBoxesReadingOrder(assigned);
+  const text = sortedItems
+    .map((b) => b.text || '')
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (!text && region.blockType !== 'figure') return null;
+  const bbox = sortedItems.length > 0 ? computeEnclosingBox(sortedItems) : region.bbox;
+  return {
+    id: `block_learned_${blockIndex}`,
+    type: region.blockType,
+    bbox,
+    text,
+    confidence: meanBoxConfidence(sortedItems) ?? region.score,
+    readingOrder: 0,
+    columnIndex: 0,
+    lineCount: sortedItems.length > 0 ? Math.max(1, Math.round(bbox.height / Math.max(8, medianFontSize * 1.2))) : 0,
+    items: sortedItems,
+    learnedLabel: region.label,
+  };
+}
+
+/**
+ * Fuses learned layout regions (for example from the optional ONNX Heron layout tier, policy decision 548) with OCR
+ * bounding boxes to produce semantic DLA blocks in topological reading order. Falls back to `analyzeDocumentLayout`
+ * when no valid learned regions are supplied, and preserves any OCR boxes outside learned regions via XY-Cut fallback.
+ */
+export function analyzeDocumentLayoutWithRegions(
+  boxes: DlaBoundingBox[],
+  pageWidth: number,
+  pageHeight: number,
+  regions: readonly DlaLayoutRegion[],
+  options: DlaOptions = {}
+): DlaPageLayout {
+  const validRegions: DlaLayoutRegion[] = [];
+  for (const region of regions) {
+    if (validRegions.length >= MAX_FUSION_REGIONS) break;
+    const clamped = clampRegionBox(region, pageWidth, pageHeight);
+    if (clamped) validRegions.push(clamped);
+  }
+  if (validRegions.length === 0) {
+    return analyzeDocumentLayout(boxes, pageWidth, pageHeight, options);
+  }
+
+  const buckets: DlaBoundingBox[][] = validRegions.map(() => []);
+  const orphans: DlaBoundingBox[] = [];
+  for (const box of boxes) {
+    const regionIdx = pickRegionForBox(box, validRegions);
+    if (regionIdx >= 0) buckets[regionIdx].push(box);
+    else orphans.push(box);
+  }
+
+  const fontSizes = boxes
+    .map((b) => b.fontSize)
+    .filter((s): s is number => typeof s === 'number' && s > 0)
+    .sort((a, b) => a - b);
+  const medianFontSize = fontSizes.length > 0 ? fontSizes[Math.floor(fontSizes.length / 2)] : 12;
+
+  const fused: DlaBlock[] = [];
+  let blockCounter = 1;
+  for (let i = 0; i < validRegions.length; i++) {
+    const block = buildRegionBlock(validRegions[i], buckets[i], blockCounter, medianFontSize);
+    if (block) {
+      fused.push(block);
+      blockCounter++;
+    }
+  }
+
+  if (orphans.length > 0) {
+    const fallback = analyzeDocumentLayout(orphans, pageWidth, pageHeight, options);
+    for (const block of fallback.blocks) {
+      fused.push({ ...block, id: `block_orphan_${blockCounter++}` });
+    }
+  }
+
+  const headers = fused.filter((b) => b.type === 'header').sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+  const footers = fused.filter((b) => b.type === 'footer').sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+  const body = fused.filter((b) => b.type !== 'header' && b.type !== 'footer');
+  const columnCount = assignBodyColumns(body, options.minColumnGap ?? 20);
+
+  body.sort((a, b) => a.columnIndex - b.columnIndex || a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+
+  const ordered = [...headers, ...body, ...footers];
+  ordered.forEach((block, idx) => {
+    block.readingOrder = idx + 1;
+  });
+
+  return {
+    pageNumber: 1,
+    width: pageWidth,
+    height: pageHeight,
+    columnCount,
+    blocks: ordered,
+    fullText: ordered
+      .map((b) => b.text)
+      .filter(Boolean)
+      .join('\n\n'),
   };
 }

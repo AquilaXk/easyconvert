@@ -70,8 +70,31 @@ import { isMarkupTextSource, markupToMarkdown, markupToPlainText, replaceMarkdow
 import { sourceBytesAsText } from './office/text-source';
 import { markdownToSafeHtml } from './markdown-pdf';
 import { renderMarkdownFragment } from '../markdown/safe-markdown';
-import { analyzeDocumentLayout, DlaBoundingBox, DlaBlock, DlaPageLayout } from './dla-engine';
+import {
+  analyzeDocumentLayout,
+  analyzeDocumentLayoutWithRegions,
+  DlaBoundingBox,
+  DlaBlock,
+  DlaLayoutRegion,
+  DlaPageLayout,
+} from './dla-engine';
 import { escapeMarkupAttribute } from '../text/escape';
+
+function resolveSinglePageDlaLayout(
+  dlaBoxes: DlaBoundingBox[],
+  pageOcrResults: Map<number, OcrResult>,
+  pageAnalyses: readonly PdfPageAnalysis[]
+): DlaPageLayout | null {
+  if (dlaBoxes.length === 0 || pageOcrResults.size > 1) return null;
+  const [layoutPage] = pageOcrResults.size === 1 ? [...pageOcrResults.values()] : [];
+  const layoutWidth = layoutPage ? layoutPage.imageWidth : pageAnalyses[0]?.width;
+  const layoutHeight = layoutPage ? layoutPage.imageHeight : pageAnalyses[0]?.height;
+  if (!layoutWidth || !layoutHeight) return null;
+  if (layoutPage?.layoutRegions && layoutPage.layoutRegions.length > 0) {
+    return analyzeDocumentLayoutWithRegions(dlaBoxes, layoutWidth, layoutHeight, layoutPage.layoutRegions);
+  }
+  return analyzeDocumentLayout(dlaBoxes, layoutWidth, layoutHeight);
+}
 
 /**
  * Facts about how the PDF's pages were recognized, for the result metadata: pages the WebAssembly engine failed on
@@ -87,6 +110,7 @@ function pdfOcrMetadata(results: Map<number, OcrResult>): Record<string, unknown
 
 export {
   analyzeDocumentLayout,
+  analyzeDocumentLayoutWithRegions,
   extractTextFromOdt,
   extractTextFromDoc,
   renderDrawingMlToSvg,
@@ -95,7 +119,7 @@ export {
   parseHocr,
   parseAlto,
 };
-export type { DrawingMlShape, TableBorder, DlaBoundingBox, DlaBlock, DlaPageLayout };
+export type { DrawingMlShape, TableBorder, DlaBoundingBox, DlaBlock, DlaLayoutRegion, DlaPageLayout };
 
 /**
  * Strips LaTeX macro commands
@@ -545,13 +569,7 @@ export async function convertDocument(
     // by height, so a multi-page scan keeps its text in page order instead of going through the layout analysis.
     // The layout is measured against the page the boxes are on (the render's pixels for a recognized page, the
     // page's points for its text); a page of unknown size gets no layout, not an assumed one.
-    const [layoutPage] = pageOcrResults.size === 1 ? [...pageOcrResults.values()] : [];
-    const layoutWidth = layoutPage ? layoutPage.imageWidth : pageAnalyses[0]?.width;
-    const layoutHeight = layoutPage ? layoutPage.imageHeight : pageAnalyses[0]?.height;
-    const dlaLayout =
-      dlaBoxes.length > 0 && pageOcrResults.size <= 1 && layoutWidth && layoutHeight
-        ? analyzeDocumentLayout(dlaBoxes, layoutWidth, layoutHeight)
-        : null;
+    const dlaLayout = resolveSinglePageDlaLayout(dlaBoxes, pageOcrResults, pageAnalyses);
 
     if (tgt === 'txt') {
       const textToEmit = dlaLayout && dlaLayout.fullText ? dlaLayout.fullText : extractedText;

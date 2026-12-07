@@ -46,6 +46,7 @@ import { getFfmpegPath } from '../lib/conversions/media';
 import { enforceFfmpegMinimumVersion } from '../lib/conversions/media-process';
 import { findFfprobeBinary } from '../lib/conversions/media-ffprobe';
 import { shutdownSharedOcrWorkerPool } from '../lib/conversions/ocr-worker-pool';
+import { shutdownOnnxLayoutHelpers } from '../lib/conversions/ocr-layout-onnx-helper';
 import { startMetricsFromConfig } from '../lib/metrics/server';
 import { sampleQueues, type QueueSource } from '../lib/metrics/queue-sampler';
 import { webhookDispatcher } from '../lib/api-keys/webhook-dispatcher';
@@ -339,6 +340,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
     ['qpdf runner', () => stopQpdfRunner()],
     ['sandbox launcher', () => stopSandboxLauncher()],
     ['PDF text threads', () => shutdownPdfTextThreads()],
+    ['ONNX layout helpers', () => shutdownOnnxLayoutHelpers()],
   ];
   const stopped = Promise.all(
     steps.map(async ([name, stop]) => {
