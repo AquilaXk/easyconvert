@@ -141,8 +141,17 @@ export async function outputSizeError(
 }
 
 /** Throws unless the run wrote a file with bytes and decodable container streams in it. */
-export async function assertOutputWritten(outputPath: string, input: MediaInput, ffmpegBin: string, tgt: string): Promise<void> {
+export async function assertOutputWritten(
+  outputPath: string,
+  input: MediaInput,
+  ffmpegBin: string,
+  tgt: string,
+  thumbnail = false
+): Promise<void> {
   const size = sandboxOutputSize(outputPath);
+  if (thumbnail && (size === null || size === 0)) {
+    throw new ConversionFailedError('FFmpeg thumbnail extraction produced no frames for the requested timestamp.');
+  }
   if (size === null) {
     throw new Error(`FFmpeg execution completed without producing expected output file "${outputPath}"`);
   }

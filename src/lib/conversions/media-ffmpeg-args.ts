@@ -13,12 +13,17 @@ import { probeHardwareAcceleration, probeSupportedEncoders, type HardwareAcceler
 import { resolveVideoCodec, type VideoCodecName } from './media-video-codec';
 import {
   PASS_LOG_PREFIX_PATTERN,
+  STILL_IMAGE_TARGETS,
+  addTrimInputArgs,
   aspectReshapeFilter,
   assertTwoPassSupported,
+  formatTrimBoundary,
   isTwoPassRequested,
+  requiresOutputSeek,
   resolveAspectRatio,
   resolveFastStart,
   resolveOutputDuration,
+  stillImageArguments,
   twoPassEncoderArgs,
   type AspectPlan,
   type TwoPassStage,
@@ -496,6 +501,7 @@ export async function buildFfmpegArguments(
   const ctx: BuildContext = { input, tgt, options, ffmpegBin, loudnessStage, passStage, globalArgs: ['-y'], inputArgs: [], outputArgs: [] };
   if (options.thumbnail) return thumbnailArguments(ctx, outputPath, overrideTimestamp);
   if (options.subtitles?.mode === 'extract') return subtitleExtractionArguments(ctx, outputPath);
+  if (STILL_IMAGE_TARGETS.has(tgt)) return stillImageArguments(ctx, outputPath);
   return (await rewrapArguments(ctx, outputPath, addTrimInputArgs)) ?? (await transcodeArguments(ctx, outputPath));
 }
 
@@ -503,7 +509,7 @@ export async function buildFfmpegArguments(
 function thumbnailArguments(ctx: BuildContext, outputPath: string, overrideTimestamp: string | undefined): string[] {
   const { input, tgt, options, globalArgs, inputArgs, outputArgs } = ctx;
   const timestamp = overrideTimestamp || options.thumbnail?.at?.[0] || '00:00:01.000';
-  if (options.thumbnail?.accurate) {
+  if (options.thumbnail?.accurate || requiresOutputSeek(input)) {
     inputArgs.push(...mediaInputArgs(input));
     outputArgs.push('-ss', timestamp);
   } else {
@@ -517,7 +523,7 @@ function thumbnailArguments(ctx: BuildContext, outputPath: string, overrideTimes
   videoFilters.push('scale=trunc(iw/2)*2:trunc(ih/2)*2');
   outputArgs.push('-vf', videoFilters.join(','));
 
-  outputArgs.push('-frames:v', '1', '-an');
+  outputArgs.push('-frames:v', '1', '-update', '1', '-an');
   const imgCodec = (tgt === 'png' || options.thumbnail?.format === 'png') ? 'png' : 'mjpeg';
   outputArgs.push('-c:v', imgCodec);
 
@@ -551,52 +557,6 @@ function subtitleExtractionArguments(ctx: BuildContext, outputPath: string): str
   outputArgs.push('-c:s', subtitleCodecOf(subFmt));
 
   return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
-}
-
-const FFMPEG_NON_NEGATIVE_TIME = /^(?:\d+(?:\.\d+)?(?:s|ms|us)?|\d+:[0-5]\d(?::[0-5]\d)?(?:\.\d+)?)$/;
-
-function parseTrimSeconds(text: string): number | undefined {
-  if (text.endsWith('ms')) return Number(text.slice(0, -2)) / 1000;
-  if (text.endsWith('us')) return Number(text.slice(0, -2)) / 1_000_000;
-  if (text.endsWith('s')) return Number(text.slice(0, -1));
-  if (!text.includes(':')) return Number(text);
-  const parts = text.split(':').map(Number);
-  return parts.reduce((acc, part) => acc * 60 + part, 0);
-}
-
-function formatTrimBoundary(value: string | number | undefined, field: 'start' | 'end'): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new InvalidMediaOptionError(`Trim ${field} must be a non-negative finite number.`);
-    }
-    return String(value);
-  }
-  const text = value.trim();
-  if (text === '') return undefined;
-  if (!FFMPEG_NON_NEGATIVE_TIME.test(text)) {
-    throw new InvalidMediaOptionError(`Invalid trim ${field} timestamp "${text}".`);
-  }
-  return text;
-}
-
-function addTrimInputArgs(ctx: BuildContext): void {
-  const { options, inputArgs } = ctx;
-  const start = formatTrimBoundary(options.trim?.start, 'start');
-  const end = formatTrimBoundary(options.trim?.end, 'end');
-  if (start !== undefined && end !== undefined) {
-    const startSec = parseTrimSeconds(start);
-    const endSec = parseTrimSeconds(end);
-    if (startSec !== undefined && endSec !== undefined && Number.isFinite(startSec) && Number.isFinite(endSec) && endSec <= startSec) {
-      throw new InvalidMediaOptionError('Trim end must be greater than trim start.');
-    }
-  }
-  if (start !== undefined) {
-    inputArgs.push('-ss', start);
-  }
-  if (end !== undefined) {
-    inputArgs.push('-to', end);
-  }
 }
 
 /** The standard video or audio transcode. */

@@ -287,12 +287,11 @@ export async function convertMedia(
   }
 
   // Thumbnail extraction routing
-  const isThumbnail = Boolean(options.thumbnail) || (['jpg', 'jpeg', 'png'].includes(tgt) && Boolean(options.thumbnail));
-  if (isThumbnail) {
+  if (options.thumbnail) {
     if (!checkFfmpeg()) {
       throw new EngineUnavailableError('ffmpeg', 'Native FFmpeg engine is required for thumbnail extraction.');
     }
-    return await executeFfmpegThumbnails(inputBuffer, src, tgt, options, baseName);
+    return await executeFfmpegThumbnailsClassified(inputBuffer, src, tgt, options, baseName);
   }
 
   // Subtitle extraction routing
@@ -508,6 +507,31 @@ async function executeFfmpegTranscode(
   }
 }
 
+async function executeFfmpegThumbnailsClassified(
+  inputBuffer: Buffer,
+  src: string,
+  tgt: string,
+  options: ConversionOptions,
+  baseName: string
+): Promise<ConversionResult> {
+  try {
+    return await executeFfmpegThumbnails(inputBuffer, src, tgt, options, baseName);
+  } catch (err) {
+    rethrowSandboxUnavailable(err);
+    if (
+      options.signal?.aborted ||
+      err instanceof InvalidMediaOptionError ||
+      err instanceof EngineUnavailableError ||
+      err instanceof ConversionFailedError
+    ) {
+      throw err;
+    }
+    throw new ConversionFailedError(
+      `Native FFmpeg thumbnail extraction failed for ${src} -> ${tgt}: ${ffmpegFailureReason(err)}`
+    );
+  }
+}
+
 /**
  * Extracts one or more frame thumbnails from video media via native FFmpeg.
  */
@@ -548,10 +572,10 @@ async function executeFfmpegThumbnails(
 
       const partBuf = readSandboxOutputIfPresent(outputPath);
       if (partBuf === null) {
-        throw new Error(`FFmpeg thumbnail output missing for timestamp ${ts}`);
+        throw new ConversionFailedError(`FFmpeg thumbnail extraction produced no frame for timestamp ${ts}.`);
       }
       if (partBuf.length === 0) {
-        throw new Error(`FFmpeg thumbnail output is 0 bytes for timestamp ${ts}`);
+        throw new ConversionFailedError(`FFmpeg thumbnail extraction produced an empty frame (0 bytes) for timestamp ${ts}.`);
       }
       const partName = timestamps.length === 1 ? `${baseName}.${actualTgt}` : `${baseName}_thumb_${i + 1}.${actualTgt}`;
       parts.push({

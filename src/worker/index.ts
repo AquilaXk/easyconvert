@@ -25,6 +25,8 @@ import { startWatchedSourcesPoller, stopWatchedSourcesPoller } from '../lib/watc
 import { processNodeJob, nativeEngine } from '../lib/queue/node-processor';
 import { redisKeyStore } from '../lib/api-keys/redis-key-store';
 import {
+  DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS,
+  markWorkerRecycling,
   publishLiveWorkerEngines,
   registerLiveWorkerHeartbeat,
   unregisterLiveWorkerHeartbeat,
@@ -382,10 +384,14 @@ export async function drainWorker(
     `[EasyConvert OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
   );
   writeHeartbeatSync('draining');
-  void unregisterLiveWorkerHeartbeat();
-
   // Stop polling for new jobs immediately while preserving lifecycle listeners
   ociWorker.pause();
+
+  if (signal === 'RECYCLE') {
+    // Write the recycle marker before removing this worker from workers:live so control-plane waiters see zero gap.
+    await markWorkerRecycling(Math.max(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS, timeoutMs + DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS));
+  }
+  await unregisterLiveWorkerHeartbeat();
 
   if (activeJobs.size > 0) {
     let timer: NodeJS.Timeout | null = null;
@@ -432,6 +438,10 @@ export async function drainWorker(
   stopUnverifiedAccountPurge();
 
   stopHeartbeat();
+  if (signal === 'RECYCLE') {
+    // Refresh the marker right before exit so container restart and Node startup get the full grace window.
+    await markWorkerRecycling(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS);
+  }
   console.log(`[EasyConvert OCI Worker] Worker daemon drain completed cleanly.`);
 }
 

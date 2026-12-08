@@ -15,10 +15,12 @@ import {
   getFfmpegPath,
   getFfprobePath,
 } from '../src/lib/conversions/media';
-import { InvalidMediaOptionError } from '../src/lib/types';
+import { ConversionFailedError, InvalidMediaOptionError } from '../src/lib/types';
+import sharp from 'sharp';
 import { oracleTest } from './helpers/oracle-test';
 import { assertDecodedMedia } from './oracles/product/media-oracle';
 import { openMediaInput } from '../src/lib/conversions/media-process';
+import { buildAnimatedWebpFromStill } from './helpers/webp-builder';
 
 /** Real engine, CLI or large-input work: the 5 s default fails on a loaded CI shard without any regression; 60 s only stops a hang. */
 const ENGINE_TEST_TIMEOUT_MS = 60_000;
@@ -434,6 +436,62 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
       const ssIdx = args.indexOf('-ss');
       expect(args[ssIdx + 1]).toBe('00:00:05.000');
     });
+
+    it('writes single-frame image arguments with -frames:v 1 and -update 1 for webpvideo -> png without thumbnail options', async () => {
+      const args = await buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/out.png', 'png', {});
+      expect(args).not.toContain('-ss');
+      expect(args).toContain('-frames:v');
+      expect(args[args.indexOf('-frames:v') + 1]).toBe('1');
+      expect(args).toContain('-update');
+      expect(args[args.indexOf('-update') + 1]).toBe('1');
+      expect(args).toContain('-an');
+      expect(args[args.indexOf('-c:v') + 1]).toBe('png');
+    });
+
+    it('uses output-seeking (-ss after -i) for non-seekable webp_anim thumbnails even when accurate is omitted or false', async () => {
+      const omitted = await buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/thumb.png', 'png', {
+        thumbnail: {
+          at: ['00:00:00.000'],
+          format: 'png',
+        },
+      });
+      const omittedSs = omitted.indexOf('-ss');
+      const omittedIn = omitted.indexOf('-i');
+      expect(omittedSs).toBeGreaterThan(omittedIn);
+      expect(omitted[omittedSs + 1]).toBe('00:00:00.000');
+      expect(omitted[omitted.indexOf('-update') + 1]).toBe('1');
+
+      const explicitFalse = await buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/thumb.png', 'png', {
+        thumbnail: {
+          at: ['00:00:00.000'],
+          accurate: false,
+          format: 'png',
+        },
+      });
+      expect(explicitFalse.indexOf('-ss')).toBeGreaterThan(explicitFalse.indexOf('-i'));
+    });
+
+    it('uses output-seeking for webpvideo trims on still images and video targets, and rejects invalid trim bounds', async () => {
+      const trimmed = await buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/out.png', 'png', {
+        trim: { start: '00:00:00.100' },
+      });
+      expect(trimmed.indexOf('-ss')).toBeGreaterThan(trimmed.indexOf('-i'));
+      expect(trimmed[trimmed.indexOf('-ss') + 1]).toBe('00:00:00.100');
+
+      const trimmedMp4 = await buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/out.mp4', 'mp4', {
+        disableHwaccel: true,
+        trim: { start: '00:00:00.100', end: '00:00:00.500' },
+      });
+      expect(trimmedMp4.indexOf('-ss')).toBeGreaterThan(trimmedMp4.indexOf('-i'));
+      expect(trimmedMp4[trimmedMp4.indexOf('-ss') + 1]).toBe('00:00:00.100');
+      expect(trimmedMp4[trimmedMp4.indexOf('-t') + 1]).toBe('0.4');
+
+      await expect(
+        buildFfmpegArguments(openMediaInput('/nonexistent/anim.webp', 'webpvideo'), '/tmp/out.png', 'png', {
+          trim: { start: 2, end: 1 },
+        })
+      ).rejects.toBeInstanceOf(InvalidMediaOptionError);
+    });
   });
 
   describe('7. Differential Oracle Media Verification with FFprobe', () => {
@@ -622,6 +680,32 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
+    });
+
+    oracleTest('converts animated webpvideo -> png with no options and with non-accurate thumbnail seek, and classifies 0-frame seek as ConversionFailedError', ['ffmpeg', 'ffprobe'], async () => {
+      const stillWebp = await sharp({
+        create: { width: 64, height: 64, channels: 3, background: { r: 220, g: 40, b: 60 } },
+      }).webp().toBuffer();
+      const animBytes = buildAnimatedWebpFromStill(stillWebp, { width: 64, height: 64, frames: 3, delayMs: 200 });
+
+      const defaultPng = await convertMedia(animBytes, 'webpvideo', 'png', {}, 'anim.webp');
+      expect(defaultPng.mimeType).toBe('image/png');
+      expect(defaultPng.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      expect(defaultPng.buffer.readUInt32BE(16)).toBe(64);
+      expect(defaultPng.buffer.readUInt32BE(20)).toBe(64);
+
+      const thumbPng = await convertMedia(animBytes, 'webpvideo', 'png', {
+        thumbnail: { format: 'png', at: ['00:00:00.000'] },
+      }, 'anim.webp');
+      expect(thumbPng.mimeType).toBe('image/png');
+      expect(thumbPng.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      expect(thumbPng.buffer.readUInt32BE(16)).toBe(64);
+      expect(thumbPng.buffer.readUInt32BE(20)).toBe(64);
+
+      const pastEndErr = await convertMedia(animBytes, 'webpvideo', 'png', {
+        thumbnail: { format: 'png', at: ['00:10:00.000'] },
+      }, 'anim.webp').catch((err: unknown) => err);
+      expect(pastEndErr).toBeInstanceOf(ConversionFailedError);
     });
   });
 });

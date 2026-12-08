@@ -5,6 +5,7 @@ import { ZipArchive, type ZipArchiveLike, type ZipEntryLike } from '../lib/archi
 import { ARCHIVE_SECURITY_LIMITS } from '../lib/conversions/archive';
 import { InflateBudget, MAX_DOCUMENT_INFLATE_BYTES } from '../lib/conversions/bounded-inflate';
 import { CALIBRE_ONLY_SOURCES, calibreEngineUnavailable } from '../lib/conversions/calibre-ebook-targets';
+import { engineAllowsRoute } from '../lib/conversions/engine-ids';
 import { assertNoVectorImages, rewriteEpubFromModel } from '../lib/conversions/epub-rewrite';
 import { stageTimeoutMs } from '../lib/conversions/job-time';
 import { safeOutputStem } from '../lib/conversions/page-range';
@@ -24,6 +25,7 @@ import {
   EncryptedOfficeDocumentError,
   InvalidConversionOutputError,
   PayloadLimitError,
+  SvgSanitizationError,
 } from '../lib/types';
 import { rethrowSandboxUnavailable, SandboxedBufferLimitError, SandboxedMemoryLimitError, SandboxedProcessError, SandboxedTimeoutError } from './sandbox';
 import { createConversionResult, handOffOutput, readRawInputBuffer, withSandboxDir } from './worker-output';
@@ -623,4 +625,63 @@ export async function convertWithCalibre(deps: CalibreDeps, request: CalibreRequ
     const persistedPath = await handOffOutput(delivered, format, options, Buffer.isBuffer(input) ? undefined : input);
     return createConversionResult(persistedPath, format, baseNameOf(originalFilename), 'native-calibre', Date.now() - startTime);
   });
+}
+
+/**
+ * E-book sources that LibreOffice opens first (`EBOOK_SOURCES` in `office-suite-sources.ts`) and calibre also reads
+ * natively (`CALIBRE_NATIVE_SOURCES`), plus the non-calibre-only targets calibre writes for them.
+ */
+const CALIBRE_FALLBACK_SOURCES: ReadonlySet<string> = new Set(['pdb', 'lrf']);
+const CALIBRE_FALLBACK_TARGETS: ReadonlySet<string> = new Set(['epub', 'pdf', 'rtf', 'txt']);
+
+/** Whether a LibreOffice read refusal on this pair may fall back to calibre `ebook-convert`. */
+export function isCalibreFallbackPair(source: string, target: string): boolean {
+  return CALIBRE_FALLBACK_SOURCES.has(source.toLowerCase()) && CALIBRE_FALLBACK_TARGETS.has(target.toLowerCase());
+}
+
+function withCalibreFallbackChain(result: WorkerConversionResult, reason: string): WorkerConversionResult {
+  const descriptors = Object.getOwnPropertyDescriptors(result);
+  const chain = [...(result.fallbackChain ?? []), `native-soffice: ${reason}`];
+  descriptors.fallbackChain = { value: chain, writable: true, enumerable: true, configurable: true };
+  if (result.fallbackReason === undefined) {
+    descriptors.fallbackReason = { value: reason, writable: true, enumerable: true, configurable: true };
+  }
+  return Object.create(Object.getPrototypeOf(result), descriptors) as WorkerConversionResult;
+}
+
+/**
+ * Retries a PalmDB (`.pdb`) or Sony (`.lrf`) conversion with calibre when LibreOffice refuses the file as unreadable
+ * (for example a PalmDOC `.pdb` produced by calibre itself). Spoofed-file errors, explicit non-calibre engine choices,
+ * missing-engine errors, timeouts, and aborts are never retried. When calibre is absent or also fails on the file, the
+ * original refusal stands unless calibre reports an encrypted book, payload limit, timeout, or missing sandbox.
+ */
+export async function retryRefusedEbookWithCalibre(
+  deps: CalibreDeps,
+  request: CalibreRequest,
+  refusal: unknown,
+  program: string | null,
+  runCalibreConversion: typeof convertWithCalibre = convertWithCalibre
+): Promise<WorkerConversionResult | undefined> {
+  if (!isCalibreFallbackPair(request.src, request.tgt)) return undefined;
+  if (request.tgt === 'pdf' && request.options.pdfStandard) return undefined;
+  if (!engineAllowsRoute(request.options.engine, 'calibre') || request.options.signal?.aborted) return undefined;
+  // Only fall back on plain ConversionFailedError (asUnreadableDocument), never subclasses such as SpoofedFileError or limit errors.
+  if (!(refusal instanceof ConversionFailedError) || refusal.constructor !== ConversionFailedError) return undefined;
+  if (program === null) return undefined;
+  try {
+    const converted = await runCalibreConversion(deps, request, program);
+    return withCalibreFallbackChain(converted, refusal.message);
+  } catch (calibreErr) {
+    rethrowSandboxUnavailable(calibreErr);
+    if (request.options.signal?.aborted) throw calibreErr;
+    if (
+      calibreErr instanceof EncryptedOfficeDocumentError ||
+      calibreErr instanceof PayloadLimitError ||
+      calibreErr instanceof CpuTaskTimeoutError ||
+      calibreErr instanceof SvgSanitizationError
+    ) {
+      throw calibreErr;
+    }
+    return undefined;
+  }
 }

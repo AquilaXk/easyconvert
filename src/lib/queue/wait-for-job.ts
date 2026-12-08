@@ -35,7 +35,7 @@ import {
   type JobTelemetryEvent,
 } from './job-telemetry';
 import { enqueueConversionJob } from './enqueue';
-import { hasLiveQueueWorker, isQueueOnlyWebMode } from './worker-presence';
+import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from './worker-presence';
 import { stagedInputKey } from '../storage/key-namespace';
 import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
 import type { WebTool } from '../tools/tool-names';
@@ -341,6 +341,18 @@ export interface SyncConversionDispatchParams {
   tier: string;
 }
 
+async function assertLiveQueueWorker(params: {
+  signal?: AbortSignal;
+  deadlineAt?: number;
+  detail: string;
+}): Promise<void> {
+  if (await hasLiveQueueWorker()) return;
+  if (await waitForRecyclingWorker({ signal: params.signal, deadlineAt: params.deadlineAt, checkLive: hasLiveQueueWorker })) {
+    return;
+  }
+  throw new QueueUnavailableError('worker-pool', params.detail);
+}
+
 export async function dispatchSyncRouteConversion(
   params: SyncConversionDispatchParams
 ): Promise<WorkerConversionResult> {
@@ -354,20 +366,18 @@ export async function dispatchSyncRouteConversion(
     );
   }
 
-  if (!(await hasLiveQueueWorker())) {
-    throw new QueueUnavailableError(
-      'worker-pool',
-      'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only requests.'
-    );
-  }
+  const { signal, deadlineAt, ...serializableOptions } = params.options;
+  const effectiveDeadlineAt = deadlineAt ?? (params.options as JobDeadlined)[JOB_DEADLINE_AT];
+  await assertLiveQueueWorker({
+    signal,
+    deadlineAt: effectiveDeadlineAt,
+    detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only requests.',
+  });
 
   const jobId = `sync_${crypto.randomUUID()}`;
   const safeName = sanitizeNodeOutputFilename(params.originalFilename, `input.${params.sourceFormat}`);
   const tempInputKey = stagedInputKey(params.userId, `sync_${jobId}_${safeName}`);
   await storageProvider.saveObject(tempInputKey, params.inputBuffer, 'application/octet-stream', safeName);
-
-  const { signal, deadlineAt, ...serializableOptions } = params.options;
-  const effectiveDeadlineAt = deadlineAt ?? (params.options as JobDeadlined)[JOB_DEADLINE_AT];
   const resourceClass = resolveResourceClass(
     params.sourceFormat,
     params.targetFormat,
@@ -459,12 +469,11 @@ export async function dispatchSyncWebTool(params: {
     return runWebTool(params.tool, params.files, params.options, params.signal);
   }
 
-  if (!(await hasLiveQueueWorker())) {
-    throw new QueueUnavailableError(
-      'worker-pool',
-      'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only tool requests.'
-    );
-  }
+  await assertLiveQueueWorker({
+    signal: params.signal,
+    deadlineAt: params.deadlineAt,
+    detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only tool requests.',
+  });
 
   const jobId = `synctool_${crypto.randomUUID()}`;
   const totalBytes = params.files.reduce((sum, f) => sum + f.buffer.length, 0);
@@ -595,12 +604,11 @@ export async function dispatchSyncArchiveInspection(
     }
   }
 
-  if (!(await hasLiveQueueWorker())) {
-    throw new QueueUnavailableError(
-      'worker-pool',
-      'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only archive inspections.'
-    );
-  }
+  await assertLiveQueueWorker({
+    signal: params.signal,
+    deadlineAt: params.deadlineAt,
+    detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only archive inspections.',
+  });
 
   params.signal?.throwIfAborted();
   const jobId = `syncinspect_${crypto.randomUUID()}`;

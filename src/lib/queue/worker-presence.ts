@@ -26,6 +26,14 @@ interface StoredWorkerEngines {
 }
 
 const DEFAULT_WORKER_STALE_MS = 35_000;
+/** How long a planned self-recycle marker stays active in Redis across drain and container restart. */
+export const DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS = 15_000;
+/** Maximum time a queue-only request waits for a self-recycling worker to register its replacement heartbeat. */
+export const DEFAULT_WORKER_RECYCLE_WAIT_MS = 10_000;
+const MIN_RECYCLE_MARKER_TTL_MS = 1_000;
+const MAX_RECYCLE_MARKER_TTL_MS = 120_000;
+const DEFAULT_RECYCLE_POLL_INTERVAL_MS = 100;
+const MIN_RECYCLE_POLL_INTERVAL_MS = 10;
 const MAX_ENGINE_SNAPSHOT_BYTES = 16_384;
 const MAX_ENGINE_WORKERS = 64;
 const MAX_ENGINE_HASH_SCAN = 256;
@@ -34,6 +42,7 @@ const MAX_ENGINE_VERSION_LENGTH = 64;
 const VALID_VERSION_PATTERN = /^[\x21-\x7e]{1,64}$/;
 const localLiveWorkers = new Set<string>();
 const localLiveWorkerEngines = new Map<string, StoredWorkerEngines>();
+let localWorkerRecyclingUntil = 0;
 
 export const CURRENT_WORKER_INSTANCE_ID = `${os.hostname()}:${process.pid}`;
 
@@ -56,6 +65,10 @@ function workerStaleWindowMs(): number {
 
 function liveWorkersKey(): string {
   return `${redisKeyStore.getPrefix()}workers:live`;
+}
+
+function recyclingWorkerKey(): string {
+  return `${redisKeyStore.getPrefix()}workers:recycling`;
 }
 
 function liveWorkerEnginesKey(): string {
@@ -208,6 +221,7 @@ export async function registerLiveWorkerHeartbeat(
   now: number = Date.now()
 ): Promise<void> {
   localLiveWorkers.add(workerId);
+  localWorkerRecyclingUntil = 0;
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { zadd?: unknown }).zadd !== 'function') return;
   const staleMs = workerStaleWindowMs();
@@ -220,9 +234,105 @@ export async function registerLiveWorkerHeartbeat(
     if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
       await redis.pexpire(key, staleMs * 2);
     }
+    if (typeof (redis as { del?: unknown }).del === 'function') {
+      await redis.del(recyclingWorkerKey());
+    }
   } catch {
     // Non-fatal during transient Redis reconnect; local worker set still tracks in-process state.
   }
+}
+
+/**
+ * Publishes a short-lived recycle marker so stateless Web replicas wait briefly instead of returning
+ * HTTP 503 while a single worker drains and restarts after reaching WORKER_MAX_JOBS or WORKER_MAX_RSS_MB.
+ */
+export async function markWorkerRecycling(
+  ttlMs: number = DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS,
+  workerId: string = CURRENT_WORKER_INSTANCE_ID,
+  now: number = Date.now()
+): Promise<void> {
+  const boundedTtlMs = Math.max(
+    MIN_RECYCLE_MARKER_TTL_MS,
+    Math.min(Number.isFinite(ttlMs) ? Math.trunc(ttlMs) : DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS, MAX_RECYCLE_MARKER_TTL_MS)
+  );
+  localWorkerRecyclingUntil = Math.max(localWorkerRecyclingUntil, now + boundedTtlMs);
+  const redis = redisKeyStore.getRedisClient();
+  if (!redis || typeof (redis as { set?: unknown }).set !== 'function') return;
+  try {
+    await redis.set(recyclingWorkerKey(), workerId, 'PX', boundedTtlMs);
+  } catch {
+    // Non-fatal during transient Redis reconnect.
+  }
+}
+
+/** Returns true while a planned worker self-recycle marker is active in Redis (or in memory when Redis is absent). */
+export async function isWorkerRecycling(now: number = Date.now()): Promise<boolean> {
+  const redis = redisKeyStore.getRedisClient();
+  if (redis && typeof (redis as { get?: unknown }).get === 'function') {
+    try {
+      const marker = await redis.get(recyclingWorkerKey());
+      const active = typeof marker === 'string' && marker.length > 0;
+      if (!active) localWorkerRecyclingUntil = 0;
+      return active;
+    } catch {
+      return false;
+    }
+  }
+  return localWorkerRecyclingUntil > now;
+}
+
+export interface WaitForRecyclingWorkerOptions {
+  signal?: AbortSignal;
+  deadlineAt?: number;
+  maxWaitMs?: number;
+  pollIntervalMs?: number;
+  checkLive?: () => Promise<boolean>;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new Error('The operation was aborted.'));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('The operation was aborted.'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Waits for a self-recycling worker to come back online when no live worker is currently registered.
+ * Returns false immediately (zero delay) when no recycle marker is active so genuinely downed stacks
+ * remain fail-closed with HTTP 503.
+ */
+export async function waitForRecyclingWorker(options: WaitForRecyclingWorkerOptions = {}): Promise<boolean> {
+  const { signal, deadlineAt } = options;
+  signal?.throwIfAborted();
+  const checkLive = options.checkLive ?? (() => hasLiveQueueWorker());
+  if (!(await isWorkerRecycling())) return await checkLive();
+
+  const maxWaitMs = Math.max(0, options.maxWaitMs ?? DEFAULT_WORKER_RECYCLE_WAIT_MS);
+  const pollIntervalMs = Math.max(MIN_RECYCLE_POLL_INTERVAL_MS, options.pollIntervalMs ?? DEFAULT_RECYCLE_POLL_INTERVAL_MS);
+  const waitUntil =
+    deadlineAt !== undefined ? Math.min(Date.now() + maxWaitMs, deadlineAt) : Date.now() + maxWaitMs;
+
+  while (Date.now() < waitUntil) {
+    const remainingMs = waitUntil - Date.now();
+    if (remainingMs <= 0) break;
+    await sleepAbortable(Math.min(pollIntervalMs, remainingMs), signal);
+    signal?.throwIfAborted();
+    if (await checkLive()) return true;
+    if (!(await isWorkerRecycling())) return await checkLive();
+  }
+
+  return await checkLive();
 }
 
 export async function unregisterLiveWorkerHeartbeat(
@@ -267,4 +377,5 @@ export async function hasLiveQueueWorker(now: number = Date.now()): Promise<bool
 export function resetLocalLiveWorkersForTests(): void {
   localLiveWorkers.clear();
   localLiveWorkerEngines.clear();
+  localWorkerRecyclingUntil = 0;
 }

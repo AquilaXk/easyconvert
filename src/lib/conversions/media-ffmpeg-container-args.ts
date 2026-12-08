@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { ConversionOptions, InvalidMediaOptionError } from '../types';
 import { probeInputDuration, resolveFfprobeBinary } from './media-ffprobe';
-import { type MediaInput } from './media-process';
+import { mediaInputArgs, type MediaInput } from './media-process';
 
 /** One pass of a two-pass encode: the pass number and the prefix of the pass log files. */
 export interface TwoPassStage {
@@ -127,4 +127,93 @@ export function aspectReshapeFilter(plan: AspectPlan): string | undefined {
     return `crop=w='min(iw\\,floor(ih*${num}/${den}/2)*2)':h='min(ih\\,floor(iw*${den}/${num}/2)*2)',setsar=1`;
   }
   return undefined;
+}
+
+export const STILL_IMAGE_TARGETS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg']);
+
+/**
+ * Demuxers that do not support input seeking (`-ss` before `-i`): FFmpeg's `webp_anim` and `webp_pipe`
+ * demuxers skip all packets when seeked before opening, so thumbnails and trims must seek on decoded output.
+ */
+const OUTPUT_SEEK_ONLY_DEMUXERS: ReadonlySet<string> = new Set(['webp_anim', 'webp_pipe']);
+
+export function requiresOutputSeek(input: MediaInput): boolean {
+  return input.demuxers.some((demuxer) => OUTPUT_SEEK_ONLY_DEMUXERS.has(demuxer));
+}
+
+const FFMPEG_NON_NEGATIVE_TIME = /^(?:\d+(?:\.\d+)?(?:s|ms|us)?|\d+:[0-5]\d(?::[0-5]\d)?(?:\.\d+)?)$/;
+
+function parseTrimSeconds(text: string): number | undefined {
+  if (text.endsWith('ms')) return Number(text.slice(0, -2)) / 1000;
+  if (text.endsWith('us')) return Number(text.slice(0, -2)) / 1_000_000;
+  if (text.endsWith('s')) return Number(text.slice(0, -1));
+  if (!text.includes(':')) return Number(text);
+  const parts = text.split(':').map(Number);
+  return parts.reduce((acc, part) => acc * 60 + part, 0);
+}
+
+export function formatTrimBoundary(value: string | number | undefined, field: 'start' | 'end'): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new InvalidMediaOptionError(`Trim ${field} must be a non-negative finite number.`);
+    }
+    return String(value);
+  }
+  const text = value.trim();
+  if (text === '') return undefined;
+  if (!FFMPEG_NON_NEGATIVE_TIME.test(text)) {
+    throw new InvalidMediaOptionError(`Invalid trim ${field} timestamp "${text}".`);
+  }
+  return text;
+}
+
+function assertTrimOrder(start: string | undefined, end: string | undefined): { startSec?: number; endSec?: number } {
+  if (start === undefined || end === undefined) return {};
+  const startSec = parseTrimSeconds(start);
+  const endSec = parseTrimSeconds(end);
+  if (startSec !== undefined && endSec !== undefined && Number.isFinite(startSec) && Number.isFinite(endSec) && endSec <= startSec) {
+    throw new InvalidMediaOptionError('Trim end must be greater than trim start.');
+  }
+  return { startSec, endSec };
+}
+
+export interface TrimArgsContext {
+  input: MediaInput;
+  options: ConversionOptions;
+  inputArgs: string[];
+  outputArgs: string[];
+}
+
+export function addTrimInputArgs(ctx: TrimArgsContext): void {
+  const { input, options, inputArgs, outputArgs } = ctx;
+  const start = formatTrimBoundary(options.trim?.start, 'start');
+  const end = formatTrimBoundary(options.trim?.end, 'end');
+  const { startSec, endSec } = assertTrimOrder(start, end);
+  if (requiresOutputSeek(input)) {
+    if (start !== undefined) outputArgs.push('-ss', start);
+    if (end !== undefined) {
+      if (startSec !== undefined && endSec !== undefined && Number.isFinite(startSec) && Number.isFinite(endSec)) {
+        outputArgs.push('-t', String(Number((endSec - startSec).toFixed(6))));
+      } else {
+        outputArgs.push('-to', end);
+      }
+    }
+    return;
+  }
+  if (start !== undefined) inputArgs.push('-ss', start);
+  if (end !== undefined) inputArgs.push('-to', end);
+}
+
+/** A single frame image extracted from a video or animated image source without thumbnail options. */
+export function stillImageArguments(
+  ctx: TrimArgsContext & { tgt: string; globalArgs: string[] },
+  outputPath: string
+): string[] {
+  const { input, tgt, globalArgs, inputArgs, outputArgs } = ctx;
+  addTrimInputArgs(ctx);
+  inputArgs.push(...mediaInputArgs(input));
+  const imgCodec = tgt === 'png' ? 'png' : 'mjpeg';
+  outputArgs.push('-frames:v', '1', '-update', '1', '-an', '-c:v', imgCodec);
+  return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
 }

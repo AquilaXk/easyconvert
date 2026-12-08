@@ -26,7 +26,7 @@ import { concurrencyLimitResponse, mayEnqueue, acquireSyncSlot } from '@/lib/que
 import { conversionDeadlineMs } from '@/lib/queue/job-deadline';
 import { readObjectHeader } from '@/lib/storage/object-header';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
-import { hasLiveQueueWorker, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '@/lib/queue/worker-presence';
 import { publicErrorFailureMessage, typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { MAX_TOOL_FILES, WEB_TOOLS, type WebTool } from '@/lib/tools/tool-names';
 import { loadQueuedToolFiles, storeQueuedToolOutput } from '@/lib/tools/queued-tool-runner';
@@ -419,7 +419,10 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     }
 
     const queueOnly = isQueueOnlyWebMode();
-    const liveWorker = await hasLiveQueueWorker();
+    let liveWorker = await hasLiveQueueWorker();
+    if (queueOnly && !liveWorker) {
+      liveWorker = await waitForRecyclingWorker({ signal: req.signal, checkLive: hasLiveQueueWorker });
+    }
     if (queueOnly || liveWorker) {
       const room = await mayEnqueue(caller.id, caller.tier);
       if (!room.allowed) return concurrencyLimitResponse(room.limit, instanceUri);

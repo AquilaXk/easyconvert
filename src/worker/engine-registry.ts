@@ -170,6 +170,7 @@ export function engineOfResult(source: string, target: string, engineUsed: strin
   const src = source.toLowerCase();
   const tgt = target.toLowerCase();
   const program = programOf(src, tgt);
+  if (engineUsed === 'native-calibre') return 'calibre';
   if (engineUsed !== undefined && engineUsed !== 'internal-fallback' && engineUsed !== 'in-process-raw') return program ?? BUILT_IN_ENGINE;
   if (program === 'ffmpeg' && ffmpegRanInProcess) return 'ffmpeg';
   return BUILT_IN_ENGINE;

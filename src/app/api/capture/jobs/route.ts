@@ -22,7 +22,7 @@ import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-li
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { handOffConversionJob } from '@/lib/queue/enqueue';
 import { tierToPriority } from '@/lib/queue/resource-class';
-import { hasLiveQueueWorker, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '@/lib/queue/worker-presence';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { isPrivateOrRestrictedHost } from '@/lib/security/ssrf';
 import { ConversionFailedError, EngineMissingError, QueueUnavailableError, type WebsiteCaptureOptions } from '@/lib/types';
@@ -302,7 +302,11 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
     const room = await mayEnqueue(caller.id, caller.tier);
     if (!room.allowed) return concurrencyLimitResponse(room.limit, instanceUri);
 
-    if (isQueueOnlyWebMode() && !(await hasLiveQueueWorker())) {
+    if (
+      isQueueOnlyWebMode() &&
+      !(await hasLiveQueueWorker()) &&
+      !(await waitForRecyclingWorker({ signal: req.signal, checkLive: hasLiveQueueWorker }))
+    ) {
       throw new QueueUnavailableError(
         'worker-pool',
         'No live conversion worker is available to process queued website capture jobs.'
