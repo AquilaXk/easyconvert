@@ -683,18 +683,23 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
     });
 
     oracleTest('converts animated webpvideo -> png with no options and with non-accurate thumbnail seek, and classifies 0-frame seek as ConversionFailedError', ['ffmpeg', 'ffprobe'], async () => {
+      const ffmpeg = getFfmpegPath() || 'ffmpeg';
+      const demuxers = execFileSync(ffmpeg, ['-hide_banner', '-demuxers'], { encoding: 'utf-8' });
       const stillWebp = await sharp({
         create: { width: 64, height: 64, channels: 3, background: { r: 220, g: 40, b: 60 } },
       }).webp().toBuffer();
-      const animBytes = buildAnimatedWebpFromStill(stillWebp, { width: 64, height: 64, frames: 3, delayMs: 200 });
+      // Ubuntu 24.04 ships FFmpeg 6.1 (`webp_pipe` only, no `webp_anim` demuxer); use a real animated container when `webp_anim` is present and still WebP otherwise so every assertion runs on both builds.
+      const inputBytes = /\bwebp_anim\b/.test(demuxers)
+        ? buildAnimatedWebpFromStill(stillWebp, { width: 64, height: 64, frames: 3, delayMs: 200 })
+        : stillWebp;
 
-      const defaultPng = await convertMedia(animBytes, 'webpvideo', 'png', {}, 'anim.webp');
+      const defaultPng = await convertMedia(inputBytes, 'webpvideo', 'png', {}, 'anim.webp');
       expect(defaultPng.mimeType).toBe('image/png');
       expect(defaultPng.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
       expect(defaultPng.buffer.readUInt32BE(16)).toBe(64);
       expect(defaultPng.buffer.readUInt32BE(20)).toBe(64);
 
-      const thumbPng = await convertMedia(animBytes, 'webpvideo', 'png', {
+      const thumbPng = await convertMedia(inputBytes, 'webpvideo', 'png', {
         thumbnail: { format: 'png', at: ['00:00:00.000'] },
       }, 'anim.webp');
       expect(thumbPng.mimeType).toBe('image/png');
@@ -702,7 +707,7 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
       expect(thumbPng.buffer.readUInt32BE(16)).toBe(64);
       expect(thumbPng.buffer.readUInt32BE(20)).toBe(64);
 
-      const pastEndErr = await convertMedia(animBytes, 'webpvideo', 'png', {
+      const pastEndErr = await convertMedia(inputBytes, 'webpvideo', 'png', {
         thumbnail: { format: 'png', at: ['00:10:00.000'] },
       }, 'anim.webp').catch((err: unknown) => err);
       expect(pastEndErr).toBeInstanceOf(ConversionFailedError);
