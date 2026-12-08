@@ -27,7 +27,7 @@ import { visibleRules } from './hidden-rules';
 import { WrapMetrics, writtenSize } from './wrap-fit';
 import { hexOf, PageInk, readableRuns } from './ink';
 import { assembleLists, bodySizeOf, headingLevels, inlineRuns } from './structure';
-import { mergeTurnedLines } from './turned-lines';
+import { mergeTurnedLines, packTurnedFrames } from './turned-lines';
 import { detectLatticeTables, detectStreamTables, tableSegment } from './tables';
 import { extractVerticalLines, turnedBox } from './vertical';
 import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
@@ -1249,20 +1249,22 @@ export function layoutPdf(pages: PdfPageContent[], fonts: PdfContentFont[], opti
   const first = pages[0];
   const documentSize = { width: first?.width ?? 0, height: first?.height ?? 0 };
   const sections = keeping
-    ? pageSections(
-        body.model,
-        body.columnsOf,
-        body.pageOf,
-        pages.map((page) => page.pageNumber),
-        {
-          headerPages: furniture.headerPages,
-          footerPages: furniture.footerPages,
-          documentSize,
-          pageSizes: keeping.pageSizes,
-          columnGaps: keeping.columnGaps,
-          pageBackgrounds,
-        },
-        keeping.tops.margins
+    ? packTurnedFrames(
+        pageSections(
+          body.model,
+          body.columnsOf,
+          body.pageOf,
+          pages.map((page) => page.pageNumber),
+          {
+            headerPages: furniture.headerPages,
+            footerPages: furniture.footerPages,
+            documentSize,
+            pageSizes: keeping.pageSizes,
+            columnGaps: keeping.columnGaps,
+            pageBackgrounds,
+          },
+          keeping.tops.margins
+        )
       )
     : sectionsOf(body);
   if (!keeping && sections.length > 0) {

@@ -1,6 +1,10 @@
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { blankDocument } from '../src/lib/conversions/document-model/build';
+import { documentToDocx } from '../src/lib/conversions/document-model/docx';
+import type { ParagraphBlock, Section, TableBlock } from '../src/lib/conversions/document-model/model';
 import { layoutPdf, type PageBlock } from '../src/lib/conversions/pdf-layout';
-import { mergeTurnedLines, TURNED_FRAME_BUDGET } from '../src/lib/conversions/pdf-layout/turned-lines';
+import { mergeTurnedLines, packTurnedFrames, TURNED_FRAME_BUDGET, TURNED_TABLE_BUDGET } from '../src/lib/conversions/pdf-layout/turned-lines';
 import { WrapMetrics } from '../src/lib/conversions/pdf-layout/wrap-fit';
 import type { Box, LayoutLine, Paragraph } from '../src/lib/conversions/pdf-layout/types';
 import type { PdfPageContent } from '../src/lib/conversions/pdf-text-types';
@@ -130,5 +134,131 @@ describe('a page of turned runs read as a document that keeps its pages', () => 
     const length = line.format?.frame?.heightPt ?? 0;
     // The frame is as long as the line runs up the page, with room for a wider face.
     expect(length).toBeGreaterThan(19 * 30 + 12);
+  });
+
+  it('packs turned frames into positioned vertical-text tables above TURNED_TABLE_BUDGET', () => {
+    const pages = Array.from({ length: 12 }, (_, idx) => ({ ...page(50, 2), pageNumber: idx + 1 }));
+    const { model } = layoutPdf(pages, font, { pages: true });
+    const remainingFrames = model.sections.flatMap((section) => section.blocks).filter((block) => block.type === 'paragraph' && block.format?.frame?.direction === 'btLr');
+    const packedTables = model.sections
+      .flatMap((section) => section.blocks)
+      .filter((block): block is TableBlock => block.type === 'table' && block.rows[0]?.[0]?.direction === 'btLr');
+    expect(remainingFrames).toHaveLength(0);
+    expect(packedTables.length).toBeGreaterThanOrEqual(12);
+    expect(packedTables.length).toBeLessThanOrEqual(24);
+  });
+});
+
+describe('packing turned frames into positioned vertical-text tables', () => {
+  const turnedFrameBlock = (
+    text: string,
+    xPt: number,
+    yPt: number,
+    widthPt: number,
+    heightPt: number,
+    direction: 'btLr' | 'tbRl' = 'btLr',
+    extra: Partial<ParagraphBlock> = {}
+  ): ParagraphBlock => ({
+    type: 'paragraph',
+    runs: [{ text, bold: false, italic: false, monospace: false }],
+    rtl: false,
+    align: 'left',
+    format: { beforePt: 0, lineHeightPt: widthPt, leftPt: 0, firstLinePt: 0, rightPt: 0, frame: { xPt, yPt, widthPt, heightPt, direction } },
+    ...extra,
+  });
+
+  const fillerSection = (count: number): Section => ({
+    columns: 1,
+    blocks: Array.from({ length: count }, (_, idx) => turnedFrameBlock(`f${idx}`, 20 + idx * 10, 100, 8, 50)),
+  });
+
+  it('leaves sections unchanged at or below TURNED_TABLE_BUDGET', () => {
+    const sections: Section[] = [fillerSection(TURNED_TABLE_BUDGET)];
+    expect(packTurnedFrames(sections)).toBe(sections);
+  });
+
+  it('packs non-overlapping btLr frames into one track with exact twip spacers and vertical gaps, and splits overlapping rows into two tracks', () => {
+    const dense: Section = {
+      columns: 1,
+      blocks: [
+        turnedFrameBlock('r0', 40, 200, 8, 100),
+        turnedFrameBlock('r1', 44.5, 220, 8, 100),
+        turnedFrameBlock('r2', 49, 200, 8, 100),
+        turnedFrameBlock('r3', 53.5, 240, 8, 100),
+      ],
+    };
+    const [packed] = packTurnedFrames([dense, fillerSection(TURNED_TABLE_BUDGET)]);
+    const tables = packed.blocks.filter((b): b is TableBlock => b.type === 'table');
+    expect(tables).toHaveLength(2);
+    // Track 0 holds r0 (x=40) and r2 (x=49, gap = 1 pt after 8 pt lineHeight); Track 1 holds r1 (x=44.5) and r3 (x=53.5).
+    expect(tables[0].position).toEqual({ x: 40, y: 200 });
+    expect(tables[0].rows[0][0].direction).toBe('btLr');
+    const track0Texts = tables[0].rows[0][0].paragraphs.filter((p) => p.runs.length > 0).map((p) => p.runs.map((r) => r.text).join(''));
+    expect(track0Texts).toEqual(['r0', 'r2']);
+    const track0Spacers = tables[0].rows[0][0].paragraphs.filter((p) => p.runs.length === 0).map((p) => p.format?.lineHeightPt);
+    expect(track0Spacers).toEqual([1]);
+    // Track 1: r1 bottom is 320, r3 bottom is 340 -> r1 gets a 20 pt leading gap run from the bottom edge.
+    const track1TextParas = tables[1].rows[0][0].paragraphs.filter((p) => p.runs.length > 0);
+    expect(track1TextParas[0].runs[0].gapPt).toBeCloseTo(20, 2);
+    expect(track1TextParas[1].runs[0].gapPt).toBeUndefined();
+    // No line height was compressed on either track.
+    for (const para of [...tables[0].rows[0][0].paragraphs, ...tables[1].rows[0][0].paragraphs].filter((p) => p.runs.length > 0)) {
+      expect(para.format?.lineHeightPt).toBe(8);
+    }
+  });
+
+  it('orders tbRl tracks right-to-left with top-edge vertical gaps and keeps rtl, shapes, and singletons untouched', () => {
+    const section: Section = {
+      columns: 1,
+      blocks: [
+        turnedFrameBlock('left', 100, 120, 8, 80, 'tbRl'),
+        turnedFrameBlock('right', 120, 100, 8, 80, 'tbRl'),
+        turnedFrameBlock('rtl-keep', 200, 100, 8, 80, 'btLr', { rtl: true }),
+        turnedFrameBlock('single-btlr', 300, 100, 8, 80, 'btLr'),
+        turnedFrameBlock('shaped', 350, 100, 8, 80, 'btLr', { shapes: [{ kind: 'rect', x: 0, y: 0, width: 10, height: 10, stroke: '000000', strokeWidthPt: 1 }] }),
+      ],
+    };
+    const [packed] = packTurnedFrames([section, fillerSection(TURNED_TABLE_BUDGET)]);
+    const tables = packed.blocks.filter((b): b is TableBlock => b.type === 'table');
+    const keptParas = packed.blocks.filter((b): b is ParagraphBlock => b.type === 'paragraph');
+    expect(tables).toHaveLength(1);
+    expect(tables[0].rows[0][0].direction).toBe('tbRl');
+    const paras = tables[0].rows[0][0].paragraphs.filter((p) => p.runs.length > 0);
+    expect(paras.map((p) => p.runs.map((r) => r.text).join('').trim())).toEqual(['right', 'left']);
+    // 'left' starts at y=120 while minY=100, so it gets a 20 pt leading gap run from the top edge.
+    expect(paras[0].runs[0].gapPt).toBeUndefined();
+    expect(paras[1].runs[0].gapPt).toBeCloseTo(20, 2);
+    expect(keptParas.map((p) => p.runs[0].text)).toEqual(['rtl-keep', 'single-btlr', 'shaped']);
+  });
+
+  it('serializes directional positioned tables into DrawingML text boxes with zero cell margins, unclamped width, and zero framePr', async () => {
+    const wideSection: Section = {
+      columns: 1,
+      blocks: [
+        turnedFrameBlock('colA', 40, 100, 8, 200, 'btLr'),
+        turnedFrameBlock('colB', 640, 100, 8, 200, 'btLr'),
+      ],
+    };
+    const [packed] = packTurnedFrames([wideSection, fillerSection(TURNED_TABLE_BUDGET)]);
+    const model = {
+      ...blankDocument([packed]),
+      pageFlow: true as const,
+      pageSize: { widthPt: 792, heightPt: 612 },
+      margins: { top: 72, right: 72, bottom: 72, left: 72 },
+    };
+    const docx = await documentToDocx(model);
+    const zip = await JSZip.loadAsync(docx);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    const framePrCount = xml.split('<w:framePr').length - 1;
+    const textDirections = [...xml.matchAll(/<w:textDirection w:val="([^"]+)"\/>/g)].map((m) => m[1]);
+    const gridWidths = [...xml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+    const cellMargins = [...xml.matchAll(/<w:tblCellMar>(.*?)<\/w:tblCellMar>/g)].map((m) => m[1]);
+    const texts = [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]+)<\/w:t>/g)].map((m) => m[1]);
+    expect(framePrCount).toBe(0);
+    expect(textDirections).toEqual(['btLr']);
+    // Width is (640 + 8 - 40 + 8) = 616 pt = 12320 twips, NOT clamped to availableTwips.
+    expect(gridWidths).toEqual([12320]);
+    expect(cellMargins).toEqual(['<w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>']);
+    expect(texts).toEqual(['colA', 'colB']);
   });
 });

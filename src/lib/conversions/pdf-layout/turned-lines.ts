@@ -1,3 +1,4 @@
+import type { ParagraphBlock, ParagraphFormat, Section, TableBlock } from '../document-model/model';
 import type { PageBlock } from './index';
 import { writtenSize, type WrapMetrics } from './wrap-fit';
 import type { Box, LayoutLine, Paragraph, StyledRun } from './types';
@@ -5,20 +6,32 @@ import type { Box, LayoutLine, Paragraph, StyledRun } from './types';
 /**
  * The runs of a page turned a quarter (a landscape table printed on a portrait page, whose lines read up the page) are one frame each
  * in the writer, and the office suite's time to open a document grows with the square of its frames: every frame it makes walks the
- * list of all the frames the document has made so far (`govdocs1-004487`: 5,592 frames take 52 to 76 s, 1,761 take 7 s). A table's runs
- * stand on the baselines of its rows, so the runs of one baseline are set in one frame, each at the place it stands on the page by the
- * space between it and the run before, which is the width of the run before in the writer's face (the one measured to wrap the lines of
- * the page) subtracted from the distance between their starts.
+ * list of all the frames the document has made so far (`govdocs1-004487`: 5,592 frames take 52 to 76 s, 1,761 take 7 to 15 s). A
+ * table's runs stand on the baselines of its rows, so the runs of one baseline are set in one frame, each at the place it stands on
+ * the page by the space between it and the run before, which is the width of the run before in the writer's face (the one measured to
+ * wrap the lines of the page) subtracted from the distance between their starts.
+ *
+ * When a document still holds more than `TURNED_TABLE_BUDGET` turned frames after baseline merging, non-overlapping baselines of each
+ * page and direction are packed into positioned one-cell vertical-text tables (`w:textDirection` `btLr` or `tbRl` inside a DrawingML
+ * text box), cutting the remaining quadratic `w:framePr` import cost without changing baseline placement.
  */
 
 /** Turned runs a document may have before they are set a baseline to a frame; below it every run is a frame of its own, as the page drew it. */
 export const TURNED_FRAME_BUDGET = 1000;
+/** Turned frames a document may keep as individual `w:framePr` paragraphs before packing them into positioned vertical-text tables. */
+export const TURNED_TABLE_BUDGET = 500;
 /** Points the baselines of runs of one line may differ by. */
 const BASELINE_TOLERANCE = 0.5;
 /** Points a run may reach into the one after it, in the writer's face, before they cannot share a frame (the next one is set that much late). */
 const OVERLAP_TOLERANCE = 1;
 /** Gaps narrower than this many points are no gap: the writer sets the runs one after the other. */
 const MIN_GAP_PT = 0.3;
+/** One twip in points; matches the DOCX writer's coordinate rounding so multi-line cursor tracking does not drift. */
+const TWIP_STEP_PT = 1 / 20;
+/** Tolerance in points when checking whether two adjacent turned lines touch without overlapping on a track. */
+const TRACK_TOUCH_TOLERANCE_PT = 0.05;
+/** Extra width in points added to a packed vertical-text cell so its final line never clips at the edge. */
+const TRACK_WIDTH_SLACK_PT = 8;
 
 interface Candidate {
   index: number;
@@ -136,4 +149,139 @@ export function mergeTurnedLines(blocks: PageBlock[], keep: (paragraph: Paragrap
     }
   }
   return blocks.flatMap((block, index) => (dropped.has(index) ? [] : [replaced.get(index) ?? block]));
+}
+
+type TurnedDirection = NonNullable<NonNullable<ParagraphFormat['frame']>['direction']>;
+type SizedTurnedFrame = Required<NonNullable<ParagraphFormat['frame']>>;
+
+interface TurnedFrameItem {
+  index: number;
+  block: ParagraphBlock;
+  frame: SizedTurnedFrame;
+}
+
+const TURNED_DIRECTIONS: readonly TurnedDirection[] = ['btLr', 'tbRl'];
+
+function snapTwipPt(points: number): number {
+  return Math.max(1, Math.round(points / TWIP_STEP_PT)) * TWIP_STEP_PT;
+}
+
+function isPackableTurned(block: Section['blocks'][number], direction: TurnedDirection): block is ParagraphBlock {
+  if (block.type !== 'paragraph' || block.rtl) return false;
+  if ((block.shapes && block.shapes.length > 0) || (block.pictures && block.pictures.length > 0)) return false;
+  const frame = block.format?.frame;
+  return frame !== undefined && frame.direction === direction && frame.heightPt !== undefined && frame.heightPt > 0 && frame.widthPt > 0;
+}
+
+function collectPackable(section: Section, direction: TurnedDirection): TurnedFrameItem[] {
+  const items: TurnedFrameItem[] = [];
+  section.blocks.forEach((block, index) => {
+    if (!isPackableTurned(block, direction)) return;
+    items.push({ index, block, frame: block.format!.frame as SizedTurnedFrame });
+  });
+  return items;
+}
+
+/** Greedy interval partitioning along the cross-line axis so no line height is compressed. */
+function partitionTracks(items: TurnedFrameItem[], direction: TurnedDirection): TurnedFrameItem[][] {
+  const ordered = [...items].sort((a, b) =>
+    direction === 'btLr' ? a.frame.xPt - b.frame.xPt : b.frame.xPt + b.frame.widthPt - (a.frame.xPt + a.frame.widthPt)
+  );
+  const tracks: Array<{ edge: number; items: TurnedFrameItem[] }> = [];
+  for (const item of ordered) {
+    const start = direction === 'btLr' ? item.frame.xPt : item.frame.xPt + item.frame.widthPt;
+    const end = direction === 'btLr' ? item.frame.xPt + item.frame.widthPt : item.frame.xPt;
+    let chosen: (typeof tracks)[number] | undefined;
+    for (const track of tracks) {
+      const fits = direction === 'btLr' ? start >= track.edge - TRACK_TOUCH_TOLERANCE_PT : start <= track.edge + TRACK_TOUCH_TOLERANCE_PT;
+      if (fits) {
+        chosen = track;
+        break;
+      }
+    }
+    if (chosen) {
+      chosen.items.push(item);
+      chosen.edge = end;
+    } else {
+      tracks.push({ edge: end, items: [item] });
+    }
+  }
+  return tracks.map((track) => track.items);
+}
+
+/** One positioned 1x1 vertical-text table for a non-overlapping track of turned paragraphs. */
+function trackToTable(items: TurnedFrameItem[], direction: TurnedDirection): TableBlock {
+  const minY = Math.min(...items.map((item) => item.frame.yPt));
+  const maxY = Math.max(...items.map((item) => item.frame.yPt + item.frame.heightPt));
+  const frameHeight = maxY - minY;
+  let frameX: number;
+  let frameWidth: number;
+  if (direction === 'btLr') {
+    frameX = items[0].frame.xPt;
+    const last = items[items.length - 1].frame;
+    frameWidth = last.xPt + last.widthPt - frameX + TRACK_WIDTH_SLACK_PT;
+  } else {
+    const frameRight = items[0].frame.xPt + items[0].frame.widthPt;
+    frameX = Math.max(0, Math.min(...items.map((item) => item.frame.xPt)) - TRACK_WIDTH_SLACK_PT);
+    frameWidth = frameRight - frameX;
+  }
+
+  let cursor = 0;
+  const paragraphs: ParagraphBlock[] = [];
+  for (const item of items) {
+    const target = direction === 'btLr' ? item.frame.xPt - frameX : frameX + frameWidth - (item.frame.xPt + item.frame.widthPt);
+    const gap = target - cursor;
+    if (gap >= TWIP_STEP_PT) {
+      const snappedGap = snapTwipPt(gap);
+      paragraphs.push({ type: 'paragraph', runs: [], rtl: false, align: 'left', format: { beforePt: 0, lineHeightPt: snappedGap, leftPt: 0, firstLinePt: 0, rightPt: 0 } });
+      cursor += snappedGap;
+    }
+    const indent = Math.max(0, direction === 'btLr' ? maxY - (item.frame.yPt + item.frame.heightPt) : item.frame.yPt - minY);
+    const runs = indent >= MIN_GAP_PT ? [{ text: ' ', bold: false, italic: false, monospace: false, gapPt: indent }, ...item.block.runs] : item.block.runs;
+    const lineHeightPt = item.block.format!.lineHeightPt;
+    paragraphs.push({
+      ...item.block,
+      runs,
+      format: { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0 },
+    });
+    cursor += snapTwipPt(lineHeightPt);
+  }
+
+  return {
+    type: 'table',
+    rows: [[{ paragraphs, colSpan: 1, rowSpan: 1, continuation: false, header: false, direction }]],
+    columnWidths: [frameWidth],
+    rowHeights: [frameHeight],
+    bordered: false,
+    position: { x: frameX, y: minY },
+  };
+}
+
+/**
+ * Packs remaining turned `w:framePr` paragraphs into positioned 1x1 vertical-text tables per section when the document holds more
+ * than `TURNED_TABLE_BUDGET` turned frames. Below the budget, `sections` is returned unchanged.
+ */
+export function packTurnedFrames(sections: Section[]): Section[] {
+  let totalTurned = 0;
+  for (const section of sections) {
+    for (const direction of TURNED_DIRECTIONS) totalTurned += collectPackable(section, direction).length;
+  }
+  if (totalTurned <= TURNED_TABLE_BUDGET) return sections;
+
+  return sections.map((section) => {
+    const packedIndices = new Set<number>();
+    const tables: TableBlock[] = [];
+    for (const direction of TURNED_DIRECTIONS) {
+      const items = collectPackable(section, direction);
+      if (items.length < 2) continue;
+      for (const track of partitionTracks(items, direction)) {
+        if (track.length < 2) continue;
+        for (const item of track) packedIndices.add(item.index);
+        tables.push(trackToTable(track, direction));
+      }
+    }
+    if (tables.length === 0) return section;
+    const kept = section.blocks.filter((_, index) => !packedIndices.has(index));
+    return { ...section, blocks: [...kept, ...tables] };
+  });
 }

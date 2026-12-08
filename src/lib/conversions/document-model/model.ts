@@ -260,6 +260,8 @@ export interface TableCellBlock {
   header: boolean;
   /** Background as six hex digits. */
   shading?: string;
+  /** Writing direction of text in the cell (WordprocessingML `w:textDirection`: `btLr` reads up, `tbRl` reads down). */
+  direction?: 'btLr' | 'tbRl';
 }
 
 export interface TableBlock {

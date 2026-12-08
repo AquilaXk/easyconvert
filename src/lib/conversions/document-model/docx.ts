@@ -510,6 +510,7 @@ class PartWriter {
     if (cell.continuation) props += '<w:vMerge/>';
     else if (rowSpanContinues) props += '<w:vMerge w:val="restart"/>';
     if (cell.shading) props += `<w:shd w:val="clear" w:color="auto" w:fill="${cell.shading}"/>`;
+    if (cell.direction) props += `<w:textDirection w:val="${cell.direction}"/>`;
     let content = '';
     if (!cell.continuation) {
       const blocks = cell.header ? cellBlocks(cell).map((block) => (block.type === 'paragraph' ? { ...block, runs: block.runs.map((run) => ({ ...run, bold: true })) } : block)) : cellBlocks(cell);
@@ -525,11 +526,16 @@ class PartWriter {
     return `<w:tc><w:tcPr>${props}</w:tcPr>${content}</w:tc>`;
   }
 
+  private hasDirectionalCell(table: TableBlock): boolean {
+    return table.rows.some((row) => row.some((cell) => cell.direction !== undefined));
+  }
+
   private tableColumnWidths(table: TableBlock): number[] {
     const minColumnTwips = this.model.pageFlow ? MIN_PAGE_FLOW_COLUMN_TWIPS : MIN_TABLE_COLUMN_TWIPS;
     let widths = table.columnWidths.map((width) => Math.max(minColumnTwips, twips(width)));
     const total = widths.reduce((sum, width) => sum + width, 0);
-    if (total > this.availableTwips && this.availableTwips > 0) widths = widths.map((width) => Math.max(minColumnTwips, Math.floor((width * this.availableTwips) / total)));
+    const clampToFlow = !(table.position !== undefined && this.hasDirectionalCell(table));
+    if (clampToFlow && total > this.availableTwips && this.availableTwips > 0) widths = widths.map((width) => Math.max(minColumnTwips, Math.floor((width * this.availableTwips) / total)));
     return widths;
   }
 
@@ -557,7 +563,10 @@ class PartWriter {
     // A table that keeps its page has no padding in its cells: the paragraphs are indented to where the page had their text.
     const padding = this.model.pageFlow ? 0 : DEFAULT_CELL_PADDING_TWIPS;
     const indent = table.indentPt && !table.position ? `<w:tblInd w:w="${twips(table.indentPt)}" w:type="dxa"/>` : '';
-    const props = `<w:tblPr><w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
+    const cellMar = this.hasDirectionalCell(table)
+      ? '<w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>'
+      : `<w:left w:w="${padding}" w:type="dxa"/><w:right w:w="${padding}" w:type="dxa"/>`;
+    const props = `<w:tblPr><w:tblW w:w="${widths.reduce((sum, value) => sum + value, 0)}" w:type="dxa"/>${indent}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar>${cellMar}</w:tblCellMar></w:tblPr>`;
     return `<w:tbl>${props}<w:tblGrid>${grid}</w:tblGrid>${rows}</w:tbl>`;
   }
 
