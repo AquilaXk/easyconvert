@@ -48,4 +48,46 @@ describe('RFC 2047 encoded words of the SMTP headers', () => {
     expect(decodedByPython(header)).toBe('이지컨버트 알림 <noreply@example.com>');
     expect(decodedByPython(formatFromHeader('이지컨버트 <noreply@example.com>'))).toBe('이지컨버트 <noreply@example.com>');
   });
+
+  it('never splits 4-byte emoji or multi-byte accented text across chunk boundaries and handles edge lines cleanly', () => {
+    // 28 ASCII bytes + 4-byte emoji pushes the emoji cleanly into the next encoded-word without splitting UTF-8.
+    const boundary = `${'a'.repeat(28)}😀${'b'.repeat(28)}🚀`;
+    const encoded = encodeHeaderWords(boundary);
+    for (const word of words(encoded)) {
+      expect(word.length).toBeLessThanOrEqual(52);
+      expect(Buffer.from(word.slice(10, -2), 'base64').toString('utf-8')).not.toContain('\uFFFD');
+    }
+    expect(decodedByPython(encoded)).toBe(boundary);
+
+    for (const sample of [
+      'Confirme su dirección de correo electrónico para continuar',
+      'Bestätigen Sie Ihre E-Mail-Adresse für EasyConvert',
+      'Vérifiez votre adresse e-mail pour activer votre compte',
+    ]) {
+      const folded = headerLine('Subject', encodeHeaderWords(sample));
+      const lines = folded.split('\r\n');
+      expect(lines.every((line) => line.length <= 76)).toBe(true);
+      expect(decodedByPython(folded.slice('Subject: '.length).replace(/\r\n/g, ''))).toBe(sample);
+    }
+
+    expect(encodeHeaderWords('')).toBe('');
+    const unspaced = 'X'.repeat(120);
+    const foldedUnspaced = headerLine('X-Token', unspaced);
+    expect(foldedUnspaced).toBe(`X-Token:\r\n ${unspaced}`);
+    expect(foldedUnspaced.replace(/\r\n/g, '')).toBe(`X-Token: ${unspaced}`);
+
+    // Consecutive spaces and HTAB fold before the whitespace run with no trailing spaces and lossless unfolding.
+    const multiSpace = `${'a'.repeat(65)}   ${'b'.repeat(20)}`;
+    const foldedSpaces = headerLine('Subject', multiSpace);
+    expect(foldedSpaces).toBe(`Subject: ${'a'.repeat(65)}\r\n   ${'b'.repeat(20)}`);
+    expect(foldedSpaces.replace(/\r\n/g, '')).toBe(`Subject: ${multiSpace}`);
+
+    const tabbed = `${'a'.repeat(50)}\t${'b'.repeat(40)}`;
+    const foldedTab = headerLine('Subject', tabbed);
+    expect(foldedTab).toBe(`Subject: ${'a'.repeat(50)}\r\n\t${'b'.repeat(40)}`);
+
+    // All-whitespace adversarial value terminates cleanly without creating whitespace-only continuation lines.
+    const allSpaces = ' '.repeat(100);
+    expect(headerLine('Subject', allSpaces)).toBe(`Subject:\r\n ${allSpaces}`);
+  });
 });

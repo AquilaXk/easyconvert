@@ -1,39 +1,37 @@
-# Adapted from vercel/next.js .github/DISCUSSION_TEMPLATE/ideas.yml at commit 0b5feeea1b98667a3c8872d5c4a1aceebc317c7f (MIT License,
-# Copyright (c) 2025 Vercel, Inc.; see docs/licensing.md).
 body:
   - type: markdown
     attributes:
       value: |
-        Ideas is for proposals that are still taking shape and want discussion. A concrete request (a format, a conversion, an option) goes straight to a [feature request](https://github.com/AquilaXk/easyconvert/issues/new?template=feature_request.yml).
+        Use Ideas for open-ended proposals that benefit from discussion. Concrete format or option requests belong in a [feature request](https://github.com/AquilaXk/easyconvert/issues/new?template=feature_request.yml).
+
   - type: textarea
+    id: scope
     attributes:
-      label: Goals
-      description: Short list of what the idea aims to address.
-      value: |
-        1.
-        2.
-        3.
+      label: Objectives
+      description: List what this proposal intends to achieve.
     validations:
       required: true
+
   - type: textarea
+    id: out-of-scope
     attributes:
-      label: Non-Goals
-      description: Short list of what the idea does not aim to address.
-      value: |
-        1.
-        2.
-        3.
+      label: Out of scope
+      description: List anything this proposal deliberately leaves unchanged.
     validations:
       required: false
+
   - type: textarea
+    id: context
     attributes:
-      label: Background
-      description: Why is it needed? How do you do it today, with EasyConvert or another tool?
+      label: Motivation
+      description: Explain why this matters and how you handle the problem today.
     validations:
       required: true
+
   - type: textarea
+    id: design
     attributes:
-      label: Proposal
-      description: How it could work in the web app or the API. Are you interested in contributing?
+      label: Proposed approach
+      description: Outline how it should behave in the web app or API, and note if you plan to contribute a patch.
     validations:
       required: true

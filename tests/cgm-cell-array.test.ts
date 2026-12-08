@@ -123,7 +123,7 @@ describe('cell arrays of a CGM', () => {
     expect(() => cgmLineCap(2, 0)).toThrow(/dash cap indicator/);
     expect(() => cgmLineJoin(0)).toThrow(/line join indicator/);
     expect(() => cgmLineJoin(5)).toThrow(/line join indicator/);
-    // String encoding matches twenzel/CGM for <=254 bytes and caps longer names cleanly without partitioning.
+    // Short string encoding uses a 1-octet count up to 254 bytes and caps longer names cleanly without partitioning.
     expect(Array.from(cgmString(''))).toEqual([0]);
     const capped = cgmString('a'.repeat(300));
     expect(capped[0]).toBe(254);

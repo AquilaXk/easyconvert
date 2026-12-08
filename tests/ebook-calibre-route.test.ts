@@ -11,7 +11,9 @@ import { requiresNativeEngine } from '../src/lib/conversions/native-engine-pairs
 import { CALIBRE_EBOOK_TARGETS } from '../src/lib/conversions/calibre-ebook-targets';
 import { writeEbookTargetFromText } from '../src/lib/conversions/office';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
-import { CALIBRE_TARGETS, CHROMIUM_IN_SANDBOX_FLAGS, convertWithCalibre, type CalibreDeps, type CalibreRequest } from '../src/worker/ebook-calibre';
+import { CALIBRE_TARGETS, CHROMIUM_IN_SANDBOX_FLAGS, convertWithCalibre, isCalibreFallbackPair, retryRefusedEbookWithCalibre, type CalibreDeps, type CalibreRequest } from '../src/worker/ebook-calibre';
+import { executeWorkerConversion } from '../src/worker/engines';
+import { engineOfResult } from '../src/worker/engine-registry';
 import {
   ConversionFailedError,
   CpuTaskTimeoutError,
@@ -744,5 +746,146 @@ describe.skipIf(skipUnless('pid-init (the PID namespace of every run)', getUnsha
     const result = await convertWithCalibre(deps(), request('txt', 'mobi'), program);
     expect(result.engineUsed).toBe('native-calibre');
     expect(runsOf()).toHaveLength(1);
+  });
+});
+
+describe('calibre fallback when LibreOffice refuses a PalmDB (.pdb) or Sony (.lrf) book', () => {
+  it('identifies the exact fallback pairs and reports calibre as the engine for native-calibre results', () => {
+    for (const src of ['pdb', 'lrf']) {
+      for (const tgt of ['txt', 'epub', 'pdf', 'rtf']) {
+        expect(isCalibreFallbackPair(src, tgt)).toBe(true);
+      }
+      expect(isCalibreFallbackPair(src, 'zip')).toBe(false);
+      expect(isCalibreFallbackPair(src, 'mobi')).toBe(false);
+    }
+    expect(isCalibreFallbackPair('docx', 'txt')).toBe(false);
+    expect(engineOfResult('pdb', 'txt', 'native-calibre', false)).toBe('calibre');
+    expect(engineOfResult('pdb', 'epub', 'native-calibre', false)).toBe('calibre');
+    expect(engineOfResult('pdb', 'pdf', 'native-calibre', false)).toBe('calibre');
+  });
+
+  it('retries pdb -> txt, epub, pdf, and rtf via calibre on plain LibreOffice ConversionFailedError and preserves lazy buffer getters', async () => {
+    const refusal = new ConversionFailedError('LibreOffice could not read the .pdb file: it is damaged or not a valid PDB document.');
+    for (const tgt of ['txt', 'epub', 'pdf', 'rtf'] as const) {
+      let getterCalls = 0;
+      const runFake: typeof convertWithCalibre = async (_deps, req) => {
+        const res = {
+          mimeType: 'application/octet-stream',
+          filename: `book.${req.tgt}`,
+          size: 5,
+          engineUsed: 'native-calibre',
+          executionTimeMs: 12,
+        } as unknown as WorkerConversionResult;
+        Object.defineProperty(res, 'buffer', {
+          enumerable: true,
+          configurable: true,
+          get() {
+            getterCalls += 1;
+            return Buffer.from('hello');
+          },
+        });
+        return res;
+      };
+      const retried = await retryRefusedEbookWithCalibre(deps(), request('pdb', tgt, Buffer.from('TEXtREAd')), refusal, '/usr/bin/ebook-convert', runFake);
+      expect(retried).toBeDefined();
+      expect(getterCalls).toBe(0);
+      expect(retried!.engineUsed).toBe('native-calibre');
+      expect(retried!.fallbackReason).toBe(refusal.message);
+      expect(retried!.fallbackChain).toEqual([`native-soffice: ${refusal.message}`]);
+      expect(retried!.buffer.toString('utf-8')).toBe('hello');
+      expect(getterCalls).toBe(1);
+    }
+  });
+
+  it('does not fall back on subclasses, explicit non-calibre engine choice, missing calibre, or aborted signals', async () => {
+    let calls = 0;
+    const runSpy: typeof convertWithCalibre = async () => {
+      calls += 1;
+      throw new Error('should not run');
+    };
+    const plainRefusal = new ConversionFailedError('LibreOffice could not read the .pdb file.');
+    const controller = new AbortController();
+    controller.abort(new Error('cancelled'));
+
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt'), new EngineUnavailableError('soffice', 'missing'), '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt'), new PayloadLimitError('too big'), '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt', Buffer.from('x'), { engine: 'libreoffice' }), plainRefusal, '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt', Buffer.from('x'), { engine: 'easyconvert' }), plainRefusal, '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'pdf', Buffer.from('x'), { pdfStandard: 'pdfa-2b' }), plainRefusal, '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt', Buffer.from('x'), { signal: controller.signal }), plainRefusal, '/usr/bin/ebook-convert', runSpy)).toBeUndefined();
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'txt'), plainRefusal, null, runSpy)).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it('keeps the original refusal when calibre also fails to read the book, but propagates encrypted/limit/timeout/svg-sanitization verdicts from calibre', async () => {
+    const plainRefusal = new ConversionFailedError('LibreOffice could not read the .pdb file.');
+    const failPlain: typeof convertWithCalibre = async () => {
+      throw new ConversionFailedError('calibre could not read');
+    };
+    expect(await retryRefusedEbookWithCalibre(deps(), request('pdb', 'pdf'), plainRefusal, '/usr/bin/ebook-convert', failPlain)).toBeUndefined();
+
+    const failDrm: typeof convertWithCalibre = async () => {
+      throw new EncryptedOfficeDocumentError('DRM protected');
+    };
+    await expect(
+      retryRefusedEbookWithCalibre(deps(), request('pdb', 'pdf'), plainRefusal, '/usr/bin/ebook-convert', failDrm)
+    ).rejects.toBeInstanceOf(EncryptedOfficeDocumentError);
+
+    const failSvg: typeof convertWithCalibre = async () => {
+      throw new SvgSanitizationError('disallowed script in epub svg');
+    };
+    await expect(
+      retryRefusedEbookWithCalibre(deps(), request('pdb', 'epub'), plainRefusal, '/usr/bin/ebook-convert', failSvg)
+    ).rejects.toBeInstanceOf(SvgSanitizationError);
+  });
+
+  it('falls back through executeWorkerConversion from a refusing soffice to calibre for both direct (pdb -> txt) and interchange (pdb -> epub) routes', async () => {
+    const palmDoc = Buffer.alloc(80);
+    palmDoc.write('SampleBook', 0, 'latin1');
+    palmDoc.write('TEXtREAd', 60, 'latin1');
+    palmDoc.writeUInt16BE(1, 76);
+
+    const failingSoffice = path.join(workDir, 'soffice-refuse');
+    fs.writeFileSync(
+      failingSoffice,
+      `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args.includes('--help') || args.includes('--version')) process.exit(0);
+const outIdx = args.indexOf('--outdir');
+const inputArg = args[args.length - 1] ?? '';
+if (outIdx !== -1 && path.basename(inputArg) === 'probe.txt') {
+  fs.writeFileSync(path.join(args[outIdx + 1], 'probe.pdf'), '%PDF-1.4\\n%%EOF\\n');
+  process.exit(0);
+}
+process.stderr.write('Error: source file could not be loaded\\n');
+process.exit(1);
+`,
+      { mode: 0o755 }
+    );
+    setScannedText('PalmDOC fallback body');
+    const fakeCalibre = fakeProgram(validOutput());
+
+    const prevSoffice = process.env.SOFFICE_PATH;
+    const prevCalibre = process.env.EBOOK_CONVERT_PATH;
+    process.env.SOFFICE_PATH = failingSoffice;
+    process.env.EBOOK_CONVERT_PATH = fakeCalibre;
+    try {
+      const txtResult = await executeWorkerConversion(palmDoc, 'pdb', 'txt', {}, 'sample.pdb');
+      expect(txtResult.engineUsed).toBe('native-calibre');
+      expect(txtResult.buffer.toString('utf-8')).toBe('PalmDOC fallback body');
+      expect(txtResult.fallbackChain?.[0]).toContain('native-soffice: LibreOffice could not read the .pdb file');
+
+      const epubResult = await executeWorkerConversion(palmDoc, 'pdb', 'epub', {}, 'sample.pdb');
+      expect(epubResult.engineUsed).toBe('native-calibre');
+      expect(epubResult.buffer.subarray(30, 58).toString('latin1')).toBe('mimetypeapplication/epub+zip');
+      expect(epubResult.fallbackChain?.[0]).toContain('native-soffice: LibreOffice could not read the .pdb file');
+    } finally {
+      if (prevSoffice === undefined) delete process.env.SOFFICE_PATH;
+      else process.env.SOFFICE_PATH = prevSoffice;
+      if (prevCalibre === undefined) delete process.env.EBOOK_CONVERT_PATH;
+      else process.env.EBOOK_CONVERT_PATH = prevCalibre;
+    }
   });
 });

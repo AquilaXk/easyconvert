@@ -181,19 +181,38 @@ describe('additional UI locales (es, de, fr)', () => {
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
 
-    // Selecting the active locale link closes the popover without mutating the locale cookie.
+    // Selecting the active locale link closes the popover, returns focus to trigger, and does not mutate cookie.
     await act(async () => {
       trigger!.click();
     });
     expect(panel?.hidden).toBe(false);
     const currentLink = links.find((link) => link.getAttribute('hreflang') === 'fr')!;
     await act(async () => {
+      currentLink.focus();
       currentLink.addEventListener('click', (event) => event.preventDefault(), { once: true });
       currentLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     expect(panel?.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
     expect(document.cookie).not.toContain('NEXT_LOCALE=fr');
+
+    // Clicking the backdrop stays mounted on pointerdown and intercepts click with preventDefault before closing.
+    await act(async () => {
+      trigger!.click();
+    });
+    const backdrop = host.querySelector<HTMLDivElement>('div[aria-hidden="true"].fixed.inset-0');
+    expect(backdrop).not.toBeNull();
+    await act(async () => {
+      backdrop!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(panel?.hidden).toBe(false);
+    const backdropClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    await act(async () => {
+      backdrop!.dispatchEvent(backdropClick);
+    });
+    expect(panel?.hidden).toBe(true);
+    expect(backdropClick.defaultPrevented).toBe(true);
 
     // Selecting a different locale writes NEXT_LOCALE and closes the popover.
     await act(async () => {

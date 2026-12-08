@@ -21,9 +21,12 @@ import {
 import {
   hasLiveQueueWorker,
   isQueueOnlyWebMode,
+  isWorkerRecycling,
+  markWorkerRecycling,
   registerLiveWorkerHeartbeat,
   resetLocalLiveWorkersForTests,
   unregisterLiveWorkerHeartbeat,
+  waitForRecyclingWorker,
 } from '../src/lib/queue/worker-presence';
 import {
   startConversionWorker,
@@ -766,6 +769,80 @@ describe('Scale-Out Web control plane, S3-native TUS, leader locks, and Redis HA
       expect(resQueueOnly.headers.get('content-type')).toContain('application/problem+json');
     } finally {
       redisKeyStore.setRedisClient(prevRedis);
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('bridges single-worker self-recycling without HTTP 503 while remaining immediately fail-closed when no recycle is active', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+
+    try {
+      // Without a recycle marker, waitForRecyclingWorker returns false immediately without scheduling any poll timer.
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+      try {
+        expect(await waitForRecyclingWorker({ maxWaitMs: 5_000, pollIntervalMs: 25 })).toBe(false);
+        expect(setTimeoutSpy).not.toHaveBeenCalled();
+      } finally {
+        setTimeoutSpy.mockRestore();
+      }
+
+      // If the replacement worker registers right as the recycle marker disappears (TOCTOU race), waitForRecyclingWorker re-checks checkLive and returns true.
+      expect(
+        await waitForRecyclingWorker({
+          maxWaitMs: 5_000,
+          pollIntervalMs: 25,
+          checkLive: async () => true,
+        })
+      ).toBe(true);
+
+      // During a planned self-recycle, dispatchSyncRouteConversion waits for the fresh worker heartbeat instead of throwing 503.
+      await markWorkerRecycling(5_000, 'worker-old');
+      expect(await isWorkerRecycling()).toBe(true);
+      expect(await hasLiveQueueWorker()).toBe(false);
+
+      const png1x1 = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      );
+      const restartTimer = setTimeout(() => {
+        startConversionWorker({ concurrency: 1 });
+      }, 60);
+
+      try {
+        const converted = await dispatchSyncRouteConversion({
+          inputBuffer: png1x1,
+          sourceFormat: 'png',
+          targetFormat: 'bmp',
+          options: {},
+          originalFilename: 'pixel.png',
+          userId: 'anon_recycle_test',
+          tier: 'free',
+        });
+        expect(converted.buffer.subarray(0, 2).toString('latin1')).toBe('BM');
+        expect(await isWorkerRecycling()).toBe(false);
+      } finally {
+        clearTimeout(restartTimer);
+      }
+
+      // When a recycle stalls past maxWaitMs or caller aborts, waitForRecyclingWorker fails closed promptly.
+      await stopConversionWorker();
+      resetLocalLiveWorkersForTests();
+      await markWorkerRecycling(5_000, 'worker-stalled');
+      expect(await waitForRecyclingWorker({ maxWaitMs: 60, pollIntervalMs: 15 })).toBe(false);
+
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(new Error('client disconnected')), 25);
+      try {
+        await expect(
+          waitForRecyclingWorker({ signal: controller.signal, maxWaitMs: 5_000, pollIntervalMs: 20 })
+        ).rejects.toThrow('client disconnected');
+      } finally {
+        clearTimeout(abortTimer);
+      }
+    } finally {
+      await stopConversionWorker();
       resetLocalLiveWorkersForTests();
       vi.unstubAllEnvs();
     }

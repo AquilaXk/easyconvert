@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
-import { resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
+import { isWorkerRecycling, resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
 import * as qpdfRunner from '../src/lib/conversions/pdf-postprocess/qpdf-runner';
 import * as pdfTextHost from '../src/lib/conversions/pdf-text-host';
 import { libreOfficePool } from '../src/worker/engines';
@@ -42,6 +42,46 @@ describe('drainWorker', () => {
     expect(engines.pool).toHaveBeenCalledTimes(1);
     expect(engines.runner).toHaveBeenCalledTimes(1);
     expect(engines.threads).toHaveBeenCalledTimes(1);
+    resetLocalLiveWorkersForTests();
+  });
+
+  it('publishes the recycle marker before removing live heartbeat on RECYCLE, and does not publish it on SIGTERM', async () => {
+    spyOnEngines();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const prevRedis = redisKeyStore.getRedisClient();
+    const ops: string[] = [];
+    const fakeRedis = {
+      set: vi.fn(async (key: string) => {
+        ops.push(`set:${key}`);
+        return 'OK';
+      }),
+      zrem: vi.fn(async (key: string) => {
+        ops.push(`zrem:${key}`);
+        return 1;
+      }),
+      hdel: vi.fn(async () => 1),
+      get: vi.fn(async () => 'worker'),
+    } as unknown as NonNullable<ReturnType<typeof redisKeyStore.getRedisClient>>;
+
+    try {
+      redisKeyStore.setRedisClient(fakeRedis);
+      resetLocalLiveWorkersForTests();
+      await drainWorker('RECYCLE', 50);
+      expect(await isWorkerRecycling()).toBe(true);
+      const firstSetIdx = ops.findIndex((op) => op.startsWith('set:') && op.endsWith('workers:recycling'));
+      const firstZremIdx = ops.findIndex((op) => op.startsWith('zrem:') && op.endsWith('workers:live'));
+      expect(firstSetIdx).toBeGreaterThanOrEqual(0);
+      expect(firstZremIdx).toBeGreaterThan(firstSetIdx);
+
+      ops.length = 0;
+      resetWorkerLifecycleState();
+      resetLocalLiveWorkersForTests();
+      await drainWorker('SIGTERM', 50);
+      expect(ops.some((op) => op.endsWith('workers:recycling'))).toBe(false);
+    } finally {
+      redisKeyStore.setRedisClient(prevRedis);
+      resetLocalLiveWorkersForTests();
+    }
   });
 });
 

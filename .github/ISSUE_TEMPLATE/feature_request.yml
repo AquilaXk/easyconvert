@@ -1,7 +1,5 @@
-# Adapted from Stirling-Tools/Stirling-PDF .github/ISSUE_TEMPLATE/2-feature.yml at commit 29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93 (MIT License,
-# Copyright (c) 2025 Stirling PDF Inc.; see docs/licensing.md).
 name: Feature request
-description: A new format or conversion, or a change to the web app or the API.
+description: Propose a new format pair, conversion option, or web/API capability.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -9,47 +7,47 @@ body:
   - type: markdown
     attributes:
       value: |
-        Issues are for bug reports and feature requests only. Look at the [supported formats](https://aquilaxk.github.io/easyconvert/reference/formats/) first: the conversion you need may already exist.
+        Check the [supported formats](https://aquilaxk.github.io/easyconvert/reference/formats/) list first to verify the conversion is not already available.
 
   - type: dropdown
-    id: kind
-    validations:
-      required: true
+    id: category
     attributes:
-      label: What kind of request is it?
+      label: Category
       options:
-        - A new format or conversion
-        - Better output of an existing conversion
-        - A conversion option
+        - New format or conversion pair
+        - Output quality for an existing conversion
+        - Conversion option
         - Web app
         - HTTP API
         - Self-hosting
-
-  - type: textarea
-    id: feature-description
     validations:
       required: true
-    attributes:
-      label: What you would like
-      description: What the feature should do. For a conversion, name the source and target format.
-      placeholder: Convert HEIC photos to PDF with one page per photo.
 
   - type: textarea
-    id: motivation
+    id: summary
     attributes:
-      label: Why you need it
-      description: The task it would help with, and what you do today instead.
+      label: Requested capability
+      description: Describe the desired behavior. Name both source and target formats for conversions.
+      placeholder: Convert HEIC photos to a multi-page PDF with one image per page.
+    validations:
+      required: true
 
   - type: textarea
-    id: sample-files
+    id: use-case
     attributes:
-      label: Example files
-      description: Attach a file of the format when the request is about one. Remove anything sensitive first.
+      label: Use case
+      description: Explain the workflow this enables and any workaround you currently use.
+
+  - type: textarea
+    id: sample-input
+    attributes:
+      label: Sample files
+      description: Attach a non-sensitive example file when requesting support for a format.
 
   - type: checkboxes
-    id: search-confirmation
+    id: checklist
     attributes:
-      label: No duplicate
+      label: Confirmation
       options:
-        - label: I searched the existing issues and found no request like this one.
+        - label: I checked existing issues and found no matching feature request.
           required: true

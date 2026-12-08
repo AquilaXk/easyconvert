@@ -16,6 +16,8 @@ interface RewrapContainer {
   muxer: string;
   /** The container holds sound only, so no picture is mapped. */
   audioOnly?: boolean;
+  /** The container holds a raw video elementary stream only, so no sound is mapped. */
+  videoOnly?: boolean;
   /** Codecs the muxer carries as they are; absent when the container carries whatever it was read with. */
   carriedAudio?: ReadonlySet<string>;
   carriedVideo?: ReadonlySet<string>;
@@ -67,6 +69,8 @@ const REWRAP_CONTAINERS: ReadonlyMap<string, RewrapContainer> = new Map<string, 
   ['wtv', { muxer: 'wtv' }],
   // The AMR encoder is not in every build; the narrowband stream itself is copied.
   ['amr', { muxer: 'amr', audioOnly: true }],
+  // The libxavs encoder is not in the build; the raw CAVS video stream is copied into the cavsvideo muxer.
+  ['cavs', { muxer: 'cavsvideo', videoOnly: true }],
 ]);
 
 /** Options that ask for a different picture or sound than the one the file holds; a pair carrying one is not a rewrap. */
@@ -88,11 +92,12 @@ function codecArgs(stream: InputStream | undefined, carried: ReadonlySet<string>
 
 /** `-map` and codec arguments: the first picture and the first sound of the input. */
 export function rewrapStreamArgs(container: RewrapContainer, streams: readonly InputStream[]): string[] {
+  const video = streams.find((stream) => stream.type === 'video' && !stream.attachedPicture);
+  const videoArgs = codecArgs(video, container.carriedVideo, container.videoFallback, ['-c:v', 'copy']);
+  if (container.videoOnly) return ['-map', '0:v:0', ...videoArgs];
   const audio = streams.find((stream) => stream.type === 'audio');
   const audioArgs = codecArgs(audio, container.carriedAudio, container.audioFallback, ['-c:a', 'copy']);
   if (container.audioOnly) return ['-map', '0:a:0', ...audioArgs];
-  const video = streams.find((stream) => stream.type === 'video' && !stream.attachedPicture);
-  const videoArgs = codecArgs(video, container.carriedVideo, container.videoFallback, ['-c:v', 'copy']);
   return ['-map', '0:v:0?', '-map', '0:a:0?', ...videoArgs, ...audioArgs];
 }
 

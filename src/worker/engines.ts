@@ -71,7 +71,7 @@ import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { convertPostScript, type PostScriptJob } from './postscript-render';
 import { convertDjvu } from './djvu-render';
 import { convertXps, type XpsJob } from './xps-render';
-import { convertWithCalibre } from './ebook-calibre';
+import { convertWithCalibre, retryRefusedEbookWithCalibre } from './ebook-calibre';
 import { convertWithPandoc } from './pandoc-route';
 import { convertSubtitle, isSubtitlePair } from './subtitle-route';
 import { renderSvgAsPdf, svgTextOfSource } from './svg-render';
@@ -500,7 +500,7 @@ export async function convertWithNativeFfmpeg(
         }
       }
 
-      await assertOutputWritten(tempOutputPath, media, ffmpegBin, tgt);
+      await assertOutputWritten(tempOutputPath, media, ffmpegBin, tgt, Boolean(options.thumbnail));
 
       const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
       const persistedPath = await handOffOutput(tempOutputPath, tgt, options, vfsPayload);
@@ -1942,10 +1942,10 @@ async function convertWithOfficeSuiteRoutes(
   const interchange = interchangeFor(request, isPdfChainTarget(request.tgt) || ARCHIVE_TARGET_FORMATS.has(request.tgt));
   // An interchange file and an .xls are written by the office suite or the table writers, which have not checked the declared source.
   if (interchange !== undefined || request.tgt === BIFF8_TARGET) assertNotSpoofedFileVfs(input, request.src, originalFilename);
-  if (interchange !== undefined) return convertThroughInterchange(OFFICE_SUITE_DEPS, request, interchange);
-  return convertBridgedTarget(OFFICE_SUITE_DEPS, request, () => convertMarkupPageImages(OFFICE_SUITE_DEPS, request, () => convertXlsTarget(OFFICE_SUITE_DEPS, request, () => convertWithinImageSession(input, sourceFormat, targetFormat, options, originalFilename)))).catch(async (refusal: unknown) => {
-    // Choosing the built-in converter forbids the office suite as a second try.
-    const retried = options.engine === BUILT_IN_ENGINE ? undefined : await retryRefusedLegacyDocument(OFFICE_SUITE_DEPS, request, refusal);
+  return (interchange !== undefined
+    ? convertThroughInterchange(OFFICE_SUITE_DEPS, request, interchange)
+    : convertBridgedTarget(OFFICE_SUITE_DEPS, request, () => convertMarkupPageImages(OFFICE_SUITE_DEPS, request, () => convertXlsTarget(OFFICE_SUITE_DEPS, request, () => convertWithinImageSession(input, sourceFormat, targetFormat, options, originalFilename))))).catch(async (refusal: unknown) => {
+    const retried = (interchange === undefined && options.engine !== BUILT_IN_ENGINE ? await retryRefusedLegacyDocument(OFFICE_SUITE_DEPS, request, refusal) : undefined) ?? await retryRefusedEbookWithCalibre(OFFICE_SUITE_DEPS, request, refusal, resolveBinary(BINARY_PATHS.ebookConvert, process.env.EBOOK_CONVERT_PATH));
     if (retried) return retried;
     throw refusal;
   });

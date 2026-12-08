@@ -153,6 +153,15 @@ describe('which streams a rewrap copies', () => {
     expect(rewrapStreamArgs(rewrapContainerFor('amr', 'amr', {})!, [stream('audio', 'amr_nb')])).toEqual(['-map', '0:a:0', '-c:a', 'copy']);
   });
 
+  it('copies only the raw video elementary stream for cavs -> cavs even when the input also carries audio', () => {
+    const container = rewrapContainerFor('cavs', 'cavs', {});
+    expect(container).toEqual({ muxer: 'cavsvideo', videoOnly: true });
+    expect(rewrapStreamArgs(container!, [stream('video', 'cavs'), stream('audio', 'mp2')])).toEqual(['-map', '0:v:0', '-c:v', 'copy']);
+    expect(rewrapContainerFor('cavs', 'cavs', { trim: { start: 1 } })).toEqual({ muxer: 'cavsvideo', videoOnly: true });
+    expect(rewrapContainerFor('cavs', 'cavs', { videoResolution: '720p' })).toBeUndefined();
+    expect(rewrapContainerFor('mp4', 'cavs', {})).toBeUndefined();
+  });
+
   it('applies only to the same format and to a request that keeps the streams', () => {
     expect(rewrapContainerFor('mp4', '3gpp', {})).toBeUndefined();
     expect(rewrapContainerFor('3gpp', '3gpp', { audioBitrate: '64k' })).toBeUndefined();

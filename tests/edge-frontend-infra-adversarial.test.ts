@@ -224,15 +224,57 @@ describe('Adversarial Edge, Frontend, Proxy & Container Hardening', () => {
   });
 
   it('6. paddle-checkout evicts rejected load promise so subsequent retry succeeds', async () => {
-    let calls = 0;
+    let attempts = 0;
     const checkoutOpen = vi.fn();
-    vi.doMock('@paddle/paddle-js', () => ({
-      initializePaddle: async () => {
-        calls++;
-        if (calls === 1) throw new Error('Transient CDN failure');
-        return { Checkout: { open: checkoutOpen } };
+    const environmentSet = vi.fn();
+    const initialize = vi.fn();
+    const update = vi.fn();
+    const mockWindow: {
+      Paddle?: {
+        Initialized?: boolean;
+        Environment: { set: typeof environmentSet };
+        Initialize: typeof initialize;
+        Update: typeof update;
+        Checkout: { open: typeof checkoutOpen };
+        PricePreview: ReturnType<typeof vi.fn>;
+      };
+    } = {};
+    const scripts: Array<{ src: string; async: boolean; onload?: () => void; onerror?: () => void; remove: () => void }> = [];
+
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', {
+      querySelector: () => scripts[0] ?? null,
+      createElement: () => ({
+        src: '',
+        async: false,
+        remove() {
+          scripts.length = 0;
+        },
+      }),
+      head: {
+        appendChild(script: (typeof scripts)[number]) {
+          scripts.push(script);
+          attempts++;
+          queueMicrotask(() => {
+            if (attempts === 1) {
+              script.onerror?.();
+            } else {
+              mockWindow.Paddle = {
+                Initialized: false,
+                Environment: { set: environmentSet },
+                Initialize: initialize.mockImplementation(() => {
+                  if (mockWindow.Paddle) mockWindow.Paddle.Initialized = true;
+                }),
+                Update: update,
+                Checkout: { open: checkoutOpen },
+                PricePreview: vi.fn(),
+              };
+              script.onload?.();
+            }
+          });
+        },
       },
-    }));
+    });
 
     const cfg = {
       enabled: true as const,
@@ -241,15 +283,33 @@ describe('Adversarial Edge, Frontend, Proxy & Container Hardening', () => {
       packages: [],
       subscriptions: [],
     };
+    const prodCfg = {
+      ...cfg,
+      environment: 'production' as const,
+      clientToken: `tok_live_${Date.now()}`,
+    };
     const input = {
       items: [{ priceId: 'pri_1', quantity: 1 }],
       customer: { email: 'buyer@example.com' },
       customData: { userId: 'u_1' },
     };
 
-    await expect(openCheckout(cfg, input, 'en')).rejects.toThrow('Transient CDN failure');
-    await expect(openCheckout(cfg, input, 'en')).resolves.toBe(true);
-    expect(checkoutOpen).toHaveBeenCalledTimes(1);
+    try {
+      await expect(openCheckout(cfg, input, 'en')).rejects.toThrow('Failed to load Paddle.js');
+      expect(scripts).toHaveLength(0);
+      await expect(openCheckout(cfg, input, 'en')).resolves.toBe(true);
+      expect(environmentSet).toHaveBeenCalledWith('sandbox');
+      expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ token: cfg.clientToken }));
+      expect(checkoutOpen).toHaveBeenCalledTimes(1);
+
+      // Switching environment/token on an already-initialized runtime calls Environment.set('production') and Update().
+      await expect(openCheckout(prodCfg, input, 'en')).resolves.toBe(true);
+      expect(environmentSet).toHaveBeenLastCalledWith('production');
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ token: prodCfg.clientToken }));
+      expect(initialize).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('7. security.txt Policy points to the canonical GitHub security policy (not a 404 route), SSE sends keepalive comments, and capture-gate destroys plain-HTTP upstream on client abort', async () => {

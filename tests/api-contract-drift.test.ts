@@ -10,7 +10,7 @@ import {
   JobResourceSchema,
 } from '../src/lib/api/contracts/schemas';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
-import { validateOrProblem } from '../src/lib/api/contracts/validate';
+import { isRfc3986Uri, validateOrProblem } from '../src/lib/api/contracts/validate';
 
 describe('API Contract SSOT & Schema Drift Safeguards', () => {
   it('(a) validates OpenAPI 3.1 specification document using third-party OpenAPI schema validator', async () => {
@@ -144,5 +144,51 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
 
     expect(jsonReqSchema.properties.tasks).toEqual(JobCreateRequestSchema.properties.tasks);
     expect(openApiSpec.components.schemas.JobCreateRequest).toEqual(JobCreateRequestSchema);
+  });
+
+  it('validates RFC 3986 uri formats strictly and in linear time', () => {
+    const valid = [
+      'https://convert.aquilaxk.site/api-docs/errors#unprocessable-entity',
+      'http://example.com:8080/path/to/file%20name?a=1&b=2#frag',
+      'https://[::1]:443/v1/jobs',
+      'https://[2001:db8::192.0.2.33]/resource',
+      'https://[v1.fe80::a+en1]/resource',
+      'https://user:pass@example.com/hook',
+      'urn:isbn:0451450523',
+      'mailto:ops@example.com',
+      'foo+bar-1.2://host/path',
+    ];
+    for (const uri of valid) {
+      expect(isRfc3986Uri(uri), uri).toBe(true);
+    }
+
+    const invalid = [
+      '',
+      'http:',
+      'foo:?bar',
+      'foo:#bar',
+      '/relative/path',
+      'example.com/no-scheme',
+      '1abc://example.com',
+      'https://exa mple.com/path',
+      'https://example.com/%ZZ',
+      'https://example.com/%2',
+      'https://example.com/a#b#c',
+      'https://[invalid]/',
+      'https://[2001:db8::1::2]/',
+      'https://example.com:abc/',
+      'https://example.com/[bad]',
+      'https://example.com/\r\nInjected: 1',
+    ];
+    for (const uri of invalid) {
+      expect(isRfc3986Uri(uri), uri).toBe(false);
+    }
+
+    // Linear-time ReDoS check on a 50 KB crafted input.
+    const URI_REDOS_HANG_GUARD_MS = 10_000;
+    const hugeInvalid = `https://${'a'.repeat(50_000)}/path?q=${'b'.repeat(1000)} %ZZ`;
+    const started = performance.now();
+    expect(isRfc3986Uri(hugeInvalid)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(URI_REDOS_HANG_GUARD_MS);
   });
 });
