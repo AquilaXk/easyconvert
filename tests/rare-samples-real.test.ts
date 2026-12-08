@@ -1,11 +1,14 @@
 import path from 'node:path';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { readManifest } from '../bench/realworld/manifest';
 import { convertFile } from '../src/lib/conversions';
 import { assertReadableDwg, identifyDwgVersion } from '../src/lib/conversions/cad-dwg';
 import { decodeDocxSymbolCode, mapDocxRunSymbolText } from '../src/lib/conversions/docx-styles';
 import { extractTextFromDoc, parseDocxXml } from '../src/lib/conversions/office';
+import { readSketch, sketchToSvg } from '../src/lib/conversions/sketch';
+import { PictureBudget, prepareSketchPicture } from '../src/lib/conversions/sketch/sketch-image';
 import { UnsupportedDwgVersionError } from '../src/lib/types';
 import { requireRealworldSample } from './helpers/realworld-sample';
 
@@ -32,6 +35,12 @@ const PRE_R13_DWG_CASES = [
 const WINGDINGS_DOC_ID = 'word-wingdings-checkboxes-tdf92281.doc';
 const WINGDINGS_SYM_DOCX_ID = 'word-wingdings-sym-tdf103664.docx';
 const WINGDINGS2_DOCX_ID = 'word-wingdings2-checkboxes-tdf171762.docx';
+const QT_STANDARD_VIEWS_SK_ID = 'qt-standard-views.sk';
+const QT_SHAPEDCLOCK_SK_ID = 'qt-shapedclock.sk';
+const QT_PLASTIQUE_LISTVIEW_ID = 'qt-plastique-listview.png';
+const QT_PLASTIQUE_TREEVIEW_ID = 'qt-plastique-treeview.png';
+const QT_PLASTIQUE_TABLEVIEW_ID = 'qt-plastique-tableview.png';
+const INKSCAPE_SK1_ID = 'inkscape-sk1-output.sk1';
 
 async function buildMinimalDocx(documentXml: string, extras?: { stylesXml?: string; numberingXml?: string }): Promise<Buffer> {
   const zip = new JSZip();
@@ -92,12 +101,20 @@ describe('rare samples manifest', () => {
       'libredwg-pre-r13',
       'libreoffice-sw-qa',
       'icdar-2013-table-competition-corrected',
+      'qt-doc-diagrams-rare',
+      'inkscape-sk1-ref',
     ]);
     const byId = new Map(manifest.files.map((file) => [file.id, file]));
     for (const c of PRE_R13_DWG_CASES) expect(byId.get(c.id)?.format, c.id).toBe('dwg');
     expect(byId.get(WINGDINGS_DOC_ID)?.format).toBe('doc');
     expect(byId.get(WINGDINGS_SYM_DOCX_ID)?.format).toBe('docx');
     expect(byId.get(WINGDINGS2_DOCX_ID)?.format).toBe('docx');
+    expect(byId.get(QT_STANDARD_VIEWS_SK_ID)?.format).toBe('sk');
+    expect(byId.get(QT_SHAPEDCLOCK_SK_ID)?.format).toBe('sk');
+    expect(byId.get(QT_PLASTIQUE_LISTVIEW_ID)?.format).toBe('png');
+    expect(byId.get(QT_PLASTIQUE_TREEVIEW_ID)?.format).toBe('png');
+    expect(byId.get(QT_PLASTIQUE_TABLEVIEW_ID)?.format).toBe('png');
+    expect(byId.get(INKSCAPE_SK1_ID)?.format).toBe('sk1');
   });
 });
 
@@ -260,4 +277,132 @@ describe('real pre-R13 DWG and Word Wingdings rare samples', () => {
     },
     TEST_TIMEOUT_MS
   );
+});
+
+function inlineQtBitmaps(skSource: Buffer, pngById: Readonly<Record<string, Buffer>>): Buffer {
+  const outLines: string[] = [];
+  for (const line of skSource.toString('latin1').split('\n')) {
+    const match = line.match(/^bm\((-?\d+),/);
+    const png = match ? pngById[match[1]] : undefined;
+    if (match && png) {
+      outLines.push(`bm(${match[1]})`);
+      const b64 = png.toString('base64');
+      for (let i = 0; i < b64.length; i += 76) outLines.push(b64.slice(i, i + 76));
+      outLines.push('-');
+    } else {
+      outLines.push(line);
+    }
+  }
+  return Buffer.from(outLines.join('\n'), 'latin1');
+}
+
+describe('real Sketch landscape, embedded-picture orientation, Inkscape sK1, and CMYK JPEG samples', () => {
+  it(
+    `${QT_STANDARD_VIEWS_SK_ID}: parses layout('A3', 1) landscape and draws real Qt PNGs right-side up matching im((x, 82))`,
+    async (ctx) => {
+      const sk = (await requireRealworldSample(ctx, QT_STANDARD_VIEWS_SK_ID)).bytes;
+      const listPng = (await requireRealworldSample(ctx, QT_PLASTIQUE_LISTVIEW_ID)).bytes;
+      const treePng = (await requireRealworldSample(ctx, QT_PLASTIQUE_TREEVIEW_ID)).bytes;
+      const tablePng = (await requireRealworldSample(ctx, QT_PLASTIQUE_TABLEVIEW_ID)).bytes;
+
+      const parsed = readSketch(sk);
+      expect(parsed.pages).toHaveLength(1);
+      expect(parsed.pages[0].width).toBeCloseTo(1190.55, 1);
+      expect(parsed.pages[0].height).toBeCloseTo(841.89, 1);
+      expect(parsed.losses).toContain('pictures kept in files beside the drawing are not read');
+
+      const inlined = inlineQtBitmaps(sk, {
+        '-1090754548': listPng,
+        '-1090737652': treePng,
+        '-1090629812': tablePng,
+      });
+      const svg = await sketchToSvg(inlined);
+      expect(svg).toContain('viewBox="0 0 1190.55 841.89"');
+      expect(svg).toContain('<image transform="matrix(1 0 0 1 80 584.89)" width="251" height="175"');
+      expect(svg).toContain('<image transform="matrix(1 0 0 1 360 584.89)" width="251" height="175"');
+      expect(svg).toContain('<image transform="matrix(1 0 0 1 640 584.89)" width="251" height="175"');
+
+      // Reverse-verifiable top-row orientation check: in plastique-treeview.png the gray column header sits near row 12
+      // while the white content area sits near row 140; vertical inversion swaps those rows and fails the comparison.
+      const rendered = await sharp(Buffer.from(svg)).flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
+      const refTree = await sharp(treePng).flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
+      const meanLuma = (data: Buffer, width: number, x0: number, y: number, span: number): number => {
+        let sum = 0;
+        for (let dx = 0; dx < span; dx++) {
+          const i = (y * width + (x0 + dx)) * 3;
+          sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+        }
+        return sum / span;
+      };
+      const refTopHeader = meanLuma(refTree.data, refTree.info.width, 20, 12, 160);
+      const refLowerRows = meanLuma(refTree.data, refTree.info.width, 20, 140, 160);
+      const renderedTop = meanLuma(rendered.data, rendered.info.width, 360 + 20, Math.round(584.89 + 12), 160);
+      const renderedLower = meanLuma(rendered.data, rendered.info.width, 360 + 20, Math.round(584.89 + 140), 160);
+      expect(refLowerRows - refTopHeader).toBeGreaterThan(15);
+      expect(Math.abs(renderedTop - refTopHeader)).toBeLessThan(8);
+      expect(Math.abs(renderedLower - refLowerRows)).toBeLessThan(8);
+      expect(renderedLower - renderedTop).toBeGreaterThan(15);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    `${QT_SHAPEDCLOCK_SK_ID}: preserves text labels and arrow coordinates around im((30, 697.5))`,
+    async (ctx) => {
+      const sk = (await requireRealworldSample(ctx, QT_SHAPEDCLOCK_SK_ID)).bytes;
+      const parsed = readSketch(sk);
+      expect(parsed.pages).toHaveLength(1);
+      expect(parsed.pages[0].width).toBeCloseTo(595.28, 1);
+      expect(parsed.pages[0].height).toBeCloseTo(841.89, 1);
+      const svg = await sketchToSvg(sk);
+      expect(svg).toContain('viewBox="0 0 595.28 841.89"');
+      expect(svg).toContain('d="M25 24.39L87.5 76.89"');
+      const labels = [...svg.matchAll(/<tspan[^>]*>([^<]+)<\/tspan>/g)].map((m) => m[1]);
+      expect(labels).toEqual(['frameGeometry().topLeft()', 'event-&gt;globalPos()', 'dragPosition']);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    `${INKSCAPE_SK1_ID}: converts real Inkscape ##sK1 1 2 output with bare page(), 3-hex Unicode escapes, and RGBA fills`,
+    async (ctx) => {
+      const sk1 = (await requireRealworldSample(ctx, INKSCAPE_SK1_ID)).bytes;
+      const svg = (await convertFile(sk1, 'sk1', 'svg', {}, INKSCAPE_SK1_ID)).buffer.toString('utf8');
+      expect(svg).toContain('viewBox="0 0 800 800"');
+      expect(svg).toContain('>Hello World</tspan>');
+      expect(svg).toContain('>UPPER</tspan>');
+      expect(svg).toContain('>Grouped</tspan>');
+      expect(svg).toContain('>text</tspan>');
+      expect(svg).toContain('fill-opacity="0.5"');
+
+      const png = (await convertFile(sk1, 'sk1', 'png', {}, INKSCAPE_SK1_ID)).buffer;
+      const meta = await sharp(png).metadata();
+      expect(meta.width).toBeGreaterThan(100);
+      expect(meta.width).toBe(meta.height);
+
+      const pdf = (await convertFile(sk1, 'sk1', 'pdf', {}, INKSCAPE_SK1_ID)).buffer;
+      expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it('re-encodes CMYK JPEG embedded pictures to sRGB PNG without channel inversion', async () => {
+    const redPixels = Buffer.alloc(16 * 16 * 3);
+    for (let i = 0; i < 16 * 16; i++) redPixels[i * 3] = 255;
+    const cmykJpeg = await sharp(redPixels, { raw: { width: 16, height: 16, channels: 3 } })
+      .toColourspace('cmyk')
+      .jpeg({ quality: 100 })
+      .toBuffer();
+    const meta = await sharp(cmykJpeg).metadata();
+    expect(meta.space).toBe('cmyk');
+
+    const picture = await prepareSketchPicture(cmykJpeg, new PictureBudget());
+    expect(picture).not.toBeNull();
+    expect(picture!.href.startsWith('data:image/png;base64,')).toBe(true);
+    const decoded = await sharp(Buffer.from(picture!.href.split(',')[1], 'base64')).raw().toBuffer({ resolveWithObject: true });
+    expect(decoded.info.channels).toBe(3);
+    expect(decoded.data[0]).toBeGreaterThan(200);
+    expect(decoded.data[1]).toBeLessThan(30);
+    expect(decoded.data[2]).toBeLessThan(30);
+  });
 });
