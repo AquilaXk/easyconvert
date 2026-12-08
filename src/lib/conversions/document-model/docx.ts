@@ -63,6 +63,8 @@ const LIST_LEVELS = 9;
 const LIST_INDENT_TWIPS = 720;
 const LIST_HANGING_TWIPS = 360;
 const MIN_TABLE_COLUMN_TWIPS = 240;
+/** Minimum grid column width in page-flow mode (1 pt) so narrow lattice slivers do not inflate and shrink text columns. */
+const MIN_PAGE_FLOW_COLUMN_TWIPS = 20;
 const BOOKMARK_NAME_LIMIT = 40;
 const FOOTNOTE_SEPARATOR_ID = -1;
 const FOOTNOTE_CONTINUATION_ID = 0;
@@ -524,9 +526,10 @@ class PartWriter {
   }
 
   private tableColumnWidths(table: TableBlock): number[] {
-    let widths = table.columnWidths.map((width) => Math.max(MIN_TABLE_COLUMN_TWIPS, twips(width)));
+    const minColumnTwips = this.model.pageFlow ? MIN_PAGE_FLOW_COLUMN_TWIPS : MIN_TABLE_COLUMN_TWIPS;
+    let widths = table.columnWidths.map((width) => Math.max(minColumnTwips, twips(width)));
     const total = widths.reduce((sum, width) => sum + width, 0);
-    if (total > this.availableTwips && this.availableTwips > 0) widths = widths.map((width) => Math.max(MIN_TABLE_COLUMN_TWIPS, Math.floor((width * this.availableTwips) / total)));
+    if (total > this.availableTwips && this.availableTwips > 0) widths = widths.map((width) => Math.max(minColumnTwips, Math.floor((width * this.availableTwips) / total)));
     return widths;
   }
 

@@ -336,4 +336,78 @@ describe('superscript and subscript marks and single-line fit', () => {
     expect(singleLineIndent(paragraphOf([lineOf('Short line', LEFT + 100, 100)]), SIZE, metrics, room, -4, -72)).toBe(-4);
     expect(singleLineIndent(oneLine, SIZE, metrics, room - 80, -4, -10)).toBe(-10);
   });
+
+  it('measures lineRunsWidth across text, widthPercent, scripts, explicit gapPt, and empty-text gap runs', async () => {
+    const plain = { bold: false, italic: false, monospace: false };
+    const zeroW = metrics.textWidth(plain, '0', SIZE) ?? 0;
+    expect(zeroW).toBeGreaterThan(0);
+
+    // Explicit space-backed gapPt run adds its exact point width, and tiny gapPt floors at 0.25 pt.
+    const withGap = metrics.lineRunsWidth(
+      [
+        { text: '0', ...plain },
+        { text: ' ', ...plain, gapPt: 120 },
+        { text: '0', ...plain },
+      ],
+      SIZE
+    );
+    expect(withGap).toBeCloseTo(2 * zeroW + 120, 4);
+
+    const tinyGap = metrics.lineRunsWidth(
+      [
+        { text: '0', ...plain },
+        { text: ' ', ...plain, gapPt: 0.05 },
+        { text: '0', ...plain },
+      ],
+      SIZE
+    );
+    expect(tinyGap).toBeCloseTo(2 * zeroW + 0.25, 4);
+
+    // Empty-text gap runs match docx.ts runXml (which skips run.text === '') and contribute 0 pt.
+    const emptyGap = metrics.lineRunsWidth(
+      [
+        { text: '0', ...plain },
+        { text: '', ...plain, gapPt: 120 },
+        { text: '0', ...plain },
+      ],
+      SIZE
+    );
+    expect(emptyGap).toBeCloseTo(2 * zeroW, 4);
+
+    // Also verify docx.ts emits no gap XML for empty-text gap runs vs space-backed gap runs.
+    const model: DocumentModel = {
+      ...blankDocument([
+        {
+          columns: 1,
+          blocks: [
+            {
+              type: 'paragraph',
+              runs: [
+                { text: '0', ...plain },
+                { text: '', ...plain, gapPt: 120 },
+                { text: '0', ...plain },
+              ],
+              rtl: false,
+              align: 'left',
+            },
+          ],
+        },
+      ]),
+    };
+    const zip = await JSZip.loadAsync(await documentToDocx(model));
+    const xml = await (zip.file('word/document.xml') as JSZip.JSZipObject).async('string');
+    expect(xml).not.toContain('w:spacing w:val=');
+
+    // columnBreak runs contribute 0 pt, widthPercent and superscript scale width, and unmeasurable glyphs return undefined.
+    const scaled = metrics.lineRunsWidth(
+      [
+        { text: '0', ...plain, columnBreak: true },
+        { text: '0', ...plain, widthPercent: 80 },
+        { text: '2', ...plain, superscript: true },
+      ],
+      SIZE
+    );
+    expect(scaled).toBeCloseTo(zeroW * 0.8 + (metrics.textWidth(plain, '2', SIZE * 0.58) ?? 0), 4);
+    expect(metrics.lineRunsWidth([{ text: '漢字', ...plain }], SIZE)).toBeUndefined();
+  });
 });

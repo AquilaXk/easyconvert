@@ -389,12 +389,13 @@ function tableBlockOf(table: DetectedTable, bodySize: number, ink?: PageInk, flo
       const fill = box ? ink?.fillBehind(table.pageNumber, box) : undefined;
       const inCell = flow?.cell({ y0: table.rowEdges?.[rowIndex], y1: table.rowEdges?.[rowIndex + 1], x0: columnEdges[column], x1: columnEdges[column] + (columnEdges[column + cell.colSpan] - columnEdges[column]) * scale });
       column += cell.colSpan;
-      const paragraphs = cell.paragraphs.map((paragraph) =>
-        formatted(
+      const paragraphs = cell.paragraphs.map((paragraph) => {
+        const format = inCell?.paragraph(paragraph, 1);
+        return formatted(
           paragraphBlockOf(paragraph, bodySize, cell.header, ink, ink?.active ? fill !== undefined || ink.hasDarkPageBackground(table.pageNumber) : undefined),
-          inCell?.paragraph(paragraph, 1)
-        )
-      );
+          format
+        );
+      });
       const rowTop = table.rowEdges?.[rowIndex];
       if (inCell?.end !== undefined && rowTop !== undefined && cell.rowSpan <= 1) needed = Math.max(needed, inCell.end - rowTop);
       return {
@@ -857,10 +858,101 @@ function runEndOf(blocks: PageBlock[], at: number, samePage: boolean): number {
   return end;
 }
 
+interface FlowGapCandidate {
+  modelIndex: number;
+  paragraph: Paragraph;
+  parts: Paragraph[];
+  format: ParagraphFormat;
+}
+
+const FLOW_DESCENT_SHARE = 0.23;
+const FLOW_COLLAPSED_SPACE_EM = 0.3;
+const FLOW_COLLAPSED_SLACK_PT = 2;
+const FLOW_GAP_CLEARANCE_PT = 1;
+const FULL_WIDTH_PERCENT = 100;
+
+/** Whether `frame` sits horizontally inside an inter-part gap of `parts` without overlapping any part. */
+function frameInsidePartGap(frame: Box, parts: readonly Paragraph[]): boolean {
+  for (let i = 0; i + 1 < parts.length; i++) {
+    const gapLeft = parts[i].box.x1;
+    const gapRight = parts[i + 1].box.x0;
+    if (
+      gapRight > gapLeft &&
+      frame.x0 >= gapLeft - FLOW_GAP_CLEARANCE_PT &&
+      frame.x1 <= gapRight + FLOW_GAP_CLEARANCE_PT &&
+      frame.x1 > gapLeft &&
+      frame.x0 < gapRight
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Collects per-page bounding boxes of framed paragraphs, headings, and list items, including multi-line extents via `originY1`. */
+function collectPageFrames(body: BodyBlocks, listItemY1: ReadonlyMap<ListBlock['items'][number], number>): Map<number, Box[]> {
+  const framesByPage = new Map<number, Box[]>();
+  const addFrame = (page: number, format: ParagraphFormat | undefined, originY1: number): void => {
+    const frame = format?.frame;
+    if (!frame || !format) return;
+    const list = framesByPage.get(page) ?? [];
+    list.push({
+      x0: frame.xPt,
+      y0: frame.yPt,
+      x1: frame.xPt + frame.widthPt,
+      y1: Math.max(frame.yPt + (frame.heightPt ?? format.lineHeightPt), originY1),
+    });
+    framesByPage.set(page, list);
+  };
+  body.model.forEach((block, index) => {
+    const page = body.pageOf[index];
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      addFrame(page, block.format, body.origins[index]?.box.y1 ?? 0);
+    } else if (block.type === 'list') {
+      for (const item of block.items) addFrame(page, item.format, listItemY1.get(item) ?? 0);
+    }
+  });
+  return framesByPage;
+}
+
+/** Restores horizontal `gapPt` runs on single-line flow paragraphs whose collapsed text collides with a framed block sitting inside their PDF gap. */
+function expandFlowGapsClearingFrames(
+  candidates: readonly FlowGapCandidate[],
+  body: BodyBlocks,
+  context: BodyContext,
+  condensedPercents: ReadonlyMap<string, number> | undefined,
+  listItemY1: ReadonlyMap<ListBlock['items'][number], number>
+): void {
+  const { flow, bodySize, ink } = context;
+  if (!flow || candidates.length === 0) return;
+  const framesByPage = collectPageFrames(body, listItemY1);
+  for (const { modelIndex, paragraph, parts, format } of candidates) {
+    const frames = framesByPage.get(paragraph.pageNumber);
+    if (!frames || frames.length === 0) continue;
+    const line = paragraph.lines[0];
+    const y0 = line.baseline - (format.lineHeightPt - FLOW_DESCENT_SHARE * line.size);
+    const y1 = y0 + format.lineHeightPt;
+    const flowX0 = flow.lineStartX(paragraph.pageNumber, format);
+    const collapsedWidth = parts.reduce((sum, part, idx) => sum + (part.box.x1 - part.box.x0) + (idx === 0 ? 0 : FLOW_COLLAPSED_SPACE_EM * part.size), 0);
+    const collapsedX1 = flowX0 + collapsedWidth + FLOW_COLLAPSED_SLACK_PT;
+    const collidesGapFrame = frames.some(
+      (frame) => frame.y0 < y1 && frame.y1 > y0 && frame.x0 < collapsedX1 && frame.x1 > flowX0 && frameInsidePartGap(frame, parts)
+    );
+    if (!collidesGapFrame) continue;
+    if (condensedPercents && condensedPercents.size > 0) setFaceWidths(parts, condensedPercents);
+    const joined = joinedWithGaps(parts);
+    if (joined.length === 1 && flow.fitsSingleLineGaps(joined[0], format)) {
+      body.model[modelIndex] = formatted(paragraphBlockOf(joined[0], bodySize, false, ink), format);
+    }
+  }
+}
+
 /** The blocks of the model for the page blocks, in order, with the columns, origin and page of each. */
 function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
   const { bodySize, levels, headingSizes, ink, flow, framed, standing, facePercents, pageWidths } = context;
   const body: BodyBlocks = { model: [], columnsOf: [], origins: [], pageOf: [] };
+  const gapCandidates: FlowGapCandidate[] = [];
+  const listItemY1 = new Map<ListBlock['items'][number], number>();
   // A framed page has its paragraphs where the page had them, so its flow is one column.
   const columnsAt = (page: number, columns: number): number => (framed?.has(page) ? 1 : columns);
   const formatOf = (paragraph: Paragraph, columns: number, marker = false): ParagraphFormat | undefined => {
@@ -878,13 +970,17 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
   // A document with many pieces that stand apart sets the pieces of a line in one frame with gap runs between them: its frames would open slowly.
   const pieceFrames = blocks.reduce((sum, block) => sum + (block.kind === 'paragraph' ? extraFramesOf(block.paragraph) : 0), 0) <= PIECE_FRAME_BUDGET;
   const condensedPercents = facePercents
-    ? new Map([...facePercents].filter(([, percent]) => percent < 100))
+    ? new Map([...facePercents].filter(([, percent]) => percent < FULL_WIDTH_PERCENT))
     : undefined;
   const pushText = (paragraph: Paragraph, columns: number): void => {
     const format = formatOf(paragraph, columns);
     const parts = flow !== undefined && format?.frame !== undefined && format.frame.direction === undefined ? paragraphsApart(paragraph) : undefined;
     const apart = parts === undefined || pieceFrames ? parts : joinedWithGaps(parts);
     if (apart && condensedPercents && condensedPercents.size > 0) setFaceWidths(apart, condensedPercents);
+    if (flow !== undefined && format !== undefined && format.frame === undefined && columns === 1 && format.align === 'left' && paragraph.lines.length === 1) {
+      const flowParts = paragraphsApart(paragraph);
+      if (flowParts) gapCandidates.push({ modelIndex: body.model.length, paragraph, parts: flowParts, format });
+    }
     const fitted = framed?.has(paragraph.pageNumber) === true && columns > 1;
     const pieceGapPt = 2;
     const pageEdgeSlackPt = 3;
@@ -992,6 +1088,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
       list.items.forEach((item, index) => {
         const source = runParagraphs[listRun.from + index];
         formatted(item, formatOf(source, columns, true));
+        listItemY1.set(item, source.box.y1);
         // A page that keeps its places wraps the item by its own size, so the writer sets the item at that size, not the body's.
         if (flow !== undefined && Math.abs(source.size - bodySize) > 0.5) item.size = source.size;
       });
@@ -1001,6 +1098,7 @@ function bodyOf(blocks: PageBlock[], context: BodyContext): BodyBlocks {
     for (; cursor < run.length; cursor++) emitParagraph(cursor);
     at = runEnd;
   }
+  expandFlowGapsClearingFrames(gapCandidates, body, context, condensedPercents, listItemY1);
   return body;
 }
 
