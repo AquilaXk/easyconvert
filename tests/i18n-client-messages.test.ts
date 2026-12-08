@@ -42,6 +42,42 @@ function isTypeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean 
   return ts.isImportDeclaration(node) ? Boolean(node.importClause?.isTypeOnly) : node.isTypeOnly;
 }
 
+interface ModuleSummary {
+  readonly isClient: boolean;
+  readonly imports: readonly string[];
+  readonly namespaces: readonly string[];
+}
+
+const moduleSummaryCache = new Map<string, ModuleSummary>();
+
+function summarizeModule(file: string): ModuleSummary {
+  const cached = moduleSummaryCache.get(file);
+  if (cached) return cached;
+  const sf = parseSource(file);
+  const imports: string[] = [];
+  const namespaces: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      !isTypeOnly(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const target = resolveImport(file, node.moduleSpecifier.text);
+      if (target) imports.push(target);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useTranslations') {
+      const [namespace] = node.arguments;
+      if (namespace && ts.isStringLiteral(namespace)) namespaces.push(namespace.text.split('.')[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  const summary: ModuleSummary = { isClient: isClientModule(sf), imports, namespaces };
+  moduleSummaryCache.set(file, summary);
+  return summary;
+}
+
 /**
  * The namespaces the client components reached from `view` read. A module is a client component when it says
  * `'use client'` or a client component imports it (Next.js puts every module a client module imports in the client
@@ -51,28 +87,15 @@ function namespacesReadBy(view: string): Set<string> {
   const namespaces = new Set<string>();
   const seen = new Set<string>();
   const visitFile = (file: string, importedByClient: boolean) => {
-    const sf = parseSource(file);
-    const isClient = importedByClient || isClientModule(sf);
+    const summary = summarizeModule(file);
+    const isClient = importedByClient || summary.isClient;
     const key = `${file}:${isClient}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const visit = (node: ts.Node) => {
-      if (
-        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-        !isTypeOnly(node) &&
-        node.moduleSpecifier &&
-        ts.isStringLiteral(node.moduleSpecifier)
-      ) {
-        const target = resolveImport(file, node.moduleSpecifier.text);
-        if (target) visitFile(target, isClient);
-      }
-      if (isClient && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useTranslations') {
-        const [namespace] = node.arguments;
-        if (namespace && ts.isStringLiteral(namespace)) namespaces.add(namespace.text.split('.')[0]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
+    if (isClient) {
+      for (const ns of summary.namespaces) namespaces.add(ns);
+    }
+    for (const target of summary.imports) visitFile(target, isClient);
   };
   visitFile(path.join(ROOT, view), false);
   return namespaces;
