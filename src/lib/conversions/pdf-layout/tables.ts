@@ -523,6 +523,43 @@ function figureCells(grid: Grid, cells: GridCell[], owner: number[][], members: 
   return found;
 }
 
+/**
+ * Trims leading and trailing empty rows that lack outer vertical borders when the table itself has outer vertical borders,
+ * keeping open-sided tables intact.
+ */
+function trimUnenclosedOuterRows(
+  grid: Grid,
+  ordered: TableCell[][],
+  cols: number,
+  budget: LayoutBudget
+): { rows: TableCell[][]; edges: number[] } {
+  const outerSides = ordered.map(
+    (_, r) =>
+      coversIntervals(grid.verticalSpans[0], grid.ys[r], grid.ys[r + 1], budget) ||
+      coversIntervals(grid.verticalSpans[cols], grid.ys[r], grid.ys[r + 1], budget)
+  );
+  const hasAnyOuterSide = outerSides.some(Boolean);
+  if (!hasAnyOuterSide) return { rows: ordered, edges: grid.ys };
+  let startRow = 0;
+  let endRow = ordered.length - 1;
+  while (
+    endRow > startRow &&
+    !outerSides[endRow] &&
+    ordered[endRow].every((cell) => cell.paragraphs.length === 0 && !cell.continuation)
+  ) {
+    endRow--;
+  }
+  while (
+    startRow < endRow &&
+    !outerSides[startRow] &&
+    ordered[startRow].every((cell) => cell.paragraphs.length === 0 && cell.rowSpan === 1)
+  ) {
+    startRow++;
+  }
+  if (startRow === 0 && endRow === ordered.length - 1) return { rows: ordered, edges: grid.ys };
+  return { rows: ordered.slice(startRow, endRow + 1), edges: grid.ys.slice(startRow, endRow + 2) };
+}
+
 function buildLattice(
   grid: Grid,
   items: PdfContentItem[],
@@ -548,8 +585,6 @@ function buildLattice(
   const remaining: PdfContentItem[] = [];
   const left = grid.xs[0];
   const right = grid.xs[cols];
-  const top = grid.ys[0];
-  const bottom = grid.ys[rows];
   budget.tick(items.length);
   let inside = 0;
   const excluded = contiguousLatticeExclusions(grid, items, budget);
@@ -580,18 +615,19 @@ function buildLattice(
       return { paragraphs: content[slot.cell], colSpan: cell.colSpan, rowSpan: cell.rowSpan, continuation: false, header: false };
     })
   );
-  const first = ordered[0];
-  if (rows > 1 && first.every((cell) => cell.continuation || isBoldCell(cell.paragraphs))) {
+  const { rows: trimmedRows, edges: trimmedEdges } = trimUnenclosedOuterRows(grid, ordered, cols, budget);
+  const first = trimmedRows[0];
+  if (trimmedRows.length > 1 && first.every((cell) => cell.continuation || isBoldCell(cell.paragraphs))) {
     for (const cell of first) cell.header = !cell.continuation;
   }
   return {
     table: {
-      rows: ordered,
+      rows: trimmedRows,
       columnWidths: grid.xs.slice(1).map((x, index) => x - grid.xs[index]),
-      box: { x0: left, y0: top, x1: right, y1: bottom },
+      box: { x0: left, y0: trimmedEdges[0], x1: right, y1: trimmedEdges[trimmedEdges.length - 1] },
       pageNumber,
       kind: 'lattice',
-      rowEdges: grid.ys,
+      rowEdges: trimmedEdges,
     },
     remaining,
   };

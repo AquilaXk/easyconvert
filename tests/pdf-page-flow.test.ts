@@ -1425,4 +1425,111 @@ describe('the DOCX the pages are written as', () => {
     expect(format?.frame).toBeDefined();
     expect(format!.frame!.widthPt).toBeGreaterThan(250 * 1.02);
   });
+
+  it('keeps narrow page-flow table slivers down to 1 pt (20 twips) instead of inflating them to 240 twips', async () => {
+    const makeTableModel = (pageFlow: boolean, columnWidths: number[]): DocumentModel => ({
+      ...blankDocument([
+        {
+          columns: 1,
+          blocks: [
+            {
+              type: 'table',
+              columnWidths,
+              bordered: true,
+              rows: [
+                columnWidths.map((_, idx) => ({
+                  paragraphs: [{ type: 'paragraph' as const, runs: [{ text: `C${idx}`, bold: false, italic: false, monospace: false }], rtl: false, align: 'left' as const }],
+                  colSpan: 1,
+                  rowSpan: 1,
+                  continuation: false,
+                  header: false,
+                })),
+              ],
+            },
+          ],
+        },
+      ]),
+      ...(pageFlow ? { pageFlow: true as const } : {}),
+    });
+    const gridWidths = async (model: DocumentModel): Promise<number[]> => {
+      const zip = await JSZip.loadAsync(await documentToDocx(model));
+      const xml = await (zip.file('word/document.xml') as JSZip.JSZipObject).async('string');
+      return [...xml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+    };
+
+    // Page-flow mode preserves 4 pt (80 twips) and floors sub-1pt slivers at 20 twips without inflating to 240.
+    expect(await gridWidths(makeTableModel(true, [200, 4, 0.2, 150]))).toEqual([4000, 80, 20, 3000]);
+    // Standard reflow mode keeps the 240-twip floor.
+    expect(await gridWidths(makeTableModel(false, [200, 4, 0.2, 150]))).toEqual([4000, 240, 240, 3000]);
+    // When total width exceeds availableTwips (468 pt = 9360 twips), page-flow scaling also floors at 20 twips.
+    const scaled = await gridWidths(makeTableModel(true, [400, 2, 200]));
+    expect(scaled[1]).toBeLessThan(240);
+    expect(scaled[1]).toBeGreaterThanOrEqual(20);
+  });
+
+  it('compresses run widthPercent for overflowing multi-line table cells and rolls back when refit does not improve', () => {
+    const metrics = new WrapMetrics('sans');
+    const flow = new PageFlow({ ...SETUP, wrap: { metrics, bodySize: 10 } });
+    // Cell width = 100 pt (x0=100..200). Build a 2-line cell paragraph whose writer width is ~125 pt per line.
+    const cellFlow = flow.cell({ x0: 100, x1: 200, y0: 100, y1: 140 });
+    const l1 = 'Measurements recorded';
+    const l2 = 'during coastal survey';
+    const para = paragraphOf([lineOf(l1, 102, 196, 112, 10), lineOf(l2, 102, 194, 124, 10)]);
+    para.runs = [{ text: `${l1} ${l2}`, bold: false, italic: false, monospace: false }];
+    const fmt = cellFlow.paragraph(para, 1);
+    expect(fmt).toBeDefined();
+    expect(fmt!.rightPt).toBeGreaterThanOrEqual(0);
+    expect(para.runs[0].widthPercent).toBeDefined();
+    expect(para.runs[0].widthPercent).toBeGreaterThanOrEqual(50);
+    expect(para.runs[0].widthPercent).toBeLessThan(100);
+
+    // End-to-end through layoutPdf: tableBlockOf must evaluate inCell.paragraph before paragraphBlockOf so widthPercent reaches the model.
+    const fonts = [{ name: 'CondensedCellFace', bold: false, italic: false, monospace: false, serif: false }];
+    const rules = [
+      { x0: 100, y0: 100, x1: 300, y1: 100, thickness: 1 },
+      { x0: 100, y0: 140, x1: 300, y1: 140, thickness: 1 },
+      { x0: 100, y0: 180, x1: 300, y1: 180, thickness: 1 },
+      { x0: 100, y0: 100, x1: 100, y1: 180, thickness: 1 },
+      { x0: 200, y0: 100, x1: 200, y1: 180, thickness: 1 },
+      { x0: 300, y0: 100, x1: 300, y1: 180, thickness: 1 },
+    ];
+    const tablePage: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items: [
+        { text: l1, x: 102, baseline: 112, width: 92, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+        { text: l2, x: 102, baseline: 124, width: 90, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+        { text: 'OK', x: 205, baseline: 112, width: 15, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+        { text: 'Row 2A', x: 102, baseline: 155, width: 35, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+        { text: 'Row 2B', x: 205, baseline: 155, width: 35, size: 10, font: 0, rtl: false, angled: false, vertical: false },
+      ],
+      rules,
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const laidOut = layoutPdf([tablePage], fonts, { pages: true });
+    const tableBlock = laidOut.model.sections.flatMap((s) => s.blocks).find((b) => b.type === 'table');
+    expect(tableBlock?.type).toBe('table');
+    const firstCellRuns = tableBlock?.type === 'table' ? tableBlock.rows[0][0].paragraphs[0].runs : [];
+    expect(firstCellRuns.some((r) => r.widthPercent !== undefined && r.widthPercent < 100)).toBe(true);
+
+    // Rollback edge case: when line 1 is already at the 50% floor and still overflows the cell, compressing run 1
+    // cannot improve indent (refit.indent <= fit.indent), so both runs must keep their original widthPercent values.
+    const tightCell = flow.cell({ x0: 100, x1: 180, y0: 200, y1: 240 });
+    const wideFirst = 'Supercalifragilisticexpialidocious Alpha Beta';
+    const shortSecond = 'tail';
+    const rollbackPara = paragraphOf([lineOf(wideFirst, 102, 176, 212, 10), lineOf(shortSecond, 102, 120, 224, 10)]);
+    rollbackPara.runs = [
+      { text: `${wideFirst} `, bold: false, italic: false, monospace: false, widthPercent: 50 },
+      { text: shortSecond, bold: false, italic: false, monospace: false },
+    ];
+    const rollbackFmt = tightCell.paragraph(rollbackPara, 1);
+    expect(rollbackFmt?.rightPt).toBeLessThan(0);
+    expect(rollbackPara.runs[0].widthPercent).toBe(50);
+    expect(rollbackPara.runs[1].widthPercent).toBeUndefined();
+    expect('widthPercent' in rollbackPara.runs[1]).toBe(false);
+  });
 });

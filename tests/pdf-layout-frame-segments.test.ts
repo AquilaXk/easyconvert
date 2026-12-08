@@ -149,3 +149,107 @@ describe('a document with more pieces that stand apart than its frames can bear'
     expect(block?.type === 'paragraph' ? block.runs.filter((run) => run.gapPt !== undefined).length : 0).toBe(2);
   }, 30_000);
 });
+
+describe('flow paragraphs expanding gapPt runs to clear framed blocks inside their horizontal gap', () => {
+  const run = (text: string, x: number, baseline: number, width: number, size = 10): PdfContentItem => ({
+    text,
+    x,
+    baseline,
+    width,
+    size,
+    font: 0,
+    rtl: false,
+    angled: false,
+    vertical: false,
+  });
+
+  it('restores gapPt on a single-line flow paragraph colliding with a framed block inside its PDF gap and leaves uncolliding or overflowing lines unchanged', () => {
+    // A plain second page prevents single-page footer stripping on the foot-of-page frame at y=796.
+    const filler = page(2, [run('Second page body text keeping the first page foot lines out of running furniture.', 72, 120, 400, 10)]);
+    // Single-line flow tick line ('0' at x=164 and '0' at x=386, baseline 788 -> y1=790.3 < 797 so it stays in flow)
+    // with a framed '0' sitting inside its gap (x=174..180, baseline 796 -> 798.3 > 797 so PageFlow frames it at the foot).
+    const collidingPage = page(1, [
+      run('Figure 1: Measured concentration across sample intervals along the axis.', 72, 120, 400, 10),
+      run('0', 164, 788, 6, 10),
+      run('0', 386, 788, 6, 10),
+      run('0', 174, 796, 6, 10),
+    ]);
+    const { model } = layoutPdf([collidingPage, filler], FONTS, { pages: true });
+    const flowTicks = model.sections[0].blocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() === '0 0'
+    );
+    expect(flowTicks?.type).toBe('paragraph');
+    const gapRun = flowTicks?.type === 'paragraph' ? flowTicks.runs.find((r) => r.gapPt !== undefined) : undefined;
+    expect(gapRun?.gapPt).toBeGreaterThan(200);
+
+    // Without a framed block inside the gap, the same far-apart flow line stays collapsed (no gapPt run).
+    const clearPage = page(1, [
+      run('Figure 1: Measured concentration across sample intervals along the axis.', 72, 120, 400, 10),
+      run('0', 164, 788, 6, 10),
+      run('0', 386, 788, 6, 10),
+    ]);
+    const clearModel = layoutPdf([clearPage, filler], FONTS, { pages: true }).model;
+    const clearTicks = clearModel.sections[0].blocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() === '0 0'
+    );
+    expect(clearTicks?.type).toBe('paragraph');
+    expect(clearTicks?.type === 'paragraph' ? clearTicks.runs.some((r) => r.gapPt !== undefined) : true).toBe(false);
+
+    // When the expanded gap would overflow the available page line width (fitsSingleLineGaps false), no gapPt is emitted.
+    const overflowPage = page(1, [
+      run('Figure 1: Measured concentration across sample intervals along the axis.', 72, 120, 400, 10),
+      run('0', 164, 788, 6, 10),
+      run('VeryLongRightHandAxisLabelExceedingRightMarginEdgeBeyondPageWidth', 540, 788, 50, 10),
+      run('0', 174, 796, 6, 10),
+    ]);
+    const overflowModel = layoutPdf([overflowPage, filler], FONTS, { pages: true }).model;
+    const overflowTicks = overflowModel.sections[0].blocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.some((r) => r.text.includes('VeryLongRightHandAxisLabel'))
+    );
+    expect(overflowTicks?.type).toBe('paragraph');
+    expect(overflowTicks?.type === 'paragraph' ? overflowTicks.runs.some((r) => r.gapPt !== undefined) : true).toBe(false);
+  });
+
+  it('detects collision against line 2+ of a multi-line horizontal frame using origin.box.y1', () => {
+    // Unequal 2-column band (col 1 x=72..150, col 2 x=176..426 -> gutter [150..176]) puts the page into framed mode.
+    // Inside col 2, the 3-line paragraph at x=180..426 (baselines 180, 194, 208, size 10) becomes a single multi-line
+    // horizontal frame (frame.heightPt === undefined, frame.yPt + lineHeightPt ≈ 182.3, origin.box.y1 >= 210).
+    // Immediately below at baseline 217, the single-line flow paragraph ('Left label' at x=120..178 crossing [150..176]
+    // so columns=1, and 'Right' at x=440..480) has gap [178..440] enclosing the frame [180..429], collapsedX1 > 180,
+    // and y0 = 207.8 (25 pt below line 1's bottom, inside line 3's vertical band), so collision depends strictly on origin.box.y1.
+    const multiFramePage = page(1, [
+      run('Col 1 line 1', 72, 138, 78, 10),
+      run('Col 1 line 2', 72, 152, 78, 10),
+      run('Col 1 line 3', 72, 166, 78, 10),
+      run('Col 1 line 4', 72, 180, 78, 10),
+      run('Col 1 line 5', 72, 194, 78, 10),
+      run('Col 1 line 6', 72, 208, 78, 10),
+      run('Col 2 lead line one with enough prose text to exceed eighty characters and stay a column not a table', 176, 138, 250, 10),
+      run('Col 2 lead line two with enough prose text to exceed eighty characters and stay a column not a table', 176, 152, 250, 10),
+      run('Col 2 lead line three ending the lead paragraph cleanly here.', 176, 166, 180, 10),
+      run('Note line one filling width cleanly so it wraps onto the next line of the framed paragraph easily', 180, 180, 246, 10),
+      run('onto the second line of the framed paragraph continuing cleanly down across the column box and', 180, 194, 246, 10),
+      run('continuing line three here', 180, 208, 110, 10),
+      run('Left label text here', 72, 215, 106, 10),
+      run('Right', 440, 215, 40, 10),
+      run('Closing full-width body paragraph establishing page margins cleanly.', 72, 260, 420, 10),
+    ]);
+    const { model } = layoutPdf([multiFramePage], FONTS, { pages: true });
+    const blocks = model.sections.flatMap((s) => s.blocks);
+    const multiFrame = blocks.find(
+      (b) =>
+        b.type === 'paragraph' &&
+        b.format?.frame !== undefined &&
+        b.runs.some((r) => r.text.includes('Note line one')) &&
+        b.runs.some((r) => r.text.includes('continuing line three'))
+    );
+    expect(multiFrame?.type).toBe('paragraph');
+    expect(multiFrame?.type === 'paragraph' ? multiFrame.format?.frame?.heightPt : 'unexpected').toBeUndefined();
+    const tickFlow = blocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.some((r) => r.text.includes('Left label')) && b.runs.some((r) => r.text.includes('Right'))
+    );
+    expect(tickFlow?.type).toBe('paragraph');
+    const gapRun = tickFlow?.type === 'paragraph' ? tickFlow.runs.find((r) => r.gapPt !== undefined) : undefined;
+    expect(gapRun?.gapPt).toBeGreaterThan(250);
+  });
+});
