@@ -1532,4 +1532,40 @@ describe('the DOCX the pages are written as', () => {
     expect(rollbackPara.runs[1].widthPercent).toBeUndefined();
     expect('widthPercent' in rollbackPara.runs[1]).toBe(false);
   });
+
+  it('preserves pre-condensed runs below 50% and refines mixed widthPercent runs past partial floor clamping', () => {
+    const metrics = new WrapMetrics('sans');
+    const flow = new PageFlow({ ...SETUP, wrap: { metrics, bodySize: 10 } });
+
+    // A run already condensed below 50% must not be expanded back up to 50% while compressing the rest of the cell.
+    const narrowCell = flow.cell({ x0: 100, x1: 185, y0: 100, y1: 140 });
+    const preCondensed = paragraphOf([
+      lineOf('Measurements recorded here', 102, 182, 112, 10),
+      lineOf('during coastal survey', 102, 180, 124, 10),
+    ]);
+    preCondensed.runs = [
+      { text: 'Measurements ', bold: false, italic: false, monospace: false, widthPercent: 40 },
+      { text: 'recorded here during coastal survey', bold: false, italic: false, monospace: false },
+    ];
+    const preFmt = narrowCell.paragraph(preCondensed, 1);
+    expect(preFmt?.rightPt).toBeGreaterThanOrEqual(0);
+    expect(preCondensed.runs[0].widthPercent).toBe(40);
+    expect(preCondensed.runs[1].widthPercent).toBeLessThan(100);
+
+    // When run 0 hits the 50% floor on pass 1, a bounded refinement pass compresses run 1 further so the cell clears the right wall.
+    const mixedCell = flow.cell({ x0: 100, x1: 195, y0: 100, y1: 140 });
+    const mixed = paragraphOf([
+      lineOf('LongPrefixWord SecondWord ThirdWord', 102, 192, 112, 10),
+      lineOf('Another line of text here', 102, 190, 124, 10),
+    ]);
+    mixed.runs = [
+      { text: 'LongPrefixWord ', bold: false, italic: false, monospace: false, widthPercent: 52 },
+      { text: 'SecondWord ThirdWord Another line of text here', bold: false, italic: false, monospace: false },
+    ];
+    const mixedFmt = mixedCell.paragraph(mixed, 1);
+    expect(mixedFmt?.rightPt).toBeGreaterThanOrEqual(0);
+    expect(mixed.runs[0].widthPercent).toBe(50);
+    expect(mixed.runs[1].widthPercent).toBeGreaterThanOrEqual(50);
+    expect(mixed.runs[1].widthPercent).toBeLessThan(61);
+  });
 });

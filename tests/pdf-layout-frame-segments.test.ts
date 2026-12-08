@@ -252,4 +252,41 @@ describe('flow paragraphs expanding gapPt runs to clear framed blocks inside the
     const gapRun = tickFlow?.type === 'paragraph' ? tickFlow.runs.find((r) => r.gapPt !== undefined) : undefined;
     expect(gapRun?.gapPt).toBeGreaterThan(250);
   });
+
+  it('detects collisions with framed list items and outdented flow lines clamped to the left margin', () => {
+    const filler = page(2, [run('Second page body text keeping the first page foot lines out of running furniture.', 72, 120, 400, 10)]);
+    // Framed numbered list items sitting inside the horizontal gap of single-line flow paragraph '0 0'.
+    const listGapPage = page(1, [
+      run('Figure 1: Measured concentration across sample intervals along the axis.', 72, 120, 400, 10),
+      run('0', 164, 788, 6, 10),
+      run('0', 386, 788, 6, 10),
+      run('1. First note item', 174, 796, 80, 10),
+      run('2. Second note item', 174, 808, 85, 10),
+    ]);
+    const listBlocks = layoutPdf([listGapPage, filler], FONTS, { pages: true }).model.sections[0].blocks;
+    const listBlock = listBlocks.find((b) => b.type === 'list');
+    expect(listBlock?.type === 'list' && listBlock.items.some((item) => item.format?.frame !== undefined)).toBe(true);
+    const listFlowTicks = listBlocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() === '0 0'
+    );
+    expect(listFlowTicks?.type).toBe('paragraph');
+    const listGapRun = listFlowTicks?.type === 'paragraph' ? listFlowTicks.runs.find((r) => r.gapPt !== undefined) : undefined;
+    expect(listGapRun?.gapPt).toBeGreaterThan(200);
+
+    // Flow line starting left of MIN_MARGIN (x=4 < 18) renders at x=18 (leftPt=0) and collides with frame at x=25..34.
+    const outdentedPage = page(1, [
+      run('Figure 1: Measured concentration across sample intervals along the axis.', 72, 120, 400, 10),
+      run('0', 4, 788, 6, 10),
+      run('0', 386, 788, 6, 10),
+      run('0', 25, 796, 6, 10),
+    ]);
+    const outdentedModel = layoutPdf([outdentedPage, filler], FONTS, { pages: true }).model;
+    expect(outdentedModel.margins.left).toBe(18);
+    const outdentedTicks = outdentedModel.sections[0].blocks.find(
+      (b) => b.type === 'paragraph' && !b.format?.frame && b.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() === '0 0'
+    );
+    expect(outdentedTicks?.type).toBe('paragraph');
+    const outdentedGapRun = outdentedTicks?.type === 'paragraph' ? outdentedTicks.runs.find((r) => r.gapPt !== undefined) : undefined;
+    expect(outdentedGapRun?.gapPt).toBeGreaterThan(350);
+  });
 });
