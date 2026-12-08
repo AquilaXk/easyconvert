@@ -152,7 +152,7 @@ export class WrapMetrics {
         continue;
       }
       const runSize = run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size;
-      const natural = widthOf(this.face(run), run.text, runSize, WRAP_MISSING_UNITS);
+      const natural = widthOf(this.face(run), run.text, runSize);
       if (natural === undefined) return undefined;
       total += (natural * (run.widthPercent ?? PERCENT)) / PERCENT;
     }

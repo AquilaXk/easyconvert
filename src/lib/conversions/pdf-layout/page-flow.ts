@@ -608,7 +608,7 @@ export class PageFlow {
     const { wrap } = this.page;
     if (!wrap || paragraph.lines.length !== 1) return false;
     const area = this.textArea(paragraph.pageNumber);
-    const available = area.right - area.left - format.leftPt - format.firstLinePt - format.rightPt;
+    const available = area.right - area.left - format.leftPt - format.firstLinePt - Math.max(0, format.rightPt);
     if (available <= WRAP_SLACK) return false;
     const size = writtenSize(Math.abs(paragraph.size - wrap.bodySize) > 0.5 ? paragraph.size : wrap.bodySize);
     const total = wrap.metrics.lineRunsWidth(paragraph.runs, size);

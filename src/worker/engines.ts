@@ -515,7 +515,7 @@ export async function convertWithNativeFfmpeg(
     });
   } catch (err) {
     if (err instanceof SandboxedProcessError && err.constructor === SandboxedProcessError) {
-      throw new ConversionFailedError(`Native FFmpeg transcoding failed for ${src} -> ${resolveEffectiveMediaTarget(tgt, options)}: FFmpeg exited with status ${err.exitCode}.`);
+      throw new ConversionFailedError(`Native FFmpeg transcoding failed for ${src} -> ${resolveEffectiveMediaTarget(tgt, options)}: ${err.message}`);
     }
     if (err instanceof InputPixelLimitError || err instanceof ConversionFailedError || options.throwOnUnavailable) {
       throw err;
