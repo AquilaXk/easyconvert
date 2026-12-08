@@ -1,5 +1,4 @@
 import Ajv2020 from 'ajv/dist/2020';
-import addFormats from 'ajv-formats';
 import type { ErrorObject, SchemaValidateFunction } from 'ajv/dist/types';
 import { NextResponse } from 'next/server';
 import { createProblemDetailsResponse, ProblemDetails } from '../problem-details';
@@ -25,6 +24,144 @@ import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 /** Reason named in `invalidParams` for a key that a property copy would turn into an object's prototype. */
 export const PROTOTYPE_KEY_REASON = 'prototype_key';
 
+const URI_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*$/;
+const URI_IPV4_OCTET_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+const URI_IPV6_GROUP_RE = /^[0-9A-Fa-f]{1,4}$/;
+const URI_IPV_FUTURE_RE = /^v[0-9A-Fa-f]+\.[A-Za-z0-9\-._~!$&'()*+,;=:]+$/;
+const URI_PORT_RE = /^\d*$/;
+
+function isAsciiHex(code: number): boolean {
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66);
+}
+
+function isUnreservedOrSubDelim(code: number): boolean {
+  if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39)) {
+    return true;
+  }
+  switch (code) {
+    case 0x21: // !
+    case 0x24: // $
+    case 0x26: // &
+    case 0x27: // '
+    case 0x28: // (
+    case 0x29: // )
+    case 0x2a: // *
+    case 0x2b: // +
+    case 0x2c: // ,
+    case 0x2d: // -
+    case 0x2e: // .
+    case 0x3b: // ;
+    case 0x3d: // =
+    case 0x5f: // _
+    case 0x7e: // ~
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isValidUriComponent(text: string, allowedExtra: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x25) {
+      if (i + 2 >= text.length || !isAsciiHex(text.charCodeAt(i + 1)) || !isAsciiHex(text.charCodeAt(i + 2))) {
+        return false;
+      }
+      i += 2;
+      continue;
+    }
+    if (isUnreservedOrSubDelim(code)) continue;
+    if (allowedExtra.length > 0 && allowedExtra.includes(text[i])) continue;
+    return false;
+  }
+  return true;
+}
+
+function isValidIpv4(host: string): boolean {
+  const parts = host.split('.');
+  return parts.length === 4 && parts.every((part) => URI_IPV4_OCTET_RE.test(part));
+}
+
+function isValidIpv6(literal: string): boolean {
+  const halves = literal.split('::');
+  if (halves.length > 2) return false;
+  const compressed = halves.length === 2;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = compressed && halves[1] ? halves[1].split(':') : [];
+  const trailing = compressed ? right : left;
+  let groups = 0;
+  if (trailing.length > 0 && trailing[trailing.length - 1].includes('.')) {
+    const ipv4 = trailing.pop()!;
+    if (!isValidIpv4(ipv4)) return false;
+    groups += 2;
+  }
+  for (const part of left) {
+    if (!URI_IPV6_GROUP_RE.test(part)) return false;
+    groups += 1;
+  }
+  for (const part of right) {
+    if (!URI_IPV6_GROUP_RE.test(part)) return false;
+    groups += 1;
+  }
+  return compressed ? groups < 8 : groups === 8;
+}
+
+function isValidAuthority(authority: string): boolean {
+  const atIdx = authority.indexOf('@');
+  let hostPort = authority;
+  if (atIdx !== -1) {
+    const userinfo = authority.slice(0, atIdx);
+    if (!isValidUriComponent(userinfo, ':')) return false;
+    hostPort = authority.slice(atIdx + 1);
+  }
+  if (hostPort.startsWith('[')) {
+    const closeIdx = hostPort.indexOf(']');
+    if (closeIdx === -1) return false;
+    const literal = hostPort.slice(1, closeIdx);
+    if (!URI_IPV_FUTURE_RE.test(literal) && !isValidIpv6(literal)) return false;
+    const rest = hostPort.slice(closeIdx + 1);
+    return rest === '' || (rest.startsWith(':') && URI_PORT_RE.test(rest.slice(1)));
+  }
+  if (hostPort.includes('[') || hostPort.includes(']')) return false;
+  const colonIdx = hostPort.lastIndexOf(':');
+  let host = hostPort;
+  if (colonIdx !== -1) {
+    if (!URI_PORT_RE.test(hostPort.slice(colonIdx + 1))) return false;
+    host = hostPort.slice(0, colonIdx);
+  }
+  return !host.includes(':') && isValidUriComponent(host, '');
+}
+
+/** Clean-room RFC 3986 URI validator (`scheme ":" hier-part [ "?" query ] [ "#" fragment ]`) in linear time. */
+export function isRfc3986Uri(value: string): boolean {
+  const colonIdx = value.indexOf(':');
+  if (colonIdx <= 0 || colonIdx + 1 >= value.length) return false;
+  if (!URI_SCHEME_RE.test(value.slice(0, colonIdx))) return false;
+
+  const afterScheme = value.slice(colonIdx + 1);
+  const hashIdx = afterScheme.indexOf('#');
+  const beforeHash = hashIdx === -1 ? afterScheme : afterScheme.slice(0, hashIdx);
+  if (hashIdx !== -1 && !isValidUriComponent(afterScheme.slice(hashIdx + 1), ':@/?')) {
+    return false;
+  }
+
+  const queryIdx = beforeHash.indexOf('?');
+  const hierPart = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+  if (hierPart.length === 0) return false;
+  if (queryIdx !== -1 && !isValidUriComponent(beforeHash.slice(queryIdx + 1), ':@/?')) {
+    return false;
+  }
+
+  if (hierPart.startsWith('//')) {
+    const rest = hierPart.slice(2);
+    const slashIdx = rest.indexOf('/');
+    const authority = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+    const path = slashIdx === -1 ? '' : rest.slice(slashIdx);
+    return isValidAuthority(authority) && isValidUriComponent(path, ':@/');
+  }
+  return isValidUriComponent(hierPart, ':@/');
+}
+
 export const ajv = new Ajv2020({
   strict: true,
   allErrors: true,
@@ -32,7 +169,7 @@ export const ajv = new Ajv2020({
   removeAdditional: false,
 });
 
-addFormats(ajv);
+ajv.addFormat('uri', isRfc3986Uri);
 
 // Add custom keyword for tracking and rejecting planned options
 ajv.addKeyword({

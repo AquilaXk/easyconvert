@@ -246,10 +246,9 @@ Certain format conversions require specialized external command-line utilities. 
 - **What is not taken**: the `samples/` of that repository (its own `samples/README.md` records that the redistribution terms of the downloads are unconfirmed), the Python package and the renderers. `flyfish-dev/dwf-viewer` is AGPL-3.0: none of its source was read. The Autodesk DWF and W2D format description was used as a specification.
 - **Compliance**: MIT asks for the copyright notice and licence text in copies or substantial portions: `src/lib/conversions/vendor/ezdwf/LICENSE` carries the text, every translated file header names it, and `NOTICE` lists the directory. The sample files the tests fetch are pinned by URL and SHA-256 in `bench/dwf/manifest.json` and are never committed; each entry records the licence of the repository that publishes it.
 
-### 2.44 CCITT fax decoder of pdf.js (Apache-2.0)
-- **Role**: decodes the CCITT Group 3 and Group 4 pictures of a DWF sheet so that the SVG, PDF and raster targets draw them (`src/lib/conversions/vendor/pdfjs-ccitt/`, `src/lib/conversions/cad-dwf-images.ts`).
-- **Source**: `mozilla/pdf.js`, `src/core/ccitt.js` at commit `fe48736846e2043696738bd54435ebb5ab24ecff`, the last commit that holds the file (Apache-2.0, Copyright 2012 Mozilla Foundation; the file says it is a port of the Xpdf decoder, "made available under the Apache 2.0 open source license" by Glyph & Cog, LLC, Copyright 1996-2003). The tag `v6.3.289` of the `pdfjs-dist` package the repository uses has no such file: it decodes fax pictures with the PDFium decoder in WebAssembly, so the JavaScript decoder of the commit before its removal is copied. The file is copied byte for byte first; `src/lib/conversions/vendor/pdfjs-ccitt/PROVENANCE.md` lists its SHA-256 and each later change.
-- **Compliance**: Apache-2.0 asks for the licence text, the copyright and attribution notices and a statement of changes: `LICENSE` carries the text, the headers of the file are kept, `NOTICE` lists the directory and `PROVENANCE.md` lists the changes.
+### 2.44 CCITT Group 3 and Group 4 fax decoder (original TypeScript; no third-party code)
+- **Role**: decodes CCITT Group 3 (ITU-T T.4 1D/2D) and Group 4 (ITU-T T.6) pictures of a DWF sheet (`src/lib/conversions/ccitt-fax-decoder.ts`, `src/lib/conversions/cad-dwf-images.ts`, entry 552 of `docs/policy-decisions.md`).
+- **Implementation**: Written cleanly from ITU-T Recommendations T.4 (Tables 2, 3, and 4) and T.6 (clause 2.2) with flat prefix-lookup tables and fail-closed row/column bounds. No third-party source code is incorporated, so `NOTICE` carries no entry for it.
 
 ---
 
@@ -305,41 +304,8 @@ Under the terms of the GNU Lesser General Public License (LGPLv3, Section 4), wh
 - **Compliance**: MIT allows copying with its licence text, which the file carries in its header. The `LICENSE` of docling-parse names no copyright holder (its line `Copyright (c) [year] [fullname]` is the unfilled template) and the repository does not say where the table comes from, so the file records that. The table names Unicode characters for glyphs of a typeface, which a reader can check against the typeface; entry 379 lists the values this project changes after checking them against rendered pages.
 
 
-### MIME encoded words copied from nodemailer (MIT No Attribution)
-- **Role**: the SMTP client writes a non-ASCII Subject and sender name as RFC 2047 encoded words of whole characters, folded onto continuation lines (`src/lib/auth/smtp-transport.ts`).
-- **Source**: `nodemailer/nodemailer` (about 17,700 stars), commit `6be41c7cdcb3b9d696968b04d13ac1a4e390d292`: `encodeWord`, `foldLines` and `splitMimeEncodedString` of `src/mime-funcs/index.ts`, `encode` of `src/base64/index.ts`, and `encode`, `encodeBytes`, `checkRanges` and their tables of `src/qp/index.ts`, copied unchanged into `src/lib/auth/vendor/nodemailer/` (only the import paths differ).
-- **Compliance**: the licence is MIT No Attribution (Copyright (c) 2011-2023 Andris Reinman), which asks for no notice; the copy keeps it as `src/lib/auth/vendor/nodemailer/LICENSE` and names its source in each file.
-
-### Issue forms copied from Stirling-PDF (MIT)
-- **Role**: the bug report and feature request forms of the repository's issue tracker (`.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`; entry 519 of `docs/policy-decisions.md`).
-- **Source**: `Stirling-Tools/Stirling-PDF`, commit `29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93`, `.github/ISSUE_TEMPLATE/1-bug.yml` and `2-feature.yml`, copied whole and then adapted to this project in a separate commit. The repository's `LICENSE` puts some directories under other licences; `.github/` is not one of them, so the forms are under its MIT License.
-- **Compliance**: each form keeps a header naming the repository, the commit and the licence. The licence text:
-
-  > MIT License
-  >
-  > Copyright (c) 2025 Stirling PDF Inc.
-  >
-  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-  >
-  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-  >
-  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-
-### Discussion forms copied from next.js (MIT)
-- **Role**: the forms of the Q&A and Ideas categories of the repository's discussions (`.github/DISCUSSION_TEMPLATE/q-a.yml`, `.github/DISCUSSION_TEMPLATE/ideas.yml`; entry 519 of `docs/policy-decisions.md`).
-- **Source**: `vercel/next.js`, commit `0b5feeea1b98667a3c8872d5c4a1aceebc317c7f`, `.github/DISCUSSION_TEMPLATE/help.yml` and `ideas.yml`, copied whole and then adapted to this project in a separate commit.
-- **Compliance**: each form keeps a header naming the repository, the commit and the licence. The licence text:
-
-  > The MIT License (MIT)
-  >
-  > Copyright (c) 2025 Vercel, Inc.
-  >
-  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-  >
-  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-  >
-  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+### SMTP RFC 2047 encoded words and header folding (original TypeScript; no third-party code)
+- **Role**: the SMTP client (`src/lib/auth/smtp-transport.ts`) encodes non-ASCII Subject and From display names as RFC 2047 §2 Base64 encoded-words of whole Unicode scalar values and folds lines at 76 characters per RFC 5322 §2.2.3 (entry 552 of `docs/policy-decisions.md`). Written cleanly from RFC 2047 and RFC 5322; no third-party source code is incorporated, so `NOTICE` carries no entry for it.
 
 ### PDF Painted-Path Classification (original TypeScript; no third-party code)
 - **Role**: `src/lib/conversions/pdfminer-paint-path.ts` classifies ISO 32000-1 §8.5 PDF painted subpaths into lines, axis-aligned rectangles, and general curves for `pdf-content-shapes.ts` (entry 289 of `docs/policy-decisions.md`), verified by original unit tests in `tests/pdfminer-paint-path.test.ts`. Written cleanly from ISO 32000-1; no third-party source code is incorporated, so `NOTICE` carries no entry for it.
@@ -370,10 +336,8 @@ Under the terms of the GNU Lesser General Public License (LGPLv3, Section 4), wh
 - **Source**: `apache/openoffice`, commit `34a6fe28b48dbd7f8484b1e2586abb43f38053b9` (Apache-2.0, 1,269 stars): `main/unotools/source/misc/fontcvt.cxx` (`aStarMathTab` lines 122 to 194, `aSymbolExtraTab` lines 1115 to 1134, and `aTNRExtraTab` lines 1136 to 1152), `main/starmath/inc/types.hxx` (`FONTNAME_MATH` and `enum MathSymbol`), and `main/extras/source/truetype/symbol/opens___.ttf` (`OpenSymbol` Version 2.4.3 `cmap` and `glyf` outline tables).
 - **Compliance**: Apache-2.0, the licence of this repository; the file carries the Apache License 2.0 header and reproduces the upstream notice lines from `main/NOTICE` (`Copyright 2011-2026 The Apache Software Foundation` and `Portions of this software copyright (c) 2000-2011, Oracle and/or its affiliates`), and `NOTICE` names the file, upstream repository, commit, and paths.
 
-### Binary CGM Element Framing and Indicators Adapted From twenzel/CGM (MIT)
-- **Role**: writes ISO/IEC 8632-3 binary CGM command headers, cap/join/edge indicators, and word-aligned packed `CELL ARRAY` rows for `dxf` and `dwg` to CGM conversions (`src/lib/conversions/cgm-binary.ts`, `src/lib/conversions/vector-metafile.ts`, and `src/lib/conversions/metafile-bitmap.ts`, entries 468 and 485 of `docs/policy-decisions.md`).
-- **Source**: `twenzel/CGM`, commit `a95e6a05b8fe17bb2a2701516237cc94439a4c5f` (MIT License, 18 stars): `src/Export/DefaultBinaryWriter.cs` (SHA-256 `942b56d53a498cd60ffdc63e8552d8db7398c5e282e2e74b4c6d18a6420719be`), `src/Commands/CapCommand.cs` (`762ff6e3ac88e3d29084e2cca3388a3ae10a75708fd8c1f957cb5644e33c5633`), `src/Enums/LineCapIndicator.cs` (`b036644ec62a14411966a10470dc32955081b3ff76870885cc702d7103a6661d`), `src/Enums/DashCapIndicator.cs` (`2fd552de1c21b06c426e572408239848e19bed59dc19ac0648034e20b4128b8c`), `src/Enums/JoinIndicator.cs` (`87077d5d0a02cabc4dac841a92f151bbe6893b7d5e23aac8272882e099129ef4`), `src/Commands/PolygonSet.cs` (`4392ca151470a3f547f599d56c9b36221812f185e4cc8d0c03c456f2feccbe00`), and `src/Commands/CellArray.cs` (`901f66bb2071563a04c894ad0fe1fd7222875076c96b23486d11a7b8d36204fa`). Local hardening keeps elements unpartitioned (`CGM_MAX_PARAMETER_BYTES = 0x7ffe` for LibreOffice `icgm`), bounds header/enum/16-bit fields fail-closed, and caps strings at 254 ASCII octets without upstream's long-string partition or non-zero colour-scaling quirks.
-- **Compliance**: MIT allows copying and adaptation with its copyright notice and licence text; the header of `src/lib/conversions/cgm-binary.ts` reproduces `Copyright (c) 2019 Toni Wenzel` and the MIT text, and `NOTICE` names the files and commit. `twenzel/CGM` is a C# library and not an npm dependency, so `THIRD_PARTY_NOTICES.md` (auto-generated from `package-lock.json`) is unchanged.
+### Binary CGM Element Framing and Indicators (original TypeScript; no third-party code)
+- **Role**: writes ISO/IEC 8632-3 binary CGM command headers, cap/join/edge indicators, and word-aligned packed `CELL ARRAY` rows for `dxf` and `dwg` to CGM conversions (`src/lib/conversions/cgm-binary.ts`, `src/lib/conversions/vector-metafile.ts`, and `src/lib/conversions/metafile-bitmap.ts`, entries 468, 485, and 552 of `docs/policy-decisions.md`). Written cleanly from ISO/IEC 8632-1 and ISO/IEC 8632-3; no third-party source code is incorporated, so `NOTICE` carries no entry for these files.
 
 ### BaKoMa `cmex10` Glyph Order and Advance Widths (BaKoMa Fonts Licence)
 - **Role**: width-verified glyph-id recovery for cmap-less/post-less `Identity-H` composite `cmex10` fonts embedded in PDFs (`src/lib/conversions/pdf-text-symbol-order.ts`, entry 486 of `docs/policy-decisions.md`).

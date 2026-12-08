@@ -3,7 +3,6 @@ import dns from 'node:dns';
 import net from 'node:net';
 import os from 'node:os';
 import tls from 'node:tls';
-import { encodeWord, foldLines } from './vendor/nodemailer/mime-funcs';
 
 /**
  * Clean-room RFC 5321 / RFC 5322 SMTP transport over Node's built-in `net`, `tls`, and `dns` modules.
@@ -67,25 +66,81 @@ function extractEnvelopeAddress(headerAddr: string): string {
 }
 
 /**
- * The encoded-word length nodemailer writes a header with: 52 characters, so a word and the header name fit the 76-character fold
- * of RFC 5322 section 2.1.1 (an encoded word may be 75, RFC 2047 section 2).
+ * Maximum UTF-8 octets per RFC 2047 Base64 encoded-word: 30 bytes encode to 40 Base64 characters, making each
+ * `=?UTF-8?B?...?=` word at most 52 characters (under the 75-character cap of RFC 2047 §2 and fitting on a
+ * 76-character line even after longer header field names).
  */
-const ENCODED_WORD_LENGTH = 52;
-/** RFC 5322 section 2.1.1: lines of 78 characters at most, 76 as MIME writers keep them. */
+const MAX_ENCODED_WORD_UTF8_BYTES = 30;
+/** RFC 5322 §2.1.1: lines stay within 76 characters (under the 78-character SHOULD limit). */
 const HEADER_LINE_LENGTH = 76;
 
+function isRfc5322Wsp(code: number): boolean {
+  return code === 0x20 || code === 0x09;
+}
+
 /**
- * `text` as RFC 2047 base64 encoded words of UTF-8 (nodemailer's `encodeWord`, `vendor/nodemailer/mime-funcs.ts`): each word holds
- * whole characters and the words are separated by a space. Printable ASCII text is returned as it is.
+ * Encodes `text` as space-separated RFC 2047 §2 UTF-8 Base64 encoded-words without splitting any Unicode scalar
+ * value across word boundaries. Printable ASCII text is returned unchanged.
  */
 export function encodeHeaderWords(text: string): string {
   if (/^[\x20-\x7e]*$/.test(text)) return text;
-  return encodeWord(text, 'B', ENCODED_WORD_LENGTH);
+  const words: string[] = [];
+  let chunk = '';
+  let chunkBytes = 0;
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch, 'utf-8');
+    if (chunkBytes > 0 && chunkBytes + chBytes > MAX_ENCODED_WORD_UTF8_BYTES) {
+      words.push(`=?UTF-8?B?${Buffer.from(chunk, 'utf-8').toString('base64')}?=`);
+      chunk = '';
+      chunkBytes = 0;
+    }
+    chunk += ch;
+    chunkBytes += chBytes;
+  }
+  if (chunk.length > 0) {
+    words.push(`=?UTF-8?B?${Buffer.from(chunk, 'utf-8').toString('base64')}?=`);
+  }
+  return words.join(' ');
 }
 
-/** A header line folded before white space at 76 characters (nodemailer's `foldLines`), continuation lines starting with a space. */
+/** Folds a header line before whitespace (`SP` or `HTAB`) within 76 characters per RFC 5322 §2.2.3. */
 export function headerLine(name: string, value: string): string {
-  return foldLines(`${name}: ${value}`, HEADER_LINE_LENGTH);
+  let remaining = `${name}: ${value}`;
+  if (remaining.length <= HEADER_LINE_LENGTH) return remaining;
+  const lines: string[] = [];
+  let isFirst = true;
+  while (remaining.length > HEADER_LINE_LENGTH) {
+    let minBreak = 1;
+    if (!isFirst) {
+      while (minBreak < remaining.length && isRfc5322Wsp(remaining.charCodeAt(minBreak))) {
+        minBreak += 1;
+      }
+    }
+    let breakAt = -1;
+    for (let i = HEADER_LINE_LENGTH; i >= minBreak; i -= 1) {
+      if (isRfc5322Wsp(remaining.charCodeAt(i))) {
+        while (i > minBreak && isRfc5322Wsp(remaining.charCodeAt(i - 1))) {
+          i -= 1;
+        }
+        breakAt = i;
+        break;
+      }
+    }
+    if (breakAt < minBreak) {
+      for (let i = HEADER_LINE_LENGTH + 1; i < remaining.length; i += 1) {
+        if (isRfc5322Wsp(remaining.charCodeAt(i))) {
+          breakAt = i;
+          break;
+        }
+      }
+      if (breakAt < minBreak) break;
+    }
+    lines.push(remaining.slice(0, breakAt));
+    remaining = remaining.slice(breakAt);
+    isFirst = false;
+  }
+  lines.push(remaining);
+  return lines.join('\r\n');
 }
 
 function encodeHeaderSubject(subject: string): string {

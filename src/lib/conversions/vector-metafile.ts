@@ -1018,7 +1018,7 @@ function assertCgmPageOp(op: DrawOp, meter: WorkMeter): void {
   }
 }
 
-/** The indicators of the line cap and line join elements (ISO 8632-1 clauses 7.7.37–7.7.38; twenzel/CGM enums). */
+/** Line cap and line join indicator tables (ISO/IEC 8632-1 clauses 7.7.37–7.7.38). */
 const CGM_CAP: Readonly<Record<PlanPen['cap'], number>> = {
   butt: CGM_LINE_CAP_INDICATOR.butt,
   round: CGM_LINE_CAP_INDICATOR.round,

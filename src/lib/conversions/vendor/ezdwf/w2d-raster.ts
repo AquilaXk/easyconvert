@@ -9,14 +9,14 @@
  * same template header on every picture, and real files carry colour maps that contradict it).
  *
  * Differences from the Rust file:
- * - the `fax` crate's `decode_g4` is the CCITT decoder of pdf.js (`../pdfjs-ccitt/ccitt.ts`, Apache-2.0), which reads bytes of packed rows (BlackIs1);
+ * - the `fax` crate's `decode_g4` is EasyConvert's clean-room ITU-T T.4/T.6 CCITT decoder (`../../ccitt-fax-decoder.ts`), which reads bytes of packed rows (BlackIs1);
  * - a TIFF strip of compression 3 (Group 3, T.4) is decoded too (the source refuses it);
  * - `group3x_mapped` (opcode 0x0003), which the source refuses, is read as the WHIP format description gives it: each raster starts with a 2-bit method (00 CCITT
  *   Group 3 run lengths of the raster, 01 the same XOR the previous raster, 10 the raster as uncompressed bits), rasters follow each other bit by bit and the
  *   last one is padded to a byte; a TIFF behind the 4-byte signature is read as a TIFF whatever the opcode says;
  * - the PNG encoder is not translated (`cad-dwf-images.ts` writes the PNG).
  */
-import { CCITTFaxDecoder, CcittFaxError, CCITT_MAX_COLUMNS, type CCITTFaxDecoderOptions } from '../pdfjs-ccitt/ccitt';
+import { CCITTFaxDecoder, CcittFaxError, CCITT_MAX_COLUMNS, type CCITTFaxDecoderOptions } from '../../ccitt-fax-decoder';
 import { dwfErrors } from './dwf-error';
 
 /** The formats of W2D pictures this module decodes (the names the W2D decoder gives them). */

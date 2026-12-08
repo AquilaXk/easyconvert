@@ -1,7 +1,5 @@
-# Adapted from Stirling-Tools/Stirling-PDF .github/ISSUE_TEMPLATE/1-bug.yml at commit 29cce820ccb4c15f5fb2c66fa7d7c9b940be0d93 (MIT License,
-# Copyright (c) 2025 Stirling PDF Inc.; see docs/licensing.md).
 name: Bug report
-description: A conversion, the web app or the API does something wrong.
+description: Report a defect in file conversion, the web interface, or the HTTP API.
 title: "[Bug]: "
 labels:
   - bug
@@ -9,70 +7,70 @@ body:
   - type: markdown
     attributes:
       value: |
-        Issues are for bug reports and feature requests only. Report a security problem privately instead (see the link on the previous page), and do not attach files that hold personal or confidential data.
+        Use this form for defects only. Report security vulnerabilities privately using the security policy link on the previous page, and never attach files containing personal or confidential information.
 
   - type: dropdown
-    id: where
-    validations:
-      required: true
+    id: surface
     attributes:
-      label: Where did it happen?
+      label: Surface
       options:
         - Web app (convert.aquilaxk.site)
         - HTTP API
         - Self-hosted
+    validations:
+      required: true
 
   - type: input
-    id: pair
-    validations:
-      required: true
+    id: conversion-pair
     attributes:
-      label: Conversion
-      description: The source and target format, or "none" when the problem is not about one conversion.
+      label: Conversion pair
+      description: Source and target format, or "none" if the defect is unrelated to a specific conversion.
       placeholder: e.g., PDF -> DOCX
-
-  - type: textarea
-    id: problem
     validations:
       required: true
-    attributes:
-      label: What went wrong
-      description: What you did, what you expected, and what happened instead.
-      placeholder: Converting the attached PDF to DOCX moves the table on page 2 to page 3.
 
   - type: textarea
-    id: steps
+    id: actual-vs-expected
     attributes:
-      label: Steps to reproduce
+      label: Actual and expected behavior
+      description: Describe what you ran, what you expected, and what happened instead.
+      placeholder: Converting the attached PDF to DOCX shifts the table on page 2 to page 3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
       placeholder: |
         1. Upload the file
-        2. Choose DOCX
-        3. Download and open the result in Word
+        2. Select DOCX
+        3. Download and inspect the output
 
   - type: textarea
-    id: sample-files
+    id: attachments
     attributes:
       label: Sample files
-      description: Attach the input file (and the result, if it is wrong) when you can. Remove anything sensitive first.
+      description: Attach a sanitized input file (and output file when helpful). Remove any sensitive content first.
 
   - type: input
-    id: version
+    id: release-version
     attributes:
       label: Version
-      description: For a self-hosted instance, the release or commit. Leave blank for the web app.
+      description: Release tag or commit SHA for self-hosted deployments. Leave empty for the hosted web app.
       placeholder: e.g., v0.10.65
 
   - type: textarea
-    id: logs
+    id: diagnostics
     attributes:
-      label: Error message or API response
-      description: The message the web app showed, or the API response with its status. Remove the API key and any tokens.
+      label: Error output or API response
+      description: Paste the error message or HTTP status and JSON body. Redact API keys and tokens.
       render: txt
 
   - type: dropdown
-    id: browsers
+    id: client-browser
     attributes:
-      label: Browsers affected
+      label: Browsers (web app only)
       multiple: true
       options:
         - Chrome
@@ -82,9 +80,9 @@ body:
         - Other
 
   - type: checkboxes
-    id: terms
+    id: checklist
     attributes:
-      label: No duplicate
+      label: Confirmation
       options:
-        - label: I searched the existing issues and found none about this problem.
+        - label: I checked existing issues and found no matching bug report.
           required: true

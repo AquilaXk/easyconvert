@@ -9,9 +9,9 @@ import { testMessages, type TestLocale } from './helpers/intl-messages';
 const paddle = vi.hoisted(() => ({
   checkoutOpen: vi.fn(),
   pricePreview: vi.fn(),
-  initializePaddle: vi.fn(),
+  environmentSet: vi.fn(),
+  initialize: vi.fn(),
 }));
-vi.mock('@paddle/paddle-js', () => ({ initializePaddle: paddle.initializePaddle }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
   useRouter: () => ({ push: () => undefined, replace: () => undefined, refresh: () => undefined, prefetch: () => Promise.resolve() }),
@@ -112,13 +112,21 @@ beforeEach(() => {
       },
     },
   }));
-  paddle.initializePaddle.mockReset().mockImplementation(async () => ({ Checkout: { open: paddle.checkoutOpen }, PricePreview: paddle.pricePreview }));
+  paddle.initialize.mockReset();
+  paddle.environmentSet.mockReset();
+  window.Paddle = {
+    Environment: { set: paddle.environmentSet },
+    Initialize: paddle.initialize,
+    Checkout: { open: paddle.checkoutOpen },
+    PricePreview: paddle.pricePreview,
+  };
   applySessionChange(null);
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  delete window.Paddle;
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
@@ -144,7 +152,7 @@ describe('the plans while billing is not configured', () => {
     stubServer({});
     const host = await mount(null);
     expect(fetchLog.filter((entry) => entry.includes('/api/billing'))).toEqual([]);
-    expect(paddle.initializePaddle).not.toHaveBeenCalled();
+    expect(paddle.initialize).not.toHaveBeenCalled();
     expect(host.textContent).not.toMatch(/[$€£₩]\s?\d/);
   });
 
@@ -199,7 +207,8 @@ describe('the plans once the server says billing is configured', () => {
     expect(host.textContent).not.toContain('Coming soon');
     expect(buttons(host)).toEqual([]);
     expect([...host.querySelectorAll('a')].map((link) => link.textContent)).toEqual(['Sign in to buy', 'Sign in to subscribe', 'Contact us']);
-    expect(paddle.initializePaddle).toHaveBeenCalledWith(expect.objectContaining({ environment: 'sandbox', token: 'test_fixture_client_token' }));
+    expect(paddle.environmentSet).toHaveBeenCalledWith('sandbox');
+    expect(paddle.initialize).toHaveBeenCalledWith(expect.objectContaining({ token: 'test_fixture_client_token' }));
     expect(paddle.pricePreview).toHaveBeenCalledTimes(1);
     expect(paddle.pricePreview.mock.calls[0][0].items).toHaveLength(9);
 

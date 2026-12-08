@@ -271,7 +271,7 @@
     },
     {
       "families": ["cad", "vector"],
-      "match": "^src/lib/conversions/vendor/pdfjs-ccitt/"
+      "match": "^src/lib/conversions/(ccitt-fax-decoder\\.ts$|vendor/pdfjs-ccitt/)"
     },
     {
       "families": ["vector", "cad"],
