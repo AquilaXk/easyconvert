@@ -166,11 +166,33 @@ function snapTwipPt(points: number): number {
   return Math.max(1, Math.round(points / TWIP_STEP_PT)) * TWIP_STEP_PT;
 }
 
+function hasValidTurnedFrame(frame: ParagraphFormat['frame'], direction: TurnedDirection): frame is SizedTurnedFrame {
+  return (
+    frame !== undefined &&
+    frame.direction === direction &&
+    frame.heightPt !== undefined &&
+    Number.isFinite(frame.heightPt) &&
+    frame.heightPt > 0 &&
+    Number.isFinite(frame.widthPt) &&
+    frame.widthPt > 0 &&
+    Number.isFinite(frame.xPt) &&
+    Number.isFinite(frame.yPt)
+  );
+}
+
+function hasPackableFormat(block: ParagraphBlock, direction: TurnedDirection): boolean {
+  const format = block.format;
+  if (!format || format.columnBreakBefore || (format.align ?? block.align) !== 'left') return false;
+  if (!Number.isFinite(format.lineHeightPt) || format.lineHeightPt <= 0) return false;
+  if (format.leftPt !== 0 || format.firstLinePt !== 0 || format.rightPt !== 0) return false;
+  return hasValidTurnedFrame(format.frame, direction);
+}
+
 function isPackableTurned(block: Section['blocks'][number], direction: TurnedDirection): block is ParagraphBlock {
-  if (block.type !== 'paragraph' || block.rtl) return false;
+  if (block.type !== 'paragraph' || block.rtl || block.shading !== undefined || block.spacerPt !== undefined) return false;
   if ((block.shapes && block.shapes.length > 0) || (block.pictures && block.pictures.length > 0)) return false;
-  const frame = block.format?.frame;
-  return frame !== undefined && frame.direction === direction && frame.heightPt !== undefined && frame.heightPt > 0 && frame.widthPt > 0;
+  if (block.runs.some((run) => run.text.includes('\n') || run.columnBreak || run.image !== undefined)) return false;
+  return hasPackableFormat(block, direction);
 }
 
 function collectPackable(section: Section, direction: TurnedDirection): TurnedFrameItem[] {
@@ -182,54 +204,65 @@ function collectPackable(section: Section, direction: TurnedDirection): TurnedFr
   return items;
 }
 
-/** Greedy interval partitioning along the cross-line axis so no line height is compressed. */
-function partitionTracks(items: TurnedFrameItem[], direction: TurnedDirection): TurnedFrameItem[][] {
+interface TurnedTrack {
+  origin: number;
+  cursor: number;
+  items: TurnedFrameItem[];
+}
+
+/** Greedy interval partitioning along the snapped cross-line cursor so no line height is compressed and drift stays within one twip. */
+function partitionTracks(items: TurnedFrameItem[], direction: TurnedDirection): TurnedTrack[] {
   const ordered = [...items].sort((a, b) =>
     direction === 'btLr' ? a.frame.xPt - b.frame.xPt : b.frame.xPt + b.frame.widthPt - (a.frame.xPt + a.frame.widthPt)
   );
-  const tracks: Array<{ edge: number; items: TurnedFrameItem[] }> = [];
+  const tracks: TurnedTrack[] = [];
   for (const item of ordered) {
-    const start = direction === 'btLr' ? item.frame.xPt : item.frame.xPt + item.frame.widthPt;
-    const end = direction === 'btLr' ? item.frame.xPt + item.frame.widthPt : item.frame.xPt;
-    let chosen: (typeof tracks)[number] | undefined;
+    const lineSpan = snapTwipPt(item.block.format!.lineHeightPt);
+    let chosen: TurnedTrack | undefined;
+    let chosenGap = 0;
     for (const track of tracks) {
-      const fits = direction === 'btLr' ? start >= track.edge - TRACK_TOUCH_TOLERANCE_PT : start <= track.edge + TRACK_TOUCH_TOLERANCE_PT;
-      if (fits) {
+      const target = direction === 'btLr' ? item.frame.xPt - track.origin : track.origin - (item.frame.xPt + item.frame.widthPt);
+      const gap = target - track.cursor;
+      if (gap >= -TRACK_TOUCH_TOLERANCE_PT) {
         chosen = track;
+        chosenGap = gap;
         break;
       }
     }
     if (chosen) {
+      const spacer = chosenGap >= TWIP_STEP_PT ? snapTwipPt(chosenGap) : 0;
       chosen.items.push(item);
-      chosen.edge = end;
+      chosen.cursor += spacer + lineSpan;
     } else {
-      tracks.push({ edge: end, items: [item] });
+      const origin = direction === 'btLr' ? item.frame.xPt : item.frame.xPt + item.frame.widthPt;
+      tracks.push({ origin, cursor: lineSpan, items: [item] });
     }
   }
-  return tracks.map((track) => track.items);
+  return tracks;
 }
 
 /** One positioned 1x1 vertical-text table for a non-overlapping track of turned paragraphs. */
-function trackToTable(items: TurnedFrameItem[], direction: TurnedDirection): TableBlock {
+function trackToTable(track: TurnedTrack, direction: TurnedDirection): TableBlock {
+  const { items, origin } = track;
   const minY = Math.min(...items.map((item) => item.frame.yPt));
   const maxY = Math.max(...items.map((item) => item.frame.yPt + item.frame.heightPt));
   const frameHeight = maxY - minY;
   let frameX: number;
   let frameWidth: number;
   if (direction === 'btLr') {
-    frameX = items[0].frame.xPt;
-    const last = items[items.length - 1].frame;
-    frameWidth = last.xPt + last.widthPt - frameX + TRACK_WIDTH_SLACK_PT;
+    frameX = origin;
+    const maxRight = Math.max(origin + track.cursor, ...items.map((item) => item.frame.xPt + item.frame.widthPt));
+    frameWidth = snapTwipPt(maxRight - frameX + TRACK_WIDTH_SLACK_PT);
   } else {
-    const frameRight = items[0].frame.xPt + items[0].frame.widthPt;
-    frameX = Math.max(0, Math.min(...items.map((item) => item.frame.xPt)) - TRACK_WIDTH_SLACK_PT);
-    frameWidth = frameRight - frameX;
+    const minLeft = Math.min(origin - track.cursor, ...items.map((item) => item.frame.xPt));
+    frameWidth = snapTwipPt(origin - (minLeft - TRACK_WIDTH_SLACK_PT));
+    frameX = origin - frameWidth;
   }
 
   let cursor = 0;
   const paragraphs: ParagraphBlock[] = [];
   for (const item of items) {
-    const target = direction === 'btLr' ? item.frame.xPt - frameX : frameX + frameWidth - (item.frame.xPt + item.frame.widthPt);
+    const target = direction === 'btLr' ? item.frame.xPt - origin : origin - (item.frame.xPt + item.frame.widthPt);
     const gap = target - cursor;
     if (gap >= TWIP_STEP_PT) {
       const snappedGap = snapTwipPt(gap);
@@ -237,12 +270,11 @@ function trackToTable(items: TurnedFrameItem[], direction: TurnedDirection): Tab
       cursor += snappedGap;
     }
     const indent = Math.max(0, direction === 'btLr' ? maxY - (item.frame.yPt + item.frame.heightPt) : item.frame.yPt - minY);
-    const runs = indent >= MIN_GAP_PT ? [{ text: ' ', bold: false, italic: false, monospace: false, gapPt: indent }, ...item.block.runs] : item.block.runs;
+    const leftPt = indent >= TWIP_STEP_PT ? snapTwipPt(indent) : 0;
     const lineHeightPt = item.block.format!.lineHeightPt;
     paragraphs.push({
       ...item.block,
-      runs,
-      format: { beforePt: 0, lineHeightPt, leftPt: 0, firstLinePt: 0, rightPt: 0 },
+      format: { beforePt: 0, lineHeightPt, leftPt, firstLinePt: 0, rightPt: 0 },
     });
     cursor += snapTwipPt(lineHeightPt);
   }
@@ -275,8 +307,8 @@ export function packTurnedFrames(sections: Section[]): Section[] {
       const items = collectPackable(section, direction);
       if (items.length < 2) continue;
       for (const track of partitionTracks(items, direction)) {
-        if (track.length < 2) continue;
-        for (const item of track) packedIndices.add(item.index);
+        if (track.items.length < 2) continue;
+        for (const item of track.items) packedIndices.add(item.index);
         tables.push(trackToTable(track, direction));
       }
     }
