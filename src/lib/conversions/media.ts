@@ -24,6 +24,7 @@ import {
   isTwoPassRequested,
   PackagingSource,
   probePackagingSource,
+  resolveEffectiveMediaTarget,
   usesHardwareVideoEncoder,
 } from './media-ffmpeg-args';
 import { capLadderToSource, packagingBudgetSeconds } from './media-packaging';
@@ -300,7 +301,7 @@ export async function convertMedia(
     if (!checkFfmpeg()) {
       throw new EngineUnavailableError('ffmpeg', 'Native FFmpeg engine is required for subtitle extraction.');
     }
-    return await executeFfmpegTranscode(inputBuffer, src, tgt, options, baseName);
+    return await executeFfmpegTranscodeClassified(inputBuffer, src, tgt, options, baseName);
   }
 
   // Packaging routing (HLS & MPEG-DASH)
@@ -323,22 +324,12 @@ export async function convertMedia(
         'Native FFmpeg engine requested via options.useFfmpeg but FFmpeg is not available in execution environment.'
       );
     }
-    return await executeFfmpegTranscode(inputBuffer, src, tgt, options, baseName);
+    return await executeFfmpegTranscodeClassified(inputBuffer, src, tgt, options, baseName);
   }
 
   // When system FFmpeg is available and not explicitly disabled, execute native transcoding.
   if (!options.disableNativeEngine && checkFfmpeg()) {
-    try {
-      return await executeFfmpegTranscode(inputBuffer, src, tgt, options, baseName);
-    } catch (err) {
-      // Invalid options are the caller's error (HTTP 400); keep their type.
-      if (err instanceof InvalidMediaOptionError || err instanceof EngineUnavailableError || isTypedConversionError(err)) {
-        throw err;
-      }
-      throw new ConversionFailedError(
-        `Native FFmpeg transcoding failed for ${src} -> ${tgt}: ${ffmpegFailureReason(err)}`
-      );
-    }
+    return await executeFfmpegTranscodeClassified(inputBuffer, src, tgt, options, baseName);
   }
 
   // Without native FFmpeg only WAV and FLAC can be produced faithfully, and only from WAV, AIFF and FLAC sources.
@@ -423,6 +414,26 @@ function assertPureSourceIsFaithful(decoded: DecodedAudio): void {
 /**
  * Executes system FFmpeg with configured audio and video options
  */
+async function executeFfmpegTranscodeClassified(
+  inputBuffer: Buffer,
+  src: string,
+  tgt: string,
+  options: ConversionOptions,
+  baseName: string
+): Promise<ConversionResult> {
+  try {
+    return await executeFfmpegTranscode(inputBuffer, src, tgt, options, baseName);
+  } catch (err) {
+    rethrowSandboxUnavailable(err);
+    if (err instanceof InvalidMediaOptionError || err instanceof EngineUnavailableError || isTypedConversionError(err)) {
+      throw err;
+    }
+    throw new ConversionFailedError(
+      `Native FFmpeg transcoding failed for ${src} -> ${resolveEffectiveMediaTarget(tgt, options)}: ${ffmpegFailureReason(err)}`
+    );
+  }
+}
+
 async function executeFfmpegTranscode(
   inputBuffer: Buffer,
   src: string,
@@ -430,11 +441,12 @@ async function executeFfmpegTranscode(
   options: ConversionOptions,
   baseName: string
 ): Promise<ConversionResult> {
+  const effectiveTgt = resolveEffectiveMediaTarget(tgt, options);
   const token = crypto.randomBytes(8).toString('hex');
   // The input, the output and the pass logs of this run are in a directory of its own, the only one the program may write.
   const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert_media_'));
   const inputPath = path.join(jobDir, `easyconvert_in_${Date.now()}_${token}.${src}`);
-  const outputPath = path.join(jobDir, `easyconvert_out_${Date.now()}_${token}.${tgt}`);
+  const outputPath = path.join(jobDir, `easyconvert_out_${Date.now()}_${token}.${effectiveTgt}`);
 
   try {
     fs.writeFileSync(inputPath, inputBuffer);
@@ -490,16 +502,16 @@ async function executeFfmpegTranscode(
     }
 
     const outputBuffer = readSandboxOutput(outputPath);
-    const outputFailure = await outputSizeError(outputBuffer.length, input, ffmpegBin, tgt, outputPath);
+    const outputFailure = await outputSizeError(outputBuffer.length, input, ffmpegBin, effectiveTgt, outputPath);
     if (outputFailure) throw outputFailure;
     return {
       buffer: outputBuffer,
-      mimeType: getMimeTypeForMedia(tgt),
-      filename: `${baseName}.${tgt}`,
+      mimeType: getMimeTypeForMedia(effectiveTgt),
+      filename: `${baseName}.${effectiveTgt}`,
       size: outputBuffer.length,
       metadata: {
         ...describeAudioProcessing(options, ffmpegBin, loudnessStage),
-        ...(await describeDroppedStreams(input, tgt, options, ffmpegBin)),
+        ...(await describeDroppedStreams(input, effectiveTgt, options, ffmpegBin)),
       },
     };
   } finally {

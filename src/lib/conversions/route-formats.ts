@@ -1,3 +1,6 @@
+import { FORMAT_REGISTRY } from '../registry';
+import type { ConversionOptions, FormatDefinition } from '../types';
+
 /**
  * Which route of the in-process converter takes a pair, in the order `convertFile` tries them: the archive engine first, then the
  * media engine. `engine-registry.ts` reads the same lists to say which engine a pair belongs to, so a route and its listing cannot differ.
@@ -30,4 +33,48 @@ export const MEDIA_ROUTE_TARGETS: ReadonlySet<string> = new Set([
 /** Whether a source of this category and this target are the media engine's (before the option-driven targets of a video: thumbnails, packaging, subtitle extraction). */
 export function isMediaRoutePair(sourceCategory: string | undefined, target: string): boolean {
   return sourceCategory === 'audio' || sourceCategory === 'video' || MEDIA_ROUTE_TARGETS.has(target);
+}
+
+/**
+ * Targets the registry does not list for a video source but the native media engine produces when
+ * the request carries the task option that selects them: thumbnails (`thumbnail`), streaming
+ * packaging (`packaging`) and subtitle extraction (`subtitles.mode === 'extract'`).
+ */
+const THUMBNAIL_TARGETS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png']);
+const PACKAGING_TARGETS: ReadonlySet<string> = new Set(['hls', 'dash']);
+const SUBTITLE_EXTRACT_TARGETS: ReadonlySet<string> = new Set(['srt', 'vtt', 'ass']);
+const VIDEO_CATEGORY = 'video';
+
+const PACKAGING_TARGET_DEFS: Readonly<Record<string, FormatDefinition>> = {
+  hls: { id: 'hls', name: 'HLS Package', extension: 'zip', mimeType: 'application/zip', description: 'HTTP Live Streaming adaptive bitrate archive', category: 'video', targetFormats: [], available: true },
+  dash: { id: 'dash', name: 'DASH Package', extension: 'zip', mimeType: 'application/zip', description: 'MPEG-DASH adaptive bitrate archive', category: 'video', targetFormats: [], available: true },
+};
+
+function normalizeRouteFormat(format: string): string {
+  return format.toLowerCase().replace(/^\./, '').trim();
+}
+
+/** Whether the request selects an option-driven media target the registry does not list. */
+export function isTaskDrivenMediaTarget(src: string, tgt: string, options?: ConversionOptions): boolean {
+  if (!options || FORMAT_REGISTRY[src]?.category !== VIDEO_CATEGORY) return false;
+  if (THUMBNAIL_TARGETS.has(tgt)) return Boolean(options.thumbnail);
+  if (PACKAGING_TARGETS.has(tgt)) return Boolean(options.packaging);
+  if (SUBTITLE_EXTRACT_TARGETS.has(tgt)) return options.subtitles?.mode === 'extract';
+  return false;
+}
+
+/** Synthetic FormatDefinition for task-driven streaming targets (`hls`, `dash`) absent from the static registry. */
+export function resolveTaskDrivenTargetDef(targetFormat: string, options?: ConversionOptions): FormatDefinition | undefined {
+  if (!options?.packaging) return undefined;
+  const tgt = normalizeRouteFormat(targetFormat);
+  return Object.hasOwn(PACKAGING_TARGET_DEFS, tgt) ? PACKAGING_TARGET_DEFS[tgt] : undefined;
+}
+
+/** Single owner for pair compatibility across HTTP routes, job graphs, and the conversion dispatcher. */
+export function canConvertPair(sourceFormat: string, targetFormat: string, options: ConversionOptions = {}): boolean {
+  const src = normalizeRouteFormat(sourceFormat);
+  const tgt = normalizeRouteFormat(targetFormat);
+  if (!src || !tgt) return false;
+  const def = Object.hasOwn(FORMAT_REGISTRY, src) ? FORMAT_REGISTRY[src] : undefined;
+  return Boolean(def && (def.targetFormats.includes(tgt) || isTaskDrivenMediaTarget(src, tgt, options)));
 }

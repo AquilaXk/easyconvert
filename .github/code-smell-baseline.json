@@ -16,14 +16,14 @@
     "rule": "complexity",
     "function": "POST",
     "count": 1,
-    "maxValue": 134
+    "maxValue": 128
   },
   {
     "file": "src/app/api/v1/jobs/route.ts",
     "rule": "max-lines-per-function",
     "function": "POST",
     "count": 1,
-    "maxValue": 341
+    "maxValue": 327
   },
   {
     "file": "src/lib/api-keys/webhook-dispatcher.ts",
@@ -524,7 +524,7 @@
     "rule": "complexity",
     "function": "convertImage",
     "count": 1,
-    "maxValue": 191
+    "maxValue": 190
   },
   {
     "file": "src/lib/conversions/image.ts",
@@ -559,7 +559,7 @@
     "rule": "max-lines-per-function",
     "function": "convertImage",
     "count": 1,
-    "maxValue": 567
+    "maxValue": 562
   },
   {
     "file": "src/lib/conversions/image.ts",
@@ -573,7 +573,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 2254
+    "maxValue": 2253
   },
   {
     "file": "src/lib/conversions/image.ts",
@@ -743,7 +743,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 1647
+    "maxValue": 1646
   },
   {
     "file": "src/lib/conversions/ocr-sauvola.ts",
@@ -1681,7 +1681,7 @@
     "rule": "max-lines",
     "function": "<module>",
     "count": 1,
-    "maxValue": 2285
+    "maxValue": 2283
   },
   {
     "file": "src/worker/engines.ts",

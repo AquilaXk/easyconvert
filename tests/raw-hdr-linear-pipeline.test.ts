@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { parseUltraHdrStructure, readHdrgmAttribute } from './helpers/ultrahdr-builder';
+import { oracleTest } from './helpers/oracle-test';
+import { encodeBmp8 } from '../src/lib/conversions/bmp';
+import { createLosslessSandwichPdfFromImage } from '../src/lib/conversions/ocr-pdf-combiner';
 import {
   decodeRawBayerSensor,
   demosaicAmazeBayerCfa,
@@ -1321,6 +1324,47 @@ describe('Phase 4-F: Float32 Linear Color Pipeline, RCD Demosaicing & Ultra HDR/
       await expect(
         convertImage(dummyJpeg, 'exr', {}, 'corrupt.jpg', 'ultrahdr')
       ).rejects.toThrow('Invalid Ultra HDR JPEG: secondary gain map JPEG not detected.');
+    });
+
+    it('converts OpenEXR to PDF and embeds <= 4 KiB pooled-slab JPEGs in searchable OCR PDFs without SOI failure', async () => {
+      const width = 16;
+      const height = 16;
+      const pixels = new Float32Array(width * height * 3);
+      for (let i = 0; i < pixels.length; i += 3) {
+        pixels[i] = 0.8;
+        pixels[i + 1] = 0.4;
+        pixels[i + 2] = 0.2;
+      }
+      const exrBuf = encodeOpenExr(pixels, width, height, true);
+      const exrPdf = await convertImage(exrBuf, 'pdf', {}, 'scene.exr', 'exr');
+      expect(exrPdf.mimeType).toBe('application/pdf');
+      expect(exrPdf.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+
+      const tinyJpg = await sharp({
+        create: { width: 16, height: 16, channels: 3, background: { r: 200, g: 100, b: 50 } },
+      }).jpeg({ quality: 50 }).toBuffer();
+      const slab = Buffer.alloc(8192, 0xaa);
+      tinyJpg.copy(slab, 256);
+      const pooledSlice = slab.subarray(256, 256 + tinyJpg.length);
+      expect(pooledSlice.byteOffset).toBe(256);
+      const pdfBytes = await createLosslessSandwichPdfFromImage(pooledSlice, { text: '', wordCount: 0, confidence: 0, lines: [] }, {}, 'tiny.jpg');
+      expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    });
+
+    oracleTest('converts BMP to hOCR/ALTO and EXR to OCR PDF via pre-decode', ['tesseract'], async () => {
+      const bmp = encodeBmp8(new Uint8Array(32 * 32), [{ r: 255, g: 255, b: 255 }], 32, 32);
+      const hocr = await convertImage(bmp, 'hocr', { ocrLanguage: 'eng' }, 'scan.bmp', 'bmp');
+      expect(hocr.mimeType).toBe('application/xhtml+xml');
+      expect(hocr.buffer.toString('utf-8')).toContain('ocr_page');
+
+      const alto = await convertImage(bmp, 'alto', { ocrLanguage: 'eng' }, 'scan.bmp', 'bmp');
+      expect(alto.mimeType).toBe('application/xml');
+      expect(alto.buffer.toString('utf-8')).toContain('<alto');
+
+      const exrBuf = encodeOpenExr(new Float32Array(32 * 32 * 3).fill(0.5), 32, 32, true);
+      const exrOcrPdf = await convertImage(exrBuf, 'pdf', { ocrEnabled: true, ocrLanguage: 'eng' }, 'scan.exr', 'exr');
+      expect(exrOcrPdf.mimeType).toBe('application/pdf');
+      expect(exrOcrPdf.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     });
   });
 });

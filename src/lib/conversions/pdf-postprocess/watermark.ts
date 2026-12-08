@@ -413,7 +413,8 @@ async function prepareWatermarkAsset(
     const { buffer: imgBuf, format } = parseImageBuffer(options.image);
     // pdf-lib decodes PNG and JPEG itself and leniently: check the declared size first, and refuse a header libvips cannot read.
     await assertEncodedImageWithinLimit(imgBuf);
-    const image = format === 'png' ? await doc.embedPng(imgBuf) : await doc.embedJpg(imgBuf);
+    const embedBytes = imgBuf.byteOffset === 0 && imgBuf.byteLength === imgBuf.buffer.byteLength ? imgBuf : Uint8Array.from(imgBuf);
+    const image = format === 'png' ? await doc.embedPng(embedBytes) : await doc.embedJpg(embedBytes);
     return { isImage: true, image, text: null, standardFont: null };
   }
 

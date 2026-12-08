@@ -62,6 +62,7 @@ import { maskServerText } from '@/lib/security/server-paths';
 import { SealingKeyConfigError, SecretSealError } from '@/lib/security/job-secret-seal';
 import { checkSubmissionLimits } from '@/lib/jobs/submission-limits';
 import { validatePageRangeSyntax } from '@/lib/conversions';
+import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { boundedJsonFieldProblem, parseBoundedJsonField, readBoundedJson } from '@/lib/api/json-body-bounds';
 import { INLINE_JOB_PAYLOAD_MAX_BYTES, INLINE_JSON_BODY_MAX_BYTES, fileTooLargeMessage, maxFileBytes, planOfCaller, type Plan, type PlanCaller } from '@/lib/plan-limits';
@@ -900,12 +901,8 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       return await fail(400, 'Missing required parameter: "targetFormat".');
     }
 
-    if (!storageKey && !inputBufferBase64 && !uploadedBuffer && !hasImportUrl) {
-      return await fail(
-        400,
-        'Missing input file data. Please upload a "file" or provide "uploadId" / "storageKey" / "inputBufferBase64".'
-      );
-    }
+    const missingInputError = missingJobInputError({ storageKey, inputBufferBase64, uploadedBuffer, hasImportUrl, graph });
+    if (missingInputError) return await fail(400, missingInputError);
 
     const statKey = createStatMemo();
 
@@ -954,22 +951,9 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       return await fail(400, 'Stored object is unavailable.', 'Storage File Missing');
     }
 
-    // Resolve target format definition
-    const cleanTarget = targetFormat.toLowerCase().replace(/^\./, '').trim();
-    const targetDef = getFormatByExtension(cleanTarget);
-    if (!targetDef) {
-      return await fail(400, `Unsupported target format "${targetFormat}".`);
-    }
-
-    // Check format compatibility for direct single conversion (multi-stage tasks and graphs validated above)
-    if (!tasks && !graph) {
-      if (!sourceDef.targetFormats.includes(cleanTarget) && !sourceDef.targetFormats.includes(targetDef.id)) {
-        return await fail(
-          400,
-          `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`
-        );
-      }
-    }
+    const resolvedTarget = resolveDirectTargetForJob(targetFormat, sourceDef, options, Boolean(tasks || graph));
+    if ('error' in resolvedTarget) return await fail(400, resolvedTarget.error);
+    const { targetDef } = resolvedTarget;
 
     // A website capture on a server that has it off, an engine the conversion does not list, or a version that is not installed, is refused before anything is reserved.
     try {
@@ -1067,10 +1051,54 @@ async function storedRequestInput(
   return { storageKey: key, knownBytes: decoded.length, spilledKey: key };
 }
 
-/** The nodes of a graph with each import.upload node that names the request's own input (`inline`) reading `storageKey`. */
+function missingJobInputError(input: {
+  storageKey: string | undefined;
+  inputBufferBase64: string | undefined;
+  uploadedBuffer: Buffer | null;
+  hasImportUrl: boolean | undefined;
+  graph: JobGraph | undefined;
+}): string | undefined {
+  const hasDirectInput = Boolean(input.storageKey || input.inputBufferBase64 || input.uploadedBuffer);
+  if (!hasDirectInput && !input.hasImportUrl) {
+    return 'Missing input file data. Please upload a "file" or provide "uploadId" / "storageKey" / "inputBufferBase64".';
+  }
+  if (input.graph && !hasDirectInput && hasUnboundUploadNode(normalizeGraphNodes(input.graph))) {
+    return 'Graph import.upload node requires a "storageKey" or an uploaded request file.';
+  }
+  return undefined;
+}
+
+function resolveDirectTargetForJob(
+  targetFormat: string,
+  sourceDef: FormatDefinition,
+  options: ConversionOptions,
+  isMultiStage: boolean
+): { targetDef: FormatDefinition } | { error: string } {
+  const cleanTarget = targetFormat.toLowerCase().replace(/^\./, '').trim();
+  const targetDef = getFormatByExtension(cleanTarget) ?? resolveTaskDrivenTargetDef(cleanTarget, options);
+  if (!targetDef) return { error: `Unsupported target format "${targetFormat}".` };
+  if (!isMultiStage && !sourceDef.targetFormats.includes(cleanTarget) && !canConvertPair(sourceDef.id, targetDef.id, options)) {
+    return {
+      error: `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`,
+    };
+  }
+  return { targetDef };
+}
+
+/** Whether any `import.upload` node omits `storageKey` or names the inline placeholder. */
+function isUnboundUploadKey(storageKey: unknown): boolean {
+  const raw = typeof storageKey === 'string' ? storageKey.trim() : '';
+  return raw === '' || isInlineInputKey(raw);
+}
+
+function hasUnboundUploadNode(nodes: ReturnType<typeof normalizeGraphNodes>): boolean {
+  return Object.values(nodes).some((node) => node.op === 'import.upload' && isUnboundUploadKey(node.storageKey));
+}
+
+/** The nodes of a graph with each import.upload node that names the request's own input (`inline` or omitted) reading `storageKey`. */
 function withInlineInputStored(nodes: ReturnType<typeof normalizeGraphNodes>, storageKey: string): ReturnType<typeof normalizeGraphNodes> {
   return Object.fromEntries(
-    Object.entries(nodes).map(([id, node]) => [id, node.op === 'import.upload' && isInlineInputKey(String(node.storageKey ?? '')) ? { ...node, storageKey } : node])
+    Object.entries(nodes).map(([id, node]) => [id, node.op === 'import.upload' && isUnboundUploadKey(node.storageKey) ? { ...node, storageKey } : node])
   );
 }
 

@@ -9,6 +9,7 @@ import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { withinSingleRequest } from '@/lib/api/file-size-limit';
 import { getFormatByExtension, getAvailableTargetFormats, unsupportedPairGuidance } from '@/lib/registry';
+import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
 import { assertNotSpoofedFile, spoofCheckStatus } from '@/lib/security/file-guard';
@@ -109,7 +110,8 @@ function conversionErrorResponse(error: unknown, instanceUri: string): NextRespo
 async function resolveWebConvertPair(
   file: File,
   explicitSource: string | undefined,
-  targetFormat: string
+  targetFormat: string,
+  options: ConversionOptions
 ): Promise<{ refusal: NextResponse; sourceId?: string } | { detectedDef: FormatDefinition; targetId: string }> {
   const safeName = sanitizeNodeOutputFilename(file.name, 'upload');
   let detectedDef = sourceFormatOf(safeName, explicitSource);
@@ -123,9 +125,12 @@ async function resolveWebConvertPair(
     };
   }
   const tgt = targetFormat.toLowerCase().replace(/^\./, '').trim();
-  const targetDef = getFormatByExtension(tgt);
+  const targetDef = getFormatByExtension(tgt) ?? resolveTaskDrivenTargetDef(tgt, options);
   const availableDefs = getAvailableTargetFormats(detectedDef.id);
-  if (!targetDef || !availableDefs.some((d) => d.id === targetDef.id || d.extension === tgt)) {
+  const pairAllowed =
+    targetDef !== undefined &&
+    (availableDefs.some((d) => d.id === targetDef.id || d.extension === tgt) || canConvertPair(detectedDef.id, targetDef.id, options));
+  if (!targetDef || !pairAllowed) {
     return {
       sourceId: detectedDef.id,
       refusal: refusal(
@@ -224,19 +229,6 @@ async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, i
       return refusal(400, 'target_required', 'Missing required "targetFormat" parameter.');
     }
 
-    const resolved = await resolveWebConvertPair(file, formText(formData, 'sourceFormat')?.trim() || undefined, targetFormat);
-    if ('refusal' in resolved) {
-      if (resolved.sourceId) trace.source = resolved.sourceId;
-      return resolved.refusal;
-    }
-    const { detectedDef, targetId } = resolved;
-    trace.source = detectedDef.id;
-
-    // The unit was reserved for one credit before the formats were known; the rest of the cost of this pair is held now.
-    const base = baseCredits(detectedDef.id, targetId);
-    const short = await holdBaseCredits(unit, caller, base);
-    if (short) return conversionRefusalResponse(short, instanceUri);
-
     let options: ConversionOptions = {};
     if (optionsRaw) {
       const parsed = parseBoundedJsonField(optionsRaw);
@@ -254,6 +246,19 @@ async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, i
         return optionsProblem;
       }
     }
+
+    const resolved = await resolveWebConvertPair(file, formText(formData, 'sourceFormat')?.trim() || undefined, targetFormat, options);
+    if ('refusal' in resolved) {
+      if (resolved.sourceId) trace.source = resolved.sourceId;
+      return resolved.refusal;
+    }
+    const { detectedDef, targetId } = resolved;
+    trace.source = detectedDef.id;
+
+    // The unit was reserved for one credit before the formats were known; the rest of the cost of this pair is held now.
+    const base = baseCredits(detectedDef.id, targetId);
+    const short = await holdBaseCredits(unit, caller, base);
+    if (short) return conversionRefusalResponse(short, instanceUri);
 
     const inboundFilename = sanitizeNodeOutputFilename(file.name, 'upload');
     trace.keepPrivate(inboundFilename, options);

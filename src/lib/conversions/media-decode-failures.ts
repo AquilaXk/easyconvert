@@ -22,6 +22,8 @@ const DECODE_ERROR_RATE = /\[(a|v)ist#\d{1,6}:(\d{1,6})\/(\w{1,32}) @[^\]\n]{0,6
  * or `Output file #0 does not contain any stream` (FFmpeg 6.x): the input holds no stream FFmpeg can map to the output.
  */
 const OUTPUT_NO_STREAM = /^(?:\[out#\d{1,6}\/[^\s\]\n]{1,32} @[^\]\n]{0,64}\] Output file |Output file #\d{1,6} )does not contain any stream\r?$/m;
+/** `Stream map '0:s:0' matches no streams.` (`fftools/ffmpeg_mux_init.c`): requested subtitle or audio track is absent. */
+const STREAM_MAP_NO_MATCH = /^Stream map '[^\n']{0,32}' matches no streams\.?\r?$/m;
 /*
  * The log echoes the input's metadata tags, which the uploader writes. Every quantifier above stays within one line and has
  * an upper bound, so a tag of repeated pattern starts costs linear time instead of a rescan to the end of the log per start.
@@ -77,7 +79,7 @@ export function undecodableStreamIn(log: string): UnprocessableMediaInputError |
 
 /** The refusal for a container input whose header opens with no stream FFmpeg can map into the target; undefined when the log shows no such thing. */
 export function noOutputStreamIn(log: string): UnprocessableMediaInputError | undefined {
-  if (!OUTPUT_NO_STREAM.test(log)) return undefined;
+  if (!OUTPUT_NO_STREAM.test(log) && !STREAM_MAP_NO_MATCH.test(log)) return undefined;
   return new UnprocessableMediaInputError(
     'The input media contains no stream that can be written to the target format.'
   );

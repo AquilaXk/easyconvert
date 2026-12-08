@@ -1619,10 +1619,9 @@ export async function createLosslessSandwichPdfFromImage(
     imgWidth = imagePlan.width;
     imgHeight = imagePlan.height;
   } else {
-    const embeddedImage = isJpg ? await doc.embedJpg(scannedImageBuffer) : await doc.embedPng(scannedImageBuffer);
-    imageRef = embeddedImage.ref;
-    imgWidth = embeddedImage.width;
-    imgHeight = embeddedImage.height;
+    const embedBytes = scannedImageBuffer.byteOffset === 0 && scannedImageBuffer.byteLength === scannedImageBuffer.buffer.byteLength ? scannedImageBuffer : Uint8Array.from(scannedImageBuffer);
+    const embeddedImage = isJpg ? await doc.embedJpg(embedBytes) : await doc.embedPng(embedBytes);
+    imageRef = embeddedImage.ref; imgWidth = embeddedImage.width; imgHeight = embeddedImage.height;
   }
   const { dpi } = ocrResult.imageDpi ?? resolveImageDpi(scannedImageBuffer);
   const pointsPerPixel = POINTS_PER_INCH / dpi;

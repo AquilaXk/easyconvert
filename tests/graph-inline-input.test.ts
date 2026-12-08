@@ -68,6 +68,31 @@ describe('a tasks pipeline whose input is in the request body', () => {
     expect(Object.values(state?.nodes ?? {}).map((node) => node.error).filter(Boolean)).toEqual([]);
     expect(state?.status).toBe('completed');
   }, GRAPH_TIMEOUT_MS + 10_000);
+  it('binds a multipart file to a graph import.upload node that omits storageKey', async () => {
+    worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, processConversionJob, { concurrency: 2 });
+    attachJobLifecycleListeners(worker);
+
+    const form = new FormData();
+    form.set('file', new File([CSV], 'scores.csv', { type: 'text/csv' }));
+    form.set(
+      'graph',
+      JSON.stringify({
+        nodes: {
+          in1: { op: 'import.upload' },
+          conv1: { op: 'convert', input: 'in1', targetFormat: 'json' },
+          out1: { op: 'export.internal', input: 'conv1' },
+        },
+      })
+    );
+    const res = await createJob(new NextRequest('https://easyconvert.app/api/v1/jobs', { method: 'POST', headers: { Authorization: `Bearer ${await apiKey()}` }, body: form }));
+    expect(res.status).toBe(202);
+    const { jobId } = await res.json();
+
+    await vi.waitFor(async () => expect(['completed', 'failed']).toContain((await graphScheduler.getGraphState(jobId))?.status), { timeout: GRAPH_TIMEOUT_MS, interval: 100 });
+    const state = await graphScheduler.getGraphState(jobId);
+    expect(Object.values(state?.nodes ?? {}).map((node) => node.error).filter(Boolean)).toEqual([]);
+    expect(state?.status).toBe('completed');
+  }, GRAPH_TIMEOUT_MS + 10_000);
 });
 
 describe('a request whose input is in the request body and that is refused', () => {
@@ -88,5 +113,26 @@ describe('a request whose input is in the request body and that is refused', () 
 
     expect(res.status).toBe(status);
     expect(stored).not.toHaveBeenCalled();
+  });
+
+  it('refuses a JSON graph whose import.upload omits storageKey when no file was uploaded', async () => {
+    const res = await createJob(
+      new NextRequest('https://easyconvert.app/api/v1/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await apiKey()}` },
+        body: JSON.stringify({
+          sourceFormat: 'csv',
+          graph: {
+            nodes: {
+              u1: { op: 'import.url', url: 'https://example.com/a.csv' },
+              in1: { op: 'import.upload' },
+              conv1: { op: 'convert', input: 'in1', targetFormat: 'json' },
+              out1: { op: 'export.internal', input: 'conv1' },
+            },
+          },
+        }),
+      })
+    );
+    expect(res.status).toBe(400);
   });
 });

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
+import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { assertAllowedLibreOfficeFilter } from '@/lib/conversions/pdf-export-options';
 import { validatePdfProtectOptions } from '@/lib/conversions/pdf-postprocess/protect';
@@ -951,11 +952,12 @@ function checkConvertNode(
   errors: GraphValidationErrorDetail[]
 ): void {
   if (target) {
+    const nodeOptions = node.options as ConversionOptions | undefined;
     if (deps.length === 0) {
-      checkConversion(nodeId, undefined, UNKNOWN_FORMAT, target, errors);
+      checkConversion(nodeId, undefined, UNKNOWN_FORMAT, target, errors, nodeOptions);
     } else {
       for (const depId of deps) {
-        checkConversion(nodeId, depId, inferredFormats[depId] || UNKNOWN_FORMAT, target, errors);
+        checkConversion(nodeId, depId, inferredFormats[depId] || UNKNOWN_FORMAT, target, errors, nodeOptions);
       }
     }
   }
@@ -1031,9 +1033,10 @@ function checkConversion(
   inputId: string | undefined,
   sourceFmt: string,
   target: string,
-  errors: GraphValidationErrorDetail[]
+  errors: GraphValidationErrorDetail[],
+  nodeOptions?: ConversionOptions
 ): void {
-  const targetDef = getFormatByExtension(target);
+  const targetDef = getFormatByExtension(target) ?? resolveTaskDrivenTargetDef(target, nodeOptions);
   if (!targetDef) {
     errors.push({
       path: `nodes.${nodeId}`,
@@ -1064,7 +1067,8 @@ function checkConversion(
   const isSupported =
     sourceDef.targetFormats.includes(target) ||
     sourceDef.targetFormats.includes(target.toUpperCase()) ||
-    sourceDef.id === target;
+    sourceDef.id === target ||
+    canConvertPair(sourceDef.id, target, nodeOptions);
   if (!isSupported) {
     errors.push({
       path: `nodes.${nodeId}`,

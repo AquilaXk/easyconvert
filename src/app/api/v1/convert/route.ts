@@ -29,6 +29,7 @@ import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/c
 import { droppedStreamsFields, droppedStreamsHeaders } from '@/lib/api/dropped-streams';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
+import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
 import { assertNotSpoofedFile } from '@/lib/security/file-guard';
@@ -225,23 +226,24 @@ async function parseConvertFormData(
     return badRequest(`Source format "${sourceDef.id}" does not match preset source format "${presetSourceFormat}".`);
   }
 
+  const callerOptsStep = parseConvertCallerOptions(formData, instanceUri, headers, facts);
+  if (!callerOptsStep.ok) return callerOptsStep.parsed;
+
+  const options = presetOptions ? deepMergePresetOptions(presetOptions, callerOptsStep.options) : callerOptsStep.options;
+
   const tgt = targetFormat.toLowerCase().replace(/^\./, '').trim();
-  const targetDef = getFormatByExtension(tgt);
+  const targetDef = getFormatByExtension(tgt) ?? resolveTaskDrivenTargetDef(tgt, options);
   if (!targetDef) {
     return badRequest(`Unsupported target format "${targetFormat}".`);
   }
   facts.target = targetDef.id;
 
-  if (!sourceDef.targetFormats.includes(tgt) && !sourceDef.targetFormats.includes(targetDef.id)) {
+  if (!sourceDef.targetFormats.includes(tgt) && !canConvertPair(sourceDef.id, targetDef.id, options)) {
     return badRequest(
       `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`
     );
   }
 
-  const callerOptsStep = parseConvertCallerOptions(formData, instanceUri, headers, facts);
-  if (!callerOptsStep.ok) return callerOptsStep.parsed;
-
-  const options = presetOptions ? deepMergePresetOptions(presetOptions, callerOptsStep.options) : callerOptsStep.options;
   return { facts, data: { file: file as File, sourceDef, targetDef, options } };
 }
 

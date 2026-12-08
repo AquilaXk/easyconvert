@@ -86,7 +86,7 @@ export {
   resolveFfprobeBinary,
 };
 export type { FfprobePath };
-export { isTwoPassRequested, type TwoPassStage } from './media-ffmpeg-container-args';
+export { isTwoPassRequested, resolveEffectiveMediaTarget, type TwoPassStage } from './media-ffmpeg-container-args';
 export {
   hasCachedHardwareProbe,
   probeHardwareAcceleration,

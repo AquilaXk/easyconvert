@@ -130,6 +130,22 @@ export function aspectReshapeFilter(plan: AspectPlan): string | undefined {
 }
 
 export const STILL_IMAGE_TARGETS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg']);
+const SUBTITLE_OUTPUT_TARGETS: ReadonlySet<string> = new Set(['srt', 'vtt', 'ass']);
+
+/** Effective output format/extension when a task option (`thumbnail` or `subtitles.extract`) overrides the container target. */
+export function resolveEffectiveMediaTarget(tgt: string, options: ConversionOptions): string {
+  if (options.thumbnail) {
+    const requested = options.thumbnail.format;
+    if (requested === 'png' || requested === 'jpg') return requested;
+    return STILL_IMAGE_TARGETS.has(tgt) ? tgt : 'jpg';
+  }
+  if (options.subtitles?.mode === 'extract') {
+    const requested = options.subtitles.format;
+    if (requested === 'srt' || requested === 'vtt' || requested === 'ass') return requested;
+    return SUBTITLE_OUTPUT_TARGETS.has(tgt) ? tgt : 'srt';
+  }
+  return tgt;
+}
 
 /**
  * Demuxers that do not support input seeking (`-ss` before `-i`): FFmpeg's `webp_anim` and `webp_pipe`

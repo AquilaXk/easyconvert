@@ -243,4 +243,42 @@ describe('public API and graph contract guidance (pdfa, image OCR txt, PDF-only 
     );
     expect(imgWatermark.valid).toBe(false);
   });
+
+  it('accepts task-driven video convert nodes (subtitles extract, thumbnail, packaging) only when the task option is set', () => {
+    const validExtract = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/clip.mkv' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'srt', options: { subtitles: { mode: 'extract' } } },
+        out: exportOf('conv'),
+      })
+    );
+    expect(validExtract.valid).toBe(true);
+
+    const validThumb = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/clip.mkv' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'png', options: { thumbnail: { at: ['00:00:00.500'] } } },
+        out: exportOf('conv'),
+      })
+    );
+    expect(validThumb.valid).toBe(true);
+
+    const validHls = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/clip.mkv' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'hls', options: { packaging: { format: 'hls' } } },
+        out: exportOf('conv'),
+      })
+    );
+    expect(validHls.valid).toBe(true);
+
+    const missingOpt = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/clip.mkv' },
+        conv: { op: 'convert', input: 'src', targetFormat: 'srt' },
+        out: exportOf('conv'),
+      })
+    );
+    expect(missingOpt.valid).toBe(false);
+  });
 });

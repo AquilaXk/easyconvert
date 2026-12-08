@@ -1483,9 +1483,8 @@ async function convertImage(
 
   // Special case: Image to PDF
   if (fmt === 'pdf') {
-    if (RAW_CAMERA_FORMATS.has(src)) {
-      // Camera files are not readable as a picture: decode to PNG first, then place that on the page.
-      const decoded = await convertImageReleasingEncoder(inputBuffer, 'png', options, originalFilename, src);
+    if (RAW_CAMERA_FORMATS.has(src) || isOpenExrInput(inputBuffer, src)) {
+      const decoded = await convertImageReleasingEncoder(inputBuffer, 'png', { ...options, ocrEnabled: false }, originalFilename, src);
       return convertImageToPdf(decoded.buffer, options, baseName, 'png', false);
     }
     return convertImageToPdf(inputBuffer, options, baseName, src);
@@ -1493,8 +1492,10 @@ async function convertImage(
 
   // Special case: Image to hOCR 1.2 XHTML or ALTO 4.x XML
   if (fmt === 'hocr' || fmt === 'alto') {
-    await assertEncodedImageWithinLimit(inputBuffer);
-    const ocrResult = await performOcr(inputBuffer, options.ocrLanguage, undefined, options.ocrDetectOrientation, !STRUCTURED_OCR_TARGETS.has(fmt));
+    const isBmp = src === 'bmp' || inputBuffer.subarray(0, 2).toString('ascii') === 'BM';
+    const ocrInput = isBmp ? await (await pipelineFromBitmap(decodeBmp(inputBuffer))).png().toBuffer() : inputBuffer;
+    if (!isBmp) await assertEncodedImageWithinLimit(inputBuffer);
+    const ocrResult = await performOcr(ocrInput, options.ocrLanguage, undefined, options.ocrDetectOrientation, !STRUCTURED_OCR_TARGETS.has(fmt));
     const isHocr = fmt === 'hocr';
     const xml = isHocr
       ? exportHocr(ocrResult, { documentTitle: baseName, filename: originalFilename })
@@ -1614,14 +1615,7 @@ async function convertImage(
       ({ pipeline, decoded } = await pipelineForIconTarget(decodeIco(activeBuffer, requestedResizeOf(options) ?? undefined), src, classifiesContent));
     } else if (src === 'icns' || activeBuffer.subarray(0, 4).toString('ascii') === 'icns') {
       pipeline = await openInputImage(await icnsPictureBytes(activeBuffer, options.signal));
-    } else if (
-      src === 'exr' ||
-      (activeBuffer.length >= 4 &&
-        activeBuffer[0] === 0x76 &&
-        activeBuffer[1] === 0x2f &&
-        activeBuffer[2] === 0x31 &&
-        activeBuffer[3] === 0x01)
-    ) {
+    } else if (isOpenExrInput(activeBuffer, src)) {
       const exrDecoded = decodeOpenExr(activeBuffer);
       if (toneMap === 'none' && !holdsHdr(fmt, options)) {
         throw new UnsupportedOptionError(NO_TONE_MAP_MESSAGE);
@@ -2168,6 +2162,11 @@ async function decodePdfPages(
   }
   await assertEncodedImageWithinLimit(selection.source, undefined, selection.input);
   return { pages: [await toPage(openLimitedSharp(selection.source, selection.input), await pictureDensity(selection.source, selection.input, statesDensity))], ...frameFields };
+}
+
+/** True when the declared source or leading magic bytes identify an OpenEXR file. */
+function isOpenExrInput(buffer: Buffer, src: string): boolean {
+  return src === 'exr' || (buffer.length >= 4 && buffer[0] === 0x76 && buffer[1] === 0x2f && buffer[2] === 0x31 && buffer[3] === 0x01);
 }
 
 /** True when the file starts with the JPEG start-of-image marker and a following marker. */

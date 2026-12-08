@@ -7,15 +7,19 @@ import {
   buildFfmpegArguments,
   AUDIO_CODEC_MAP,
   probeAudioChannels,
+  resolveEffectiveMediaTarget,
   type FfprobePath,
 } from '../src/lib/conversions/media-ffmpeg-args';
+import { explainFfmpegFailure } from '../src/lib/conversions/media-decode-failures';
+import { canConvertPair, resolveTaskDrivenTargetDef } from '../src/lib/conversions/route-formats';
+import { convertWithNativeFfmpeg } from '../src/worker/engines';
 import { escapeFfmpegFilterPath } from '../src/lib/conversions/media-filter-escape';
 import {
   convertMedia,
   getFfmpegPath,
   getFfprobePath,
 } from '../src/lib/conversions/media';
-import { ConversionFailedError, InvalidMediaOptionError } from '../src/lib/types';
+import { ConversionFailedError, InvalidMediaOptionError, UnprocessableMediaInputError } from '../src/lib/types';
 import sharp from 'sharp';
 import { oracleTest } from './helpers/oracle-test';
 import { assertDecodedMedia } from './oracles/product/media-oracle';
@@ -711,6 +715,46 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
         thumbnail: { format: 'png', at: ['00:10:00.000'] },
       }, 'anim.webp').catch((err: unknown) => err);
       expect(pastEndErr).toBeInstanceOf(ConversionFailedError);
+    });
+
+    it('resolves task-driven targets and classifies missing subtitle stream maps without raw process errors', () => {
+      expect(canConvertPair('mkv', 'srt', { subtitles: { mode: 'extract' } })).toBe(true);
+      expect(canConvertPair('mkv', 'srt', {})).toBe(false);
+      expect(canConvertPair('mkv', 'png', { thumbnail: { at: ['00:00:00.500'] } })).toBe(true);
+      expect(canConvertPair('mkv', 'hls', { packaging: { format: 'hls' } })).toBe(true);
+      expect(resolveTaskDrivenTargetDef('hls', { packaging: { format: 'hls' } })?.id).toBe('hls');
+      expect(resolveTaskDrivenTargetDef('hls', {})).toBeUndefined();
+      expect(resolveEffectiveMediaTarget('mp4', { thumbnail: { at: ['00:00:00.500'], format: 'png' } })).toBe('png');
+      expect(resolveEffectiveMediaTarget('mp4', { subtitles: { mode: 'extract' } })).toBe('srt');
+      expect(explainFfmpegFailure("Stream map '0:s:0' matches no streams.\n")).toBeInstanceOf(UnprocessableMediaInputError);
+    });
+
+    oracleTest('classifies subtitle-less mkv -> srt as UnprocessableMediaInputError and writes real PNG for thumbnail.format=png even when targetFormat=mp4', ['ffmpeg', 'ffprobe'], async () => {
+      const ffmpeg = getFfmpegPath() || 'ffmpeg';
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-oracle-subthumb-'));
+      try {
+        const mkvPath = path.join(tmpDir, 'nosub.mkv');
+        execFileSync(ffmpeg, [
+          '-y', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=10:duration=0.5', '-c:v', 'libx264', mkvPath,
+        ], { stdio: 'ignore' });
+        const mkvBytes = fs.readFileSync(mkvPath);
+
+        const noSubErr = await convertMedia(mkvBytes, 'mkv', 'srt', { subtitles: { mode: 'extract' } }, 'nosub.mkv').catch((e: unknown) => e);
+        expect(noSubErr).toBeInstanceOf(UnprocessableMediaInputError);
+
+        const thumbRes = await convertWithNativeFfmpeg(
+          mkvBytes,
+          'mkv',
+          'mp4',
+          { thumbnail: { at: ['00:00:00.100'], format: 'png' }, throwOnUnavailable: true },
+          'nosub.mkv'
+        );
+        expect(thumbRes?.mimeType).toBe('image/png');
+        expect(thumbRes?.filename).toBe('nosub.png');
+        expect(thumbRes?.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 });

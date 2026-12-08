@@ -39,14 +39,8 @@ import { readSandboxOutput, readSandboxOutputFiles, readSandboxOutputIfPresent, 
 import { boundPageImages, pageEntryName, pagesToDraw, resolvePageIntervals, safeOutputStem } from '../lib/conversions/page-range';
 import { pagesOfIntervals, type PageInterval } from '../lib/conversions/page-intervals';
 import {
-  buildFfmpegArguments,
-  buildHlsDashArguments,
-  buildTwoPassArguments,
-  isTwoPassRequested,
-  probePackagingSource,
-  probeHardwareAcceleration,
-  usesHardwareVideoEncoder,
-  HardwareAccelerationCapabilities,
+  buildFfmpegArguments, buildHlsDashArguments, buildTwoPassArguments, isTwoPassRequested,
+  probePackagingSource, probeHardwareAcceleration, resolveEffectiveMediaTarget, usesHardwareVideoEncoder, HardwareAccelerationCapabilities,
 } from '../lib/conversions/media-ffmpeg-args';
 import {
   probeMediaDuration,
@@ -391,7 +385,8 @@ export async function convertWithNativeFfmpeg(
       const { inputPath } = resolveInputContext(input, src, tempDir);
       if (isEncodedImageMediaSource(src)) await assertMediaImageFileWithinLimit(inputPath);
       const media = openMediaInput(inputPath, src);
-      const tempOutputPath = path.join(tempDir, `output.${tgt}`);
+      const effectiveTgt = resolveEffectiveMediaTarget(tgt, options);
+      const tempOutputPath = path.join(tempDir, `output.${effectiveTgt}`);
 
       const durationSeconds = await probeMediaDuration(media, options, ffmpegBin, options.signal);
       const timeout = computeMediaTimeoutMs(durationSeconds, stageTimeoutMs(options, DEFAULT_MEDIA_TIER_MAX_MS));
@@ -401,20 +396,20 @@ export async function convertWithNativeFfmpeg(
         let firstValidOutputPath: string | undefined;
         for (let i = 0; i < options.thumbnail.at.length; i++) {
           const ts = options.thumbnail.at[i];
-          const partOut = path.join(tempDir, `output_${i}.${tgt}`);
-          const partArgs = await buildFfmpegArguments(media, partOut, tgt, options, ffmpegBin, ts);
+          const partOut = path.join(tempDir, `output_${i}.${effectiveTgt}`);
+          const partArgs = await buildFfmpegArguments(media, partOut, effectiveTgt, options, ffmpegBin, ts);
           await runFfmpegClassified(ffmpegBin, partArgs, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout, maxBuffer, signal: options.signal });
           const partBytes = readSandboxOutputIfPresent(partOut);
           if (partBytes !== null && partBytes.length > 0) {
             firstValidOutputPath ??= partOut;
-            parts.push({ filename: `${baseName}_thumb_${i + 1}.${tgt}`, buffer: partBytes });
+            parts.push({ filename: `${baseName}_thumb_${i + 1}.${effectiveTgt}`, buffer: partBytes });
           }
         }
         if (parts.length === 0 || !firstValidOutputPath) {
           throw new ConversionFailedError('FFmpeg thumbnail extraction produced no frames for the requested timestamps.');
         }
-        const firstPersisted = preserveOutput(firstValidOutputPath, tgt, options, Buffer.isBuffer(input) ? undefined : input);
-        const res = createConversionResult(firstPersisted, tgt, baseName, 'native-ffmpeg', Date.now() - startTime);
+        const firstPersisted = preserveOutput(firstValidOutputPath, effectiveTgt, options, Buffer.isBuffer(input) ? undefined : input);
+        const res = createConversionResult(firstPersisted, effectiveTgt, baseName, 'native-ffmpeg', Date.now() - startTime);
         res.parts = parts;
         return res;
       }
@@ -475,10 +470,10 @@ export async function convertWithNativeFfmpeg(
 
       if (isTwoPassRequested(options)) {
         // The pass logs go to the job's sandbox directory (the working directory), which is removed with it.
-        const passes = await buildTwoPassArguments(media, tempOutputPath, tgt, options, ffmpegBin, TWO_PASS_LOG_PREFIX, loudnessStage);
+        const passes = await buildTwoPassArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, TWO_PASS_LOG_PREFIX, loudnessStage);
         await runTwoPass(passes, twoPassBudgetMs(timeout), runFfmpegWith);
       } else {
-        const args = await buildFfmpegArguments(media, tempOutputPath, tgt, options, ffmpegBin, undefined, loudnessStage);
+        const args = await buildFfmpegArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, undefined, loudnessStage);
         try {
           await runTranscode(args);
         } catch (err) {
@@ -490,7 +485,7 @@ export async function convertWithNativeFfmpeg(
             throw err;
           }
           const softwareArgs = await buildFfmpegArguments(
-            media, tempOutputPath, tgt, { ...options, disableHwaccel: true }, ffmpegBin, undefined, loudnessStage
+            media, tempOutputPath, effectiveTgt, { ...options, disableHwaccel: true }, ffmpegBin, undefined, loudnessStage
           );
           try {
             await runTranscode(softwareArgs);
@@ -500,25 +495,28 @@ export async function convertWithNativeFfmpeg(
         }
       }
 
-      await assertOutputWritten(tempOutputPath, media, ffmpegBin, tgt, Boolean(options.thumbnail));
+      await assertOutputWritten(tempOutputPath, media, ffmpegBin, effectiveTgt, Boolean(options.thumbnail));
 
       const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
-      const persistedPath = await handOffOutput(tempOutputPath, tgt, options, vfsPayload);
+      const persistedPath = await handOffOutput(tempOutputPath, effectiveTgt, options, vfsPayload);
 
       const transcoded = createConversionResult(
         persistedPath,
-        tgt,
+        effectiveTgt,
         baseName,
         'native-ffmpeg',
         Date.now() - startTime
       );
       transcoded.metadata = {
         ...describeAudioProcessing(options, ffmpegBin, loudnessStage),
-        ...(await describeDroppedStreams(media, tgt, options, ffmpegBin)),
+        ...(await describeDroppedStreams(media, effectiveTgt, options, ffmpegBin)),
       };
       return transcoded;
     });
   } catch (err) {
+    if (err instanceof SandboxedProcessError && err.constructor === SandboxedProcessError) {
+      throw new ConversionFailedError(`Native FFmpeg transcoding failed for ${src} -> ${resolveEffectiveMediaTarget(tgt, options)}: FFmpeg exited with status ${err.exitCode}.`);
+    }
     if (err instanceof InputPixelLimitError || err instanceof ConversionFailedError || options.throwOnUnavailable) {
       throw err;
     }
