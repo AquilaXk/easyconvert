@@ -126,10 +126,16 @@ async function writeWithPictures(page: MetafilePage, pageNumber: number, draw: P
  * @throws what `readMetafilePage` throws for a page refused as a whole (malformed, a bitmap font, nothing to draw), which the caller hands to
  * the office suite or refuses.
  */
-export async function writeMetafilePageWithPictures(svg: Buffer, format: MetafileFormat, pageNumber: number, draw: PageRasterRun): Promise<Buffer> {
+export async function writeMetafilePageWithPictures(
+  svg: Buffer,
+  format: MetafileFormat,
+  pageNumber: number,
+  draw: PageRasterRun,
+  extraRegions?: readonly PixelRect[]
+): Promise<Buffer> {
   let page: MetafilePage;
   try {
-    page = readMetafilePage(svg, format);
+    page = readMetafilePage(svg, format, extraRegions);
   } catch (error) {
     if (!(error instanceof CadGeometryUnavailableError) || !isTooComplexToDraw(error)) throw error;
     return writeWithPictures(wholePageAsPicture(svg, format, error), pageNumber, draw);

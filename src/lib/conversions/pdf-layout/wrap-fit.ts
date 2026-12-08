@@ -45,6 +45,8 @@ const STAND_IN_CHAR = /^[\p{S}\p{P}\p{Script=Greek}\p{Script=Latin}]$/u;
 const HIGH_SURROGATE_START = 0xd800;
 const HIGH_SURROGATE_END = 0xdbff;
 const SINGLE_LINE_WIDTH_HEADROOM = 1.5;
+/** Minimum rendered width in points of a gap run (one 1 pt space in a quarter-em face, matching `docx.ts` `GAP_RUN_SPACE_PT`). */
+const MIN_GAP_RUN_PT = 0.25;
 const latinWidthTables = new WeakMap<Font, Int32Array>();
 
 function faceOf(name: string): Font {
@@ -138,6 +140,23 @@ export class WrapMetrics {
   /** The width in points of `text` set in the face of a run of that style at `size`, or undefined for a character the faces lack. */
   textWidth(style: Pick<StyledRun, 'bold' | 'italic' | 'monospace'>, text: string, size: number): number | undefined {
     return widthOf(this.face(style), text, size);
+  }
+
+  /** Total width in points of `runs` laid out on one line, including leading/trailing/internal spaces and explicit `gapPt` runs. */
+  lineRunsWidth(runs: readonly StyledRun[], size: number): number | undefined {
+    let total = 0;
+    for (const run of runs) {
+      if (run.columnBreak || run.text === '') continue;
+      if (run.gapPt !== undefined) {
+        total += Math.max(MIN_GAP_RUN_PT, run.gapPt);
+        continue;
+      }
+      const runSize = run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size;
+      const natural = widthOf(this.face(run), run.text, runSize, WRAP_MISSING_UNITS);
+      if (natural === undefined) return undefined;
+      total += (natural * (run.widthPercent ?? PERCENT)) / PERCENT;
+    }
+    return total;
   }
 
   /** The words of the runs, split at white space, or undefined for a character the faces lack. */

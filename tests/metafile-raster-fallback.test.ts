@@ -326,6 +326,32 @@ describe('a page written with pictures for what the writer cannot draw', () => {
     expect(draw).toHaveBeenCalledTimes(1);
     expect(emfRecordTypes(written).filter((type) => type === EMR_STRETCHDIBITS).length).toBeGreaterThan(0);
   });
+
+  it('merges caller-supplied extraRegions into picture fallback regions and accepts picture-only SVGs', async () => {
+    const vectorOnly = Buffer.from(page(`${BACKGROUND}${BLACK}`));
+    const parsed = readMetafilePage(vectorOnly, 'emf', [{ x0: 15, y0: 15, x1: 65, y1: 65 }]);
+    expect(parsed.regions).toEqual([{ x0: 14, y0: 14, x1: 66, y1: 66 }]);
+    expect(parsed.kinds.has('picture')).toBe(true);
+    const draw = vi.fn(async (_page: number, dpi: number) => picture(dpi));
+    const emptySvg = Buffer.from(page(''));
+    const written = await writeMetafilePageWithPictures(emptySvg, 'emf', 1, draw, [{ x0: 10, y0: 10, x1: 50, y1: 50 }]);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(emfRecordTypes(written).filter((type) => type === EMR_STRETCHDIBITS)).toHaveLength(1);
+
+    // Extra picture regions are seeded before parsing shapes so a semi-transparent gradient overlapping them cannot flatten against the background rect.
+    const semiGrad = Buffer.from(
+      page(
+        `${BACKGROUND}<rect x="40" y="20" width="80" height="40" fill="url(#sg)"/>`,
+        '<linearGradient id="sg" gradientUnits="userSpaceOnUse" x1="40" y1="20" x2="120" y2="20"><stop offset="0" stop-color="#00ff00" stop-opacity="0.5"/><stop offset="1" stop-color="#000000" stop-opacity="0.5"/></linearGradient>'
+      )
+    );
+    const withoutExtra = readMetafilePage(semiGrad, 'emf');
+    expect(withoutExtra.regions).toHaveLength(0);
+    const withExtra = readMetafilePage(semiGrad, 'emf', [{ x0: 20, y0: 20, x1: 80, y1: 60 }]);
+    expect(withExtra.regions).toEqual([{ x0: 19, y0: 19, x1: 161, y1: 81 }]);
+    expect(withExtra.kinds.has('picture')).toBe(true);
+    expect(withExtra.kinds.has('paint-server')).toBe(true);
+  });
 });
 
 describe('a page that is more than the vector writers hold', () => {

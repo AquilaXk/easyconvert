@@ -544,9 +544,75 @@ export class PageFlow {
       const minIndent = this.inCell ? Number.NEGATIVE_INFINITY : -this.margins.right;
       return { ...kept, rightPt: singleLineIndent(paragraph, size, wrap.metrics, area.right - area.left - leftPt - firstLinePt, fallback, minIndent) };
     }
-    const edge = align === 'justify' ? area.right - Math.max(...paragraph.lines.map((line) => line.box.x1)) : fallback;
-    const fit = wrappingFit(paragraph, size, wrap.metrics, (index) => area.right - area.left - leftPt - (index === 0 ? firstLinePt : 0), edge);
+    const maxLineX1 = Math.max(...paragraph.lines.map((line) => line.box.x1));
+    const edge = align === 'justify' ? area.right - maxLineX1 : fallback;
+    const baseOf = (index: number): number => area.right - area.left - leftPt - (index === 0 ? firstLinePt : 0);
+    let fit = wrappingFit(paragraph, size, wrap.metrics, baseOf, edge);
+    if (this.inCell && fit && fit.indent < 0) {
+      fit = this.fitCellOverflow(paragraph, {
+        size,
+        room: area.right - area.left - leftPt - Math.max(0, firstLinePt),
+        targetMargin: Math.min(WRAP_SLACK, Math.max(0, area.right - maxLineX1)),
+        baseOf,
+        edge,
+        fit,
+      });
+    }
     return fit ? { rightPt: fit.indent, lines: fit.lines, segmentLines: fit.segmentLines } : kept;
+  }
+
+  /** Compresses run width percent when a multi-line table cell paragraph would require negative right indent past the cell right wall. */
+  private fitCellOverflow(
+    paragraph: Paragraph,
+    opts: {
+      size: number;
+      room: number;
+      targetMargin: number;
+      baseOf: (index: number) => number;
+      edge: number;
+      fit: { indent: number; lines: number; segmentLines: number[] };
+    }
+  ): { indent: number; lines: number; segmentLines: number[] } {
+    const { wrap } = this.page;
+    const minScalePercent = 50;
+    const fullPercent = 100;
+    const maxPasses = 3;
+    const { size, room, targetMargin, baseOf, edge, fit } = opts;
+    if (!wrap || room <= WRAP_SLACK) return fit;
+    const target = Math.max(WRAP_SLACK, room - targetMargin);
+    let best = fit;
+    for (let pass = 0; pass < maxPasses && best.indent < 0; pass++) {
+      const needed = room - best.indent;
+      if (needed <= target) break;
+      const ratio = target / needed;
+      const saved = paragraph.runs.map((run) => run.widthPercent);
+      if (!scaleCompressibleRuns(paragraph.runs, ratio, minScalePercent, fullPercent)) break;
+      const refit = wrappingFit(paragraph, size, wrap.metrics, baseOf, Math.max(0, edge));
+      const worse = !refit || refit.lines > best.lines || refit.indent < best.indent || (refit.lines === best.lines && refit.indent <= best.indent);
+      if (worse) {
+        restoreRunWidths(paragraph.runs, saved);
+        break;
+      }
+      best = refit;
+    }
+    return best;
+  }
+
+  /** Horizontal page coordinate where the first line of a flow paragraph starts in the writer. */
+  lineStartX(pageNumber: number, format: Pick<ParagraphFormat, 'leftPt' | 'firstLinePt'>): number {
+    return this.textArea(pageNumber).left + format.leftPt + format.firstLinePt;
+  }
+
+  /** Whether a single-line flow paragraph joined with explicit `gapPt` runs fits within its line width without wrapping. */
+  fitsSingleLineGaps(paragraph: Paragraph, format: ParagraphFormat): boolean {
+    const { wrap } = this.page;
+    if (!wrap || paragraph.lines.length !== 1) return false;
+    const area = this.textArea(paragraph.pageNumber);
+    const available = area.right - area.left - format.leftPt - format.firstLinePt - format.rightPt;
+    if (available <= WRAP_SLACK) return false;
+    const size = writtenSize(Math.abs(paragraph.size - wrap.bodySize) > 0.5 ? paragraph.size : wrap.bodySize);
+    const total = wrap.metrics.lineRunsWidth(paragraph.runs, size);
+    return total !== undefined && total <= available - WRAP_SLACK;
   }
 
   /** The area text is set in: between the page's margins, or the cell's edges where they are known. */
@@ -581,6 +647,30 @@ export class PageFlow {
     this.baseline = undefined;
     return gap;
   }
+}
+
+/** Scales runs above `minScalePercent` down by `ratio`, leaving pre-condensed runs at or below the floor unchanged. */
+function scaleCompressibleRuns(runs: Paragraph['runs'], ratio: number, minScalePercent: number, fullPercent: number): boolean {
+  let changed = false;
+  for (const run of runs) {
+    const current = run.widthPercent ?? fullPercent;
+    if (current <= minScalePercent) continue;
+    const next = Math.max(minScalePercent, Math.floor(current * ratio));
+    if (next < current) {
+      run.widthPercent = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Restores each run's `widthPercent` property from `saved`, deleting keys that were originally absent. */
+function restoreRunWidths(runs: Paragraph['runs'], saved: readonly (number | undefined)[]): void {
+  runs.forEach((run, index) => {
+    const previous = saved[index];
+    if (previous === undefined) delete run.widthPercent;
+    else run.widthPercent = previous;
+  });
 }
 
 /** A paragraph that holds a page open when nothing else on it does, so the page keeps its place in the document. */

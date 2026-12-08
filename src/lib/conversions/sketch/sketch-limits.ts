@@ -43,3 +43,9 @@ export const MAX_SKETCH_PAGE_SIDE = 200_000;
 export const MAX_SKETCH_HATCH_LINES = 4_000;
 /** Wedges and hatch lines of all cone and hatch fills of a drawing together: past it the fills are drawn as their first colour. */
 export const MAX_SKETCH_FILL_PIECES = 100_000;
+/** Density, in pixels per inch, for a conical gradient rasterized as a picture for metafile targets. */
+export const SKETCH_CONICAL_RASTER_DPI = 150;
+/** Longest pixel side of one rasterized conical gradient picture; larger shapes keep their aspect ratio within this side. */
+export const MAX_SKETCH_CONICAL_SIDE = 512;
+/** Total pixels of all rasterized conical gradient pictures in one drawing; past it remaining cones draw as their first colour. */
+export const MAX_SKETCH_CONICAL_PIXELS = 4 * 1024 * 1024;

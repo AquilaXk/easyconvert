@@ -41,7 +41,7 @@ const SVG_ROOT_PATTERN = /<svg\b/i;
  * Parses the SVG input for a metafile encoder and fails closed when there is
  * nothing to encode: empty input, a non-SVG payload, or no drawable geometry.
  */
-function parseDrawableSvg(svgBuffer: Buffer, targetLabel: string, regions?: RasterRegions): ParsedSvgVectorDocument {
+function parseDrawableSvg(svgBuffer: Buffer, targetLabel: string, regions?: RasterRegions, extraRegions?: readonly PixelRect[]): ParsedSvgVectorDocument {
   if (!svgBuffer || svgBuffer.length === 0) {
     throw new CadGeometryUnavailableError(`${targetLabel} encoding failed: SVG buffer is empty.`);
   }
@@ -49,7 +49,7 @@ function parseDrawableSvg(svgBuffer: Buffer, targetLabel: string, regions?: Rast
   if (!SVG_ROOT_PATTERN.test(svgText)) {
     throw new CadGeometryUnavailableError(`${targetLabel} encoding failed: input is not an SVG document.`);
   }
-  const doc = parseSvgGeometries(svgText, { rasterRegions: regions });
+  const doc = parseSvgGeometries(svgText, { rasterRegions: regions, extraRegions });
   const hasDrawable = (regions?.rects.length ?? 0) > 0 || doc.elements.some((el) => planElement(el).length > 0);
   if (!hasDrawable) {
     throw new CadGeometryUnavailableError(`${targetLabel} encoding failed: SVG contains no drawable vector geometry.`);
@@ -902,10 +902,10 @@ export interface MetafilePage {
  * vector elements that lie wholly inside a region are left out, as cairo's analysis surface leaves out an operation inside its fallback region.
  * @throws what `encodeEmf` or `encodeWmf` throws for a page that is refused as a whole (malformed, too large, no drawing, a bitmap font).
  */
-export function readMetafilePage(svgBuffer: Buffer, format: MetafileFormat): MetafilePage {
+export function readMetafilePage(svgBuffer: Buffer, format: MetafileFormat, extraRegions?: readonly PixelRect[]): MetafilePage {
   const label = format.toUpperCase();
   const regions = new RasterRegions();
-  const doc = parseDrawableSvg(svgBuffer, label, regions);
+  const doc = parseDrawableSvg(svgBuffer, label, regions, extraRegions);
   const meter = new WorkMeter();
   const refusedOf = (op: DrawOp): void => (format === 'cgm' ? assertCgmPageOp(op, meter) : assertMiterCorners(op, label, GDI_DEFAULT_MITER_LIMIT));
   // The later steps of a gradient lie inside its first, which is judged whole.

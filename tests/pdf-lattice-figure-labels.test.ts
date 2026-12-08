@@ -94,4 +94,68 @@ describe('a framed cell that holds a map', () => {
     expect(cellTexts.some((txt) => txt.includes('Right cell'))).toBe(true);
     expect(cellTexts.some((txt) => txt.includes('LFA 2 Home'))).toBe(false);
   });
+
+  it('trims empty leading and trailing rows lacking outer vertical borders while keeping open-sided, enclosed, and row-spanned rows', () => {
+    const trimmedRules = [
+      { x0: 100, y0: 60, x1: 400, y1: 60, thickness: 1 },
+      { x0: 100, y0: 100, x1: 400, y1: 100, thickness: 1 },
+      { x0: 100, y0: 140, x1: 400, y1: 140, thickness: 1 },
+      { x0: 100, y0: 180, x1: 400, y1: 180, thickness: 1 },
+      { x0: 100, y0: 240, x1: 400, y1: 240, thickness: 1 },
+      // Inner divider spans all four rows, but outer walls only enclose rows 1..2 (y=100..180).
+      { x0: 250, y0: 60, x1: 250, y1: 240, thickness: 1 },
+      { x0: 100, y0: 100, x1: 100, y1: 180, thickness: 1 },
+      { x0: 400, y0: 100, x1: 400, y1: 180, thickness: 1 },
+    ];
+    const items = [
+      run('Col A', 110, 125, 40, 10),
+      run('Col B', 260, 125, 40, 10),
+      run('Val 1', 110, 165, 40, 10),
+      run('Val 2', 260, 165, 40, 10),
+    ];
+    const trimmed = detectLatticeTables(trimmedRules, items, fonts, new LayoutBudget(1), 1);
+    expect(trimmed.tables).toHaveLength(1);
+    expect(trimmed.tables[0].rows).toHaveLength(2);
+    expect(trimmed.tables[0].box.y0).toBe(100);
+    expect(trimmed.tables[0].box.y1).toBe(180);
+    expect(trimmed.tables[0].rowEdges).toEqual([100, 140, 180]);
+
+    // Open-sided table (outer vertical ticks cover < EDGE_COVERAGE of every row, so no row has an enclosed outer side) keeps all 4 rows.
+    const openSidedRules = [
+      ...trimmedRules.filter((rule) => rule.x0 === 250 || rule.y0 === rule.y1),
+      { x0: 100, y0: 100, x1: 100, y1: 108, thickness: 1 },
+      { x0: 400, y0: 100, x1: 400, y1: 108, thickness: 1 },
+    ];
+    const openSided = detectLatticeTables(openSidedRules, items, fonts, new LayoutBudget(1), 1);
+    expect(openSided.tables).toHaveLength(1);
+    expect(openSided.tables[0].rows).toHaveLength(4);
+    expect(openSided.tables[0].box.y0).toBe(60);
+    expect(openSided.tables[0].box.y1).toBe(240);
+
+    // Enclosed trailing empty row (outer border spans y=180..240) stays intact.
+    const enclosedTailRules = [
+      ...trimmedRules,
+      { x0: 100, y0: 180, x1: 100, y1: 240, thickness: 1 },
+    ];
+    const enclosedTail = detectLatticeTables(enclosedTailRules, items, fonts, new LayoutBudget(1), 1);
+    expect(enclosedTail.tables).toHaveLength(1);
+    expect(enclosedTail.tables[0].rows).toHaveLength(3);
+    expect(enclosedTail.tables[0].box.y0).toBe(100);
+    expect(enclosedTail.tables[0].box.y1).toBe(240);
+
+    // Trailing row holding a rowSpan continuation from row above (no horizontal separator in col 0 at y=180) is not trimmed.
+    const spannedTailRules = [
+      { x0: 100, y0: 100, x1: 400, y1: 100, thickness: 1 },
+      { x0: 100, y0: 140, x1: 400, y1: 140, thickness: 1 },
+      { x0: 250, y0: 180, x1: 400, y1: 180, thickness: 1 },
+      { x0: 100, y0: 240, x1: 400, y1: 240, thickness: 1 },
+      { x0: 250, y0: 100, x1: 250, y1: 240, thickness: 1 },
+      { x0: 100, y0: 100, x1: 100, y1: 180, thickness: 1 },
+      { x0: 400, y0: 100, x1: 400, y1: 180, thickness: 1 },
+    ];
+    const spannedTail = detectLatticeTables(spannedTailRules, items, fonts, new LayoutBudget(1), 1);
+    expect(spannedTail.tables).toHaveLength(1);
+    expect(spannedTail.tables[0].rows).toHaveLength(3);
+    expect(spannedTail.tables[0].box.y1).toBe(240);
+  });
 });

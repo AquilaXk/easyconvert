@@ -1,7 +1,8 @@
 import sharp from 'sharp';
 import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from '../image-input-limits';
 import { reportConversionWarning } from '../conversion-warnings';
-import { MAX_SKETCH_IMAGE_PIXELS } from './sketch-limits';
+import { MAX_SKETCH_CONICAL_SIDE, MAX_SKETCH_IMAGE_PIXELS, SKETCH_CONICAL_RASTER_DPI } from './sketch-limits';
+import type { SkGradientStop, SkPattern } from './sketch-model';
 
 /** A picture of the drawing ready for an SVG `<image>`: a data URI of a PNG or a JPEG, and its size in pixels. */
 export interface SketchPicture {
@@ -34,13 +35,21 @@ function dataUri(mime: string, bytes: Buffer): string {
   return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
-/** Counts the pixels of the pictures of one drawing against the limit of the whole. */
+/** Counts the pixels of the pictures of one drawing against a pixel cap. */
 export class PictureBudget {
   private pixels = 0;
 
+  constructor(private readonly limit = MAX_SKETCH_IMAGE_PIXELS) {}
+
+  canCharge(width: number, height: number): boolean {
+    const area = width * height;
+    return Number.isFinite(area) && width >= 0 && height >= 0 && this.pixels + area <= this.limit;
+  }
+
   charge(width: number, height: number): boolean {
+    if (!this.canCharge(width, height)) return false;
     this.pixels += width * height;
-    return this.pixels <= MAX_SKETCH_IMAGE_PIXELS;
+    return true;
   }
 }
 
@@ -125,4 +134,96 @@ export async function prepareSketchPicture(bytes: Buffer, budget: PictureBudget)
     reportConversionWarning(`A picture of the drawing could not be decoded and is left out: ${error instanceof Error ? error.message : 'unreadable'}.`);
     return null;
   }
+}
+
+const POINTS_PER_INCH = 72;
+const RGBA_CHANNELS = 4;
+const CONICAL_PNG_COMPRESSION = 3;
+const BYTE_MAX = 255;
+
+function clampByte(value: number): number {
+  if (value <= 0) return 0;
+  if (value >= 1) return BYTE_MAX;
+  return Math.round(value * BYTE_MAX);
+}
+
+/** Pixel dimensions for a conical gradient fill of `width` by `height` Sketch points, capped to `MAX_SKETCH_CONICAL_SIDE`. */
+export function conicalBitmapSize(width: number, height: number): { width: number; height: number } | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !(width > 0) || !(height > 0)) return null;
+  const rawW = Math.max(1, Math.ceil((width * SKETCH_CONICAL_RASTER_DPI) / POINTS_PER_INCH));
+  const rawH = Math.max(1, Math.ceil((height * SKETCH_CONICAL_RASTER_DPI) / POINTS_PER_INCH));
+  const scale = Math.min(1, MAX_SKETCH_CONICAL_SIDE / Math.max(rawW, rawH));
+  return { width: Math.max(1, Math.round(rawW * scale)), height: Math.max(1, Math.round(rawH * scale)) };
+}
+
+function writeStopPixel(stops: readonly SkGradientStop[], t: number, out: Buffer, offset: number, hasAlpha: boolean): void {
+  const first = stops[0];
+  let lo = first;
+  let hi = stops[stops.length - 1];
+  let mix = 0;
+  if (t <= first.pos) {
+    hi = first;
+  } else if (t >= hi.pos) {
+    lo = hi;
+  } else {
+    let left = 0;
+    let right = stops.length - 1;
+    while (left + 1 < right) {
+      const mid = (left + right) >>> 1;
+      if (stops[mid].pos <= t) left = mid;
+      else right = mid;
+    }
+    lo = stops[left];
+    hi = stops[right];
+    const span = hi.pos - lo.pos;
+    mix = span > 0 ? (t - lo.pos) / span : 1;
+  }
+  const inv = 1 - mix;
+  out[offset] = clampByte(lo.colour.r * inv + hi.colour.r * mix);
+  out[offset + 1] = clampByte(lo.colour.g * inv + hi.colour.g * mix);
+  out[offset + 2] = clampByte(lo.colour.b * inv + hi.colour.b * mix);
+  if (hasAlpha) out[offset + 3] = clampByte(lo.colour.a * inv + hi.colour.a * mix);
+}
+
+/**
+ * Renders a Sketch or sK1 conical gradient as a smooth PNG data URI so EMF and WMF metafiles embed a bitmap instead of 180 polygon wedges.
+ * Returns null when the shape has zero area or when the conical or image pixel budget does not fit the bitmap.
+ */
+export async function rasterizeConicalGradient(
+  pattern: Extract<SkPattern, { kind: 'conical' }>,
+  width: number,
+  height: number,
+  conicalBudget: PictureBudget,
+  imageBudget: PictureBudget
+): Promise<SketchPicture | null> {
+  const size = conicalBitmapSize(width, height);
+  if (!size) return null;
+  if (!conicalBudget.canCharge(size.width, size.height) || !imageBudget.canCharge(size.width, size.height)) return null;
+  conicalBudget.charge(size.width, size.height);
+  imageBudget.charge(size.width, size.height);
+  const hasAlpha = pattern.stops.some((stop) => stop.colour.a < 1);
+  const channels: 3 | 4 = hasAlpha ? RGBA_CHANNELS : RGB_CHANNELS;
+  const pixels = Buffer.allocUnsafe(size.width * size.height * channels);
+  const cx = pattern.cx * width;
+  const cy = pattern.cy * height;
+  const refLen = Math.hypot(pattern.dx, pattern.dy);
+  const ux = refLen > 0 ? pattern.dx / refLen : 1;
+  const uy = refLen > 0 ? pattern.dy / refLen : 0;
+  const invPi = 1 / Math.PI;
+  let offset = 0;
+  for (let row = 0; row < size.height; row++) {
+    const dy = ((size.height - 0.5 - row) / size.height) * height - cy;
+    for (let col = 0; col < size.width; col++) {
+      const dx = ((col + 0.5) / size.width) * width - cx;
+      const len = Math.hypot(dx, dy);
+      const cos = len > 0 ? (dx * ux + dy * uy) / len : 1;
+      const clamped = Math.max(-1, Math.min(1, cos));
+      writeStopPixel(pattern.stops, Math.acos(clamped) * invPi, pixels, offset, hasAlpha);
+      offset += channels;
+    }
+  }
+  const png = await sharp(pixels, { raw: { width: size.width, height: size.height, channels } })
+    .png({ compressionLevel: CONICAL_PNG_COMPRESSION })
+    .toBuffer();
+  return { href: dataUri('image/png', png), width: size.width, height: size.height };
 }
