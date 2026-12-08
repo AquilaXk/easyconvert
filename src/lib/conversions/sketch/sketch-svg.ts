@@ -40,19 +40,25 @@ interface Walk {
   conicalPictures?: ConicalPictures;
   omitPictures?: boolean;
   regionScale: number;
+  clipRect: PixelRect | null;
   pictureRegions?: PixelRect[];
+  hasText: boolean;
+  hasPictures: boolean;
   losses: Set<string>;
 }
 
 // ---- geometry of a page ----
 
-function* nodesOf(layers: readonly SkLayer[]): Generator<SkNode> {
+function* nodesOf(layers: readonly SkLayer[], skipMaskShapes = false): Generator<SkNode> {
   const stack: SkNode[] = [];
   for (const layer of layers) for (let i = layer.children.length - 1; i >= 0; i--) stack.push(layer.children[i]);
   while (stack.length > 0) {
     const node = stack.pop() as SkNode;
     yield node;
-    if (node.kind === 'group') for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+    if (node.kind === 'group') {
+      const first = skipMaskShapes && node.masked ? 1 : 0;
+      for (let i = node.children.length - 1; i >= first; i--) stack.push(node.children[i]);
+    }
   }
 }
 
@@ -158,20 +164,40 @@ function overStroke(walk: Walk, node: SkShapeNode): string | null {
   return `<path d="${walk.sheet.pathData(node.subpaths)}" fill="none"${strokeAttributes(walk.sheet, node.style)}/>`;
 }
 
-function extentToRegion(sheet: SvgSheet, extent: Extent, scale: number): PixelRect {
+function extentInSheet(sheet: SvgSheet, extent: Extent): PixelRect {
   return {
-    x0: sheet.px(extent.minX) * scale,
-    y0: sheet.py(extent.maxY) * scale,
-    x1: sheet.px(extent.maxX) * scale,
-    y1: sheet.py(extent.minY) * scale,
+    x0: sheet.px(extent.minX),
+    y0: sheet.py(extent.maxY),
+    x1: sheet.px(extent.maxX),
+    y1: sheet.py(extent.minY),
   };
+}
+
+function intersectRect(a: PixelRect, b: PixelRect): PixelRect | null {
+  const x0 = Math.max(a.x0, b.x0);
+  const y0 = Math.max(a.y0, b.y0);
+  const x1 = Math.min(a.x1, b.x1);
+  const y1 = Math.min(a.y1, b.y1);
+  return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+}
+
+function recordPictureRegion(walk: Walk, extent: Extent): void {
+  if (!walk.pictureRegions || walk.clipRect === null || extentIsEmpty(extent)) return;
+  const clipped = intersectRect(extentInSheet(walk.sheet, extent), walk.clipRect);
+  if (!clipped) return;
+  walk.pictureRegions.push({
+    x0: clipped.x0 * walk.regionScale,
+    y0: clipped.y0 * walk.regionScale,
+    x1: clipped.x1 * walk.regionScale,
+    y1: clipped.y1 * walk.regionScale,
+  });
 }
 
 function renderShape(walk: Walk, node: SkShapeNode, out: string[]): void {
   const hasConicalPicture = node.style.fill?.kind === 'conical' && walk.conicalPictures?.has(node) === true;
-  if (hasConicalPicture && walk.pictureRegions) {
-    const extent = shapeExtent(node);
-    if (!extentIsEmpty(extent)) walk.pictureRegions.push(extentToRegion(walk.sheet, extent, walk.regionScale));
+  if (hasConicalPicture) {
+    walk.hasPictures = true;
+    recordPictureRegion(walk, shapeExtent(node));
   }
   if (hasConicalPicture && walk.omitPictures) {
     const stroke = overStroke(walk, node);
@@ -202,10 +228,11 @@ function renderImage(walk: Walk, node: SkImageNode, out: string[]): void {
     walk.losses.add('a picture that is not a PNG, a JPEG or a Netpbm file was left out');
     return;
   }
+  walk.hasPictures = true;
   if (walk.pictureRegions) {
     const extent = emptyExtent();
     for (const [x, y] of pictureCorners(node, picture)) includePoint(extent, x, y);
-    if (!extentIsEmpty(extent)) walk.pictureRegions.push(extentToRegion(walk.sheet, extent, walk.regionScale));
+    recordPictureRegion(walk, extent);
   }
   if (walk.omitPictures) return;
   const [a, b, c, d, e, f] = node.trafo;
@@ -224,6 +251,14 @@ function maskPaths(sheet: SvgSheet, node: SkNode): string[] {
   return [];
 }
 
+function addMaskExtent(node: SkNode, out: Extent): void {
+  if (node.kind === 'shape') {
+    for (const path of node.subpaths) includeSubpath(out, path);
+  } else if (node.kind === 'group') {
+    for (const child of node.children) addMaskExtent(child, out);
+  }
+}
+
 function renderGroup(walk: Walk, node: SkGroupNode, out: string[]): void {
   if (!node.masked) {
     const inner: string[] = [];
@@ -234,7 +269,17 @@ function renderGroup(walk: Walk, node: SkGroupNode, out: string[]): void {
   const [mask, ...rest] = node.children;
   const outlines = maskPaths(walk.sheet, mask).filter((d) => d !== '');
   const inner: string[] = [];
-  for (const child of rest) renderNode(walk, child, inner);
+  const prevClip = walk.clipRect;
+  if (outlines.length > 0) {
+    const bounds = emptyExtent();
+    addMaskExtent(mask, bounds);
+    walk.clipRect = prevClip && !extentIsEmpty(bounds) ? intersectRect(prevClip, extentInSheet(walk.sheet, bounds)) : null;
+  }
+  try {
+    for (const child of rest) renderNode(walk, child, inner);
+  } finally {
+    walk.clipRect = prevClip;
+  }
   if (inner.length === 0) return;
   if (outlines.length === 0) {
     walk.losses.add('a mask with no outline was drawn as no mask');
@@ -252,7 +297,10 @@ function renderNode(walk: Walk, node: SkNode, out: string[]): void {
   else if (node.kind === 'image') renderImage(walk, node, out);
   else {
     const element = textElement(walk.sheet, node);
-    if (element) out.push(element);
+    if (element) {
+      walk.hasText = true;
+      out.push(element);
+    }
   }
 }
 
@@ -292,7 +340,7 @@ async function prepareConicalPictures(frames: readonly PageFrame[], imageBudget:
   const pictures = new Map<SkShapeNode, SketchPicture>();
   const byKey = new Map<string, SketchPicture | null>();
   for (const frame of frames) {
-    for (const node of nodesOf(frame.layers)) {
+    for (const node of nodesOf(frame.layers, true)) {
       if (node.kind !== 'shape' || node.style.fill?.kind !== 'conical') continue;
       const extent = shapeExtent(node);
       if (extentIsEmpty(extent)) continue;
@@ -349,7 +397,7 @@ async function prepareSheet(drawing: SkDrawing, options: SketchSvgOptions): Prom
 function serializeSheet(
   prepared: PreparedSheet,
   options: SketchSvgOptions,
-  extra: { omitPictures?: boolean; pictureRegions?: PixelRect[]; reportWarnings?: boolean } = {}
+  extra: { omitPictures?: boolean; pictureRegions?: PixelRect[]; reportWarnings?: boolean; stats?: { hasText: boolean; hasPictures: boolean } } = {}
 ): string {
   const unit = options.sheetUnit ?? 'user';
   const sheetScale = unit === 'px' ? PIXELS_PER_POINT : 1;
@@ -359,18 +407,26 @@ function serializeSheet(
     conicalPictures: prepared.conicalPictures,
     omitPictures: extra.omitPictures,
     regionScale: sheetScale,
+    clipRect: null,
     pictureRegions: extra.pictureRegions,
+    hasText: false,
+    hasPictures: false,
     losses: prepared.losses,
   };
   let offsetX = 0;
   const pages: string[] = [];
   for (const frame of prepared.frames) {
     const placement: Placement = { originX: frame.originX, originY: frame.originY, offsetX, offsetY: 0, height: frame.height };
+    walk.clipRect = { x0: offsetX, y0: 0, x1: offsetX + frame.width, y1: frame.height };
     const content = renderPage(walk, frame, placement);
     const clip = prepared.frames.length > 1 ? walk.sheet.nextId('p') : null;
     if (clip) walk.sheet.defs.push(`<clipPath id="${clip}"><rect x="${num(offsetX)}" y="0" width="${num(frame.width)}" height="${num(frame.height)}"/></clipPath>`);
     pages.push(clip ? `<g clip-path="url(#${clip})">${content}</g>` : content);
     offsetX += frame.width + PAGE_GAP;
+  }
+  if (extra.stats) {
+    extra.stats.hasText = walk.hasText;
+    extra.stats.hasPictures = walk.hasPictures;
   }
   if (prepared.frames.length > 1) walk.losses.add('the pages are drawn side by side on one sheet');
   if (extra.reportWarnings !== false) {
@@ -402,7 +458,8 @@ export async function sketchDrawingToMetafileSvgs(drawing: SkDrawing): Promise<S
   const options: SketchSvgOptions = { sheetUnit: 'px', conicalAsPicture: true };
   const prepared = await prepareSheet(drawing, options);
   const pictureRegions: PixelRect[] = [];
-  const svg = serializeSheet(prepared, options, { pictureRegions, reportWarnings: true });
-  const outlineSvg = pictureRegions.length > 0 ? serializeSheet(prepared, options, { omitPictures: true, reportWarnings: false }) : null;
+  const stats = { hasText: false, hasPictures: false };
+  const svg = serializeSheet(prepared, options, { pictureRegions, reportWarnings: true, stats });
+  const outlineSvg = stats.hasPictures && stats.hasText ? serializeSheet(prepared, options, { omitPictures: true, reportWarnings: false }) : null;
   return { svg, outlineSvg, pictureRegions };
 }

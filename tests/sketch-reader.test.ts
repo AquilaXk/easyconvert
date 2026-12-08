@@ -3,7 +3,7 @@ import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { parseSkRecord, SkSyntaxError } from '../src/lib/conversions/sketch/sketch-lexer';
 import { readSketch, sketchToMetafileSvgs, sketchToSvg } from '../src/lib/conversions/sketch';
-import { conicalBitmapSize } from '../src/lib/conversions/sketch/sketch-image';
+import { conicalBitmapSize, PictureBudget, rasterizeConicalGradient } from '../src/lib/conversions/sketch/sketch-image';
 import type { SkDrawing, SkNode, SkShapeNode } from '../src/lib/conversions/sketch/sketch-model';
 import {
   MAX_SKETCH_BYTES,
@@ -365,6 +365,32 @@ describe('the SVG of a drawing', () => {
     const cappedSvg = await sketchToSvg(Buffer.from("##Sketch 1 2\ndocument()\nlayout((600,600),0)\nlayer('L',1,1,0,0,(0,0,0))\n" + huge, 'latin1'), { conicalAsPicture: true });
     expect(cappedSvg.match(/<image /g)).toHaveLength(16);
     expect(cappedSvg).toContain('fill="#cc331a"');
+
+    // A rejected imageBudget charge must not leak conicalBudget pixels.
+    const conicalBudget = new PictureBudget(MAX_SKETCH_CONICAL_SIDE * MAX_SKETCH_CONICAL_SIDE);
+    const imageBudget = new PictureBudget(10_000);
+    const pattern = {
+      kind: 'conical' as const,
+      stops: [
+        { pos: 0, colour: { r: 1, g: 0, b: 0, a: 1 } },
+        { pos: 1, colour: { r: 0, g: 0, b: 1, a: 1 } },
+      ],
+      cx: 0.5,
+      cy: 0.5,
+      dx: 1,
+      dy: 0,
+    };
+    expect(await rasterizeConicalGradient(pattern, 500, 500, conicalBudget, imageBudget)).toBeNull();
+    expect(await rasterizeConicalGradient(pattern, 20, 20, conicalBudget, imageBudget)).not.toBeNull();
+
+    // Mask outline shapes (children[0] of M()) are never painted and must not exhaust the conical pixel budget.
+    let maskSpam = '';
+    for (let i = 0; i < 16; i++) {
+      maskSpam += `M()\ngl([(0,(${(i / 20).toFixed(2)},0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(500,0,0,500,0,0)\nfp((0,1,0))\nle()\nr(10,0,0,10,5,5)\nM_()\n`;
+    }
+    maskSpam += 'gl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(40,0,0,40,10,10)\n';
+    const maskSpamSvg = await sketchToSvg(Buffer.from("##Sketch 1 2\ndocument()\nlayout((600,600),0)\nlayer('L',1,1,0,0,(0,0,0))\n" + maskSpam, 'latin1'), { conicalAsPicture: true });
+    expect(maskSpamSvg.match(/<image /g)).toHaveLength(1);
   });
 
   it('produces picture-free outlineSvg and device-pixel pictureRegions in sketchToMetafileSvgs for cones and embedded images', async () => {
@@ -386,6 +412,39 @@ describe('the SVG of a drawing', () => {
     expect(meta.pictureRegions[1].y0).toBeCloseTo((50 * 96) / 72, 3);
     expect(meta.pictureRegions[1].x1).toBeCloseTo((90 * 96) / 72, 3);
     expect(meta.pictureRegions[1].y1).toBeCloseTo((80 * 96) / 72, 3);
+
+    // Text-free conical drawings omit outlineSvg so serialization does not run twice.
+    const noText = await sketchToMetafileSvgs(Buffer.from(HEAD + 'gl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(30,0,0,30,10,10)\n', 'latin1'));
+    expect(noText.outlineSvg).toBeNull();
+    expect(noText.pictureRegions).toHaveLength(1);
+
+    // Masked pictures clip pictureRegions to the mask bounds, and a disjoint mask emits no phantom region while still stripping <image> from outlineSvg.
+    const masked = await sketchToMetafileSvgs(
+      Buffer.from(HEAD + "M()\ne(10,0,0,10,20,20)\ngl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(180,0,0,80,10,10)\nM_()\nfp((0,0,0))\nle()\ntxt('Hi',(120,40))\n", 'latin1')
+    );
+    expect(masked.pictureRegions).toHaveLength(1);
+    expect(masked.pictureRegions[0].x0).toBeCloseTo((10 * 96) / 72, 3);
+    expect(masked.pictureRegions[0].x1).toBeCloseTo((30 * 96) / 72, 3);
+    expect(masked.pictureRegions[0].y0).toBeCloseTo((70 * 96) / 72, 3);
+    expect(masked.pictureRegions[0].y1).toBeCloseTo((90 * 96) / 72, 3);
+
+    const disjoint = await sketchToMetafileSvgs(
+      Buffer.from(HEAD + "M()\ne(10,0,0,10,20,20)\ngl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(40,0,0,40,100,40)\nM_()\nfp((0,0,0))\nle()\ntxt('Hi',(120,40))\n", 'latin1')
+    );
+    expect(disjoint.pictureRegions).toHaveLength(0);
+    expect(disjoint.outlineSvg).not.toBeNull();
+    expect(disjoint.outlineSvg).not.toContain('<image ');
+
+    // Multi-page sK1 drawings clip page 1 pictureRegions at page 1's boundary so they cannot spill into page 2.
+    const multiPage = await sketchToMetafileSvgs(
+      Buffer.from(
+        "##sK1 1 2\ndocument()\nlayout('',(100,100),0)\npage()\nlayer('a',1,1,0,0,(0,0,0))\ngl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(100,0,0,40,80,20)\npage('b','',(100,100),0)\nlayer('b',1,1,0,0,(0,0,0))\nfp((0,0,0))\nle()\ntxt('P2',(20,40))\n",
+        'latin1'
+      )
+    );
+    expect(multiPage.pictureRegions).toHaveLength(1);
+    expect(multiPage.pictureRegions[0].x0).toBeCloseTo((80 * 96) / 72, 3);
+    expect(multiPage.pictureRegions[0].x1).toBeCloseTo((100 * 96) / 72, 3);
   });
 
   it('draws gradients as their first colour for a target that writes no fills', async () => {

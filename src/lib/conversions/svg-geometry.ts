@@ -67,6 +67,8 @@ export interface SvgReadOptions {
    * font's characters are still refused. Else the first refusal ends the read.
    */
   rasterRegions?: RasterRegions;
+  /** Caller-supplied device-pixel picture extents seeded into `rasterRegions` before rendering so backdrop checks see them. */
+  extraRegions?: readonly PixelRect[];
 }
 
 /**
@@ -1418,7 +1420,10 @@ function renderNodeAtDepth(node: SvgNode, parent: StyleContext, state: RenderSta
  * what the target does with the pen attributes it cannot paint (svg-pen.ts): by default they are refused. A picture is refused
  * too unless `pictures` collects it.
  */
-export function parseSvgGeometries(svgContent: string, { bitmapGlyphs = new BitmapGlyphs(), pens = 'metafile', pictures, rasterRegions }: SvgReadOptions = {}): ParsedSvgVectorDocument {
+export function parseSvgGeometries(
+  svgContent: string,
+  { bitmapGlyphs = new BitmapGlyphs(), pens = 'metafile', pictures, rasterRegions, extraRegions }: SvgReadOptions = {}
+): ParsedSvgVectorDocument {
   if (svgContent.length > MAX_SVG_INPUT_CHARS) {
     throw new CadGeometryUnavailableError(`SVG input exceeds the ${MAX_SVG_INPUT_CHARS}-character limit.`);
   }
@@ -1433,6 +1438,10 @@ export function parseSvgGeometries(svgContent: string, { bitmapGlyphs = new Bitm
   assertValidPaintDeclarations(declared);
   assertNoUnsupportedReferences(root.attrs);
   rasterRegions?.start(viewport);
+  if (rasterRegions && extraRegions && extraRegions.length > 0) {
+    const refusal = new UnsupportedOptionError('SVG element <image> requires raster region fallback.');
+    for (const rect of extraRegions) rasterRegions.add(rect, refusal);
+  }
   const rootCtx = deriveContext({ ...INITIAL_STYLE, ctm: viewport.matrix }, root.attrs, declared, pens);
   const ids = new Map<string, SvgNode>();
   const parents = new Map<ClipNode, SvgNode>();

@@ -49,11 +49,7 @@ function parseDrawableSvg(svgBuffer: Buffer, targetLabel: string, regions?: Rast
   if (!SVG_ROOT_PATTERN.test(svgText)) {
     throw new CadGeometryUnavailableError(`${targetLabel} encoding failed: input is not an SVG document.`);
   }
-  const doc = parseSvgGeometries(svgText, { rasterRegions: regions });
-  if (regions && extraRegions && extraRegions.length > 0) {
-    const refusal = new UnsupportedOptionError('SVG element <image> requires raster region fallback.');
-    for (const rect of extraRegions) regions.add(rect, refusal);
-  }
+  const doc = parseSvgGeometries(svgText, { rasterRegions: regions, extraRegions });
   const hasDrawable = (regions?.rects.length ?? 0) > 0 || doc.elements.some((el) => planElement(el).length > 0);
   if (!hasDrawable) {
     throw new CadGeometryUnavailableError(`${targetLabel} encoding failed: SVG contains no drawable vector geometry.`);

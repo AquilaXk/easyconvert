@@ -266,6 +266,40 @@ describe('conical gradients and embedded pictures in EMF and WMF', () => {
     expect(emf.length).toBeLessThan(100_000);
     expect(wmf.length).toBeLessThan(100_000);
   }, TIMEOUT_MS);
+
+  it('keeps masked conical gradients and rotated embedded bitmaps with text compact and visually accurate in EMF and WMF', async () => {
+    const png = await sharp(Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]), { raw: { width: 2, height: 2, channels: 3 } }).png().toBuffer();
+    const maskedSk = Buffer.from(
+      `##Sketch 1 2\ndocument()\nlayout((200,200),0)\nlayer('L',1,1,0,0,(0,0,0))\nM()\ne(15,0,0,15,30,30)\ngl([(0,(1,0,0)),(1,(0,0,1))])\npgc(0.5,0.5,1,0)\nfp()\nle()\nr(180,0,0,180,10,10)\nM_()\nfp((0,0.6,0))\nle()\nr(40,0,0,40,120,120)\nfp((0,0,0))\nle()\ntxt('Mask',(120,40))\n`,
+      'latin1'
+    );
+    const maskedEmf = (await convert(maskedSk, 'sk', 'emf', 'masked-cone.sk')).buffer;
+    const maskedWmf = (await convert(maskedSk, 'sk', 'wmf', 'masked-cone.sk')).buffer;
+    expect(emfOracleRecords(maskedEmf).records.filter((record) => record.type === EMR_STRETCHDIBITS)).toHaveLength(1);
+    expect(wmfRecordFunctions(maskedWmf).filter((fn) => fn === META_STRETCHDIB)).toHaveLength(1);
+    // Clipped to the 30x30 pt mask instead of the unclipped 180x180 pt rectangle (>400 KB).
+    expect(maskedEmf.length).toBeLessThan(40_000);
+    expect(maskedWmf.length).toBeLessThan(40_000);
+
+    const rotatedSk = Buffer.from(
+      `##Sketch 1 2\ndocument()\nlayout((200,200),0)\nlayer('L',1,1,0,0,(0,0,0))\nbm(1)\n${png.toString('base64')}\n-\nim((14,14,-14,14,80,80),1)\nfp((0,0,0))\nle()\ntxt('Rot',(10,180))\n`,
+      'latin1'
+    );
+    const rotatedEmf = (await convert(rotatedSk, 'sk', 'emf', 'rotated-embed.sk')).buffer;
+    const rotatedWmf = (await convert(rotatedSk, 'sk', 'wmf', 'rotated-embed.sk')).buffer;
+    expect(emfOracleRecords(rotatedEmf).records.filter((record) => record.type === EMR_STRETCHDIBITS)).toHaveLength(1);
+    expect(wmfRecordFunctions(rotatedWmf).filter((fn) => fn === META_STRETCHDIB)).toHaveLength(1);
+    expect(rotatedEmf.length).toBeLessThan(100_000);
+    expect(rotatedWmf.length).toBeLessThan(100_000);
+    if (!toolsMissing) {
+      const maskedPng = (await convert(maskedSk, 'sk', 'png', 'masked-cone.sk')).buffer;
+      const maskedEmfDrawn = sofficeConvert(maskedEmf, 'masked-cone.emf', 'png', (output) => output.read());
+      expect(await ssimOf(maskedEmfDrawn, maskedPng)).toBeGreaterThan(0.85);
+      const rotatedPng = (await convert(rotatedSk, 'sk', 'png', 'rotated-embed.sk')).buffer;
+      const rotatedEmfDrawn = sofficeConvert(rotatedEmf, 'rotated-embed.emf', 'png', (output) => output.read());
+      expect(await ssimOf(rotatedEmfDrawn, rotatedPng)).toBeGreaterThan(0.85);
+    }
+  }, TIMEOUT_MS);
 });
 
 /** The real files of the corpus, each the text of a drawing a program other than the converter wrote. */

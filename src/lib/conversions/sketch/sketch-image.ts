@@ -41,8 +41,13 @@ export class PictureBudget {
 
   constructor(private readonly limit = MAX_SKETCH_IMAGE_PIXELS) {}
 
+  canCharge(width: number, height: number): boolean {
+    const area = width * height;
+    return Number.isFinite(area) && width >= 0 && height >= 0 && this.pixels + area <= this.limit;
+  }
+
   charge(width: number, height: number): boolean {
-    if (this.pixels + width * height > this.limit) return false;
+    if (!this.canCharge(width, height)) return false;
     this.pixels += width * height;
     return true;
   }
@@ -193,7 +198,9 @@ export async function rasterizeConicalGradient(
 ): Promise<SketchPicture | null> {
   const size = conicalBitmapSize(width, height);
   if (!size) return null;
-  if (!conicalBudget.charge(size.width, size.height) || !imageBudget.charge(size.width, size.height)) return null;
+  if (!conicalBudget.canCharge(size.width, size.height) || !imageBudget.canCharge(size.width, size.height)) return null;
+  conicalBudget.charge(size.width, size.height);
+  imageBudget.charge(size.width, size.height);
   const hasAlpha = pattern.stops.some((stop) => stop.colour.a < 1);
   const channels: 3 | 4 = hasAlpha ? RGBA_CHANNELS : RGB_CHANNELS;
   const pixels = Buffer.allocUnsafe(size.width * size.height * channels);
