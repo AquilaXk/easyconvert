@@ -326,6 +326,18 @@ describe('a page written with pictures for what the writer cannot draw', () => {
     expect(draw).toHaveBeenCalledTimes(1);
     expect(emfRecordTypes(written).filter((type) => type === EMR_STRETCHDIBITS).length).toBeGreaterThan(0);
   });
+
+  it('merges caller-supplied extraRegions into picture fallback regions and accepts picture-only SVGs', async () => {
+    const vectorOnly = Buffer.from(page(`${BACKGROUND}${BLACK}`));
+    const parsed = readMetafilePage(vectorOnly, 'emf', [{ x0: 15, y0: 15, x1: 65, y1: 65 }]);
+    expect(parsed.regions).toEqual([{ x0: 14, y0: 14, x1: 66, y1: 66 }]);
+    expect(parsed.kinds.has('picture')).toBe(true);
+    const draw = vi.fn(async (_page: number, dpi: number) => picture(dpi));
+    const emptySvg = Buffer.from(page(''));
+    const written = await writeMetafilePageWithPictures(emptySvg, 'emf', 1, draw, [{ x0: 10, y0: 10, x1: 50, y1: 50 }]);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(emfRecordTypes(written).filter((type) => type === EMR_STRETCHDIBITS)).toHaveLength(1);
+  });
 });
 
 describe('a page that is more than the vector writers hold', () => {

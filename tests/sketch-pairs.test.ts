@@ -11,6 +11,7 @@ import { planNativeRoutes } from '../src/worker/native-route-plan';
 import { getFormatByExtension } from '../src/lib/registry';
 import { FileExtensionSpoofError, UnprocessableCadInputError } from '../src/lib/types';
 import { getOracleToolPath } from './helpers/differential-oracle';
+import { emfOracleRecords, wmfOracleRecords } from './helpers/metafile-oracle';
 import { requireRealworldSample } from './helpers/realworld-sample';
 import { sofficeConvert } from './helpers/soffice-convert';
 import { skipWithoutTools } from './helpers/strict-skip';
@@ -29,9 +30,27 @@ const TIMEOUT_MS = 600_000;
 const toolsMissing = skipWithoutTools('pdftoppm', 'gs', 'soffice');
 const vectorPdfToolsMissing = skipWithoutTools('rsvg-convert', 'pdfinfo', 'pdftotext', 'pdftoppm');
 const MIN_READ_BACK_SSIM = 0.8;
-/** Lowest SSIM of an EMF or WMF as the office suite draws it against the PNG (the cone fill, drawn as wedges, is where it is lowest). */
+/** Lowest SSIM of an EMF or WMF as the office suite draws it against the PNG. */
 const MIN_METAFILE_SSIM = 0.6;
+const EMR_STRETCHDIBITS = 81;
+const EMR_POLYGON16 = 86;
+const EMR_POLYPOLYGON16 = 91;
+const META_STRETCHDIB = 0x0f43;
+const META_POLYGON = 0x0324;
+const WMF_HEADER_BYTES = 40;
 const COMPARE_WIDTH = 400;
+
+function wmfRecordFunctions(buffer: Buffer): number[] {
+  const fns: number[] = [];
+  for (let offset = WMF_HEADER_BYTES; offset + 6 <= buffer.length; ) {
+    const words = buffer.readUInt32LE(offset);
+    const fn = buffer.readUInt16LE(offset + 4);
+    fns.push(fn);
+    if (fn === 0 || words < 3) break;
+    offset += words * 2;
+  }
+  return fns;
+}
 
 const fixture = (name: string): Buffer => fs.readFileSync(path.join(FIXTURES, name));
 const DRAWINGS: ReadonlyArray<{ name: string; extension: 'sk' | 'sk1'; width: number; height: number }> = [
@@ -209,7 +228,43 @@ describe.skipIf(toolsMissing)('the output read back by other programs', () => {
       await expectInk(drawn, `${name} -> ${target}`);
       const score = await ssimOf(drawn, png);
       expect(score, `${name} -> ${target} drawn by the office suite`).toBeGreaterThan(MIN_METAFILE_SSIM);
+      if (name === 'gradients.sk') expect(score, `${name} -> ${target} smooth cone bitmap`).toBeGreaterThan(0.93);
     }
+  }, TIMEOUT_MS);
+});
+
+describe('conical gradients and embedded pictures in EMF and WMF', () => {
+  it('writes the conical square of gradients.sk as one bitmap record while keeping linear and radial squares vector', async () => {
+    const bytes = fixture('gradients.sk');
+    const emf = (await convert(bytes, 'sk', 'emf', 'gradients.sk')).buffer;
+    const wmf = (await convert(bytes, 'sk', 'wmf', 'gradients.sk')).buffer;
+    const emfTypes = emfOracleRecords(emf).records.map((record) => record.type);
+    const wmfFns = wmfRecordFunctions(wmf);
+    expect(wmfOracleRecords(wmf).hasEof).toBe(true);
+    expect(emfTypes.filter((type) => type === EMR_STRETCHDIBITS)).toHaveLength(1);
+    expect(emfTypes.filter((type) => type === EMR_POLYGON16).length).toBeGreaterThan(100);
+    expect(emfTypes.filter((type) => type === EMR_POLYGON16).length).toBeLessThan(250);
+    expect(wmfFns.filter((fn) => fn === META_STRETCHDIB)).toHaveLength(1);
+    expect(wmfFns.filter((fn) => fn === META_POLYGON).length).toBeGreaterThan(100);
+    expect(wmfFns.filter((fn) => fn === META_POLYGON).length).toBeLessThan(250);
+  }, TIMEOUT_MS);
+
+  it('converts a drawing with both an embedded bitmap and text to EMF and WMF without full-page rasterization', async () => {
+    const png = await sharp(Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]), { raw: { width: 2, height: 2, channels: 3 } }).png().toBuffer();
+    const sk = Buffer.from(
+      `##Sketch 1 2\ndocument()\nlayout((200,100),0)\nlayer('L',1,1,0,0,(0,0,0))\nbm(1)\n${png.toString('base64')}\n-\nim((20,0,0,20,10,10),1)\nfp((0,0,0))\nle()\nFn('Helvetica-Bold')\ntxt('Label',(100,40))\n`,
+      'latin1'
+    );
+    const emf = (await convert(sk, 'sk', 'emf', 'embed-text.sk')).buffer;
+    const wmf = (await convert(sk, 'sk', 'wmf', 'embed-text.sk')).buffer;
+    const emfTypes = emfOracleRecords(emf).records.map((record) => record.type);
+    const wmfFns = wmfRecordFunctions(wmf);
+    expect(wmfOracleRecords(wmf).hasEof).toBe(true);
+    expect(emfTypes.filter((type) => type === EMR_STRETCHDIBITS)).toHaveLength(1);
+    expect(emfTypes.filter((type) => type === EMR_POLYGON16 || type === EMR_POLYPOLYGON16).length).toBeGreaterThan(0);
+    expect(wmfFns.filter((fn) => fn === META_STRETCHDIB)).toHaveLength(1);
+    expect(emf.length).toBeLessThan(100_000);
+    expect(wmf.length).toBeLessThan(100_000);
   }, TIMEOUT_MS);
 });
 
@@ -219,6 +274,7 @@ const REAL_SAMPLES: ReadonlyArray<{ id: string; extension: 'sk' | 'sk1' }> = [
   { id: 'qt-car.sk', extension: 'sk' },
   { id: 'qt-house.sk', extension: 'sk' },
   { id: 'qt-embedded-architecture.sk', extension: 'sk' },
+  { id: 'qt-coordinatesystem-transformations.sk', extension: 'sk' },
   { id: 'warmux-arbre.sk', extension: 'sk' },
   { id: 'autotrace-testrect.sk', extension: 'sk' },
   { id: 'autotrace-a.sk', extension: 'sk' },
@@ -273,5 +329,44 @@ describe('real drawings of the corpus', () => {
     const glyphSvg = (await convert(glyph, 'sk', 'svg', 'a.sk')).buffer.toString('utf8');
     expect(glyphSvg.match(/<path /g)).toHaveLength(closed);
     expect(glyphSvg.match(/Z"/g)).toHaveLength(closed);
+  }, TIMEOUT_MS);
+
+  it('draws the three conical circles of qt-coordinatesystem-transformations.sk matching Qt published output and embeds compact EMF/WMF bitmaps', async (ctx) => {
+    const bytes = (await requireRealworldSample(ctx, 'qt-coordinatesystem-transformations.sk')).bytes;
+    const png = (await convert(bytes, 'sk', 'png', 'coordinatesystem-transformations.sk')).buffer;
+    const { data, info } = await sharp(png).flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
+    const scale = info.width / 595.28;
+    const pixel = (sx: number, sy: number): number[] => {
+      const at = (Math.round((841.89 - sy) * scale) * info.width + Math.round(sx * scale)) * 3;
+      return [...data.subarray(at, at + 3)];
+    };
+    // Middle circle e(24,0,0,-24,313.638,665.945) with pgc(0.5,0.5,1,0): stop 0 olive gold on right (+dx), stop 1 near-white on left (-dx), symmetric top/bottom.
+    const right = pixel(313.638 + 15, 665.945);
+    const left = pixel(313.638 - 15, 665.945);
+    const top = pixel(313.638, 665.945 + 15);
+    const bottom = pixel(313.638, 665.945 - 15);
+    expect(right[0]).toBeGreaterThan(165);
+    expect(right[0]).toBeLessThan(195);
+    expect(right[2]).toBeLessThan(90);
+    expect(left[0]).toBeGreaterThan(240);
+    expect(left[2]).toBeGreaterThan(240);
+    expect(Math.abs(top[0] - bottom[0])).toBeLessThanOrEqual(4);
+    expect(Math.abs(top[2] - bottom[2])).toBeLessThanOrEqual(4);
+
+    // EMF and WMF keep vector arrows and outlined text while embedding 3 compact bitmaps for the 3 conical circles + dashed boxes.
+    const emf = (await convert(bytes, 'sk', 'emf', 'coordinatesystem-transformations.sk')).buffer;
+    const wmf = (await convert(bytes, 'sk', 'wmf', 'coordinatesystem-transformations.sk')).buffer;
+    expect(emfOracleRecords(emf).records.filter((record) => record.type === EMR_STRETCHDIBITS)).toHaveLength(3);
+    expect(emfOracleRecords(emf).records.filter((record) => record.type === EMR_POLYPOLYGON16).length).toBeGreaterThan(0);
+    expect(wmfOracleRecords(wmf).hasEof).toBe(true);
+    expect(wmfRecordFunctions(wmf).filter((fn) => fn === META_STRETCHDIB)).toHaveLength(3);
+    expect(emf.length).toBeLessThan(500_000);
+    expect(wmf.length).toBeLessThan(500_000);
+    if (!toolsMissing) {
+      const emfDrawn = sofficeConvert(emf, 'qt-coord.emf', 'png', (output) => output.read());
+      const wmfDrawn = sofficeConvert(wmf, 'qt-coord.wmf', 'png', (output) => output.read());
+      expect(await ssimOf(emfDrawn, png)).toBeGreaterThan(0.85);
+      expect(await ssimOf(wmfDrawn, png)).toBeGreaterThan(0.85);
+    }
   }, TIMEOUT_MS);
 });

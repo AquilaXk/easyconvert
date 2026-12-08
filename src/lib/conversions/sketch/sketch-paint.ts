@@ -1,5 +1,6 @@
 import { blackColour, colourHex, mixColour } from './sketch-colour';
 import { emptyExtent, extentIsEmpty, includeSubpath, type Extent } from './sketch-geometry';
+import type { SketchPicture } from './sketch-image';
 import { MAX_SKETCH_HATCH_LINES } from './sketch-limits';
 import type { SkColour, SkGradientStop, SkPattern, SkShapeNode, SkStyle } from './sketch-model';
 import { num, type SvgSheet } from './sketch-sheet';
@@ -113,6 +114,17 @@ function clipFor(sheet: SvgSheet, node: SkShapeNode): string {
   return id;
 }
 
+/** A cone gradient as a pre-rendered smooth picture cut to the shape, avoiding polygon-wedge moire in EMF and WMF viewers. */
+function conicalPictureFill(sheet: SvgSheet, node: SkShapeNode, extent: Extent, picture: SketchPicture): string[] {
+  const x = sheet.px(extent.minX);
+  const y = sheet.py(extent.maxY);
+  const w = extent.maxX - extent.minX;
+  const h = extent.maxY - extent.minY;
+  return [
+    `<g clip-path="url(#${clipFor(sheet, node)})"><image x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="none" xlink:href="${picture.href}"/></g>`,
+  ];
+}
+
 /** A cone gradient as thin wedges around the centre, cut to the shape: SVG has no angular paint. */
 function conicalFill(sheet: SvgSheet, node: SkShapeNode, pattern: Extract<SkPattern, { kind: 'conical' }>, extent: Extent): string[] {
   const x = extent.minX + pattern.cx * (extent.maxX - extent.minX);
@@ -163,7 +175,7 @@ function solidAttributes(sheet: SvgSheet, colour: SkColour): string {
 const NO_FILL: Paint = { attributes: ' fill="none"', under: [] };
 
 /** How a shape is filled: the attribute text and the elements that go under it. */
-export function fillPaint(sheet: SvgSheet, node: SkShapeNode): Paint {
+export function fillPaint(sheet: SvgSheet, node: SkShapeNode, conicalPictures?: ReadonlyMap<SkShapeNode, SketchPicture>): Paint {
   const pattern = node.style.fill;
   if (!pattern || pattern.kind === 'tile') return NO_FILL;
   if (pattern.kind === 'solid') return { attributes: solidAttributes(sheet, pattern.colour), under: [] };
@@ -171,6 +183,12 @@ export function fillPaint(sheet: SvgSheet, node: SkShapeNode): Paint {
   const extent = shapeExtent(node);
   if (extentIsEmpty(extent)) return NO_FILL;
   if (pattern.kind === 'conical') {
+    if (conicalPictures !== undefined) {
+      const picture = conicalPictures.get(node);
+      return picture
+        ? { attributes: ' fill="none"', under: conicalPictureFill(sheet, node, extent, picture) }
+        : { attributes: solidAttributes(sheet, firstColour(pattern)), under: [] };
+    }
     return sheet.chargePieces(CONICAL_WEDGES)
       ? { attributes: ' fill="none"', under: conicalFill(sheet, node, pattern, extent) }
       : { attributes: solidAttributes(sheet, firstColour(pattern)), under: [] };

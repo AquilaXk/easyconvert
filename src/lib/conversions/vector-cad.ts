@@ -45,7 +45,7 @@ import { isVectorizePair } from './raster-vectorize-options';
 import { encodeSvgPageToDxf } from './vector-dxf';
 import { isSvg, sanitizeSvgDocument } from '../security/svg-sanitizer';
 import { assertReadableInProcess } from './office/office-suite-sources';
-import { sketchToSvg } from './sketch';
+import { sketchToMetafileSvgs, sketchToSvg } from './sketch';
 import { writeMetafilePageWithPictures, type PageRasterRun } from '../../worker/metafile-raster-fallback';
 
 export {
@@ -387,19 +387,28 @@ const CSS_PX_PER_INCH = 96;
 
 /**
  * A Sketch or sK1 drawing as `tgt`. PostScript holds no transparency, so its page is white. A DXF holds outlines and no paint, so its drawing has solid, opaque fills and no pictures; its text, and
- * that of an EMF or WMF, is outlines. An EMF or WMF draws what the metafile writers refuse (a dash pattern, an opacity, a mask) as pictures of
+ * that of an EMF or WMF, is outlines. An EMF or WMF draws conical gradients and what the metafile writers refuse (a dash pattern, an opacity, a mask) as pictures of
  * those parts of the page, as the metafiles of the other drawings do. Every other target is written from the SVG as an SVG file is.
  */
 async function convertSketchSource(inputBuffer: Buffer, tgt: string, options: ConversionOptions, baseName: string): Promise<ConversionResult> {
-  const metafile = tgt === 'emf' || tgt === 'wmf';
-  const svg = sanitizeSvgDocument(await sketchToSvg(inputBuffer, { geometryOnly: tgt === 'dxf', sheetUnit: metafile ? 'px' : 'user', paper: tgt === 'eps' || tgt === 'ps' }));
+  if (tgt !== 'emf' && tgt !== 'wmf') {
+    const svg = sanitizeSvgDocument(await sketchToSvg(inputBuffer, { geometryOnly: tgt === 'dxf', sheetUnit: 'user', paper: tgt === 'eps' || tgt === 'ps' }));
+    const drawing = Buffer.from(svg, 'utf-8');
+    const geometry = tgt === 'dxf' && hasSvgText(svg) ? await outlineSvgText(normalizeSvgBufferForRendering(drawing), options.signal) : drawing;
+    return convertSvgSource(geometry, tgt, options, baseName);
+  }
+  const { svg: rawSvg, outlineSvg, pictureRegions } = await sketchToMetafileSvgs(inputBuffer);
+  const svg = sanitizeSvgDocument(rawSvg);
   const drawing = Buffer.from(svg, 'utf-8');
-  const needsOutlines = (tgt === 'dxf' || metafile) && hasSvgText(svg);
-  const geometry = needsOutlines ? await outlineSvgText(normalizeSvgBufferForRendering(drawing), options.signal) : drawing;
-  if (!metafile) return convertSvgSource(geometry, tgt, options, baseName);
-  // The page picture is drawn at the density the regions are measured at: a device pixel is 1/96 inch, a user unit of the sheet is 1/72.
-  const draw: PageRasterRun = async (_page, dpi) => openLimitedSharp(geometry, { density: (dpi * SVG_USER_UNIT_DPI) / CSS_PX_PER_INCH }).png().toBuffer();
-  const buffer = await writeMetafilePageWithPictures(geometry, tgt, 1, draw);
+  const normalized = normalizeSvgBufferForRendering(drawing);
+  const needsOutlines = hasSvgText(svg);
+  // Cairo's SVG surface wraps `<image>` in full-page `<filter>` compositing groups; outline text from the picture-free SVG and pass picture extents directly.
+  const outlineSource = needsOutlines && outlineSvg !== null ? normalizeSvgBufferForRendering(Buffer.from(sanitizeSvgDocument(outlineSvg), 'utf-8')) : normalized;
+  const geometry = needsOutlines ? await outlineSvgText(outlineSource, options.signal) : drawing;
+  const extraRegions = needsOutlines && pictureRegions.length > 0 ? pictureRegions : undefined;
+  // The page picture is drawn from the original normalized SVG at the density the regions are measured at: a device pixel is 1/96 inch, a user unit of the sheet is 1/72.
+  const draw: PageRasterRun = async (_page, dpi) => openLimitedSharp(normalized, { density: (dpi * SVG_USER_UNIT_DPI) / CSS_PX_PER_INCH }).png().toBuffer();
+  const buffer = await writeMetafilePageWithPictures(geometry, tgt, 1, draw, extraRegions);
   return { buffer, mimeType: `image/${tgt}`, filename: `${baseName}.${tgt}`, size: buffer.length };
 }
 

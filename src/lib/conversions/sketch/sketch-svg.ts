@@ -1,10 +1,11 @@
 import { PayloadLimitError, UnprocessableCadInputError } from '../../types';
 import { reportConversionWarning } from '../conversion-warnings';
+import type { PixelRect } from '../svg-raster-regions';
 import { colourHex } from './sketch-colour';
 import { applyMatrix, emptyExtent, extentIsEmpty, includePoint, includeSubpath, type Extent } from './sketch-geometry';
-import { PictureBudget, prepareSketchPicture, type SketchPicture } from './sketch-image';
+import { PictureBudget, prepareSketchPicture, rasterizeConicalGradient, type SketchPicture } from './sketch-image';
 import { MAX_SVG_INPUT_CHARS } from '../svg-xml';
-import { MAX_SKETCH_PAGE_SIDE } from './sketch-limits';
+import { MAX_SKETCH_CONICAL_PIXELS, MAX_SKETCH_PAGE_SIDE } from './sketch-limits';
 import {
   SK_CUBIC,
   type SkArrow,
@@ -14,10 +15,11 @@ import {
   type SkLayer,
   type SkNode,
   type SkPage,
+  type SkPattern,
   type SkShapeNode,
   type SkSubpath,
 } from './sketch-model';
-import { fillPaint, firstColour, lineColour, lineWidthOf, strokeAttributes } from './sketch-paint';
+import { fillPaint, lineColour, lineWidthOf, shapeExtent, strokeAttributes } from './sketch-paint';
 import { num, SvgSheet, type Placement } from './sketch-sheet';
 import { textBox, textElement } from './sketch-text';
 
@@ -30,10 +32,15 @@ const POINT_PAIR = 2;
 const CUBIC_VALUES = 6;
 
 type Pictures = ReadonlyMap<SkImageNode, SketchPicture>;
+type ConicalPictures = ReadonlyMap<SkShapeNode, SketchPicture>;
 
 interface Walk {
   sheet: SvgSheet;
   pictures: Pictures;
+  conicalPictures?: ConicalPictures;
+  omitPictures?: boolean;
+  regionScale: number;
+  pictureRegions?: PixelRect[];
   losses: Set<string>;
 }
 
@@ -151,8 +158,28 @@ function overStroke(walk: Walk, node: SkShapeNode): string | null {
   return `<path d="${walk.sheet.pathData(node.subpaths)}" fill="none"${strokeAttributes(walk.sheet, node.style)}/>`;
 }
 
+function extentToRegion(sheet: SvgSheet, extent: Extent, scale: number): PixelRect {
+  return {
+    x0: sheet.px(extent.minX) * scale,
+    y0: sheet.py(extent.maxY) * scale,
+    x1: sheet.px(extent.maxX) * scale,
+    y1: sheet.py(extent.minY) * scale,
+  };
+}
+
 function renderShape(walk: Walk, node: SkShapeNode, out: string[]): void {
-  const paint = fillPaint(walk.sheet, node);
+  const hasConicalPicture = node.style.fill?.kind === 'conical' && walk.conicalPictures?.has(node) === true;
+  if (hasConicalPicture && walk.pictureRegions) {
+    const extent = shapeExtent(node);
+    if (!extentIsEmpty(extent)) walk.pictureRegions.push(extentToRegion(walk.sheet, extent, walk.regionScale));
+  }
+  if (hasConicalPicture && walk.omitPictures) {
+    const stroke = overStroke(walk, node);
+    if (stroke) out.push(stroke);
+    out.push(...arrowElements(walk, node));
+    return;
+  }
+  const paint = fillPaint(walk.sheet, node, walk.conicalPictures);
   out.push(...paint.under);
   const stroked = lineColour(node.style) !== null;
   const filled = paint.attributes !== ' fill="none"';
@@ -175,6 +202,12 @@ function renderImage(walk: Walk, node: SkImageNode, out: string[]): void {
     walk.losses.add('a picture that is not a PNG, a JPEG or a Netpbm file was left out');
     return;
   }
+  if (walk.pictureRegions) {
+    const extent = emptyExtent();
+    for (const [x, y] of pictureCorners(node, picture)) includePoint(extent, x, y);
+    if (!extentIsEmpty(extent)) walk.pictureRegions.push(extentToRegion(walk.sheet, extent, walk.regionScale));
+  }
+  if (walk.omitPictures) return;
   const [a, b, c, d, e, f] = node.trafo;
   const place = walk.sheet.placement;
   // The picture's rows run down from local y = height; the matrix maps its pixel space (y down) through the file's onto the sheet.
@@ -236,8 +269,7 @@ function renderPage(walk: Walk, frame: PageFrame, placement: Placement): string 
 
 // ---- the sheet ----
 
-async function preparePictures(drawing: SkDrawing): Promise<Map<SkImageNode, SketchPicture>> {
-  const budget = new PictureBudget();
+async function preparePictures(drawing: SkDrawing, budget: PictureBudget): Promise<Map<SkImageNode, SketchPicture>> {
   const pictures = new Map<SkImageNode, SketchPicture>();
   const byBytes = new Map<Buffer, SketchPicture | null>();
   const layers = [...drawing.masterLayers, ...drawing.pages.flatMap((page) => page.layers)];
@@ -246,6 +278,31 @@ async function preparePictures(drawing: SkDrawing): Promise<Map<SkImageNode, Ske
     if (!byBytes.has(node.bytes)) byBytes.set(node.bytes, await prepareSketchPicture(node.bytes, budget));
     const picture = byBytes.get(node.bytes);
     if (picture) pictures.set(node, picture);
+  }
+  return pictures;
+}
+
+function conicalCacheKey(pattern: Extract<SkPattern, { kind: 'conical' }>, width: number, height: number): string {
+  const stops = pattern.stops.map((stop) => `${stop.pos},${stop.colour.r},${stop.colour.g},${stop.colour.b},${stop.colour.a}`).join(';');
+  return `${width}:${height}:${pattern.cx}:${pattern.cy}:${pattern.dx}:${pattern.dy}:${stops}`;
+}
+
+async function prepareConicalPictures(frames: readonly PageFrame[], imageBudget: PictureBudget): Promise<Map<SkShapeNode, SketchPicture>> {
+  const conicalBudget = new PictureBudget(MAX_SKETCH_CONICAL_PIXELS);
+  const pictures = new Map<SkShapeNode, SketchPicture>();
+  const byKey = new Map<string, SketchPicture | null>();
+  for (const frame of frames) {
+    for (const node of nodesOf(frame.layers)) {
+      if (node.kind !== 'shape' || node.style.fill?.kind !== 'conical') continue;
+      const extent = shapeExtent(node);
+      if (extentIsEmpty(extent)) continue;
+      const width = extent.maxX - extent.minX;
+      const height = extent.maxY - extent.minY;
+      const key = conicalCacheKey(node.style.fill, width, height);
+      if (!byKey.has(key)) byKey.set(key, await rasterizeConicalGradient(node.style.fill, width, height, conicalBudget, imageBudget));
+      const picture = byKey.get(key);
+      if (picture) pictures.set(node, picture);
+    }
   }
   return pictures;
 }
@@ -265,37 +322,87 @@ export interface SketchSvgOptions {
    * size is in pixels of 1/96 inch (a point is 4/3 pixel), or `pt` for a vector PDF, whose renderer reads the size as a length.
    */
   sheetUnit?: 'user' | 'px' | 'pt';
+  /** Draws conical gradients as smooth PNG pictures instead of 180 polygon wedges, avoiding wedge moire in EMF and WMF viewers. */
+  conicalAsPicture?: boolean;
 }
 
-export async function sketchDrawingToSvg(drawing: SkDrawing, options: SketchSvgOptions = {}): Promise<string> {
-  const pictures = options.geometryOnly ? new Map<SkImageNode, SketchPicture>() : await preparePictures(drawing);
+interface PreparedSheet {
+  frames: PageFrame[];
+  pictures: Pictures;
+  conicalPictures?: ConicalPictures;
+  losses: Set<string>;
+}
+
+async function prepareSheet(drawing: SkDrawing, options: SketchSvgOptions): Promise<PreparedSheet> {
+  const imageBudget = new PictureBudget();
+  const pictures = options.geometryOnly ? new Map<SkImageNode, SketchPicture>() : await preparePictures(drawing, imageBudget);
   const frames = drawing.pages.map((page) => frameOf(drawing, page, pictures)).filter((frame) => frame.width > 0 && frame.height > 0);
   if (frames.length === 0) {
     throw new UnprocessableCadInputError('The drawing has no page and draws nothing, so there is nothing to convert.');
   }
-  const walk: Walk = { sheet: new SvgSheet(options.geometryOnly === true), pictures, losses: drawing.losses };
   const tooLarge = frames.some((frame) => frame.width > MAX_SKETCH_PAGE_SIDE || frame.height > MAX_SKETCH_PAGE_SIDE);
   if (tooLarge) throw new UnprocessableCadInputError(`A page of the drawing is larger than ${MAX_SKETCH_PAGE_SIDE} points on a side.`);
+  const conicalPictures = options.conicalAsPicture && !options.geometryOnly ? await prepareConicalPictures(frames, imageBudget) : undefined;
+  return { frames, pictures, conicalPictures, losses: drawing.losses };
+}
+
+function serializeSheet(
+  prepared: PreparedSheet,
+  options: SketchSvgOptions,
+  extra: { omitPictures?: boolean; pictureRegions?: PixelRect[]; reportWarnings?: boolean } = {}
+): string {
+  const unit = options.sheetUnit ?? 'user';
+  const sheetScale = unit === 'px' ? PIXELS_PER_POINT : 1;
+  const walk: Walk = {
+    sheet: new SvgSheet(options.geometryOnly === true),
+    pictures: prepared.pictures,
+    conicalPictures: prepared.conicalPictures,
+    omitPictures: extra.omitPictures,
+    regionScale: sheetScale,
+    pictureRegions: extra.pictureRegions,
+    losses: prepared.losses,
+  };
   let offsetX = 0;
   const pages: string[] = [];
-  for (const frame of frames) {
+  for (const frame of prepared.frames) {
     const placement: Placement = { originX: frame.originX, originY: frame.originY, offsetX, offsetY: 0, height: frame.height };
     const content = renderPage(walk, frame, placement);
-    const clip = frames.length > 1 ? walk.sheet.nextId('p') : null;
+    const clip = prepared.frames.length > 1 ? walk.sheet.nextId('p') : null;
     if (clip) walk.sheet.defs.push(`<clipPath id="${clip}"><rect x="${num(offsetX)}" y="0" width="${num(frame.width)}" height="${num(frame.height)}"/></clipPath>`);
     pages.push(clip ? `<g clip-path="url(#${clip})">${content}</g>` : content);
     offsetX += frame.width + PAGE_GAP;
   }
-  if (frames.length > 1) walk.losses.add('the pages are drawn side by side on one sheet');
-  for (const loss of walk.losses) reportConversionWarning(`Sketch drawing: ${loss}.`);
+  if (prepared.frames.length > 1) walk.losses.add('the pages are drawn side by side on one sheet');
+  if (extra.reportWarnings !== false) {
+    for (const loss of walk.losses) reportConversionWarning(`Sketch drawing: ${loss}.`);
+  }
   const width = offsetX - PAGE_GAP;
-  const height = Math.max(...frames.map((frame) => frame.height));
+  const height = Math.max(...prepared.frames.map((frame) => frame.height));
   const paper = options.paper ? `<rect width="${num(width)}" height="${num(height)}" fill="#ffffff"/>` : '';
   const defs = walk.sheet.defs.length > 0 ? `<defs>${walk.sheet.defs.join('')}</defs>` : '';
-  const unit = options.sheetUnit ?? 'user';
-  const sheetScale = unit === 'px' ? PIXELS_PER_POINT : 1;
   const suffix = unit === 'pt' ? 'pt' : '';
   const svg = `<svg ${xmlns()} width="${num(width * sheetScale)}${suffix}" height="${num(height * sheetScale)}${suffix}" viewBox="0 0 ${num(width)} ${num(height)}">${defs}${paper}${pages.join('')}</svg>`;
   if (svg.length > MAX_SVG_INPUT_CHARS) throw new PayloadLimitError(`The drawing draws more than the ${MAX_SVG_INPUT_CHARS}-character SVG it is converted through allows.`);
   return svg;
+}
+
+export async function sketchDrawingToSvg(drawing: SkDrawing, options: SketchSvgOptions = {}): Promise<string> {
+  const prepared = await prepareSheet(drawing, options);
+  return serializeSheet(prepared, options);
+}
+
+/** SVG views for metafile conversion: the full SVG with smooth conical pictures, an outline-safe SVG without `<image>` when needed, and the picture extents in device pixels. */
+export interface SketchMetafileSvgs {
+  svg: string;
+  outlineSvg: string | null;
+  pictureRegions: PixelRect[];
+}
+
+export async function sketchDrawingToMetafileSvgs(drawing: SkDrawing): Promise<SketchMetafileSvgs> {
+  const options: SketchSvgOptions = { sheetUnit: 'px', conicalAsPicture: true };
+  const prepared = await prepareSheet(drawing, options);
+  const pictureRegions: PixelRect[] = [];
+  const svg = serializeSheet(prepared, options, { pictureRegions, reportWarnings: true });
+  const outlineSvg = pictureRegions.length > 0 ? serializeSheet(prepared, options, { omitPictures: true, reportWarnings: false }) : null;
+  return { svg, outlineSvg, pictureRegions };
 }
