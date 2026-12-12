@@ -158,6 +158,6 @@ describe('small copy', () => {
     const en = testMessages('en');
     expect(en.slugPages.info.contact.description).toBe('Get in touch with our team for questions or feedback.');
     expect(JSON.stringify(testMessages('ko').slugPages.info.contact)).not.toContain('오픈');
-    expect(en.footer.copyright).toBe('© 2026 EasyConvert');
+    expect(en.footer.copyright).toBe('© 2026 FileFairy');
   });
 });

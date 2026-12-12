@@ -86,7 +86,7 @@ describe('each legal page in each language', () => {
   it.each(CASES)('%s in %s has a route at its path whose canonical is that path', async (id, locale) => {
     const { path: pathname } = LEGAL_DOCUMENTS[id];
     const metadata = await ROUTES[pathname].generateMetadata({ params: Promise.resolve({ locale }) });
-    expect(metadata.title).toBe(`${TITLES[id][locale]} | EasyConvert`);
+    expect(metadata.title).toBe(`${TITLES[id][locale]} | FileFairy`);
     expect(String(metadata.description).length).toBeGreaterThan(40);
     expect(metadata.alternates?.canonical).toBe(locale === 'en' ? pathname : `/${locale}${pathname}`);
   });

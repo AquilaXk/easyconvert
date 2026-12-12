@@ -290,11 +290,11 @@ describe('the page a path with no page shows', () => {
   });
 
   it.each([
-    ['en', 'Page not found | EasyConvert'],
-    ['ko', '페이지를 찾을 수 없습니다 | EasyConvert'],
-    ['es', 'Página no encontrada | EasyConvert'],
-    ['de', 'Seite nicht gefunden | EasyConvert'],
-    ['fr', 'Page introuvable | EasyConvert'],
+    ['en', 'Page not found | FileFairy'],
+    ['ko', '페이지를 찾을 수 없습니다 | FileFairy'],
+    ['es', 'Página no encontrada | FileFairy'],
+    ['de', 'Seite nicht gefunden | FileFairy'],
+    ['fr', 'Page introuvable | FileFairy'],
   ] as const)('titles the page in %s as not found, not as the home page', async (locale, title) => {
     request.locale = locale;
     const metadata = await notFoundMetadata();

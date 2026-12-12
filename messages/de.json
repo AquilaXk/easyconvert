@@ -897,6 +897,7 @@
   },
   "header": {
     "homeLabel": "FileFairy Startseite",
+    "brandName": "FileFairy",
     "primaryNavLabel": "Hauptnavigation",
     "mobileNavLabel": "Mobile Hauptnavigation",
     "tools": "Werkzeuge",

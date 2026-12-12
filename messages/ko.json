@@ -897,6 +897,7 @@
   },
   "header": {
     "homeLabel": "FileFairy 홈",
+    "brandName": "FileFairy",
     "primaryNavLabel": "메인 메뉴",
     "mobileNavLabel": "모바일 메인 메뉴",
     "tools": "도구",

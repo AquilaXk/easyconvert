@@ -90,7 +90,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
     const header = render(Header, {});
 
     expect(links(header)).toEqual([
-      { text: 'EasyConvert', href: '/' },
+      { text: 'FileFairy', href: '/' },
       { text: 'Formats', href: '/#format-catalog' },
       { text: 'API Docs', href: '/api-docs' },
       { text: 'Pricing', href: '/pricing' },
@@ -106,7 +106,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
     expect(select(header, 'button', 'aria-label', 'Switch to dark mode')).toHaveLength(1);
     const mobileMenu = select(header, 'button', 'aria-label', 'Open menu');
     expect(mobileMenu.map((b) => attrOf(b, 'aria-expanded'))).toEqual(['false']);
-    expect(select(header, 'a', 'aria-label', 'EasyConvert Home')).toHaveLength(1);
+    expect(select(header, 'a', 'aria-label', 'FileFairy Home')).toHaveLength(1);
   });
 
   it('verifies the subpage capture script only visits live routes, none of the retired auth routes', () => {
@@ -135,7 +135,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
 
     // The copyright is the only line besides the links; the claim of the upload card is not repeated
     const text = visibleText(footer);
-    expect(text).toMatch(/© 2026 EasyConvert(?!\.com)/);
+    expect(text).toMatch(/© 2026 FileFairy(?!\.com)/);
     expect(text).not.toMatch(/Encrypted transfer/);
     expect(missingFrom(hrefs, ['/accessibility', '/api-docs', '/privacy', '/terms', '/contact', '/', '/ko', '/es', '/de', '/fr'])).toEqual([]);
     expect(select(footer, 'button', 'aria-label', 'Language: English')).toHaveLength(1);

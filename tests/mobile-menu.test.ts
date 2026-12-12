@@ -143,9 +143,9 @@ describe('the mobile menu', () => {
 describe('the logo of the mobile menu', () => {
   it('links home, as the logo of the header does', async () => {
     const { sheet } = await openMenu();
-    const home = sheet.querySelector<HTMLAnchorElement>('a[aria-label="EasyConvert Home"]');
+    const home = sheet.querySelector<HTMLAnchorElement>('a[aria-label="FileFairy Home"]');
     expect(home).not.toBeNull();
-    expect(home!.getAttribute('href')).toBe(document.querySelector('header > div a[aria-label="EasyConvert Home"]')!.getAttribute('href'));
+    expect(home!.getAttribute('href')).toBe(document.querySelector('header > div a[aria-label="FileFairy Home"]')!.getAttribute('href'));
   });
 });
 

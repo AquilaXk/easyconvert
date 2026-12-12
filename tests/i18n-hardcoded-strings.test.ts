@@ -36,7 +36,7 @@ const SUBSTITUTION = 'x';
 
 /** Strings that are not copy, with why. Brand and product names read the same in every language. */
 const ALLOWED_TEXT = new Set([
-  'EasyConvert', // brand
+  'FileFairy', // brand
   'English', // language names are written in their own language (LanguageSwitcher)
   'Español',
   'Deutsch',
@@ -207,6 +207,7 @@ describe('the interface source holds no user-visible English', () => {
       'Search formats',
       'Copied',
       'Remove file x',
+      'EasyConvert',
     ]);
   });
 });

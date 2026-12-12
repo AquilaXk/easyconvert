@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useTranslations } from '#intl';
 
 /**
  * The FileFairy brand mark. The artwork lives in `public/filefairy-logo.webp`.
@@ -25,13 +26,14 @@ interface BrandIconProps {
 }
 
 export function BrandIcon({ size = 32, className = '', decorative = false }: Readonly<BrandIconProps>) {
+  const t = useTranslations('header');
   return (
     // eslint-disable-next-line @next/next/no-img-element -- the mark is a fixed public asset at a fixed size
     <img
       src={LOGO_SRC}
       width={size}
       height={size}
-      alt={decorative ? '' : 'FileFairy'}
+      alt={decorative ? '' : t('brandName')}
       aria-hidden={decorative ? 'true' : undefined}
       className={`shrink-0 rounded-sm object-cover ${className}`}
     />
@@ -53,6 +55,7 @@ function resolveNumericTextClass(size: number): string {
 
 /** The mark beside the "FileFairy" wordmark, as a mark and a wordmark sit in the reference headers. */
 export default function BrandLogo({ size = 'md', showText = true, className = '', iconClassName = '' }: Readonly<BrandLogoProps>) {
+  const t = useTranslations('header');
   const resolved = typeof size === 'number' ? { pixelSize: size, textClass: resolveNumericTextClass(size) } : SIZE_MAP[size];
 
   return (
@@ -60,7 +63,7 @@ export default function BrandLogo({ size = 'md', showText = true, className = ''
       <BrandIcon size={resolved.pixelSize} className={iconClassName} decorative={showText} />
       {showText && (
         <span className={`font-sans tracking-tight font-bold transition-colors flex items-center leading-none ${resolved.textClass} text-ink`}>
-          FileFairy
+          {t('brandName')}
         </span>
       )}
     </div>
