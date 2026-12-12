@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/src/app/icon.svg" width="80" alt="EasyConvert">
+  <img src="public/filefairy-logo.webp" width="80" alt="FileFairy">
 </p>
 
-<h1 align="center">EasyConvert</h1>
+<h1 align="center">FileFairy</h1>
 
 <p align="center">
   The open-source file conversion service with a web app and an HTTP API.
@@ -21,7 +21,7 @@
   <a href="https://aquilaxk.github.io/easyconvert/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-dark.webp">
-      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="EasyConvert web app with five finished conversions, each with a Download button">
+      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="FileFairy web app with five finished conversions, each with a Download button">
     </picture>
   </a>
   <br>
@@ -36,7 +36,7 @@
   English | <a href="README.ko.md">한국어</a>
 </p>
 
-EasyConvert converts files across **311 file formats** and **2,865 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
+FileFairy converts files across **311 file formats** and **2,865 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
 
 ## Highlights
 
@@ -52,7 +52,7 @@ EasyConvert converts files across **311 file formats** and **2,865 conversion pa
 
 ## Supported Format Matrix (13 Categories)
 
-EasyConvert reads and writes the formats below. The `GET /api/formats` endpoint lists them with the pairs each one supports.
+FileFairy reads and writes the formats below. The `GET /api/formats` endpoint lists them with the pairs each one supports.
 
 <!-- registry-stats:start -->
 | Category | Format Count | Supported Extensions |
@@ -234,11 +234,11 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 
 ## Feedback
 
-Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/easyconvert/issues/new/choose). Questions, ideas and what you built go to [Discussions](https://github.com/AquilaXk/easyconvert/discussions). If EasyConvert saves you time, a star helps others find it.
+Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/easyconvert/issues/new/choose). Questions, ideas and what you built go to [Discussions](https://github.com/AquilaXk/easyconvert/discussions). If FileFairy saves you time, a star helps others find it.
 
 ## Sponsor
 
-EasyConvert is free and open source. Sponsorship pays for development time and the servers that run the conversions: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
+FileFairy is free and open source. Sponsorship pays for development time and the servers that run the conversions: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
 
 ### Supporters
 
@@ -250,7 +250,7 @@ Report a vulnerability privately as described in [SECURITY.md](SECURITY.md). Do 
 
 ## License
 
-EasyConvert is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the parts that keep their own licences. Versions published before 2026-11-12 were released under the MIT License.
+FileFairy is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the parts that keep their own licences. Versions published before 2026-11-12 were released under the MIT License.
 
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): attribution, copyright, and licence terms for all production dependencies.
 - [docs/licensing.md](docs/licensing.md): external CLI tools (FFmpeg, Poppler, veraPDF), LGPL relinking, unRAR restrictions, and codec patent considerations.

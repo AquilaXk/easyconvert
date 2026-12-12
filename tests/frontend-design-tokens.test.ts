@@ -39,10 +39,9 @@ const COLOR_UTILITY = String.raw`(?:bg|text|border(?:-[trblxy])?|divide|ring(?:-
 const LEGACY_PALETTE = String.raw`(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black|brand|primary|dark|status|ink-(?:primary|secondary|muted))`;
 const CLASS_START = String.raw`(?<=^|[\s"'\x60{])(?:[a-z0-9-]+:)*!?`;
 const RAW_HEX = /(?<![&\w])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi;
-/** Marks whose owners fix their colours: the Google sign-in "G", and the brand mark QA supplied (the prism mark of 2026-11-13). */
+/** Marks whose owners fix their colours: the Google sign-in "G", and the FileFairy mark, which is an image asset and carries no hex colours. */
 const MARK_COLOURS: Record<string, readonly string[]> = {
   [path.join('src', 'components', 'auth', 'AuthForms.tsx')]: ['#4285F4', '#34A853', '#FBBC05', '#EA4335'],
-  [path.join('src', 'components', 'BrandLogo.tsx')]: ['#2664EB', '#2952D8', '#332699', '#6D2DCB', '#8D31E3', '#8AF4FF', '#76DFFE', '#2FB3FA', '#1EB7F8', '#55CEFD', '#8DF3FE', '#FFFFFF'],
 };
 const globalsCss = fs.readFileSync(path.join(rootDir, 'src', 'app', 'globals.css'), 'utf8');
 

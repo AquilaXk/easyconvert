@@ -1,6 +1,6 @@
 {
   "apiDocs": {
-    "metaTitle": "{topic} | EasyConvert API 문서",
+    "metaTitle": "{topic} | FileFairy API 문서",
     "toc": "이 페이지의 내용",
     "nav": {
       "label": "API 문서",
@@ -14,7 +14,7 @@
       "introduction": {
         "nav": "소개",
         "title": "API 문서",
-        "lead": "EasyConvert API로 내 코드에서 파일을 변환합니다."
+        "lead": "FileFairy API로 내 코드에서 파일을 변환합니다."
       },
       "quickstart": {
         "nav": "빠른 시작",
@@ -80,7 +80,7 @@
         "concurrent-conversions": "동시에 진행하는 변환",
         "file-size": "파일 크기"
       },
-      "lead1": "EasyConvert API 버전 1(<code>/api/v1</code> 아래 경로)의 문서입니다. 파일과 대상 형식을 보내면 변환된 파일을 돌려받습니다.",
+      "lead1": "FileFairy API 버전 1(<code>/api/v1</code> 아래 경로)의 문서입니다. 파일과 대상 형식을 보내면 변환된 파일을 돌려받습니다.",
       "lead2": "이 페이지에서는 기본 URL, 인증, 오류, 한도를 설명합니다. 엔드포인트는 메뉴에 있습니다. 첫 요청 예시는 <quickstart>빠른 시작</quickstart>에서 확인합니다.",
       "lead3": "모든 엔드포인트는 <openapi>OpenAPI 문서</openapi>(JSON)에도 있습니다. API 클라이언트나 코드 생성기가 이 문서를 읽을 수 있습니다.",
       "baseUrl": "API의 기본 URL은 <code>{origin}</code>입니다. 이 문서의 모든 경로는 여기서 시작합니다. 예를 들면 <code>{origin}/api/v1/convert</code>입니다.",
@@ -291,7 +291,7 @@
   "auth": {
     "loginHeading": "로그인",
     "registerHeading": "회원가입",
-    "registerDocumentTitle": "회원가입 | EasyConvert",
+    "registerDocumentTitle": "회원가입 | FileFairy",
     "switchToRegister": "계정이 없다면 <link>회원가입</link>",
     "switchToLogin": "이미 계정이 있다면 <link>로그인</link>",
     "emailDivider": "또는",
@@ -782,7 +782,7 @@
       "legal": "약관과 정책",
       "contact": "문의"
     },
-    "copyright": "© 2026 EasyConvert"
+    "copyright": "© 2026 FileFairy"
   },
   "formatDetail": {
     "fallbackName": "{ext} 형식",
@@ -896,7 +896,7 @@
     }
   },
   "header": {
-    "homeLabel": "EasyConvert 홈",
+    "homeLabel": "FileFairy 홈",
     "primaryNavLabel": "메인 메뉴",
     "mobileNavLabel": "모바일 메인 메뉴",
     "tools": "도구",
@@ -1048,7 +1048,7 @@
     "about": {
       "purpose": {
         "heading": "파일 변환에 집중한 도구",
-        "body": "EasyConvert는 문서, 스프레드시트, 프레젠테이션, 이미지(RAW 포함), 벡터 그래픽, CAD 도면, 오디오, 동영상, 글꼴, 전자책, 압축 파일까지 {count}개 형식을 변환합니다."
+        "body": "FileFairy는 문서, 스프레드시트, 프레젠테이션, 이미지(RAW 포함), 벡터 그래픽, CAD 도면, 오디오, 동영상, 글꼴, 전자책, 압축 파일까지 {count}개 형식을 변환합니다."
       },
       "architecture": {
         "heading": "브라우저 변환과 서버 변환",
@@ -1072,7 +1072,7 @@
     "accessibility": {
       "conformance": {
         "heading": "준수 목표",
-        "body": "EasyConvert는 데스크톱, 태블릿, 모바일 화면과 라이트·다크 테마에서 웹 콘텐츠 접근성 지침(WCAG) 2.1 AA 수준을 목표로 합니다."
+        "body": "FileFairy는 데스크톱, 태블릿, 모바일 화면과 라이트·다크 테마에서 웹 콘텐츠 접근성 지침(WCAG) 2.1 AA 수준을 목표로 합니다."
       },
       "keyboard": {
         "heading": "키보드 탐색",
@@ -1088,7 +1088,7 @@
       },
       "feedback": {
         "heading": "의견 보내기",
-        "body": "EasyConvert 페이지나 API 도구에서 접근성 문제를 발견하면 아래 이메일로 제보할 수 있습니다. 재현 후 수정합니다.",
+        "body": "FileFairy 페이지나 API 도구에서 접근성 문제를 발견하면 아래 이메일로 제보할 수 있습니다. 재현 후 수정합니다.",
         "link": "support@aquilaxk.site (접근성 의견)"
       }
     },
@@ -1120,46 +1120,46 @@
   },
   "meta": {
     "site": {
-      "title": "EasyConvert | 온라인 파일 변환기",
+      "title": "FileFairy | 온라인 파일 변환기",
       "description": "문서, 스프레드시트, 이미지, 오디오, 동영상, 압축 파일을 온라인에서 변환합니다. 전송은 암호화되고 파일은 처리 후 자동 삭제됩니다."
     },
     "home": {
-      "title": "EasyConvert | 온라인 파일 변환기",
+      "title": "FileFairy | 온라인 파일 변환기",
       "description": "문서, 스프레드시트, 이미지, 오디오, 동영상, 압축 파일을 온라인에서 변환합니다. 전송은 암호화되고 파일은 처리 후 자동 삭제됩니다."
     },
     "auth": {
-      "title": "로그인 | EasyConvert",
+      "title": "로그인 | FileFairy",
       "description": "로그인하거나 계정을 만들어 API 키, 웹훅, 변환 기록을 관리하세요."
     },
     "dashboard": {
-      "title": "대시보드 | EasyConvert",
-      "description": "EasyConvert 계정의 API 키, 변환한 파일, 웹훅 전송, 사용량 한도를 관리합니다."
+      "title": "대시보드 | FileFairy",
+      "description": "FileFairy 계정의 API 키, 변환한 파일, 웹훅 전송, 사용량 한도를 관리합니다."
     },
     "apiDocs": {
-      "title": "API 문서 | EasyConvert",
-      "description": "EasyConvert API 문서입니다. 기본 URL, API 키, 오류, 한도와 엔드포인트별 요청·응답을 설명합니다."
+      "title": "API 문서 | FileFairy",
+      "description": "FileFairy API 문서입니다. 기본 URL, API 키, 오류, 한도와 엔드포인트별 요청·응답을 설명합니다."
     },
     "converter": {
-      "title": "{title} | EasyConvert"
+      "title": "{title} | FileFairy"
     },
     "legal": {
-      "title": "{title} | EasyConvert"
+      "title": "{title} | FileFairy"
     },
     "notFound": {
-      "title": "페이지를 찾을 수 없습니다 | EasyConvert",
+      "title": "페이지를 찾을 수 없습니다 | FileFairy",
       "description": "주소가 잘못되었거나 페이지가 옮겨졌습니다."
     },
     "passwordReset": {
-      "title": "비밀번호 재설정 | EasyConvert",
-      "description": "EasyConvert 계정의 비밀번호를 다시 설정하거나 이메일 주소를 확인합니다."
+      "title": "비밀번호 재설정 | FileFairy",
+      "description": "FileFairy 계정의 비밀번호를 다시 설정하거나 이메일 주소를 확인합니다."
     },
     "emailVerification": {
-      "title": "이메일 주소 확인 | EasyConvert",
-      "description": "EasyConvert 계정의 이메일 주소를 확인합니다."
+      "title": "이메일 주소 확인 | FileFairy",
+      "description": "FileFairy 계정의 이메일 주소를 확인합니다."
     },
     "pricing": {
-      "title": "요금 | EasyConvert",
-      "description": "EasyConvert는 무료로 쓸 수 있습니다. 변환에 쓰는 크레딧, 무료 일일 크레딧, 충전과 정기 구독, 요금제별 한도를 확인하세요."
+      "title": "요금 | FileFairy",
+      "description": "FileFairy는 무료로 쓸 수 있습니다. 변환에 쓰는 크레딧, 무료 일일 크레딧, 충전과 정기 구독, 요금제별 한도를 확인하세요."
     }
   },
   "options": {
@@ -1596,7 +1596,7 @@
       },
       "about": {
         "title": "서비스 소개",
-        "description": "EasyConvert는 문서, 이미지, 오디오, 동영상, 데이터, 압축 파일을 온라인에서 변환합니다. 대부분은 서버에서, 일부 형식은 브라우저에서 변환합니다."
+        "description": "FileFairy는 문서, 이미지, 오디오, 동영상, 데이터, 압축 파일을 온라인에서 변환합니다. 대부분은 서버에서, 일부 형식은 브라우저에서 변환합니다."
       },
       "security": {
         "title": "보안 개요",
@@ -1604,7 +1604,7 @@
       },
       "accessibility": {
         "title": "접근성 안내",
-        "description": "EasyConvert의 키보드 탐색, 화면 낭독기 랜드마크, 색 대비, WCAG 2.1 AA 준수 내용을 안내합니다."
+        "description": "FileFairy의 키보드 탐색, 화면 낭독기 랜드마크, 색 대비, WCAG 2.1 AA 준수 내용을 안내합니다."
       }
     },
     "ocr": {
@@ -2340,7 +2340,7 @@
   },
   "pricing": {
     "title": "요금",
-    "intro": "EasyConvert는 무료로 쓸 수 있습니다. 변환을 더 많이 하려면 크레딧을 충전하거나 정기 구독하세요.",
+    "intro": "FileFairy는 무료로 쓸 수 있습니다. 변환을 더 많이 하려면 크레딧을 충전하거나 정기 구독하세요.",
     "plan": {
       "name": "무료",
       "tagline": "일상적인 변환, 테스트, 작은 프로젝트를 위한 요금제입니다.",

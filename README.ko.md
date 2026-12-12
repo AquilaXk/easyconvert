@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/src/app/icon.svg" width="80" alt="EasyConvert">
+  <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/src/app/icon.svg" width="80" alt="FileFairy">
 </p>
 
-<h1 align="center">EasyConvert</h1>
+<h1 align="center">FileFairy</h1>
 
 <p align="center">
   웹 앱과 HTTP API를 함께 제공하는 오픈소스 파일 변환 서비스입니다.
@@ -21,7 +21,7 @@
   <a href="https://aquilaxk.github.io/easyconvert/ko/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-dark.webp">
-      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="변환 5건이 끝나 파일마다 다운로드 버튼이 보이는 EasyConvert 웹 앱">
+      <img src="https://raw.githubusercontent.com/AquilaXk/easyconvert/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="변환 5건이 끝나 파일마다 다운로드 버튼이 보이는 FileFairy 웹 앱">
     </picture>
   </a>
   <br>
@@ -234,11 +234,11 @@ npm run bench:quality      # 변환 품질 벤치마크
 
 ## 피드백
 
-버그를 찾았거나 필요한 포맷이 없다면 [이슈](https://github.com/AquilaXk/easyconvert/issues/new/choose)를 남겨 주세요. 질문, 아이디어, 사용 사례는 [Discussions](https://github.com/AquilaXk/easyconvert/discussions)에 올려 주세요. EasyConvert가 도움이 되었다면 스타를 눌러 주세요. 다른 사람도 프로젝트를 쉽게 찾을 수 있습니다.
+버그를 찾았거나 필요한 포맷이 없다면 [이슈](https://github.com/AquilaXk/easyconvert/issues/new/choose)를 남겨 주세요. 질문, 아이디어, 사용 사례는 [Discussions](https://github.com/AquilaXk/easyconvert/discussions)에 올려 주세요. FileFairy가 도움이 되었다면 스타를 눌러 주세요. 다른 사람도 프로젝트를 쉽게 찾을 수 있습니다.
 
 ## 후원
 
-EasyConvert는 무료 오픈소스입니다. 후원금은 개발 시간과 변환을 실행하는 서버 비용에 쓰입니다. 후원은 [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk)에서 할 수 있습니다.
+FileFairy는 무료 오픈소스입니다. 후원금은 개발 시간과 변환을 실행하는 서버 비용에 쓰입니다. 후원은 [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk)에서 할 수 있습니다.
 
 ### 후원자
 
@@ -250,7 +250,7 @@ EasyConvert는 무료 오픈소스입니다. 후원금은 개발 시간과 변�
 
 ## 라이선스
 
-EasyConvert는 [Apache License 2.0](LICENSE)로 배포합니다. 자체 라이선스를 유지하는 부분은 [NOTICE](NOTICE)에 적혀 있습니다. 2026-11-12 이전에 공개한 버전은 MIT License로 배포했습니다.
+FileFairy는 [Apache License 2.0](LICENSE)로 배포합니다. 자체 라이선스를 유지하는 부분은 [NOTICE](NOTICE)에 적혀 있습니다. 2026-11-12 이전에 공개한 버전은 MIT License로 배포했습니다.
 
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): 프로덕션 의존성의 저작권과 라이선스 고지입니다.
 - [docs/licensing.md](docs/licensing.md): 외부 CLI 도구(FFmpeg, Poppler, veraPDF), LGPL 재링크, unRAR 조건, 코덱 특허 안내입니다.

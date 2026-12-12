@@ -30,7 +30,7 @@ export default defineConfig({
   vite: { build: { cssMinify: "esbuild" } },
   integrations: [
     starlight({
-      title: "EasyConvert",
+      title: "FileFairy",
       description:
         "The open-source file conversion service with a web app and an HTTP API.",
       tagline: "The open-source file conversion service with a web app and an HTTP API.",

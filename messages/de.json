@@ -1,6 +1,6 @@
 {
   "apiDocs": {
-    "metaTitle": "{topic} | EasyConvert API-Dokumentation",
+    "metaTitle": "{topic} | FileFairy API-Dokumentation",
     "toc": "Auf dieser Seite",
     "nav": {
       "label": "API-Dokumentation",
@@ -14,7 +14,7 @@
       "introduction": {
         "nav": "Einführung",
         "title": "API-Dokumentation",
-        "lead": "Konvertiere Dateien direkt aus deinem eigenen Code mit der EasyConvert-API."
+        "lead": "Konvertiere Dateien direkt aus deinem eigenen Code mit der FileFairy-API."
       },
       "quickstart": {
         "nav": "Schnellstart",
@@ -80,7 +80,7 @@
         "concurrent-conversions": "Gleichzeitige Konvertierungen",
         "file-size": "Dateigröße"
       },
-      "lead1": "Dies ist die Dokumentation von Version 1 der EasyConvert-API unter den Pfaden <code>/api/v1</code>. Sende eine Datei samt Zielformat und erhalte die konvertierte Datei zurück.",
+      "lead1": "Dies ist die Dokumentation von Version 1 der FileFairy-API unter den Pfaden <code>/api/v1</code>. Sende eine Datei samt Zielformat und erhalte die konvertierte Datei zurück.",
       "lead2": "Diese Seite beschreibt Basis-URL, Authentifizierung, Fehler und Limits. Das Menü listet alle Endpunkte auf. Für deine erste Anfrage folge dem <quickstart>Schnellstart</quickstart>.",
       "lead3": "Jeder Endpunkt ist zudem im <openapi>OpenAPI-Dokument</openapi> (JSON) beschrieben, das API-Clients und Codegeneratoren direkt einlesen können.",
       "baseUrl": "Die Basis-URL der API lautet <code>{origin}</code>. Jeder Pfad in dieser Dokumentation beginnt dort, zum Beispiel <code>{origin}/api/v1/convert</code>.",
@@ -291,7 +291,7 @@
   "auth": {
     "loginHeading": "Anmelden",
     "registerHeading": "Registrieren",
-    "registerDocumentTitle": "Registrieren | EasyConvert",
+    "registerDocumentTitle": "Registrieren | FileFairy",
     "switchToRegister": "Noch kein Konto? <link>Registrieren</link>.",
     "switchToLogin": "Schon ein Konto? <link>Anmelden</link>.",
     "emailDivider": "oder",
@@ -782,7 +782,7 @@
       "legal": "Rechtliches",
       "contact": "Kontakt"
     },
-    "copyright": "© 2026 EasyConvert"
+    "copyright": "© 2026 FileFairy"
   },
   "formatDetail": {
     "fallbackName": "{ext}-Format",
@@ -896,7 +896,7 @@
     }
   },
   "header": {
-    "homeLabel": "EasyConvert Startseite",
+    "homeLabel": "FileFairy Startseite",
     "primaryNavLabel": "Hauptnavigation",
     "mobileNavLabel": "Mobile Hauptnavigation",
     "tools": "Werkzeuge",
@@ -1048,7 +1048,7 @@
     "about": {
       "purpose": {
         "heading": "Ein Werkzeug für Dateikonvertierungen",
-        "body": "EasyConvert konvertiert {count} Formate: Dokumente, Tabellen, Präsentationen, Bilder (inklusive RAW), Vektorgrafiken, CAD-Zeichnungen, Audio, Video, Schriften, E-Books und Archive."
+        "body": "FileFairy konvertiert {count} Formate: Dokumente, Tabellen, Präsentationen, Bilder (inklusive RAW), Vektorgrafiken, CAD-Zeichnungen, Audio, Video, Schriften, E-Books und Archive."
       },
       "architecture": {
         "heading": "Konvertierung im Browser und auf dem Server",
@@ -1072,7 +1072,7 @@
     "accessibility": {
       "conformance": {
         "heading": "Konformität",
-        "body": "EasyConvert strebt Konformität mit WCAG 2.1 Stufe AA auf Desktop, Tablet und Mobilgeräten im hellen und dunklen Design an."
+        "body": "FileFairy strebt Konformität mit WCAG 2.1 Stufe AA auf Desktop, Tablet und Mobilgeräten im hellen und dunklen Design an."
       },
       "keyboard": {
         "heading": "Tastaturbedienung",
@@ -1088,7 +1088,7 @@
       },
       "feedback": {
         "heading": "Rückmeldung",
-        "body": "Wenn du auf einer EasyConvert-Seite oder in der API auf eine Barriere stößt, melde dich bei uns, damit wir das Problem nachstellen und beheben können.",
+        "body": "Wenn du auf einer FileFairy-Seite oder in der API auf eine Barriere stößt, melde dich bei uns, damit wir das Problem nachstellen und beheben können.",
         "link": "support@aquilaxk.site (Barrierefreiheits-Feedback)"
       }
     },
@@ -1120,46 +1120,46 @@
   },
   "meta": {
     "site": {
-      "title": "EasyConvert | Online-Dateikonverter",
+      "title": "FileFairy | Online-Dateikonverter",
       "description": "Konvertiere Dokumente, Bilder, Audio, Video, Tabellen, Daten und Archive online. Verschlüsselte Übertragung und automatische Löschung."
     },
     "home": {
-      "title": "EasyConvert | Online-Dateikonverter",
+      "title": "FileFairy | Online-Dateikonverter",
       "description": "Konvertiere Dokumente, Bilder, Audio, Video, Tabellen, Daten und Archive online. Verschlüsselte Übertragung und automatische Löschung."
     },
     "auth": {
-      "title": "Anmelden | EasyConvert",
-      "description": "Melde dich an oder erstelle ein EasyConvert-Konto, um API-Schlüssel, Webhooks und deinen Konvertierungsverlauf zu verwalten."
+      "title": "Anmelden | FileFairy",
+      "description": "Melde dich an oder erstelle ein FileFairy-Konto, um API-Schlüssel, Webhooks und deinen Konvertierungsverlauf zu verwalten."
     },
     "dashboard": {
-      "title": "Dashboard | EasyConvert",
-      "description": "Verwalte API-Schlüssel, konvertierte Dateien, Webhook-Zustellungen und Nutzungslimits deines EasyConvert-Kontos."
+      "title": "Dashboard | FileFairy",
+      "description": "Verwalte API-Schlüssel, konvertierte Dateien, Webhook-Zustellungen und Nutzungslimits deines FileFairy-Kontos."
     },
     "apiDocs": {
-      "title": "API-Dokumentation | EasyConvert",
-      "description": "Dokumentation der EasyConvert-API: Basis-URL, API-Schlüssel, Fehler, Limits und jeder Endpunkt mit Anfrage und Antwort."
+      "title": "API-Dokumentation | FileFairy",
+      "description": "Dokumentation der FileFairy-API: Basis-URL, API-Schlüssel, Fehler, Limits und jeder Endpunkt mit Anfrage und Antwort."
     },
     "converter": {
-      "title": "{title} | EasyConvert"
+      "title": "{title} | FileFairy"
     },
     "legal": {
-      "title": "{title} | EasyConvert"
+      "title": "{title} | FileFairy"
     },
     "notFound": {
-      "title": "Seite nicht gefunden | EasyConvert",
+      "title": "Seite nicht gefunden | FileFairy",
       "description": "Die gesuchte Seite konnte leider nicht gefunden werden."
     },
     "passwordReset": {
-      "title": "Passwort zurücksetzen | EasyConvert",
-      "description": "Setze das Passwort deines EasyConvert-Kontos zurück oder bestätige deine E-Mail-Adresse."
+      "title": "Passwort zurücksetzen | FileFairy",
+      "description": "Setze das Passwort deines FileFairy-Kontos zurück oder bestätige deine E-Mail-Adresse."
     },
     "emailVerification": {
-      "title": "E-Mail-Adresse bestätigen | EasyConvert",
-      "description": "Bestätige die E-Mail-Adresse deines EasyConvert-Kontos."
+      "title": "E-Mail-Adresse bestätigen | FileFairy",
+      "description": "Bestätige die E-Mail-Adresse deines FileFairy-Kontos."
     },
     "pricing": {
-      "title": "Preise | EasyConvert",
-      "description": "EasyConvert ist kostenlos nutzbar. Informiere dich über Credits, das tägliche Frei-Kontingent, Pakete, Abonnements und Tariflimits."
+      "title": "Preise | FileFairy",
+      "description": "FileFairy ist kostenlos nutzbar. Informiere dich über Credits, das tägliche Frei-Kontingent, Pakete, Abonnements und Tariflimits."
     }
   },
   "options": {
@@ -1595,8 +1595,8 @@
         "description": "Kontaktiere unser Team bei Fragen oder Rückmeldungen."
       },
       "about": {
-        "title": "Über EasyConvert",
-        "description": "EasyConvert konvertiert Dokumente, Bilder, Audio, Video, Daten und Archive online auf unseren Servern und für ausgewählte Formate im Browser."
+        "title": "Über FileFairy",
+        "description": "FileFairy konvertiert Dokumente, Bilder, Audio, Video, Daten und Archive online auf unseren Servern und für ausgewählte Formate im Browser."
       },
       "security": {
         "title": "Sicherheitsübersicht",
@@ -1604,7 +1604,7 @@
       },
       "accessibility": {
         "title": "Erklärung zur Barrierefreiheit",
-        "description": "Tastaturbedienung, Screenreader-Regionen, Farbkontraste und WCAG-2.1-AA-Konformität von EasyConvert."
+        "description": "Tastaturbedienung, Screenreader-Regionen, Farbkontraste und WCAG-2.1-AA-Konformität von FileFairy."
       }
     },
     "ocr": {
@@ -2012,7 +2012,7 @@
   },
   "pricing": {
     "title": "Preise",
-    "intro": "EasyConvert ist kostenlos nutzbar. Wenn du mehr Konvertierungen benötigst, kaufe Credits als Paket oder Abonnement.",
+    "intro": "FileFairy ist kostenlos nutzbar. Wenn du mehr Konvertierungen benötigst, kaufe Credits als Paket oder Abonnement.",
     "plan": {
       "name": "Kostenlos",
       "tagline": "Für alltägliche Konvertierungen, Tests und kleine Projekte.",
